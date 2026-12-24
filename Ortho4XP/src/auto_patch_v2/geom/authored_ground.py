@@ -20,10 +20,6 @@ import typing as _t
 
 import numpy as np
 import shapely
-from scipy import sparse
-from scipy.sparse.csgraph import connected_components, dijkstra
-from scipy.sparse.linalg import spsolve
-from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Polygon
 
 from .exact import hypot_array
@@ -31,7 +27,7 @@ from .parts import polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 from .union_find import find_root
 
-__all__ = ["Shape", "Deck", "Bend", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
+__all__ = ["Shape", "Deck", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
            "on_triangles", "ground_fit", "undersides",
            "ROLE_OF", "PAD_ROLE", "BURIED"]
 
@@ -371,115 +367,6 @@ class Deck(_t.NamedTuple):
     feet: np.ndarray
 
 
-class Tie(_t.NamedTuple):
-    """Two of :attr:`Ground.placed` that touch (``kind`` ``touch``, ``fit``:
-    their fit gave the height, ``ride``: a loose one on what carries it),
-    where, and how large the contact is."""
-
-    a: int
-    b: int
-    kind: str
-    xy: tuple[float, float]
-    z: float
-    size: float
-
-
-@_dc.dataclass(frozen=True)
-class Bend:
-    """A LOW MODEL THAT FOLLOWS THE GROUND, with what rides on it (owner RULINGS
-    2026-12-04d, 22e; found in ``airport/authored_links``): one body on a grid
-    of its plan, all of it that lies at one place moving alike.  ``structure``
-    the one it goes with.  Or A TRACK BETWEEN STRUCTURES (``ends``)."""
-
-    structure: int
-    #: the grid's corner and cell (m), its cells, and how steep the move may be
-    #: there
-    corner: tuple[float, float]
-    cell_m: float
-    cells: np.ndarray
-    cap: np.ndarray
-    #: per model of it its number in :attr:`Ground.placed`, and its axes there:
-    #: east and north of its origin, then by a metre of its x and of its z
-    frames: tuple[tuple[int, tuple[float, ...]], ...] = ()
-    #: per cell a place of the model in it and his ground there as drawn (nan: none)
-    at_xy: "np.ndarray | None" = None
-    his: "np.ndarray | None" = None
-    #: what holds a track, from its one end to the other, ``(east, north, structure)``
-    ends: tuple[tuple[float, float, int], ...] = ()
-
-    def between(self, of: _t.Mapping[int, float]) -> tuple[np.ndarray, float]:
-        """``(moves, grade)`` of a track's cells, its :attr:`ends` moved by ``of``:
-        from the one to the next in proportion to how far along the way each is, past
-        the last with that; and the steepest of it."""
-        at = np.array([e[:2] for e in self.ends])
-        way = (at[-1] - at[0]) / np.hypot(*(at[-1] - at[0]))
-        t, move = (at - at[0]) @ way, np.array([of[k] for *_xy, k in self.ends])
-        by = np.argsort(t, kind="stable")
-        t, move = t[by], move[by]
-        step = np.abs(np.diff(move))
-        return (np.interp((self.at_xy - at[0]) @ way, t, move),
-                float((step[step > 0] / np.diff(t)[step > 0]).max(initial=0.0)))
-
-    @_ft.cached_property
-    def _graph(self):
-        """Neighbouring cells (a knight's move the farthest) by what the move
-        may differ between them (m)."""
-        at = np.full(self.cells.max(axis=0) + 5, -1)
-        at[tuple((self.cells + 2).T)] = np.arange(len(self.cells))
-        rows, cols, far = [], [], []
-        for d in ((1, 0), (0, 1), (1, 1), (1, -1), (1, 2), (2, 1), (1, -2), (2, -1)):
-            other = at[tuple((self.cells + 2 + d).T)]
-            i = np.flatnonzero(other >= 0)
-            rows.append(i)
-            cols.append(other[i])
-            far.append(self.cell_m * np.hypot(*d) * np.minimum(self.cap[i], self.cap[other[i]]))
-        n = len(self.cells)
-        return sparse.csr_matrix((np.concatenate(far), (np.concatenate(rows),
-                                                        np.concatenate(cols))), shape=(n, n))
-
-    def follow(self, to: np.ndarray) -> np.ndarray:
-        """The move of every cell of a body that follows the ground, which
-        moved by ``to`` under it (nan: not known, read off the cells round it
-        along the body): the highest that is nowhere over that and nowhere
-        steeper than its cap, so where the ground steps it goes into the higher
-        side and stands clear on neither.  nan: a part no cell of which is known."""
-        g = self._graph.maximum(self._graph.T).tocsr()
-        part = connected_components(g, directed=False)[1]
-        known = np.isfinite(to)
-        got = np.where(known, to, np.nan)
-        free = ~known & np.isin(part, part[known])
-        if free.any():
-            w = g.copy()
-            w.data = 1.0 / w.data
-            of = sparse.diags(np.asarray(w.sum(axis=1)).ravel()[free]) - w[free][:, free]
-            got[free] = spsolve(of.tocsc(), w[free][:, known] @ to[known])
-        on = np.flatnonzero(np.isfinite(got))
-        if len(on):
-            # (one more cell, as far under each as its move is over the least)
-            n, least = len(got), got[on].min() - 1.0
-            start = sparse.csr_matrix((got[on] - least, (np.zeros(len(on), int), on)), (1, n))
-            far = dijkstra(sparse.bmat([[g, None], [start, sparse.csr_matrix((1, 1))]],
-                                       format="csr"), directed=True, indices=n)[:n]
-            got[on] = far[on] + least
-        return got
-
-    def at(self, xy, moves: np.ndarray) -> np.ndarray:
-        """The move at points, linear between the middles of the cells; off
-        the plan the nearest cell's."""
-        q = (np.asarray(xy, float).reshape(-1, 2) - self.corner) / self.cell_m - 0.5
-        lo = np.floor(q)
-        u, v = (q - lo).T
-        four = (lo[:, None] + [[0, 0], [1, 0], [0, 1], [1, 1]]).reshape(-1, 2)
-        node, back = np.unique(four, axis=0, return_inverse=True)
-        m = moves[self._tree.query(node)[1]][back.ravel()].reshape(-1, 4)
-        return ((1 - u) * (1 - v) * m[:, 0] + u * (1 - v) * m[:, 1]
-                + (1 - u) * v * m[:, 2] + u * v * m[:, 3])
-
-    @_ft.cached_property
-    def _tree(self) -> cKDTree:
-        return cKDTree(self.cells)
-
-
 @_dc.dataclass(frozen=True)
 class Ground:
     """A pack's authored ground (schema 2)."""
@@ -516,12 +403,8 @@ class Ground:
     bare: _t.Any = None
     #: the runway, ours inside his ground too (``planar/author_pads``)
     ours: _t.Any = None
-    #: the models that move with a structure, the places they touch at, and the
-    #: models near others whose height nothing says (``airport/authored_links.Placed``,
-    #: ``Tie``)
+    #: the models that move with a structure (``airport/authored_links``)
     placed: tuple[Placed, ...] = ()
-    ties: tuple[Tie, ...] = ()
-    unknown: tuple[Placed, ...] = ()
     #: the contacts corrected, ``(its number, ((x, y, metres), ...))``: how far off
     #: his height each lies along its line (``constraints/authored_ground.shifts``)
     corrected: tuple[tuple[int, tuple[tuple[float, float, float], ...]], ...] = ()
@@ -530,12 +413,6 @@ class Ground:
     #: cells (``airport/wall_sides.sides_on_ground``)
     stood: tuple[_t.Any, ...] = ()
     retaining: tuple[_t.Any, ...] = ()
-    #: the rows ``(DSF, row)`` of the low models that hold no ground of his
-    #: (``airport/authored_ground.at_standing_objects``), and those of them too
-    #: wide to follow ours by one height, each a body with what rides on it
-    #: (:meth:`Bend.follow`)
-    low: tuple[tuple[str, int], ...] = ()
-    lying: tuple[Bend, ...] = ()
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`, read
@@ -702,51 +579,6 @@ class Ground:
     def _own(self) -> tuple:
         own = [s for s in self.ground() if s.n not in self.added]
         return own, shapely.STRtree([s.polygon for s in own])
-
-    def links(self, law) -> tuple[dict, ...]:
-        """HIS RAMPS AND RETAINING WALLS AS CONNECTIONS (owner RULINGS
-        2026-12-22e), for whoever moves the pads: per ramp, road strip, sloped
-        lot and bank the shapes it meets at its low and its high end (``low``,
-        ``high``: their keys, ``None`` our ground), its ``length`` along the
-        slope, ``grade`` and ``cap`` -- its role's, or its own where he built it
-        steeper: never made steeper; and per ``wall`` between two of his
-        levels, stated by his edge or by a wall model standing along it, the
-        two and its length."""
-        near = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
-        floor = float(law.tables.emit.terrace.pad_terrace_floor_m)
-        thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
-        thin = shapely.STRtree([o for o in self.outlines or ()
-                                if 2.0 * o.area <= thick * o.length])
-        out, walls = [], {}
-        for k, pieces in self.drawn().items():
-            e = self.rim(pieces, None, law)
-            his = e.who != 0
-            built = e.wall & his
-            if (tall := his & ~built & (np.abs(e.rise) > floor)).any():
-                i = np.flatnonzero(tall)
-                built[i[np.unique(thin.query(shapely.points(e.ends[i].mean(axis=1)), "dwithin",
-                                             distance=thick)[0])]] = True
-            for other in np.unique(e.who[built]).tolist():
-                pair = (min(k, other), max(k, other))
-                walls[pair] = max(walls.get(pair, 0.0), float(e.length[built & (
-                    e.who == other)].sum()))
-            if pieces[0].cls not in ("ramp", "road strip", "sloped lot", "bank"):
-                continue
-            cap = law.tables.common.roles.get(ROLE_OF.get(pieces[0].cls, PAD_ROLE))
-            up = _plane(pieces)
-            up = up / max(float(np.hypot(*up)), 1e-9)
-            along = e.ends.reshape(-1, 2) @ up
-            ends = []
-            for side in (-1.0, 1.0):
-                at = his & (np.abs(e.rise) <= near) & (side * (e.out @ up) > 0.5)
-                keys = np.unique(e.who[at])
-                ends.append(None if not len(keys) else int(max(
-                    keys, key=lambda q, at=at: e.length[at & (e.who == q)].sum())))
-            out.append({"kind": pieces[0].cls, "shape": k, "low": ends[0], "high": ends[1],
-                        "length": float(np.ptp(along)), "grade": pieces[0].grade,
-                        "cap": max(pieces[0].grade, 0.0 if cap is None else cap.longitudinal)})
-        return (*out, *({"kind": "wall", "low": a, "high": b, "length": m}
-                        for (a, b), m in sorted(walls.items())))
 
     def limits(self) -> tuple[Shape, ...]:
         """The drawn road surfaces our ground stays under (:attr:`Shape.derived`),

@@ -45,15 +45,7 @@ from ..geom.deck_end_edge import end_edge
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..model.airport import Building
-from ..model.placement import (
-    KIND_MSL,
-    KIND_ON_GROUND,
-    Anchor,
-    Body,
-    MslSeat,
-    PlacementRef,
-    Split,
-)
+from ..model.placement import KIND_MSL, KIND_ON_GROUND, MslSeat
 from .backup_state import pristine_dsf_path
 from .deck_signature import bridge_lines, is_bridge_way
 from .file_hash import sha256_file
@@ -375,31 +367,8 @@ def _joined(ground: Ground, zone, roads: _t.Iterable, reach: float) -> tuple[set
     return {ids[i] for i in np.flatnonzero(kept[:len(whole)])}, shapely.union_all(joint)
 
 
-def _low(ground: Ground, low_at: set[int], rises: _t.Sequence[float], wall: float
-         ) -> tuple[tuple[str, int], ...]:
-    """The rows of the models that are pavement furniture (:attr:`Ground.low`):
-    outlines of theirs in ``low_at`` over most of their plan, and no other but
-    where he shaped no ground to rise over, or a free-standing wall's or
-    railing's, no wider than ``wall`` (it follows the ground as well, RULINGS
-    2026-12-22e).  MEASURED KMRY: the kerbs, one model 1 km long, 20 outlines of
-    27 low, 6 off his ground, and the railing of a stair, 2.8 m."""
-    by: dict[tuple, list[int]] = {}
-    for k, at in enumerate(ground.outline_rows):
-        by.setdefault(at, []).append(k)
-    out: list[tuple[str, int]] = []
-    for (name, rows), ks in by.items():
-        plan = [ground.outlines[k] for k in ks]
-        if 2.0 * sum(ground.outlines[k].area for k in low_at.intersection(ks)) > sum(
-                o.area for o in plan) and all(
-                k in low_at or math.isinf(rises[k]) or 2.0 * o.area <= wall * o.length
-                for k, o in zip(ks, plan, strict=True)):
-            out += [(name, r) for r in rows]
-    return tuple(sorted(out))
-
-
 def at_standing_objects(ground: Ground, reach: float, step: float, low: float = -math.inf,
-                        rises: _t.Sequence[float] = (), ways: _t.Iterable = (),
-                        wall: float = 0.0
+                        rises: _t.Sequence[float] = (), ways: _t.Iterable = ()
                         ) -> tuple[Ground, str]:
     """``(ground, its log line)``: THE AUTHOR'S GROUND ONLY AT HIS STANDING
     OBJECTS (owner RULINGS 2026-12-21d).  His pads and floors with a height --
@@ -414,8 +383,7 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
     ``BURIED`` ends here; an outline its model rises
     less than ``low`` over his ground in (``rises``, per outline:
     :func:`outline_rises`) is pavement furniture -- kerbs, slabs -- that sits on
-    whatever ground is there, no standing object either (:func:`_low`: the
-    models that are; ``wall``, how thick a wall may be).  Where the cut crosses
+    whatever ground is there, no standing object either.  Where the cut crosses
     a shape, its new points carry his own heights, ``step`` apart.  A file that
     states no outlines is as it is (``None``, the converter before them).  An
     EMPTY list says he stands no model at a height: the converter outlines the
@@ -462,7 +430,6 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
         kept += area
         more[s.cls] = more.get(s.cls, 0.0) + area - s.polygon.intersection(zone).area
     rows = tuple(ground.outline_rows[k] for k in keep) if ground.outline_rows else ()
-    ground = _dc.replace(ground, low=_low(ground, low_at, rises, wall))
     if was and not kept:
         at_height = sum(d.msl_rows for d in ground.objects.values())
         return _dc.replace(ground, shapes=tuple(out), outlines=standing, outline_rows=rows), (
@@ -877,20 +844,17 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law,
     corner (``geom/deck_end_edge``), at the height of the surface there.  The file
     states no deck nor contact for one, so the pavement at its ends stood where
     the survey or the pad under it took it (MEASURED KPHX: 0.6 to 5.4 m off
-    three taxiway bridges).  Such a model is never one that follows the ground
-    (:attr:`Ground.lying`), however little its deck rises over his (MEASURED
-    KDFW: 0.7 m, over walls 8.8 m deep; it was laid 6.3 m under its taxiway).
+    three taxiway bridges).
     With them the decks between them and what stands under each
     (:attr:`Ground.decks`): the ground under a bridge is cut to its supports.
     Of a model no taxi route runs over the ends its road comes to (``roads``:
     :func:`landed`; ``meets`` ``road``), with no cut: they hold
     the ground there, and the road meets them."""
-    n, new, spans, decks = max((s.n for s in ground.shapes), default=-1), [], set(), []
+    n, new, decks = max((s.n for s in ground.shapes), default=-1), [], []
     ends = deck_ends(models, routes, law)
-    for k, p in enumerate(ground.placed):
+    for p in ground.placed:
         met: dict[tuple, list[Shape]] = {}
         for low, xy, z, ring in ends(p.dsf, p.rows, p.xy, p.size) if p.group >= 0 else ():
-            spans.add(k)
             n += 1
             new.append(Shape("bridge end", p.group, n, tuple(map(tuple, xy.tolist())),
                              tuple((p.z + z).tolist()), low=low))
@@ -905,8 +869,7 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law,
             decks.append(Deck((a.n, b.n), ring, _feet(
                 [models.faces(p.dsf, r, p.z) for r in p.rows], ring,
                 float(law.tables.structures.tunnel.object.wall_sample_m))))
-    return _dc.replace(ground, bridge_ends=tuple(new), decks=tuple(decks), lying=tuple(
-        b for b in ground.lying if spans.isdisjoint(i for i, _at in b.frames)))
+    return _dc.replace(ground, bridge_ends=tuple(new), decks=tuple(decks))
 
 
 def _feet(faces, ring, step: float) -> np.ndarray:
@@ -1029,84 +992,20 @@ def check_dsfs(ground: Ground, pack_root: str) -> None:
 
 
 def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
-              alone: "_t.Mapping[int, float] | None" = None,
-              lying: _t.Sequence[_t.Mapping] = ()) -> dict:
+              alone: "_t.Mapping[int, float] | None" = None) -> dict:
     """What the rebake plan carries (``model/rebake.RebakePlan.
     authored_ground``): per DSF its sha256, its row counts, the runs of rows
     at a fixed height that move, each with its structure's shift, and the rows
     over the ground that move with one, each at its height (``joined``).
     ``alone``: the structures of models alone that stand on our solved ground,
-    in place of ``shifts`` (``constraints/authored_ground.record``).  ``bends``:
-    per low model that follows the ground (``lying``: ``constraints/
-    authored_ground.record``'s, its move per cell) the grid of its move, and the
-    rows of each model of it with its axes there; such a row stands as its lowest
-    point moves, the rest is in its file (:func:`bent_splits`)."""
+    in place of ``shifts`` (``constraints/authored_ground.record``)."""
     said, shifts = shift_digest(shifts), {**shifts, **(alone or {})}
-    # (dsf, row) -> its own move; the grids
-    of, bends = {}, []
-    for b, moves in ((ground.lying[q["n"]], np.array(q["moves_mm"]) / 1000.0) for q in lying):
-        rows: dict[str, list] = {}
-        for k, axes in b.frames:
-            p = ground.placed[k]
-            own = round(float(b.at([p.foot_xy], moves)[0]), 3)
-            of |= {(p.dsf, r): own for r in p.rows}
-            rows.setdefault(p.dsf, []).append([list(p.rows), own, *(round(v, 6) for v in axes)])
-        bends.append((rows, {"corner": list(b.corner), "cell_m": b.cell_m, "cells": np.c_[
-            b.cells, np.round(1000.0 * moves).astype(int)].tolist()}))
-    def runs(name: str, k: int, a: int, b: int):
-        """The rows ``a`` to ``b`` by the shift of the structure ``k``, but
-        those with a move of their own."""
-        for own, rs in itertools.groupby(range(a, b + 1), lambda r: of.get((name, r))):
-            r = list(rs)
-            yield from ([[q, q, own] for q in r] if own is not None
-                        else [[r[0], r[-1], float(shifts[k])]])
     return {"file": ground.sha256, "shift": said, "dsfs": {
         name: {"sha256": d.sha256, "rows": d.rows, "msl_rows": d.msl_rows,
-               "runs": sorted(q for k, rs in d.fixed.items() for a, b in rs
-                              for q in runs(name, k, a, b)),
-               "joined": sorted([r, round(h + of.get((name, r), float(shifts[k])), 4)]
-                                for k, rows in d.joined.items() for r, h in rows),
-               **({"bends": got} if (got := [{**g, "rows": rows[name]} for rows, g in bends
-                                             if name in rows]) else {})}
+               "runs": sorted([a, b, float(shifts[k])] for k, rs in d.fixed.items() for a, b in rs),
+               "joined": sorted([r, round(h + float(shifts[k]), 4)]
+                                for k, rows in d.joined.items() for r, h in rows)}
         for name, d in sorted(ground.objects.items())}}
-
-
-def bent_splits(dsf: _t.Mapping[str, _t.Any], seats: _t.Sequence[MslSeat], pack_root: str
-                ) -> tuple[tuple[MslSeat, ...], tuple[Split, ...], tuple, list[str]]:
-    """``(the seats left, the rows of models that bend, their files, the files
-    that cannot be bent)``: each such row (``dsf``: :func:`seat_rows`'
-    ``bends``) draws a copy of its file bent with its plan
-    (``airport/obj8_warp``), at its seat.  A model with a file that has moving
-    parts or does not parse keeps its seats, whole."""
-    from . import obj8_memo
-    from .obj8_split import BodyCut, split_obj8
-    from .pack import authored_source
-    at = {m.index: m for m in seats}
-    splits, files, stiff = [], {}, []
-    for g in dsf.get("bends", ()):
-        cells = tuple(map(tuple, g["cells"]))
-        for rows, own, *axes in g["rows"]:
-            warp = (("grid", (*g["corner"], g["cell_m"]), cells, tuple(axes), own),)
-            drawn = []
-            for m in (at[int(r)] for r in rows):
-                path = authored_source(os.path.join(pack_root, *m.resource.split("/")))[0]
-                geom = obj8_memo.parse(path) if path and os.path.isfile(path) else None
-                comps = tuple(range(len(obj8_memo.components(geom)))) if geom is not None else ()
-                got = split_obj8(path, [BodyCut(0, comps, warp=warp)], m.resource,
-                                 allow_single=True) if comps else None
-                if got is None or len(got.files) != 1 or not got.counts.get("warped"):
-                    stiff.append(m.resource)
-                    break
-                drawn.append((m, comps, got.files[0]))
-            for m, comps, f in drawn if len(drawn) == len(rows) else ():
-                files.setdefault(f.resource, f)
-                splits.append(Split(PlacementRef(
-                    m.index, m.resource, m.lon, m.lat, m.heading_deg), (Body(
-                        "b0", "other", comps, Anchor(m.lon, m.lat, m.heading_deg), "a low model "
-                        "that follows the ground (RULINGS 2026-12-04d)", f.resource,
-                        surface_z=m.elevation, msl_z=m.elevation),)))
-                del at[m.index]
-    return tuple(at.values()), tuple(splits), tuple(files.values()), stiff
 
 
 def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSeat, ...]:
@@ -1139,22 +1038,16 @@ def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSe
                  for i, h in (*at.items(), *over.items()))
 
 
-def shapes_line(ground: Ground, law) -> str:
-    """The build log's line on what his shapes are (:func:`named`) and what they
-    join (:meth:`Ground.links`)."""
+def shapes_line(ground: Ground) -> str:
+    """The build log's line on what his shapes are (:func:`named`)."""
     what: dict[str, list] = {}
     for pieces in ground.drawn().values():
         got = what.setdefault(pieces[0].cls, [0, 0.0])
         got[0] += 1
         got[1] += sum(s.polygon.area for s in pieces)
-    links = ground.links(law)
-    ramps = [k for k in links if k["kind"] != "wall"]
     return ("his ground is " + ", ".join(f"{n} {c} ({m:.0f} m2)"
                                          for c, (n, m) in sorted(what.items()))
-            + f"; {sum(None not in (k['low'], k['high']) for k in ramps)} of {len(ramps)} "
-              f"ramp(s), road(s), lot(s) and bank(s) join two of his shapes, "
-              f"{len(links) - len(ramps)} pair(s) of them have a wall between; "
-              f"{sum(s.line.length for s in ground.of('wall')):.0f} m of wall to our ground")
+            + f"; {sum(s.line.length for s in ground.of('wall')):.0f} m of wall to our ground")
 
 
 def log_line(icao: str, ground: Ground) -> str:

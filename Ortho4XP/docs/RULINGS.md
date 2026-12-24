@@ -11968,3 +11968,17 @@ RULE. Pavement continuous with a taxiway or apron and at its level is graded as 
 Owner (Noah), verbatim, 2026-12-23T20:53Z: "Also refine our bridge cut logic, it has to take into account bridge objects with support structures. If we're building our own 3D model bridge deck, or if the pack only supplies a deck, then our banked cut is good, but if the bridge has a wall or structure below it, we have to see and grade to that."
 
 RULE. Our own deck, or a pack bridge that is only a deck: the banked cut. A pack bridge with walls or supports: the ground follows that structure, at its foot below and flush at each wall, and no bank runs over it.
+
+## 2026-12-24a — OWNER: A LARGE COMPLEX KEEPS THE AUTHOR'S HEIGHTS AND THE GROUND IS SHAPED TO IT; ONLY WHAT IS CLEARLY APART FOLLOWS ITS OWN GROUND
+
+Owner (Noah), verbatim, 2026-12-24T14:29Z: "The objects should all already be at the right spot relative to each other, and we're just shaping the ground under them, so why are they moving?" and 14:40Z: "As we've seen, trying to manipulate objects that may be connected generally results in a worse outcome and will require careful consideration and a future exploration. For now, we want the simplest approach that keeps the authored heights for large complexes with trying to manipulate them and shapes the ground to them. Hopefully clearly distant, disconnected things like lamps, or buildings across the airport can each follow their ground."
+
+RULE. Everything of a pack within a plain distance of each other is one complex: it keeps the author's heights and takes at most one height change (2026-12-20a); the ground is shaped to it. What stands clearly apart follows its own ground; in doubt it stays with the complex. Links between models never move anything against anything else; reading the height the author built a model at, where his file does not state it, is allowed. Replaces the group-by-group settling of 2026-12-22f until the owner reopens it.
+
+ADDED (owner, 2026-12-24T14:56Z, "yes" to the master's question whether KPHX's terminals, the Sky Train track and 24th Street, about 9 m apart against the real ground, stay one rigid piece with the ground raised or lowered to it, rather than parting 24th Street and breaking the track): a rail track joins what it connects into one rigid complex; nothing bends or tilts, and the ground takes the difference (with 2026-12-23a).
+
+## 2026-12-24b — OWNER: INSIDE A COMPLEX A MAPPED ROAD SHAPES NO GROUND: A FLAT TRENCH BETWEEN THE WALLS, APRON LEVEL OUTSIDE THEM, THE AUTHOR'S RAMPS
+
+Owner (Noah), verbatim, 2026-12-24T14:52Z, on KPHX in 1.0.640: "The road inside the complex should not be mapped or left to terrain, it should just get a flat plane like under the bridge, because it's between walls and the objects define the depth and edges"; "as I've already pointed out, there's a ramp here that should be grading down to the lower road level between the two walls, which then passes under the small bridge ... On the other sides of the walls of that ramp it should be at apron level"; "So most of the issues are fairly minor, and probably all related to overcomplicating it rather than just cutting a simple flat trench."
+
+RULE. Inside a complex the objects alone give the levels: the ground between its walls is flat at the lower level, flat to the foot of each wall and to each deck; outside the walls it is at apron level; it slopes only where the author has a ramp. A mapped road or rail there gives no height, no cut and no profile. Outside a complex roads are graded as before.

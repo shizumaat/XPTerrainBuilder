@@ -50,6 +50,9 @@ owner's words if he retires it.
 | KPHX exit ramp of the road bridge beside the east taxiway bridge, north side | 33.43634, -111.99140 | The ground runs from the service road (343 to 345 m) up to the ramp's curved wall, no pit: 344 to 345 m a metre off it (stood at 340.5 to 342) | C4 | lane lrough |
 | KPHX bank between his ramp and Terminal 3's east service lane | 33.43490, -112.00625 | One bank, no teeth: no face of ours under the train's beams, which clear the ground | C4 | lane lrough |
 | KPHX his ramp beside the taxiway, west of that bank | 33.43483, -112.00752 | The taxiway's bank does not lie over his ramp (drawn at 342.3 m, the ground at 342.0 from 2 m off its edge) | C4 | lane lrough |
+| KMRY runway 10R overrun slab | 36.591420541, -121.856698056 | The ground meets the underside of the slab along its edge (was 0.4 to 0.7 m under it there, up to 1.9 m farther west, 0 at its east end) | C1 | owner 2026-12-24T14:20Z, app 1.0.640 (open) |
+| KMRY terminal corner | 36.587639082, -121.851009737 (approx.) | The ground meets the foot of the terminal's walls (was 0.2 to 0.4 m under it, and 0.1 m over it a few metres along) | C1 | owner 2026-12-24T14:20Z, app 1.0.640 (open) |
+| KMRY ramp equipment at the apron edge | 36.5867, -121.8481; 36.5872, -121.8496 (approx., found by slope, not named by him) | Carts, belt loaders and tugs stand on the apron, not on the slope beside it (ground changes 0.3 to 0.9 m over 6 m) | C1 | owner 2026-12-24T14:20Z, app 1.0.640 (open) |
 
 Rows marked "approx." need their exact site from the lane that owns them;
 the lane updates the row.

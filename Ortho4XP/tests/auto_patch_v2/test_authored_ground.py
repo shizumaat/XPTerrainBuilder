@@ -2291,3 +2291,28 @@ def test_two_pieces_of_one_drawn_shape_stand_on_their_own_structures():
     g = Ground("", "", "", (pad(1, 3, 0.0), pad(2, 4, 50.0)), {})
     assert g.standing([(5.0, 5.0), (55.0, 5.0), (30.0, 5.0)]) == [(5.0, 3), (5.0, 4), None]
     assert g.standing([(5.0, 5.0), (0.1, 5.0)], 0.35) == [(5.0, 3), None]
+
+
+def test_the_second_tile_reads_the_shifts_the_first_one_used(tmp_path, monkeypatch):
+    """One airport, one solve: the record written and the record read name the
+    same airport.  MEASURED KPHX 2026-12-24: the corrections came back as lists
+    inside a tuple, and the second tile solved the airport again."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.airport import file_readings
+    from auto_patch_v2.airport.stage_cache import value_digest
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.pipeline import prefix
+
+    monkeypatch.setattr(file_readings, "folder_for", lambda *_a: str(tmp_path))
+    field = N(icao="KFAKE", authored_ground=N(sha256="s", objects={}, converter="c"))
+    got = N(of={1: np.float64(-0.783), 0: 1.5}, thresholds={"08": (340.25, None)},
+            moves=(("08", 0, 0.02),), terrain={0: 0.1234},
+            facts={"inputs": "i", "corrected": ((3493, ((-902.4399, -1389.148, -0.121),
+                                                        (-901.5, -1392.0, -0.129))),)})
+    law = Law.for_airport("TEST")
+    *first, wrote = prefix._shift_record(got, law, field, str(tmp_path))
+    *second, read = prefix._shift_record(got, law, field, str(tmp_path))
+    assert (wrote, read) == ("WROTE", "READ")
+    assert [value_digest(v) for v in first] == [value_digest(v) for v in second]
+    assert first[0] == dict(got.of) and first[3] == got.facts["corrected"]

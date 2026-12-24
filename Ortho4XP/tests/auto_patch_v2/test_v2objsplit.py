@@ -168,6 +168,25 @@ def test_body_straddling_an_anim_block_is_kept_whole(tmp_path):
     assert res.files == ()
 
 
+def test_a_lamp_no_body_owns_goes_with_the_building_it_hangs_on(tmp_path):
+    """CYYZ Terminal 1: a lamp on the far end of a long building is nearer the
+    CENTRE of a small piece hung elsewhere, and was written 4.9 m down with it."""
+    v, tris = [], []
+    for x0, x1, y0, y1 in ((0.0, 300.0, 0.0, 9.0), (320.0, 321.0, 5.0, 6.0),
+                           (299.0, 299.4, 9.2, 9.5)):
+        k = len(v)
+        v += [(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (0.0, 1.0)]
+        tris += [tuple(k + i for i in q) for q in (
+            (0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1),
+            (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3))]
+    p = _write_obj(tmp_path / "long.obj", v, [("", tris)])
+    from auto_patch_v2.airport import obj8_memo
+    g = obj8_memo.parse(str(p))
+    x = [g.vertices[c.tris][:, :, 0].min() for c in obj8_memo.components(g)]
+    res = OS.split_obj8(str(p), [OS.BodyCut(0, (x.index(0.0),)), OS.BodyCut(1, (x.index(320.0),))])
+    assert [f.tris for f in res.files] == [24, 12]
+
+
 def test_one_body_is_kept_whole(tmp_path):
     """A file that already IS one body is never rewritten (§2 ``kept``)."""
     v, t = _box(0.0, 0.0)

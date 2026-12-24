@@ -415,6 +415,29 @@ def test_a_piece_of_glass_stands_with_the_body_it_is_part_of(tmp_path, fence):
     assert {k.index for k in held.kept} == {0, 1} and not held.splits
 
 
+def test_a_pane_leaving_its_row_stands_with_the_building_it_is_drawn_in(tmp_path):
+    """CYYZ Terminal 3's satellite: a window file with frames of one building
+    and one pane of the next, 1.1 m under it on its own ground.  The building's
+    row comes last: the order of the rows decides nothing."""
+    from auto_patch_v2.airport import obj8_memo
+    hv, ht = _bars((40.0, 60.0, 0.0, 10.0, 0.0, 20.0))
+    wv, wt = _bars((-5.0, 5.0, 0.0, 8.0, -5.0, 5.0), (39.95, 40.05, 1.0, 3.0, 5.0, 6.0))
+    host = _write_obj(tmp_path / "host.obj", hv, [("", ht)])
+    panes = _write_obj(tmp_path / "panes.obj", wv, [("", wt)])
+    g = obj8_memo.parse(str(panes))
+    small = min(range(2), key=lambda i: g.vertices[obj8_memo.components(g)[i].tris][:, :, 1].max())
+    plan = _plan([Unit("unit:0", _LL, 0.0, (
+        _member(0, [_part(1, 1 - small, area=100.0), _part(2, small, dlat=0.001)],
+                path=str(panes), res="panes.obj"),
+        _member(1, [_part(3, area=400.0)], path=str(host), res="host.obj")))],
+        [_rec(1, (1,), z0=50.0, off=((0, 0.0),)), _rec(2, (3,), z0=50.1, off=((1, 0.0),))])
+    gw = G.write_groups(plan, _dump(2), _flat(49.0), tol_m=0.25, reach_m=50.0, storey_m=3.0,
+                        touch_m=0.1, inside_frac=0.95)
+    (cut,) = gw.splits
+    assert {b.components: b.msl_z for b in cut.bodies} == {(1 - small,): 50.0, (small,): 50.1}
+    assert GI.check(plan, gw, 3.0)["lines"]["G2"]["n"] == 0
+
+
 def test_the_glass_of_a_building_left_as_authored_is_left_with_it(tmp_path):
     """KMSO's NSJ building: no group reads it and X-Plane stands it right, so
     it stays as authored, and so does its glass."""

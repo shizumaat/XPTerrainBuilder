@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import math
+import types as _types
 import typing as _t
 
 from ..geom import exact
@@ -328,7 +329,8 @@ WALL_FOOT_RULING = ("zones.adjacent_ground at the wall's foot (owner RULINGS "
 _ZONE_LAW_GENERATORS = frozenset({"zones", "strips"})
 
 
-def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
+def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet,
+                 levels: _t.Mapping[int, float] = _types.MappingProxyType({})
                  ) -> tuple[ConstraintSet, dict[str, _t.Any]]:
     """OWNER RULINGS 2026-10-03c (#291): THE WALL IS THE STEP — between
     §20b's stages, every stage-2 pair row (``Diff``, multi-term ``Linear``)
@@ -337,7 +339,8 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     the step across the wall is the declared ``wall_terrace`` joint's
     (``pipeline/publication.wall_terrace_joints``), not a grade the road or
     the lot must climb.  Only the wall's own line is read — a row that does
-    not cross it is untouched.
+    not cross it is untouched.  ``levels``: the solved airside's, which a wall
+    stands on where it is lower than its footing (``wall_zone.standing_on``).
 
     MEASURED HECA arm (sw1018 capture): ``route3``'s kerb is shared with
     lot ``dsf:objpav394`` and ``metal_strip_2.obj`` comp 117 stands 0.8 m
@@ -372,12 +375,18 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     # only a pair with its LOW end on a wall's lot side is the wall's step
     # (a road's own longitudinal chord past a bent wall is not)
     low = {v for r in walls.values() for v in (r.get("lower") or ())}
+    # -- or with ONE end on a face of a wall that retains, where the ground and
+    # the groundside pavement are held at that face's own level
+    from .wall_zone import retaining_lines, standing_on
+    held = standing_on(retaining_lines(walls), planar, levels)
+    tops = _wall_levels(planar, law, held, xy)
+    level = dict.fromkeys(low, WALL_FOOT_RULING) | {v: r for v, (_z, r) in tops.items()}
 
     def crosses(vs, any_side: bool = False) -> bool:
         vs = [v for v in vs if v in xy]
         for i, a in enumerate(vs):
             for b in vs[i + 1:]:
-                if not any_side and (a in low) == (b in low):
+                if not any_side and level.get(a) == level.get(b):
                     continue
                 seg = LineString([xy[a], xy[b]])
                 if len(ltree.query(seg, predicate="intersects")):
@@ -397,9 +406,7 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     # #1139: a RETAINING wall splits the adjacent ground — the pavement's
     # side is flat at its edge, the far side (an overhanging edge included)
     # is released (``constraints/wall_zone``)
-    from .wall_zone import retaining_lines, split
-    held = retaining_lines(walls)
-    tops = _wall_levels(planar, held, xy)   # wall-slope ground at top / foot
+    from .wall_zone import split
     rep["zone_flat"] = 0
     pave = frozenset(r for r, spec in law.tables.precedence.roles.items()
                      if spec.value and spec.side == "airside")
@@ -590,10 +597,13 @@ def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
     return row
 
 
-def _wall_levels(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple]
+def _wall_levels(planar: PlanarMap, law: Law, held: _t.Sequence, xy: _t.Mapping[int, tuple]
                  ) -> dict[int, tuple[float | None, str]]:
-    """#1661 (Q299 (a)) / #1662: every vertex only wall slopes hold
-    (``planar/wall_slope``) that stands on a wall's upper face, -> the
+    """#1661 (Q299 (a)) / #1662: every vertex only wall slopes
+    (``planar/wall_slope``) and GROUNDSIDE PAVEMENT hold (a road, a lot: the
+    ground is flush with it at both levels, RULINGS 2026-12-23b; never an
+    airside or pad vertex, never a deck, and not at a wall read by the ground
+    that lies there) that stands on a wall's upper face, -> the
     wall's top as it sits there (``wall_zone.face_top``; in its fill,
     ``wall_zone.fill_top``, #1600 -- ``None`` in a retaining block's fill,
     which its upper face carries: ``wall_zone.fill_wall``, 2120-W3 F1), or
@@ -604,10 +614,22 @@ def _wall_levels(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple
     if not any(getattr(w, "top_profile", None) or getattr(w, "foot_profile", None)
                for w in held):
         return {}
+    from .groundside import groundside_face_roles
+    paved = groundside_face_roles(law) if held[0].low_side != ON_GROUND else ()
+    decks = {d.ref for tn in getattr(planar, "structures", ()) or () for d in tn.decks}
     out: dict[int, tuple[float, str]] = {}
     for v, p in xy.items():
-        inc = planar.vertices[v].incident_faces
-        if not inc or not all(is_wall_slope_ref(planar.faces[f].ref) for f in inc):
+        inc = [planar.faces[f] for f in planar.vertices[v].incident_faces]
+        if not inc:
+            continue
+        if not all(is_wall_slope_ref(f.ref) for f in inc):
+            if all(is_wall_slope_ref(f.ref) or f.role in paved and f.ref not in decks
+                   for f in inc):
+                for z, ruling in ((face_top(held, p), WALL_TOP_RULING),
+                                  (face_foot(held, p), WALL_FOOT_RULING)):
+                    if z is not None:
+                        out[v] = (z, ruling)
+                        break
             continue
         z = face_top(held, p)
         if z is None and fill_wall(held, p) is not None:
@@ -700,7 +722,7 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     # band's ceiling (``constraints/cut_kerb``)
     from .cut_kerb import cut_kerb_rewrite
     cs, rep["cut_kerb"] = cut_kerb_rewrite(planar, law, cs, levels)
-    cs, rep["wall_release"] = wall_release(planar, law, cs)
+    cs, rep["wall_release"] = wall_release(planar, law, cs, levels)
     cs, rep["between_levels"] = between_levels_rewrite(planar, law, cs, levels)
     cs, rep["welded_join"] = welded_join_release(planar, law, cs, levels)
     # LAST: the rewrites above carry every vertex's §37 (6) row as the

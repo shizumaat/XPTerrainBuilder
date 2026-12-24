@@ -105,6 +105,10 @@ def test_the_fences_are_the_packs_on_top_line_objects_only():
     import O4_Vector_Map as VM
     from auto_patch_v2.airport import osm as _osm
     assert "fences" not in VM.TILE_FEEDS and "fences" not in _osm.FEEDS
+    # a retaining wall with two levels at it does (KBIL): its upper face
+    wall = types.SimpleNamespace(resource="w.obj", upper_face=LineString([(0, 7), (50, 7)]))
+    ap3 = types.SimpleNamespace(edge_lines=(), osm_ways=(), retaining_walls=(wall,))
+    assert fence_lines(ap3, RULES) == [("w.obj", wall.upper_face)]
     # spec 2068 A2 F1 (owner Q4 pending): a UNIT's own fence divides nothing
     # this round — the list is what it was without it
     unit = EdgeLine("unit:0:dsf:obj1#0", "f.obj", ((0.0, 5.0), (50.0, 5.0)), False,

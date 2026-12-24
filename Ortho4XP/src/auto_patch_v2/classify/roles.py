@@ -1185,13 +1185,15 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     # Q269 (a) (issue #1633, RULINGS 2026-10-28t): EVERY road-family cell
     # is CUT BACK at a retaining wall's faces, here, once — the footprint
     # and the far side are never its (``classify/wall_cutback``)
-    from ..law.tables import road_family_roles
+    from ..law.tables import family, road_family_roles
     from ..airport.walled_plate import body_plan
     from .wall_cutback import cut_lines_at_walls, cut_roads_at_walls
     _walls = tuple(getattr(airport, "retaining_walls", ()) or ())
     cells, _wstats = cut_roads_at_walls(cells, frozenset(road_family_roles(law)),
                                         _walls, rules.cells.min_area_m2,
-                                        snap_margin_m(law), body_plan(airport))
+                                        snap_margin_m(law), body_plan(airport),
+                                        frozenset(road_family_roles(law)).difference(
+                                            family(law, "road_cross_section").roles))
     stats.update(_wstats)
     # RULINGS 2026-12-09g: a groundside page between the airside and a portal
     # in a cut is the tunnel's deck; it ends at the portal's back face

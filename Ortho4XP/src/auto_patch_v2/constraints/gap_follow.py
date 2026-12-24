@@ -113,8 +113,9 @@ def reach_m(law: Law, pad: bool = False) -> float:
 class _StandingRings(_t.NamedTuple):
     """THE FIXED RINGS A FOLLOWER READS (:func:`standing_rings`): one line per
     ring edge with a fixed end, its ``meta`` ``(name, z_a, z_b, cap, pad)``,
-    the indices of the road rings' lines, and the DROP edges (owner RULINGS
-    2026-10-20d) with their ring names."""
+    the indices of the road rings' lines, the DROP edges (owner RULINGS
+    2026-10-20d) with their ring names, and the walls none is read across
+    (:func:`_wall_tree`)."""
 
     lines: _t.Any
     meta: list
@@ -122,6 +123,7 @@ class _StandingRings(_t.NamedTuple):
     drops: _t.Any
     drop_names: list[str]
     knife: float
+    walls: STRtree
 
     def bounds(self, pt, reach: float, reach_pad: float,
                tree: STRtree, drop_tree: STRtree | None) -> dict[str, tuple]:
@@ -135,7 +137,8 @@ class _StandingRings(_t.NamedTuple):
             line = self.lines[k]
             name, za, zb, cap, pad = self.meta[k]
             d = float(shapely.distance(line, pt))
-            if d < _OWN_RIM_M or (not pad and d > reach):
+            if d < _OWN_RIM_M or (not pad and d > reach) or len(self.walls.query(
+                    shapely.shortest_line(pt, line), predicate="intersects")):
                 continue
             if name not in best or d < best[name][0]:
                 length = float(shapely.length(line))
@@ -200,7 +203,9 @@ def standing_rings(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
         + snap_margin_m(law)
     return _StandingRings(shapely.linestrings(segs), meta, road_i,
                          shapely.linestrings(drop_segs) if drop_segs else None,
-                         drop_names, knife)
+                         drop_names, knife, _wall_tree(
+                             planar, behind_step.void if behind_step else None,
+                             float(law.tables.emit.identity.min_distinct_spacing_m)))
 
 
 class Contact(_t.NamedTuple):

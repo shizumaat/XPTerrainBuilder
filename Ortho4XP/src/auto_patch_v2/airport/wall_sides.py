@@ -55,7 +55,7 @@ from shapely.ops import nearest_points, substring, unary_union
 from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear_m
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
-           "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground"]
+           "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground", "overhang"]
 
 
 @_dc.dataclass(frozen=True)
@@ -181,25 +181,26 @@ def _median_ground(dem, face: LineString, out_m: float) -> float:
 def wall_sides(airport, cfg, comps=None, top_of=None, foot_of=None
                ) -> tuple[WallSides, ...]:
     """Every retaining piece of ``airport``'s pack walls (``wall_class``,
-    ``retains``, its retained step over ``[service] retaining_wall_clear_
-    step_m``) read as two levels.  ``cfg`` is ``classify/rules.toml``'s
+    ``retains``, its retained step over ``[service] retaining_wall_level_m``)
+    read as two levels.  ``cfg`` is ``classify/rules.toml``'s
     ``[service]`` record, supplied by the caller; ``comps`` the wall-class
     components when the caller has them; ``top_of(comp, piece, face)`` the
     wall's top along its upper face (``airport/wall_top.top_profile``,
     bound by ``airport/wall_shade``), none read without it; ``foot_of``
     the same along its lower face (``wall_top.foot_profile``, #1662)."""
-    dem = getattr(airport, "dem", None)
+    from .dem import on_survey
+    dem = getattr(on_survey(airport), "dem", None)
     if cfg is None or dem is None or getattr(airport, "partition", None) is None:
         return ()
     if comps is None:
         from .wall_class import wall_class_components
         comps = wall_class_components(airport, cfg)
-    clear = float(getattr(cfg, "retaining_wall_clear_step_m", 0.0) or 0.0)
+    level = float(getattr(cfg, "retaining_wall_level_m", 0.0) or 0.0)
     plates = _walled_plate_ids(airport)
     out = []
     for w in comps:
         h = float(w.retained_m or w.height_m)
-        if not w.retains or h <= clear or getattr(getattr(w, "member", None), "id", None) in plates:
+        if not w.retains or h <= level or getattr(getattr(w, "member", None), "id", None) in plates:
             continue
         smear = wall_smear_m(h)
         sheets = getattr(w, "low_side_source", "") == "sheets"
@@ -233,7 +234,7 @@ def wall_sides(airport, cfg, comps=None, top_of=None, foot_of=None
                 # witness of its ground (#1952), the foot is the sheets'
                 foot = _foot_retaining(foot if sheets else
                                        _foot_on_ground(dem, lf, foot, smear),
-                                       lf, uf, raw, clear)
+                                       lf, uf, raw, level)
             kept = None
             if getattr(w, "reseated", False):
                 from ..model.wall_reach import wall_reach_m
@@ -474,11 +475,11 @@ def _foot_on_ground(dem, face: LineString, profile: tuple, smear: float) -> tupl
 
 
 def _foot_retaining(profile: tuple, face: LineString, upper_face: LineString,
-                    top: tuple | None, clear: float) -> tuple | None:
+                    top: tuple | None, level: float) -> tuple | None:
     """``profile`` (the foot along the LOWER ``face``, raised to its ground)
     with ``z`` None at every station where the wall's top (``top``, its raw
-    ``top_profile`` along ``upper_face``) stands no more than ``clear``
-    (``[service] retaining_wall_clear_step_m``) over it: the low side's
+    ``top_profile`` along ``upper_face``) stands no more than ``level``
+    (``[service] retaining_wall_level_m``) over it: the low side's
     ground meets the wall at its top there, so the wall retains nothing and
     no foot is held (the mirror of :func:`_retaining_stations`); ``None``
     when no station retains.  MEASURED KCLT ``paredes_10_charlotte`` (#1662
@@ -496,7 +497,7 @@ def _foot_retaining(profile: tuple, face: LineString, upper_face: LineString,
     out = []
     for s_, z in profile:
         tz = float(np.interp(upper_face.project(face.interpolate(s_)), a[:, 0], a[:, 1]))
-        out.append((s_, z if tz - z >= clear else None))
+        out.append((s_, z if tz - z >= level else None))
     return tuple(out) if any(z is not None for _s, z in out) else None
 
 
@@ -535,12 +536,46 @@ def _ground_out(dem, face: LineString, stations: _t.Sequence[float], out_m: floa
                                          np.array([q.y for q in qs]))]
 
 
-def far_side_cut(geom, walls: _t.Sequence[WallSides], judge=None, grow_m: float = 0.0):
+#: the last metre of a side band: pavement on a metre of its length runs on
+#: past the band (it is not an overhang).  Less is the corner round the wall's
+#: end, where the next wall of a row stands (MEASURED KBIL ``dsf:pol75`` at
+#: ``KBIL_Wall_F6..8``: 0.2-0.4 m2, a 0.15 m sliver kept along the foot)
+_OUTER_M = 1.0
+
+
+def overhang(g, w, ring_m: float):
+    """The part of the page ``g`` (the footprint already out) that is an
+    overhang across the wall ``w`` (its ``poly``, its side bands ``upper`` and
+    ``lower``, ``ring_m`` wide): what ends inside the band of one side
+    (``classify/wall_clip``, step 2; the smaller where it ends in both), an
+    empty Polygon when nothing does, ``None`` for a TWO-LEVEL page, which runs
+    on past both (RULINGS 2026-10-20ax)."""
+    outer = w.poly.buffer(ring_m).difference(w.poly.buffer(ring_m - _OUTER_M))
+    parts = []
+    for band in (w.upper, w.lower):
+        if band is None or band.is_empty or not g.intersects(band):
+            parts.append((Polygon(), False))
+            continue
+        parts.append((g.intersection(band), g.intersection(
+            band.intersection(outer)).area >= _OUTER_M ** 2))
+    (up, up_on), (lo, lo_on) = parts
+    if up_on and lo_on:
+        return None
+    if up_on:
+        return lo
+    if lo_on:
+        return up
+    return up if up.area < lo.area else lo
+
+
+def far_side_cut(geom, walls: _t.Sequence[WallSides], judge=None, grow_m: float = 0.0,
+                 page: bool = False):
     """``geom`` cut back at every wall it reaches: the footprint (grown by
     ``grow_m``, the identity snap's margin, so no snapped vertex lands in
     it) out and the band of the face ``judge`` (default ``geom`` itself)
-    holds LESS of out — the road is on one side of a wall.  ``geom``
-    itself when no wall reaches it."""
+    holds LESS of out — the road is on one side of a wall.  A ``page`` (a lot,
+    no road) loses its :func:`overhang` alone: what runs on past the wall on
+    both sides has two levels.  ``geom`` itself when no wall reaches it."""
     if geom is None or geom.is_empty or not walls:
         return geom
     judge = geom if judge is None else judge
@@ -551,7 +586,9 @@ def far_side_cut(geom, walls: _t.Sequence[WallSides], judge=None, grow_m: float 
         lo = judge.intersection(w.lower).area if w.lower is not None else 0.0
         foot = w.poly.buffer(grow_m, join_style="mitre") if grow_m > 0.0 else w.poly
         cut = [foot]
-        if up > 0.0 or lo > 0.0:
+        if page:
+            cut.append(overhang(geom.difference(foot), w, w.smear))
+        elif up > 0.0 or lo > 0.0:
             cut.append(w.upper if up < lo else w.lower)
         geom = geom.difference(unary_union([g for g in cut if g is not None]))
     return geom
@@ -673,7 +710,7 @@ def _on_face(w: WallSides, p: Point) -> "tuple[str, tuple] | None":
 
 def band_setbacks(walls: _t.Sequence[WallSides]) -> tuple[tuple, ...]:
     """THE BAND STOPS SHORT OF THE WALL (#1633 round 3, spec §3 (2)):
-    ``(cut, footprint, near_m, beyond)`` per wall — a graded band (runway
+    ``(cut, footprint, near_m, beyond, above)`` per wall — a graded band (runway
     zones, the end box, a taxi zone) whose pavement stands farther than
     ``near_m`` (``BEHIND_SHARE x reach``) from the footprint loses ``cut``,
     the footprint and its upper band (``smear`` wide): the hill between the
@@ -684,17 +721,20 @@ def band_setbacks(walls: _t.Sequence[WallSides]) -> tuple[tuple, ...]:
     RULINGS 2026-11-16n (2), #1934 R4: no pavement or adjacent ground of the
     high side crosses a retaining wall): ``beyond`` is the footprint and
     the strip :func:`_beyond_wall` across it, which a band whose pavement
-    lies on the upper side loses (``None`` without a lower face)."""
+    lies on the upper side loses (``None`` without a lower face).  ``above``
+    is the same across the upper face, for a band whose pavement lies at the
+    wall's FOOT (MEASURED KBIL ``KBIL_Wall_G1..10``: taxiway ``pav32``'s lip
+    ran up through the wall and held the ground at its top 2 m down)."""
     return tuple((unary_union([w.poly, w.upper]), w.poly,
-                  BEHIND_SHARE * wall_reach_m(w.height_m), _beyond_wall(w)) for w in walls
+                  BEHIND_SHARE * wall_reach_m(w.height_m),
+                  _beyond_wall(w, w.lower_face), _beyond_wall(w, w.upper_face)) for w in walls
                  if w.upper is not None and not w.upper.is_empty)
 
 
-def _beyond_wall(w: WallSides):
-    """The wall's footprint and the ground across it from its upper side:
-    ``wall_reach_m`` out of its LOWER face (outward on that face's right),
-    flat at the wall's ends; ``None`` when the lower face is not read."""
-    face = w.lower_face
+def _beyond_wall(w: WallSides, face: LineString | None):
+    """The wall's footprint and the ground across it: ``wall_reach_m`` out of
+    ``face`` (outward on its right), flat at the wall's ends; ``None`` when
+    the face is not read."""
     if face is None or face.is_empty or face.length <= 0.0:
         return None
     strip = face.buffer(-wall_reach_m(w.height_m), single_sided=True, cap_style="flat",

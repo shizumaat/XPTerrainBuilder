@@ -14,11 +14,13 @@ from auto_patch_v2.airport import wall_sides as WS
 from auto_patch_v2.airport import wall_top as WT
 from auto_patch_v2.constraints import road_ramp as RR
 from auto_patch_v2.constraints import wall_zone as WZ
+from auto_patch_v2.law import Law
 from auto_patch_v2.model.wall_reach import WALL_SLOPE_REF_PREFIX, is_wall_slope_ref
 from auto_patch_v2.planar.wall_slope import wall_slopes
 from shapely.geometry import LineString, Point, box
 
 WALL = box(60.0, -100.0, 65.0, 100.0)
+LAW = Law.for_airport("KATL")
 
 
 def _upper_face() -> LineString:
@@ -127,14 +129,14 @@ def test_the_slope_is_the_upper_band_no_region_holds():
 def test_a_slope_vertex_on_the_face_is_held_at_the_top():
     face = _upper_face()
     lines = [_line(((0.0, 284.0), (face.length, 292.0)))]
-    slope = types.SimpleNamespace(ref=f"{WALL_SLOPE_REF_PREFIX}w#0")
-    band = types.SimpleNamespace(ref="adjacent_ground:runway:4:zone2#1")
+    slope = types.SimpleNamespace(ref=f"{WALL_SLOPE_REF_PREFIX}w#0", role="graded_strip")
+    band = types.SimpleNamespace(ref="adjacent_ground:runway:4:zone2#1", role="graded_strip")
     vx = {1: types.SimpleNamespace(incident_faces=(0,)),          # face, slope only
           2: types.SimpleNamespace(incident_faces=(0, 1)),        # face, band too
           3: types.SimpleNamespace(incident_faces=(0,))}          # hill edge
     pm = types.SimpleNamespace(vertices=vx, faces={0: slope, 1: band})
     xy = {1: (60.0, 0.0), 2: (60.0, 50.0), 3: (40.0, 0.0)}
-    tops = RR._wall_levels(pm, lines, xy)
+    tops = RR._wall_levels(pm, LAW, lines, xy)
     assert set(tops) == {1}
     assert abs(tops[1][0] - 288.0) < 0.05 and tops[1][1] == RR.WALL_TOP_RULING
 
@@ -230,11 +232,11 @@ def test_a_slope_vertex_on_the_lower_face_is_held_at_the_foot():
     lines = [WZ.RetainingLine(WALL, 80.0, 20.0, {}, _upper_face(),
                               ((0.0, 301.0), (200.0, 301.0)), face,
                               ((0.0, 289.0), (face.length, 291.0)))]
-    slope = types.SimpleNamespace(ref=f"{WALL_SLOPE_REF_PREFIX}w#1")
+    slope = types.SimpleNamespace(ref=f"{WALL_SLOPE_REF_PREFIX}w#1", role="graded_strip")
     vx = {1: types.SimpleNamespace(incident_faces=(0,)),
           2: types.SimpleNamespace(incident_faces=(0,))}
     pm = types.SimpleNamespace(vertices=vx, faces={0: slope})
-    got = RR._wall_levels(pm, lines, {1: (65.0, 0.0), 2: (60.0, 0.0)})
+    got = RR._wall_levels(pm, LAW, lines, {1: (65.0, 0.0), 2: (60.0, 0.0)})
     assert got[1][1] == RR.WALL_FOOT_RULING and abs(got[1][0] - 290.0) < 0.05
     assert got[2] == (301.0, RR.WALL_TOP_RULING)
 
@@ -288,3 +290,50 @@ def test_a_footed_walls_foot_is_its_retained_faces_bottom(monkeypatch):
                                  retained_top_y=0.0)
     a = np.asarray(WT.foot_profile(deep, WALL, _lower_face(), None), float)
     assert np.allclose(a[:, 1], 285.0)
+
+
+def test_a_lot_or_road_is_flush_at_both_faces_an_apron_is_not_moved():
+    """RULINGS 2026-12-23b: groundside pavement along a wall stands at its top
+    above it and at its foot below it; an airside vertex is never held."""
+    lines = [WZ.RetainingLine(WALL, 80.0, 20.0, {}, _upper_face(),
+                              ((0.0, 301.0), (200.0, 301.0)), _lower_face(),
+                              ((0.0, 289.0), (200.0, 289.0)))]
+    face = {k: types.SimpleNamespace(ref=k, role=k) for k in (
+        "parking_lot", "service_road", "apron")}
+    vx = {i: types.SimpleNamespace(incident_faces=f) for i, f in enumerate((
+        ("parking_lot",), ("service_road",), ("apron",), ("parking_lot", "apron")))}
+    pm = types.SimpleNamespace(vertices=vx, faces=face)
+    got = RR._wall_levels(pm, LAW, lines, {0: (60.0, 0.0), 1: (65.0, 0.0), 2: (65.0, 9.0),
+                                           3: (60.0, 9.0)})
+    assert got == {0: (301.0, RR.WALL_TOP_RULING), 1: (289.0, RR.WALL_FOOT_RULING)}
+
+
+def test_a_wall_stands_down_on_the_solved_pavement_at_its_foot():
+    """The pavement stays, the wall seats on it (KBIL ``KBIL_Wall_A8``): read
+    along the pavement's edge, whose vertices stand past the wall's ends."""
+    w = WZ.RetainingLine(WALL, 80.0, 12.0, {}, _upper_face(), ((0.0, 301.0), (200.0, None)),
+                         _lower_face(), None, footing_m=12.0)
+    vx = {1: types.SimpleNamespace(xy=(65.2, -150.0)), 2: types.SimpleNamespace(xy=(65.2, 150.0))}
+    pm = types.SimpleNamespace(vertices=vx, edges={0: types.SimpleNamespace(a=1, b=2)})
+    (got,) = WZ.standing_on([w], pm, {1: 288.0, 2: 288.0})
+    assert got.top_profile == ((0.0, 300.0), (200.0, None))
+    assert WZ.standing_on([w], pm, {1: 290.0, 2: 290.0}) == [w]     # its footing is under it
+    assert WZ.standing_on([w], pm, {}) == [w]
+
+
+def test_only_a_cell_on_its_own_side_keeps_a_slope_off():
+    """KBIL ``KBIL_Wall_F7`` (a road along the top of a thin wall) and ``G2``
+    (a taxiway at its foot, never cut there: what is within the zones' weld
+    spacing of its rim is joined to it)."""
+    thin = box(60.0, -100.0, 60.5, 100.0)
+    up, lo = box(50.0, -100.0, 60.0, 100.0), box(60.5, -100.0, 70.5, 100.0)
+    a, b = WS._wall_faces(thin)
+    upper, lower = (a, b) if abs(a.coords[0][0] - 60.0) < 1e-9 else (b, a)
+    p = ((0.0, 290.0), (200.0, 290.0))
+    w = WS.WallSides(thin, 4.0, 10.0, up, lo, 4.0, "w", None, upper, p, lower, p)
+    road = box(40.0, -100.0, 60.0, 100.0)
+    ((_r, g),) = wall_slopes([w], [], [road], 1.0, 0.02)
+    assert abs(g.bounds[0] - 60.5) < 1e-6                 # the low band is whole
+    taxi = box(60.4, -100.0, 90.0, 100.0)
+    ((_r, g),) = wall_slopes([w], [], [taxi], 1.0, 0.02, weld=[taxi])
+    assert abs(g.bounds[2] - (60.4 - 1.5)) < 1e-6

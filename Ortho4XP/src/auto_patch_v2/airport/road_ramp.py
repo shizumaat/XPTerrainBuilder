@@ -2055,6 +2055,9 @@ class WallPiece(_t.NamedTuple):
     #: 2120-W3 F1: a retaining block's fill drop under its upper face
     #: (``WallSides.fill_drop_m``), ``None`` for every other wall
     fill_drop_m: float | None = None
+    #: how far the wall reaches under the ground it holds back
+    #: (``WallComponent.retained_top_y``), ``None`` where that is not stated
+    footing_m: float | None = None
 
 
 def wall_pieces(airport: Airport | None, cfg=None) -> tuple[WallPiece, ...]:
@@ -2095,7 +2098,9 @@ def wall_pieces(airport: Airport | None, cfg=None) -> tuple[WallPiece, ...]:
                                      str(getattr(c, "low_side_source", "") or ""),
                                      str(getattr(c.member, "id", "") or ""),
                                      c.seat_z if getattr(c, "reseated", False) else None,
-                                     getattr(side, "fill_drop_m", None)))
+                                     getattr(side, "fill_drop_m", None),
+                                     None if c.retained_top_y is None or c.top_y is None
+                                     else float(c.retained_top_y - c.top_y + c.height_m)))
     return tuple(out)
 
 
@@ -2379,6 +2384,7 @@ def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
                   "placement": str(getattr(w, "placement", "") or ""),
                   "reseat_z": getattr(w, "reseat_z", None),
                   "fill_drop_m": getattr(w, "fill_drop_m", None),
+                  "footing_m": getattr(w, "footing_m", None),
                   "lower_band": [[tuple(c) for c in part.exterior.coords]
                                  for part in nonempty_polygon_parts(w.lower_band)]
                   if getattr(w, "lower_band", None) is not None else None,

@@ -228,3 +228,19 @@ def test_a_piece_beside_a_basin_follows_the_rim_never_the_floor_or_the_wall_foot
     for role in graded.FLOOR_ROLES:
         pm = _pm(COORDS, [(role, "ramp:0", (0, 1, 2, 3)), PIECE])
         assert _rows(pm, {0: -3.0, 1: -3.0, 2: 0.0, 3: 0.0}, behind_step=BEHIND_STEP)[0] == []
+
+
+def test_nothing_follows_a_ring_across_a_wall():
+    """KBIL ``dsf:pol69``: a car park at a wall's top is not tied to the apron
+    at its foot."""
+    import shapely
+    from auto_patch_v2.constraints.gap_follow import _StandingRings
+    from shapely.strtree import STRtree
+    line = shapely.linestrings([[(0.0, 0.0), (10.0, 0.0)]])
+    def near(*walls):
+        rings = _StandingRings(line, [("r", 5.0, 5.0, 0.1, False)], [], [], [], 0.0,
+                               STRtree(list(walls)))
+        return rings.bounds(shapely.Point(5.0, 3.0), 10.0, 10.0, STRtree(line), None)
+    assert near()["r"][:2] == (3.0, 5.0)
+    assert near(shapely.box(0.0, 1.0, 10.0, 1.5)) == {}
+    assert "r" in near(shapely.box(6.0, 1.0, 10.0, 1.5))        # past its end

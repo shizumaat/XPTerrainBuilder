@@ -246,3 +246,15 @@ def test_a_skirt_never_enters_a_tile_line_s_seam_band():
     out = with_fall_skirt(s, air, LAW, rep := SkirtReport())
     assert rep.left_m["tile line"] >= 99.99
     assert out is s or max(v.ll[1] for v in out.vertices) < 11.0
+
+
+def test_a_skirt_keeps_clear_of_a_retaining_wall():
+    """KBIL ``KBIL_Wall_A1..9``: the apron's skirt climbed through the wall."""
+    from shapely.geometry import box
+    wall = NS(poly=box(103.0, -10.0, 104.0, 110.0))
+    ap = _airport(lambda x, y: 0.0)
+    ap.retaining_walls = (wall,)
+    rep = SkirtReport()
+    for f in _skirts(with_fall_skirt(_square(3.0), ap, LAW, rep)):
+        assert f is not None
+    assert rep.left_m.get("wall", 0.0) >= 99.0

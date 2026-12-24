@@ -11,17 +11,19 @@ door, never ground lying under it) -- at least ``level_min_m2`` in plan
 and touching the airside (``unit_underside._routed_pavement``) within
 :data:`TOUCH_M`.  Its POCKET is the convex hull of the part and the
 door-level parts of its group touching it, on the airside, outside every
-part of the group; a pocket under ``level_min_m2`` is none.  And the part
-ENCLOSES it: it is less ground than the pocket (a wall, never a floor whose
-hull reaches out over open apron) and stands along one side of it at least
-(:data:`_SIDE`).  MEASURED CYYZ (2026-12-23): the lower floors of Terminal 1,
-429,030 and 483,951 m2, and a sheet along 9 % of its hull "enclosed" the open
-apron at 43.682999,-79.61535, which rose 0.5 m to no door.
+STANDING part of the group: a part whose top lies more than a storey under
+the door is the ground at the wall's foot, and parts nothing (LDSP's sheet
+runs on under the wall into the pocket).  A pocket under ``level_min_m2`` is
+none, and none is held by a part no door-level part touches (there is no
+door to rise to) or by one that is more ground than the pocket (a floor whose
+hull reaches out over open apron, no wall).  MEASURED CYYZ Terminal 1
+(2026-12-23): a 419 m2 strip with no door on it, and its lower floors of
+429,030 and 483,951 m2, "enclosed" the open apron at 43.682999,-79.61535,
+which rose 0.5 m.
 
 Data only: no levels are read here (the rise reads stage 1's).  Measured
 on the registered captures (lane lldspB census): LDSP g61 12,249 m2 (9,042
-inside the owner's outline of 11,588 m2 of airside); KATL's parts stand
-along 0-9 % of theirs; BIKF, KEGE, OMDB, LGAV,
+inside the owner's outline of 11,588 m2 of airside); BIKF, KEGE, OMDB, LGAV,
 HECA, EGLL, PHLI, KIAH, KPHX, KDEN, KMCO, KMSO hold none.
 """
 from __future__ import annotations
@@ -34,20 +36,18 @@ from shapely.ops import unary_union
 from ..law import Law
 from ..law.tables import storey_m
 
-__all__ = ["TOUCH_M", "walled_aprons", "rising_aprons"]
+__all__ = ["TOUCH_M", "rising_aprons"]
 
 #: a part touches the airside / another part within this plan distance
 #: (the contact band group records read, ``group_record`` TOUCH)
 TOUCH_M = 1.0
-#: a wall stands along a side of what it encloses: of the pocket's boundary
-_SIDE = 0.25
 
 
 @_dc.dataclass(frozen=True)
 class _WalledApron:
     """One group's wall-enclosed apron: ``gid``, the door line's ``y``
     (the level the apron rises to, over the seat's zero), the pocket
-    (frame xy polygon), the WALLED boundary (the group's parts grown by
+    (frame xy polygon), the WALLED boundary (its standing parts grown by
     :data:`TOUCH_M`: a vertex beyond it is across a wall) and the
     retaining parts' ids."""
 
@@ -58,7 +58,7 @@ class _WalledApron:
     pids: tuple[int, ...]
 
 
-def walled_aprons(airport: _t.Any, law: Law) -> tuple[_WalledApron, ...]:
+def _walled_aprons(airport: _t.Any, law: Law) -> tuple[_WalledApron, ...]:
     """Every group's wall-enclosed apron (module doc), by gid."""
     from .unit_underside import _routed_pavement
     recs = [r for r in getattr(airport, "group_records", ()) or ()
@@ -82,12 +82,12 @@ _DEM_STEP_M = 5.0
 
 
 def rising_aprons(airport: _t.Any, law: Law) -> tuple[_WalledApron, ...]:
-    """Every walled apron (:func:`walled_aprons`) the pre-solve gate
+    """Every walled apron (:func:`_walled_aprons`) the pre-solve gate
     (:func:`_rises`) admits: the ONE list the cut (``planar/walled_cut``)
     and the rise (``constraints/walled_apron_rise``, handed it by the
     pipeline) read."""
     recs = {r.gid: r for r in getattr(airport, "group_records", ()) or ()}
-    return tuple(wa for wa in walled_aprons(airport, law)
+    return tuple(wa for wa in _walled_aprons(airport, law)
                  if _rises(wa, recs.get(wa.gid), getattr(airport, "dem", None), law))
 
 
@@ -153,14 +153,16 @@ def _pockets(parts: _t.Sequence, y: float, air: _t.Any, law: Law) -> list:
     held = [(p, g) for p, g in parts if _retains(p, g, y, air, law)]
     if not held:
         return []
-    every = unary_union([g for _p, g in parts])
-    walls = every.buffer(TOUCH_M)
+    foot = y - storey_m(law)
+    stand = unary_union([g for p, g in parts if float(p.base_y) + float(p.height_m) >= foot])
+    walls = stand.buffer(TOUCH_M)
     got = []
     for p, g in held:
         door = [h for q, h in parts if q is not p and float(q.base_y) >= y - split
                 and g.distance(h) <= TOUCH_M]
-        a = unary_union([g, *door]).convex_hull.intersection(air).difference(every)
-        if a.area >= _min_m2(law) and g.area < a.area and a.boundary.intersection(
-                g.buffer(TOUCH_M)).length >= _SIDE * a.length:
+        if not door:
+            continue
+        a = unary_union([g, *door]).convex_hull.intersection(air).difference(stand)
+        if a.area >= _min_m2(law) and g.area < a.area:
             got.append((a, walls, int(p.pid)))
     return got

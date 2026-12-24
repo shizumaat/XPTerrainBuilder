@@ -852,6 +852,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     from ..airport.group_floor import floor_reads
     from ..constraints.group_seat import group_seat_rewrite
     from ..constraints.group_seat import log_line as _gs_line
+    from ..planar.sheet_cut import walled_gids
     from ..constraints.road_ramp import reach_seed_rewrite
     # spec beta12-seating-core §3: the group records read through this
     # planar map's underside maps (their keys, the adapted parts) -- the seat
@@ -877,7 +878,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         # stage 1's airside, its pads pinned at z0 + y_k (``constraints/group_seat``)
         cs2, rep[_GS] = group_seat_rewrite(pm, law, airport, cs2, lv,
                                            rep.get("stage2_free") or (),
-                                           floor_reads=floor_reads(pm, airport, law))
+                                           floor_reads=floor_reads(pm, airport, law),
+                                           walled=walled_gids(airport, law))
         _say(_gs_line(icao, rep[_GS]), out)
         # RULINGS 2026-12-09n (owner choice B): a wall-enclosed apron rises
         # to its group's door level (``constraints/walled_apron_rise``)

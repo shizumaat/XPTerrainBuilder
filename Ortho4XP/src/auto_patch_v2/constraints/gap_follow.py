@@ -32,6 +32,11 @@ here, the one generator of that relation:
   pavement hangs on too, its leader depends on its follower and the lag runs
   away (HECA: 139 rows, 21 m a round).
 
+* A GROUP'S OWN GROUND SHEET (``model.planar.is_sheet_ref``; RULINGS
+  2026-12-09l Q1: "ground and service roads ... rise" to it) holds the
+  pavement, and the ROADS, beside it as a fixed ring does: the forecourt it
+  draws and the roads running into it are one network.
+
 Never a contact: across a wall -- a declared one's line
 (``road_terrace['wall']``) or a wall's own face (:class:`BehindStep`) -- or the
 ring's DROP edge (``model/planar.drop_edges``); the cells BEHIND a declared
@@ -53,7 +58,7 @@ from ..law.tables import (gap_standoff_m, is_rigid_role, role_cap,
 from ..model.constraints import Linear, Source
 from ..model.planar import (PlanarMap, face_edge_ids as _edges,
                             face_vertex_set as _vertices, is_bank_ref, is_gap_ref,
-                            pad_block)
+                            is_sheet_ref, pad_block)
 
 __all__ = ["GEN", "RULING", "MEETS_RULING", "BehindStep", "Contact",
            "standing_rings", "bound_row", "reach_m", "connected_pavement",
@@ -431,6 +436,13 @@ def contact_rows(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
             rep["welds"].append(c)
         elif touch and c.a in fixed and c.b in fixed and c.v not in fixed:
             holds.setdefault(c.v, {})[f"{F[c.other].role}:{ref.split('#')[0]}"] = (
+                c.d, (1.0 - c.t) * fixed[c.a] + c.t * fixed[c.b], c.cap * c.d, None)
+    drawn = _Rims(planar, law, [f for f in F.values() if is_sheet_ref(f.ref)], walls,
+                  reach_m(law, pad=True), knife, lambda f: str(f.ref))
+    for c in drawn.contacts(sorted((v, i) for v, q in of.items() if v not in fixed
+                                   for i in q if i in road_ids), caps, of):
+        if c.a in fixed and c.b in fixed:
+            holds.setdefault(c.v, {})[str(F[c.other].ref)] = (
                 c.d, (1.0 - c.t) * fixed[c.a] + c.t * fixed[c.b], c.cap * c.d, None)
     rep["welds"] += _road_ends(rims, roads, planar, caps, of, enters, free, fixed)
     for c in rep["welds"]:

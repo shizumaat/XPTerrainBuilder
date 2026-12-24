@@ -3444,9 +3444,11 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                 # RULINGS 2026-12-04a/b: the build's group seat (``pipeline/build``)
                 from auto_patch_v2.airport.group_floor import floor_reads
                 from auto_patch_v2.constraints import group_seat as _gs
+                from auto_patch_v2.planar.sheet_cut import walled_gids
                 cs2, rep2[_gs.REPORT_KEY] = _gs.group_seat_rewrite(
                     pm, law, airport, cs2, lv1, rep2.get("stage2_free") or (),
-                    floor_reads=floor_reads(pm, airport, law))
+                    floor_reads=floor_reads(pm, airport, law),
+                    walled=walled_gids(airport, law))
                 print(_gs.log_line(icao, rep2[_gs.REPORT_KEY]))
                 for _ln in site_seat_lines(airport, law, rep2[_gs.REPORT_KEY].get("seats"),
                                            sites):

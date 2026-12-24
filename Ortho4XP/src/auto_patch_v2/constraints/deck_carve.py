@@ -443,8 +443,8 @@ def _his_ground(pm) -> list:
 def in_slab(pm, decks, tops, law) -> _t.Callable:
     """``mask(xy, z)``: the heights ``z`` within a storey under the top of a bridge of
     his that ``xy`` lies under or beside (as far as its banks go, and a shape of his
-    that high goes which a road under it runs through).  Ground of his there is what the bridge itself
-    stands on or its slab, never the ground of the road below (MEASURED KDFW
+    that high goes which a road under it runs through).  Ground of his there is what the
+    bridge itself stands on or its slab, never the ground of the road below (MEASURED KDFW
     32.87853,-97.01565: a floor 0.3 m under the top over half the opening two
     roads run through; one stood 6 m up on it at every other metre)."""
     import shapely
@@ -557,7 +557,7 @@ class _Below:
 
 
 def _road_ground(pm, xy: np.ndarray, u: np.ndarray, t: np.ndarray, survey: np.ndarray,
-                 reach: float, below: _Below) -> tuple[np.ndarray, np.ndarray]:
+                 reach: float, below: _Below) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """THE GROUND OF THE ROAD at each of ``xy`` (owner 2026-12-23: a road has no
     step): the pack's, else the pad of ours that lies there, else under a bridge on
     supports what lies ``below`` it.  Where none does but both do within ``reach``
@@ -568,14 +568,15 @@ def _road_ground(pm, xy: np.ndarray, u: np.ndarray, t: np.ndarray, survey: np.nd
     else the ``survey``.  MEASURED KPHX, two taxiway bridges: the ground 339.35 on
     either side and 337.5 surveyed, a step of 1.8 m across every road at their edges.
     None is the slab of a bridge (:func:`in_slab`).  With it the level carried
-    through alone (nan: none)."""
+    through alone (nan: none), and whether it is or comes from
+    the ground under a bridge."""
     import dataclasses
 
     from ..model.planar import stood
     ground = getattr(pm, "authored_ground", None)
-    carried = np.full(len(xy), math.nan)
+    carried, run = np.full(len(xy), math.nan), ~np.isnan(below.under(xy))
     if ground is None or not len(xy):
-        return survey, carried
+        return survey, carried, run
     plan = dataclasses.replace(ground, added=frozenset())       # his pads and ours alike
 
     def level(pts) -> np.ndarray:
@@ -600,9 +601,12 @@ def _road_ground(pm, xy: np.ndarray, u: np.ndarray, t: np.ndarray, survey: np.nd
             low = np.where(da + db <= reach, (za * db + zb * da) / (da + db), np.fmax(
                 za - below.cap * da, zb - below.cap * db))
             high = np.fmin(survey[off], np.fmin(za + below.cap * da, zb + below.cap * db))
+        for side, (d, _z) in zip((-1.0, 1.0), ends, strict=True):
+            run[off] |= (da + db <= reach) & ~np.isnan(below.under(
+                xy[off] + (side * d)[:, None] * u[off]))
         carried[off] = np.minimum(np.maximum(low, high), t[off])
         z[off] = np.where(np.isnan(low), survey[off], np.fmax(np.minimum(low, t[off]), high))
-    return z, carried
+    return z, carried, run
 
 
 def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[int],
@@ -727,13 +731,13 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     t[cuts] = np.maximum(t[cuts], under[cuts])
     lying = np.maximum(under[cuts], np.array(
         [math.inf if q is None else float(q) for q in survey], dtype=np.float64))
-    lies, through = _road_ground(
+    lies, through, run = _road_ground(
         pm, xy, along[cuts], np.where(drawn[cuts], math.inf, t[cuts]), lying,
         max(b - a for p_, *_r in profs for a, b, _oid in p_.stretches)
         + 2.0 * bank_past_m(law), below)         # a bridge and the banks beside it
     t[cuts] = np.where(drawn[cuts], np.fmax(t[cuts], through), t[cuts])
     down = ~np.isnan(through) & (lying > lies + _UNDER_M)      # the road's ground is cut
-    for i, g, low in zip(cuts, lies.tolist(), down.tolist(), strict=True):
+    for i, g, low, on in zip(cuts, lies.tolist(), down.tolist(), run.tolist(), strict=True):
         v = vids[int(i)]
         vx = pm.vertices[v]
         pt = Point(vx.xy)
@@ -750,11 +754,11 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         if v in walled or shipped and ((not inside and not dug[i]) or (ring_of is None and any(
                 not 0.0 <= s_ <= 1.0 and 0.0 <= t_ <= 1.0
                 for s_, t_ in (r[1].st(*vx.xy) for r in rings)))):
-            if not mine or any(pm.faces[f].role not in (
-                    _CUT_GROUND | road_roles if bore else _CUT_GROUND) for f in vx.incident_faces):
+            open_ = _CUT_GROUND | road_roles if bore or on else _CUT_GROUND
+            if not mine or any(pm.faces[f].role not in open_ for f in vx.incident_faces):
                 # the ground the pack ships, its pavement and roads -- but a road between
-                # two bridges of one cut runs on as it runs under them (MEASURED KPHX,
-                # 1.8 m up onto the pad beside it and down again)
+                # a bridge and the next ground of its way runs on (MEASURED KPHX, 1.8 m up
+                # onto the pad beside it and down again; 1.4 m down between two bridges)
                 continue
             # the cut's own ground is the ground that lies there (MEASURED KDFW: left out,
             # banks 22 m under it; KPHX: the survey has the road at the floor and

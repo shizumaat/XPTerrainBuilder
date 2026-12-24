@@ -187,7 +187,12 @@ def test_the_ground_under_a_bridge_on_supports_stands_at_their_feet(shipped):
     from auto_patch_v2.model.structures import AUTHOR_WITNESS
     pm, air = _pm()
     if shipped:
-        pm.authored_ground = Ground("", "", "", (), {})
+        pm.authored_ground = Ground("", "", "", (Shape("floor", 0, 0, (
+            (-9.0, -19.0), (9.0, -19.0), (9.0, 19.0), (-9.0, 19.0)), (165.5,) * 4),), {})
+        pm.faces[1] = types.SimpleNamespace(ref="small_roads:-1", role="service_road")
+        for vx in pm.vertices.values():                 # a road along the edge of the cut
+            if vx.xy[1] == 0.0 and 12.5 < vx.xy[0] < 23.5:
+                vx.incident_faces = (0, 1)
     d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
                             bottom_y=-7.5, foot_y=-7.5, floor_min_m=0.0,
                             feet=((0.0, 19.0), (0.0, -19.0)))
@@ -206,6 +211,7 @@ def test_the_ground_under_a_bridge_on_supports_stands_at_their_feet(shipped):
                        {v: 173.0 for v in air}, {}, Law.load(),
                        dem=types.SimpleNamespace(z=lambda _x, _y: 163.7))[0]
     road = {vx.xy[0]: got[v] for v, vx in pm.vertices.items() if v in got and vx.xy[1] == 0.0}
+    assert {16.0, 20.0} <= set(road)
     for at, z in road.items():
         if -12.5 <= at <= 48.5:
             assert z == pytest.approx(165.5, abs=0.15), at     # both undersides and between them

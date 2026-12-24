@@ -53,14 +53,26 @@ def test_a_building_rising_over_the_door_or_ground_under_it_retains_nothing(law)
 
 def test_a_floor_whose_hull_reaches_over_open_apron_encloses_nothing(law):
     """CYYZ Terminal 1: its lower floor (y -7.5, up to the door) stands round
-    no apron; its hull reaches over the bay between two piers.  A strip off to
-    one side of the hull encloses nothing either."""
+    no apron; its hull reaches over the bay between two piers.  A strip no
+    door-level part touches encloses nothing either: no door to rise to."""
     air = box(0, 0, 100, 100)
     floor = box(-300, -200, 400, 0).union(box(-300, 0, 0, 200)).union(box(100, 0, 400, 200))
     assert wa_mod._pockets([_part(1, -7.5, 7.5, floor)], 0.0, air, law) == []
-    strip = box(-1, 0, 0, 30)
-    piers = [_part(2, 0.0, 9.0, box(-31, 0, -1, 100)), _part(3, 0.0, 9.0, box(-1, 100, 100, 130))]
-    assert wa_mod._pockets([_part(1, -6.0, 6.0, strip), *piers], 0.0, air, law) == []
+    strip = box(0, 0, 100, 2).union(box(0, 0, 2, 100))
+    lower = _part(2, -7.5, 0.5, box(-31, 0, 0, 100))
+    assert wa_mod._pockets([_part(1, -6.0, 6.0, strip), lower], 0.0, air, law) == []
+    door = _part(3, 0.0, 9.0, box(0, 100, 100, 130))
+    assert len(wa_mod._pockets([_part(1, -6.0, 6.0, strip), lower, door], 0.0, air, law)) == 1
+
+
+def test_the_ground_at_the_walls_foot_parts_nothing(law):
+    """LDSP: the pack's ground sheet (y -2.7 to -2.0 under a door at 3.0) runs
+    on under the wall into the pocket; the wall still stands along it."""
+    parts = [_part(1, -0.9, 4.1, WALL), _part(2, 3.0, 12.0, TERMINAL)]
+    sheet = _part(3, -2.7, 0.7, box(-20, -20, 130, 30))
+    (bare, _w, _p), = wa_mod._pockets(parts, 3.25, AIR, law)
+    (got, walls, _p), = wa_mod._pockets([*parts, sheet], 3.25, AIR, law)
+    assert got.equals(bare) and not walls.contains(got.representative_point())
 
 
 class _Dem:

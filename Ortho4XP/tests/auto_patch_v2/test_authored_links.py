@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses as dc
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,7 +11,8 @@ import shapely
 from auto_patch_v2.airport import authored_links as AL
 from auto_patch_v2.airport.authored_ground import bent_splits, row_seats, seat_rows
 from auto_patch_v2.airport.obj8 import parse_obj8
-from auto_patch_v2.geom.authored_ground import Bend, DsfRows, Ground, Shape
+from auto_patch_v2.geom.authored_ground import Bend, DsfRows, Ground, Placed, Shape
+from auto_patch_v2.geom.place_matrix import PlacedXY
 from auto_patch_v2.law import Law
 from test_underside_grid import model
 
@@ -45,7 +47,7 @@ def pad(n, x, z):
 
 
 def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None, dem=None,
-          ends=lambda *_model: (), **models):
+          ends=lambda *_model: (), to_xy=lambda lon, lat: (lon, lat), **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
     where not ``fixed``; an island 40 m square per ``(n, east, height)``."""
     for name, slabs in models.items():
@@ -58,8 +60,7 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
     ground = Ground("", "f", "", tuple(pad(*i) for i in isles), {NAME: DsfRows(
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
     got, lines = AL.grouped(ground, drawn or ground, str(tmp_path), {NAME: text},
-                            lambda lon, lat: (lon, lat), dem or Dem(), LAW,
-                            ends=ends, workers=1)
+                            to_xy, dem or Dem(), LAW, ends=ends, workers=1)
     return got, lines, text
 
 
@@ -139,29 +140,32 @@ def test_two_halls_on_two_islands_are_two_groups(tmp_path):
     assert sorted(d.fixed.values()) == [((0, 0),), ((1, 1),)] and d.joined == {}
 
 
-@pytest.mark.parametrize("gap,sheet,wall,step,one", [
-    (3.0, 7, False, 0.0, True), (40.0, 7, False, 0.0, False), (3.0, 8, False, 0.0, False),
-    (3.0, 7, True, 0.0, False), (3.0, 7, False, -8.0, False)])
+@pytest.mark.parametrize("gap,sheet,wall,step,end,one", [
+    (3.0, 7, False, 0.0, 199.0, True), (40.0, 7, False, 0.0, 199.0, False),
+    (3.0, 8, False, 0.0, 199.0, False),
+    (3.0, 7, True, 0.0, 199.0, False), (3.0, 7, False, -8.0, 198.0, False),
+    (3.0, 7, False, -8.0, 166.0, False)])
 def test_two_pieces_of_one_level_sheet_side_by_side_are_one_level(
-        tmp_path, gap, sheet, wall, step, one):
+        tmp_path, gap, sheet, wall, step, end, one):
     """KPHX 33.425725,-112.024572: a sheet he drew level, cut at a building, came
     out at two heights 0.5 m apart with nothing between them.  Not where the step
     fits, of another sheet, across a wall of his, nor a storey apart over the
-    survey (named)."""
+    survey (named), the one's embankment on the other's low ground or not (KPHX's
+    car parks, 33.434144,-112.034845, stood 7 m up with the rail)."""
     def piece(n, x0, x1, of):
         q = shapely.box(x0, 0, x1, 40)
-        return Shape("pad", n, n, tuple(q.exterior.coords[:-1]), (100.0,) * 4,
+        return Shape("pad", n, n, tuple(q.exterior.coords[:-1]), (98.0,) * 4,
                      author_shape=of, cls="pad")
-    x = 199.0 + gap                     # (``Dem`` steps at 199)
-    ground = dc.replace(EMPTY, shapes=(piece(0, 159.0, 199.0, 7), piece(1, x, x + 40, sheet)),
+    x = end + gap                     # (``Dem`` steps at 199)
+    ground = dc.replace(EMPTY, shapes=(piece(0, end - 40, end, 7), piece(1, x, x + 40, sheet)),
                         objects={NAME: DsfRows("s", 2, 2, {0: ((0, 0), (1, 1))})})
     drawn = dc.replace(EMPTY, shapes=(
-        piece(0, 159.0, x + 40, 7) if sheet == 7 else piece(0, 159.0, 199.0, 7),
+        piece(0, end - 40, x + 40, 7) if sheet == 7 else piece(0, end - 40, end, 7),
         *([] if sheet == 7 else [piece(1, x, x + 40, sheet)]),
-        *([Shape("wall", 0, 2, ((x - 1, -5.0), (x - 1, 45.0)), (100.0, 100.0))] if wall else [])))
+        *([Shape("wall", 0, 2, ((x - 1, -5.0), (x - 1, 45.0)), (98.0, 98.0))] if wall else [])))
     model(tmp_path / "hall.obj", *HALL)
     text = "OBJECT_DEF hall.obj\n" + "\n".join(
-        f"OBJECT_MSL 0 {e} 10 100.0 0" for e in (165.0, x + 10))
+        f"OBJECT_MSL 0 {e} 10 98.0 0" for e in (end - 34, x + 10))
     got, lines = AL.grouped(ground, drawn, str(tmp_path), {NAME: text},
                             lambda lon, lat: (lon, lat), Dem(step), LAW, workers=1)
     assert (len({s.structure for s in got.ground()}) == 1) is one
@@ -184,6 +188,53 @@ def spans(tmp_path, link=SPAN):
     return world(tmp_path, [("hall", 10, 30, 100.0, True), ("hall", 90, 30, 100.0, True),
                             ("link", 30, 25, 100.0, True)], hall=HALL, link=link,
                  isles=((0, 0.0, 100.0), (1, 80.0, 100.0)))
+
+
+def test_two_models_he_joined_are_one_where_x_plane_draws_them_apart(tmp_path):
+    """KPHX's pier A1 and the end of its corridor, 33.437324,-112.001841: he drew
+    them wall to wall; X-Plane's sphere draws the pier 0.4 % short, 0.11 m off."""
+    got, _l, _t = world(tmp_path, [("pier", 100, 0, 100.0, True), ("cap", 100, 200, 100.0, True),
+                                   ("far", 100, 221.5, 100.0, True)], (),
+                        to_xy=lambda lon, lat: PlacedXY((lon, lat), (1.001, 0.996)),
+                        pier=[(0, -200, 20, 0, 8.0, "walls")], cap=[(0, -20, 20, 0, 8.0, "walls")],
+                        far=[(0, -20, 20, 0, 8.0, "walls")])
+    pier, cap, far = groups(got)
+    assert pier == cap != far and [t.kind for t in got.ties] == ["touch"]
+
+
+def test_a_model_that_meets_no_other_over_his_ground_is_of_it(tmp_path):
+    """KPHX's garage ramp, 33.436280,-111.997980: its walls, placed 0.2 m off the
+    ramp and meeting no other model, had no height and no group."""
+    at = {e: [(p.how, p.z, p.group) for p in world(
+        tmp_path, [("hall", e, 30, 0.0, False)], [(0, 0, 100.0)], hall=HALL)[0].placed]
+        for e in (-0.2, -19.0)}
+    assert at == {-0.2: [("his level", 100.0, 0)], -19.0: []}
+
+
+def test_what_stands_on_or_meets_a_pad_of_ours_goes_with_it():
+    """KPHX's Terminal 4, whose pad rose 1.8 m under the control tower and past
+    the foot of the garage ramp: both kept a shift of their own.  Not his ground a
+    storey lower over the survey: he drew it all level."""
+    def pad(n, of, x, *z):
+        return Shape("pad", of, n, ((x, 0), (x + 40, 0), (x + 40, 40), (x, 40)), z)
+
+    def tower(group, x, z):
+        return Placed(NAME, (group,), "t", 0.0, 0.0, (x, 5.0), z, 0.0, 9.0, (x, 5.0), 0.0,
+                      True, 0.0, "fixed", group)
+    g = dc.replace(EMPTY, shapes=(
+        pad(0, 0, 0, *[100.0] * 4), pad(1, 1, 40, 100.1, 106.0, 106.0, 100.1),     # (a ramp)
+        pad(2, 2, -40, *[103.0] * 4)), added=frozenset({0}), placed=(
+        tower(3, 10.0, 100.2), tower(4, 20.0, 104.0), tower(5, 90.0, 100.0)),
+        objects={NAME: DsfRows("s", 6, 3, {k: ((k, k),) for k in (3, 4, 5)})})
+    dem = SimpleNamespace(z_many=lambda x, _y: np.full(len(x), 100.0))
+    low = SimpleNamespace(z_many=lambda x, _y: np.where(x < 40.0, 100.0, 90.0))
+    assert [s.structure for s in AL.on_our_pads(g, low, LAW).shapes] == [0, 1, 2]
+    got = AL.on_our_pads(g, dem, LAW)
+    assert [s.structure for s in got.shapes] == [0, 0, 2]
+    assert [p.group for p in got.placed] == [0, 4, 5]
+    assert got.objects[NAME].fixed == {0: ((3, 3),), 4: ((4, 4),), 5: ((5, 5),)}
+    bare = dc.replace(g, added=frozenset())
+    assert AL.on_our_pads(bare, dem, LAW) is bare
 
 
 def test_a_long_span_joins_its_two_halls(tmp_path):
@@ -259,7 +310,7 @@ def test_a_kerb_follows_the_ground_under_it(tmp_path, monkeypatch, ours):
     from auto_patch_v2.constraints import authored_ground as CG
     flat = dc.replace(got, lying=(), low=())
     assert (flat.shapes, flat.moving(), flat.placed) == (got.shapes, got.moving(), got.placed)
-    assert CG._terrain(flat, LAW, type("A", (), {"dem": Dem()})) == CG._terrain(
+    assert CG.ground_fit(flat, LAW, type("A", (), {"dem": Dem()})) == CG.ground_fit(
         got, LAW, type("A", (), {"dem": Dem()}))
     rigid = seat_rows(got, of)["dsfs"][NAME]
 
@@ -278,6 +329,35 @@ def test_what_rides_on_a_kerb_goes_with_it(tmp_path, monkeypatch):
     assert [got.placed[k].name for k in r["models"]] == [
         "kerb.obj", "sign.obj", "sign.obj"] and not stiff
     assert [s.bodies[0].msl_z for s in splits][1:] == pytest.approx([100.44, 102.44], abs=0.01)
+
+
+@pytest.mark.parametrize("long, wide, more, one", [
+    (600, 8, (), False), (150, 8, (), True), (600, 80, (), True),
+    (600, 8, [("hall", 300, 24.5, 100.0, True)], True)])
+def test_a_long_track_between_two_grounds_bends_and_joins_neither(
+        tmp_path, long, wide, more, one):
+    """KPHX's Sky Train, 33.43518,-112.01294: 1 km of track held up at both ends put
+    the west station and the road bridges by it at the terminals' height.  Too
+    short for a storey at a rail's grade, too wide for a track, or with a
+    building on its way, it joins them as any model does."""
+    far = 20 + long
+    got, _l, _t = world(
+        tmp_path, [("hall", 0, 25, 100.0, True), ("track", 20, 25, 100.0, True),
+                   ("hall", far, 25, 104.0, True), *more],
+        [(0, -20.0, 100.0), (1, far, 104.0)], hall=HALL,
+        track=[(0, 5, long, 5 + wide, 7.0), (0, 5, long, 5 + wide, 8.0, "walls")])
+    west, track, east = groups(got)[:3]
+    assert (west == east) == one and track in (west, east)
+    if one:
+        assert got.lying == ()
+        return
+    (b,), of = got.lying, {west: 1.0, east: -2.0}
+    assert {k for *_xy, k in b.ends} == {west, east} and b.structure == track
+    moves, grade = b.between(of)
+    x = b.at_xy[:, 0]
+    assert grade == pytest.approx(3.0 / 600.0, rel=0.02)
+    assert np.allclose(moves, 1.0 - 3.0 * (x - 20.0) / 600.0, atol=0.06)
+    assert {t.kind for t in got.ties} == {"touch"} and len(got.ties) == 2
 
 
 def test_a_wheel_stop_and_a_kerb_that_fits_keep_one_seat(tmp_path, monkeypatch):

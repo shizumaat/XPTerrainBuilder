@@ -385,7 +385,7 @@ class Bend:
     """A LOW MODEL THAT FOLLOWS THE GROUND, with what rides on it (owner RULINGS
     2026-12-04d, 22e; found in ``airport/authored_links``): one body on a grid
     of its plan, all of it that lies at one place moving alike.  ``structure``
-    the one it goes with."""
+    the one it goes with.  Or A TRACK BETWEEN TWO STRUCTURES (``ends``)."""
 
     structure: int
     #: the grid's corner and cell (m), its cells, and how steep the move may be
@@ -400,6 +400,15 @@ class Bend:
     #: per cell a place of the model in it and his ground there as drawn (nan: none)
     at_xy: "np.ndarray | None" = None
     his: "np.ndarray | None" = None
+    #: where a track meets the two it runs between, ``(east, north, structure)``
+    ends: tuple[tuple[float, float, int], ...] = ()
+
+    def between(self, of: _t.Mapping[int, float]) -> tuple[np.ndarray, float]:
+        """``(moves, grade)`` of a track's cells, its :attr:`ends` moved by ``of``:
+        from the one to the other in proportion to how far off each is."""
+        (x, y, a), (u, v, b) = self.ends
+        p, q = np.hypot(*(self.at_xy - (x, y)).T), np.hypot(*(self.at_xy - (u, v)).T)
+        return (of[a] * q + of[b] * p) / (p + q), abs(of[b] - of[a]) / float(np.hypot(x - u, y - v))
 
     @_ft.cached_property
     def _graph(self):

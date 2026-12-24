@@ -143,7 +143,7 @@ def _street_margins(g, airport, law: Law, notes: list[str]):
     runs beside them, into none, a storey under that level.  To their outline
     the ground there is the road's (MEASURED KPHX 33.435025,-112.031408: a street
     1 m inside the margin of a station's slab, 6.4 m up with it)."""
-    lies = lies_over(airport, g)
+    lies = lies_over(airport, g, law)
     his = [s for s in g.ground() if s.structure in lies and s.n not in g.added
            and not g.on_road(s)]
     tree, slabs = shapely.STRtree([s.polygon for s in his]), shapely.STRtree(list(g.outlines))
@@ -190,7 +190,9 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
     # his ramps and roads run on over the apron: there the pavement is ours,
-    # but at his standing objects (owner RULINGS 2026-12-21d)
+    # but at his standing objects (owner RULINGS 2026-12-21d) and in a cut of his,
+    # which goes down through it (MEASURED KPHX 33.436280,-111.998000: the apron
+    # drawn over a garage's ramp took its floor, 6 m of apron over it)
     plan = unary_union([s.polygon for s in g.ground() if s.n not in g.added])
     near = unary_union([*g.outlines, *(s.line for s in g.bridge_ends)]).buffer(
         float(law.tables.structures.building_pad.author_object_pad_m), quad_segs=4)
@@ -200,7 +202,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     paved = unary_union(aircraft_pavement(
         airport, cells, law, plan.intersection(near), plan, thick)[0])
     g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union(
-        [near, *(s.polygon for s in g.ground() if s.n in g.added)]))]))
+        [near, *(s.polygon for s in g.ground() if s.n in g.added or s.cls == "cut")]))]))
     # (areas only: with none of his ground kept the union has no boundary at all)
     own = shapely.MultiPolygon(polygon_parts_with_area(
         unary_union([g.own(s) for s in g.ground()])))

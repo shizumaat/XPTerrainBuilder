@@ -94,7 +94,7 @@ def held_ways(airport, bands: _t.Sequence[Polygon], lots: _t.Iterable[Polygon], 
     if not ground:
         return Polygon()
     from .object_floor_cells import lies_over, low_roads
-    rides = lies_over(airport, g)
+    rides = lies_over(airport, g, law)
     paving = [(ln.buffer(half, cap_style="flat"), float(law.tables.common.road_max_grade))
               for ln, half in low_roads(airport, law)]
     paving += [(p, float(law.tables.common.pavement_max_grade)) for p in lots]

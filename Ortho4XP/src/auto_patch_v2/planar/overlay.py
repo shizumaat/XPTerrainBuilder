@@ -47,7 +47,7 @@ from .lidar_road import survey_road_trenches
 from .mouth_strip import mouth_strips
 from .end_barriers import end_barriers
 from .road_yield import road_carriageways, rsa_carriageways
-from .seam_carry import carries, centre_lines, graticule_xy
+from .seam_carry import carries, centre_lines, graticule_xy, held_ways
 from .terrain_edge import EdgeReport, road_edges
 from .upper_level import off_floor, past_wall
 from .pad_cut import (_drop_rim_midpoints, _renode_counts, _SHARED_TIE_DP,
@@ -688,11 +688,15 @@ def build_arrangement(airport: Airport, classification: Classification,
     lines.extend(LineString(b.exterior.coords) for b in bands)
     # owner RULINGS 2026-12-11: a structure cut or airside pavement (#1645)
     # crossing a band is split AT the graticule line, so its faces carried
-    # through the band end on it in each tile's piece (``planar/seam_carry``)
-    _carried = carries(law, reg.held)
+    # through the band end on it in each tile's piece (``planar/seam_carry``);
+    # so is a road or a lot a structure holds on both sides
+    from ..law.tables import LOT_ROLES
+    _carried, seam_ways = carries(law, reg.held), held_ways(
+        airport, bands, [r.polygon for r in regions if r.role in LOT_ROLES], law)
     _centre = centre_lines(airport, bands, [
         g for g in [r.polygon for r in regions if _carried(r)]
         + [Polygon(c.ring, c.holes) for c in ribbon_cells if _carried(c)]
+        + shapely.get_parts(seam_ways).tolist()
         if g.is_valid and not g.is_empty], law)
     lines.extend(_centre)
     # #2065 A3 rule 6: a graded bridge end's corridor CUTS the faces it
@@ -784,7 +788,7 @@ def build_arrangement(airport: Airport, classification: Classification,
             ribbon_cells, noded, noded, [], regions, bands, law, keeps,
             float(grid), _ring_lines_of, _pad_clip, reg, air_nodes=air_nodes,
             cut=covered_cut_taken(airport, law, pad_regions, reg),
-            walls=getattr(airport, "wall_shade", None), tile_line=tile_line)
+            walls=getattr(airport, "wall_shade", None), tile_line=tile_line, seam_ways=seam_ways)
         if frozen is not None:
             _pad_clip.update({f"ribbon_{k}": v for k, v in _renode_counts(
                 nodes_b, _node_coords(noded),
@@ -799,7 +803,7 @@ def build_arrangement(airport: Airport, classification: Classification,
         base_order[0] if frozen is not None else None,
         base_order[1] if frozen is not None else None, reg=reg,
         air_nodes=air_nodes, walls=getattr(airport, "wall_shade", None),
-        tile_line=tile_line)
+        tile_line=tile_line, seam_ways=seam_ways)
     if frozen is not None:
         # 30aa rule 10 / 30z (1) AT THE DERIVATION SITE: the airside's own
         # vertex set (aircraft pavement + pads) with the ribbons against the

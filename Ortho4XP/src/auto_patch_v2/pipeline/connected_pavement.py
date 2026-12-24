@@ -254,14 +254,13 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
     # step 4: what the pavement's contacts add to the network the base map joins
     grade = float(law.tables.emit.road_contact.ramp_grade)
     chords = hard_chords()
-    alone = pavement_windows(pm, law, fixed, None, chords, stubs=touch.stubs)
+    alone = pavement_windows(pm, law, fixed, None, chords, grade, touch.stubs)
     whole = pavement_windows(pm, law, fixed, rep, chords, stubs=touch.stubs)
     visual = float(law.tables.emit.cockpit.visual_m)
     target = {next(iter(r.terms))[0]: float(r.hi) for r in cs.linears
               if r.source.ruling == RULING and len(r.terms) == 1}
     served = served_levels(pm, groups, touched, target, whole)
     pads = {v: z + y for b, z in served.items() for v, y in groups[b].at.items()}
-    n = len(rep["holds"])
     welds = weld_groups(pm, groups, rep["welds"])
     built = pavement_windows(pm, law, {**fixed, **pads}, {**rep, "holds": [*rep["holds"], *(
         (c.v, served[g.blocks[0]] + (1.0 - c.t) * g.at[c.a] + c.t * g.at[c.b], c.cap * c.d,
@@ -272,10 +271,12 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
         w, b = whole.get(v), built.get(v)
         if b is None or (w is not None and w.short_m > visual):
             continue
-        lead = b.lo_at in pads or b.lo_at < -n           # a free pad's roads
-        before = alone[v].lo if v in alone else float("-inf")
-        z = (min(b.lo, w.hi if w is not None else b.lo)
-             if lead or w.lo > before + visual else w.lo - visual)
+        # as much over its own target as the pavement and the pads lift the line of
+        # the ramps' grade, never past that line, never under the least level: no
+        # choice between two levels, so centimetres of a pad move it centimetres
+        z = min(b.lo, t + b.lo - (alone[v].lo if v in alone else float("-inf")))
+        if w is not None:
+            z = max(min(z, w.hi), w.lo - visual)
         if z > t:
             lift[v] = z
     # a road vertex on a free pad's rim is the pad's: open to its served level

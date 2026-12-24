@@ -389,7 +389,7 @@ class Bend:
     """A LOW MODEL THAT FOLLOWS THE GROUND, with what rides on it (owner RULINGS
     2026-12-04d, 22e; found in ``airport/authored_links``): one body on a grid
     of its plan, all of it that lies at one place moving alike.  ``structure``
-    the one it goes with.  Or A TRACK BETWEEN TWO STRUCTURES (``ends``)."""
+    the one it goes with.  Or A TRACK BETWEEN STRUCTURES (``ends``)."""
 
     structure: int
     #: the grid's corner and cell (m), its cells, and how steep the move may be
@@ -404,17 +404,21 @@ class Bend:
     #: per cell a place of the model in it and his ground there as drawn (nan: none)
     at_xy: "np.ndarray | None" = None
     his: "np.ndarray | None" = None
-    #: where a track meets the two it runs between, ``(east, north, structure)``
+    #: what holds a track, from its one end to the other, ``(east, north, structure)``
     ends: tuple[tuple[float, float, int], ...] = ()
 
     def between(self, of: _t.Mapping[int, float]) -> tuple[np.ndarray, float]:
         """``(moves, grade)`` of a track's cells, its :attr:`ends` moved by ``of``:
-        from the one to the other in proportion to how far along the way each is, past
-        an end with that."""
-        (x, y, a), (u, v, b) = self.ends
-        way = np.subtract((u, v), (x, y))
-        t = np.clip((self.at_xy - (x, y)) @ way / float(way @ way), 0.0, 1.0)
-        return of[a] + (of[b] - of[a]) * t, abs(of[b] - of[a]) / float(np.hypot(*way))
+        from the one to the next in proportion to how far along the way each is, past
+        the last with that; and the steepest of it."""
+        at = np.array([e[:2] for e in self.ends])
+        way = (at[-1] - at[0]) / np.hypot(*(at[-1] - at[0]))
+        t, move = (at - at[0]) @ way, np.array([of[k] for *_xy, k in self.ends])
+        by = np.argsort(t, kind="stable")
+        t, move = t[by], move[by]
+        step = np.abs(np.diff(move))
+        return (np.interp((self.at_xy - at[0]) @ way, t, move),
+                float((step[step > 0] / np.diff(t)[step > 0]).max(initial=0.0)))
 
     @_ft.cached_property
     def _graph(self):

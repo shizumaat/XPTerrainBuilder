@@ -330,10 +330,10 @@ def holder_name(pm, rep: _t.Mapping, u: int) -> str:
 
 
 def _way_lines(gave: _t.Sequence[_t.Mapping], to_ll) -> _t.Iterator[str]:
-    """Along a road or a track (C9), every one named: the pads of ours that give
+    """Along a road or a track (C9), every one named: the levels that give
     way, and where levels that stay leave no grade between them."""
     for tag, got, said in (
-            ("way_level_yields", [r for r in gave if r["vertices"]], "a pad of ours gives way on"),
+            ("way_level_yields", [r for r in gave if r["vertices"]], "a level gives way on"),
             ("way_between_levels", [r for r in gave if not r["vertices"]],
              "levels that stay leave no grade, and no row is set, on")):
         if got:

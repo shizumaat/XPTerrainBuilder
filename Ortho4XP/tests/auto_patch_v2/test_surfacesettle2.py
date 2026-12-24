@@ -166,6 +166,8 @@ def test_the_law_names_the_join_as_the_pin_that_yields():
     assert tuple(d.yielding_pin_rulings) == ("roads.coverage_edge join",
                                              "structures.deck anchor yields to a senior pin",
                                              "authored_ground.level yields along a way",
+                                             "authored_ground.level yields to the locked "
+                                             "airside along a way",
                                              "runway.threshold yields to the tile seam")
     assert ruling_head(Pin(0, 0.0, Source(GEN, JOIN_RULING))) in d.yielding_pin_rulings
     # the pin that yields is not a hard row: it is a Pin, reduced away

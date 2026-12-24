@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import numpy as np
+import pytest
 from auto_patch_v2.law import Law
 from auto_patch_v2.pipeline.publication import way_profiles
 from auto_patch_v2.planar.grade_separation import graded_ways
@@ -166,6 +167,31 @@ def test_the_airside_never_gives_way_to_a_road():
     got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, fixed)
     assert not [p for p in got.pins if p.source.ruling == R.WAY_YIELD]
     assert rec and not rec[0]["vertices"]               # named, nothing released
+
+
+@pytest.mark.parametrize("over, joined", [(2.0, True), (10.0, False)])
+def test_his_level_comes_back_from_the_locked_airside_at_the_ways_grade(monkeypatch, over, joined):
+    """KMRY: a ramp of his 1-2 m over the locked apron its road runs beside.  His
+    level gives way as far as the road's grade needs and no further; one a storey
+    or more over what the grade reaches is another floor's, and stays."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    from auto_patch_v2.solve.design import solve_design
+    law = Law.for_airport("ZZZZ")
+    reach = 100.0                                       # (the way's run between the two)
+    top = R.way_caps(law)["road"] * reach + over
+    airport, pm, cs, on = _two_levels(law, top)
+    y = {v: pm.vertices[v].xy[1] for v in on}
+    lock = {p.v: float(p.z) for p in cs.pins if p.v in on and y[p.v] < 400.0}
+    monkeypatch.setattr(R, "stage_air_vertices", lambda _pm, _law: set(lock))
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, lock)
+    gave = {p.v for p in got.pins if p.source.ruling == R.WAY_LOCK}
+    assert rec and bool(gave) == joined and not gave & lock.keys()
+    assert all(y[v] <= 400.0 for v in gave)
+    if joined:
+        z = solve_design(pm, got, law)[0].z
+        assert not _steps(law, airport, pm, z)
+        assert max(abs(z[p.v] - p.z) for p in cs.pins if p.v in on - gave) < 0.02
+        assert all(z[p.v] <= p.z + 0.02 for p in cs.pins if p.v in gave)
 
 
 def test_his_levels_never_give_way_to_a_mapped_line():

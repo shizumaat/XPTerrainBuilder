@@ -1081,7 +1081,7 @@ level_ranks = [
   ["basin.floor = deepest_solid", "basin.ramp = deck"],                # a pit's floor, under a tunnel's (05d/e)
   ["authored_ground.pad of ours", "authored_ground.level yields along a way",
    "authored_ground.contact meets the pavement", "shell_datum"],
-  ["road_ramp", "roads.coverage_edge join"],
+  ["road_ramp", "roads.coverage_edge join", "authored_ground.level yields to the locked airside along a way"],
   ["tunnel.crest = dem", "tunnel.object.plate_datum = ground", "cutout.door rim = ground",
    "cutout.wall_corridor rim = ground", "cutout.sunken_road rim = ground",
    "basin.rim = ground"],                                              # the survey beside a cut: the ground there, where a level states it
@@ -1089,7 +1089,8 @@ level_ranks = [
 ]
 # what a tier's level may give for a NAMED reason (docs/SEATING-CONTRACT.md,
 # order 4; 12-23j); no bound: a threshold (last and least, by name) and the
-# core ribbon's join, which takes the patch's level (27a (10))
+# core ribbon's join, which takes the patch's level (27a (10)), with a level
+# under a road that meets the locked airside (the road's grade bounds it, C9)
 level_give_m = [0.0, 0.0, inf, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, inf, 0.5, 0.5]
 # the price ratio between two adjacent tiers in the elastic LP's objective
 # (min SUM w_tier * s): the relaxation lands on the lowest tier a conflict
@@ -1130,6 +1131,7 @@ yielding_pin_rulings = [
   "roads.coverage_edge join",                            # 27a (10) (Q-21, GEML): the §37 (9) join pin is the core RIBBON's level; where the 5 % pavement ceiling from stage 1's apron cannot reach it, the RIBBON yields (its 1.0 m budget is exceeded) — the pin is released to a design target and the core takes the patch's level there (sidecar `road_join_yield`)
   "structures.deck anchor yields to a senior pin",       # owner RULINGS 2026-11-03c Q2 (as answered 16:20Z: seam > CIFP threshold > deck anchor): a deck end-line anchor (`constraints/deck_anchor.py`) within a seam or crossing pin's vertical-curve reach, or over its family's grade cap, is released to a design target where its own rows will not hold it
   "authored_ground.level yields along a way",            # SEATING-CONTRACT C9: a pad of OURS on the pack's ground no road or track can meet within grade gives way along it, never a level of the author's (constraints/pad_road_reach.way_rows)
+  "authored_ground.level yields to the locked airside along a way",  # SEATING-CONTRACT C9 (2026-12-24): where a road or track meets the locked airside, the level under it gives way as far as the way's own grade needs to come back to it (constraints/pad_road_reach.way_rows)
   "runway.threshold yields to the tile seam",            # owner RULINGS 2026-10-26b (#1346): "the tile boundary has to trump everything" — a CIFP threshold within its vertical-curve reach of a §38 seam pin (`constraints/threshold_seam.py`) is released to a design target where its own rows will not hold it; the yield is published (sidecar `threshold_seam_yield`)
 ]
 # THE PINS THAT NEVER HOLD AIRSIDE (owner RULINGS 2026-10-02v (1), issue #143;

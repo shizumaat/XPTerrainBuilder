@@ -121,6 +121,14 @@ def test_one_shape_is_sliced_at_the_airside_frontage_line():
     assert list(cuts) == [2]
 
 
+def test_a_lot_reached_only_through_a_building_stays_a_lot():
+    """The page runs on under the hall between the apron and the lot (CYYZ
+    ``dsf:pol69``): an aircraft does not taxi through it (12-02b (2))."""
+    final = _final(_behind(40.0))
+    airside_edge_flip(final, [], LAW, RULES, buildings=[box(150.0, 127.0, 250.0, 143.0)])
+    assert _roles(final)["lotB"] == "parking_lot"
+
+
 def test_a_lot_reached_only_across_a_fence_stays_a_lot():
     from auto_patch_v2.classify.fence_division import fence_band
     from shapely.geometry import LineString

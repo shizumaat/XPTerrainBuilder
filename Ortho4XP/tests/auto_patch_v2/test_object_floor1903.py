@@ -300,8 +300,11 @@ def test_our_pad_under_his_models_holds_the_apron_at_its_level():
 
 
 def test_the_apron_lies_between_our_pad_and_the_foot_of_the_walls_on_it():
-    """KMRY: 4,941 m2 under one terminal 150 m long, the apron falling 2 m along it."""
+    """KMRY: 4,941 m2 under one terminal 150 m long, the apron falling 2 m along it.
+    Never more than a pad may give: a door 2 m over the apron shows."""
     assert _apron_pins(road=False, down=0.5) == ({v: (102.0, 102.5) for v in range(4)}, 4)
+    assert _apron_pins(road=False, down=2.0) == _apron_pins(road=False, down=0.5)
+    assert _apron_pins(road=False, down=0.2) == ({v: (102.3, 102.5) for v in range(4)}, 4)
     assert _apron_pins(down=0.5) == ({v: (102.0, None) for v in range(4)}, 4)
 
 

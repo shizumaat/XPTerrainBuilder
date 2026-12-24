@@ -553,9 +553,9 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     ours (``Ground.added``) a storey off the pavement, another floor of the
     building (the solve's own test, ``constraints/object_floor._kept_airside``;
     nearer, one surface: the pavement's), or behind a wall model of his
-    (``Ground.retaining``), a wall a trench ends at (``Ground.shut``: no road comes
-    in there) or along a ramp of his between walls (``Ground.between``)
-    ``shell_rim_ground_m`` off any ground; and of a level of
+    (``Ground.retaining``) or a wall a trench ends at (``Ground.shut``: no road comes
+    in there) ``shell_rim_ground_m`` off any ground, and as far under it along a ramp of
+    his between walls (``Ground.between``); and of a level of
     his that a road or a lot runs beside a storey down (:func:`lies_over`;
     MEASURED KPHX 33.43500,-112.03300: a station's slab 6.4 m over the street
     pulled five roads up to it).  With no
@@ -641,7 +641,7 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         street_edge, over = ((shapely.LineString(), rise) if low or s.n in g.added
                              else facing(s, p, foot(s, p), kept[s.structure]))
         # (behind a wall model: any ground, and no storey asked)
-        behind = p.boundary if s.key in g.between and low else p.boundary.intersection(stood)
+        behind = p.boundary.intersection(stood)
         ends = unary_union([edge, behind, street_edge])
         gaps = [(mapped_level(ways[j][0].tags, law) > 0, ways[j][1].intersection(ends).buffer(
             ribbon_half_width_m(ways[j][0].tags, law) + band))
@@ -658,6 +658,11 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
                     q.buffer(past_m).difference(p), predicate="intersects"))))]
         runs += [(q, dz) for ln in _lines(street_edge.difference(open_))
                  for q, dz in _higher_runs(ln, over, storey_m(law), 2.0 * band) if dz < 0]
+        if low and s.key in g.between:      # (its sides, as far as they are in the ground)
+            on = unary_union([q.buffer(_SAME_M) for j, (_s, _k, q) in enumerate(plans)
+                              if j != i and q.dwithin(p, _SAME_M)])
+            runs += [(q, dz) for ln in _lines(p.boundary.difference(unary_union([on, open_])))
+                     for q, dz in _higher_runs(ln, rise, rim_m, 2.0 * band) if dz > 0]
         for run, dz in runs:
             wall(i, run, dz)
         # (his own floor meets the pavement where he drew it, in its reach)

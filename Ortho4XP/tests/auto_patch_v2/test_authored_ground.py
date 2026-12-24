@@ -996,7 +996,10 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
               (90.0, 90.0), (190.0, 90.0), (190.0, 190.0), (90.0, 190.0)), (FIELD,) * 4),) * (
                   "a yard" in why)), placed=(), bridges=(), moving=lambda: (1,))
     plans, notes = [(s, 0, s.polygon)], []
-    void, = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, _storey_edges(
+    if "between" in why:                        # (his ground goes on at every other edge)
+        q = shapely.box(-9.0, -9.0, 40.0, 29.0).difference(s.polygon)
+        plans += [(Shape("pad", 1, 9, tuple(q.exterior.coords[:-1]), (z,) * 8), 0, q)]
+    void, *_rest = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, _storey_edges(
         ap, g, plans, (shapely.box(40.0, -10.0, 90.0, 30.0),) * 2, law, 1.0, notes,
         lambda *p: p))
     face = shapely.LineString([(40.0, 0.0), (40.0, 20.0)])

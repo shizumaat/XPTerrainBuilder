@@ -79,6 +79,15 @@ def test_the_lock_against_the_author(law):
         (1, True), (0, False)]
 
 
+def test_a_level_that_yields_by_name_gives_what_the_name_allows(law):
+    """At the locked airside a road's grade is the bound (KMRY, 2.3 m), not the
+    author tier's 0.5 m; another named reason leaves that bound."""
+    lock = "gives way, named: authored_ground.level yields to the locked airside along a way"
+    for why, fault in ((lock, False), ("gives way, named: its own rows", True)):
+        (off,) = levels_off([Pin(0, 2.0, HIS)], [-0.3], law, {0: why})
+        assert off.fault == fault, why
+
+
 # ── who wins (``law.tables.standing_levels``, ``solve/rows._reduce``) ────
 
 CUT = Source("deck_floor_follow", "deck.cut (RULINGS 2026-11-19s)", ())

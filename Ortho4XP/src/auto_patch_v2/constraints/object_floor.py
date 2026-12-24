@@ -304,7 +304,9 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     """The pins of the vertices only the ``walls`` carry inside a pack's
     authored ground: a face no wider than the band along its higher neighbour
     has no floor left of it, and every vertex inside the author's ground is at
-    the author's height (RULINGS 2026-12-20b) -- the lower where two faces meet.
+    the author's height (RULINGS 2026-12-20b) -- the lower where two faces meet,
+    however near each lies to a vertex the walls of two floors share (MEASURED KPHX
+    33.43496,-111.98760: a rim that went up and down 3.5 m from point to point).
     So is his own edge where a wall alone stands on either side of it; with no
     face of the map beyond, the edge of a floor still there (``left``, the floors
     with a face) is the wall's top at the field.
@@ -329,6 +331,9 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
         for v in ids])
     top = np.array([int(v) in open_side for v in ids]) & edge
     ids, at, top = ids[ok | edge], at[ok | edge], top[ok | edge]
+    two = {int(v) for v in ids if len({
+        f.ref.split("#")[0] for i in planar.vertices[int(v)].incident_faces
+        for f in [planar.faces[i]] if f.role == "retaining_wall"}) > 1}
     best: dict[int, tuple[float, float, bool]] = {}
     tree = shapely.STRtree(at)
     for s, plan in faces:
@@ -339,7 +344,8 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
             zs = s.at(shapely.get_coordinates(at[near])) + stood(planar, 0.0, s.structure)
             far = np.round(shapely.distance(plan, at[near]), 1)
             for v, d, z in zip(ids[near].tolist(), far.tolist(), zs.tolist(), strict=True):
-                best[v] = min((d, z, s.n in g.added), best.get(v, (d, z, True)))
+                q = (0.0 if v in two else d, z, s.n in g.added)
+                best[v] = min(q, best.get(v, q))
     src = Source(GEN, AUTHORED_LEVEL, ("wall",))
     rows: list[Row] = []
     for ours in (False, True):

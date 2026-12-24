@@ -48,7 +48,8 @@ def pad(n, x, z):
 
 
 def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None, dem=None,
-          ends=lambda *_model: (), to_xy=lambda lon, lat: (lon, lat), **models):
+          ends=lambda *_model: (), roads=lambda *_model: (),
+          to_xy=lambda lon, lat: (lon, lat), **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
     where not ``fixed``; an island 40 m square per ``(n, east, height)``."""
     for name, slabs in models.items():
@@ -61,7 +62,7 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
     ground = Ground("", "f", "", tuple(pad(*i) for i in isles), {NAME: DsfRows(
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
     got, lines = AL.grouped(ground, drawn or ground, str(tmp_path), {NAME: text},
-                            to_xy, dem or Dem(), LAW, ends=ends, workers=1)
+                            to_xy, dem or Dem(), LAW, ends=ends, roads=roads, workers=1)
     return got, lines, text
 
 
@@ -103,6 +104,22 @@ def test_a_taxiway_bridge_on_his_ground_is_of_it_at_his_level(tmp_path):
     assert (deck.how, deck.z) == ("his level", 100.0)
     assert {deck.group} == {s.structure for s in got.ground()}
     assert not any("authored_bridge_on_its_own" in ln for ln in lines)
+
+
+def test_a_road_bridge_stands_on_his_ground_at_its_end(tmp_path):
+    """KPHX's road bridge beside a taxiway bridge, 33.436261,-111.991638: at the
+    level of the walls it touches its deck stood 3 m over his pad at its end.  Of
+    the levels he states it takes the one that sets it on that pad; where he drew
+    none at its ends, the one it took before."""
+    def height(end_x):
+        def roads(_dsf, _rows, xy, size):
+            line = np.array([(end_x, 5.0), (end_x, 10.0)])
+            return [("left", line, np.full(2, 7.0), ())] if size > 40.0 else []
+        got, _l, _t = world(tmp_path, [("deck", 45, 0, 0.0, False), ("hall", 105, 0, 100.0, True)],
+                            [(0, 0.0, 100.0), (1, 150.0, 104.0), (2, 200.0, 97.0)], roads=roads,
+                            deck=SPAN + HALL, hall=HALL)
+        return next((p.z, p.how) for p in got.placed if p.name.startswith("deck"))
+    assert (height(170.0), height(300.0)) == ((97.0, "his level"), (100.0, "his level"))
 
 
 def test_a_taxiway_bridge_is_a_group_of_its_own_with_what_rides_on_it(tmp_path):

@@ -63,7 +63,7 @@ def _law(carry: bool) -> Law:
 
 def _solved(law: Law):
     """The solved map: an apron of two cells meeting 20 m west of the line, a
-    car park against its north edge, a terminal across the line at its south
+    car park against its north edge, another past open ground, a terminal across the line at its south
     edge, a runway across the line 400 m south."""
     from auto_patch_v2.solve import Status, solve_design
     frame = Frame("ZZZZ", origin=(LAT0, L), identity_dp=11)
@@ -82,6 +82,8 @@ def _solved(law: Law):
              cell(1, "apron", "west", -90.0, y0, -20.0, y1),
              cell(2, "apron", "east", -20.0, y0, 90.0, y1),
              cell(3, "groundside_pavement", "lot", -60.0, y1, 60.0, y1 + 40.0, "groundside"),
+             cell(6, "groundside_pavement", "lot2", -60.0, y1 + 70.0, 60.0, y1 + 100.0,
+                  "groundside"),
              cell(4, "building", "building7", -60.0, y0 - 50.0, 60.0, y0),
              # a stub on the runway's edge: the runway keeps the corners they share
              cell(5, "stub", "stub1", -20.0, -377.5, 20.0, -340.0))
@@ -134,17 +136,19 @@ def test_the_apron_meets_its_own_limit_across_the_line(on, off):
     assert _worst_apron_grade(off[3]) > 0.05
 
 
-def test_no_face_straddles_the_line_and_only_the_airside_stands_in_the_band(on, off):
+def test_no_face_straddles_the_line_and_only_what_joins_the_airside_stands_in_the_band(on, off):
     surface = on[3]
     vs = {v.id: v for v in surface.vertices}
     inside = 3.0 / (111320.0 * math.cos(math.radians(LAT0)))
-    in_band = set()
+    in_band, lots = set(), set()
     for f in surface.faces:
         lons = [vs[i].ll[1] for i in f.ring]
         assert max(lons) <= L or min(lons) >= L
         if min(abs(x - L) for x in lons) <= inside:
             in_band.add(f.role)
-    assert in_band == {"apron", "building", "stub"}
+            lots |= {f.ref.split("#")[0]} if f.role == "groundside_pavement" else set()
+    assert in_band == {"apron", "building", "stub", "groundside_pavement"}
+    assert lots == {"lot"}          # (the one beside the apron, not the one past the ground)
     assert _line_vertices(surface) and not _line_vertices(off[3])
 
 
@@ -298,6 +302,25 @@ def test_pavement_between_two_pads_of_one_level_crosses_the_line_at_it(role, z):
 def test_pavement_no_one_level_holds_on_both_sides_keeps_its_pins(role, west, east):
     pm = _held_way(west, east, role)[2]
     assert _way_vertices(pm, role) & pm.seam_vertices
+
+
+def test_a_road_that_joins_what_is_carried_is_carried_with_it():
+    """KPHX (33.43627, -112.000): 344.8 on the taxiway and 341.97 on the road four
+    metres on.  A lot past the road goes with it; one that joins neither keeps its
+    pins, and so does the road at the top of a tunnel's ramp."""
+    from auto_patch_v2.planar.seam_carry import carries, joined_ways
+    law = _law(True)
+
+    def cell(n, role, ref, y0, y1):
+        return Cell(n, role, ref, tuple(box(-20.0, y0, 20.0, y1).exterior.coords[:-1]), (),
+                    None, None, "groundside", "fixture", {})
+    cells = [cell(0, "apron", "pav1", 0, 50), cell(1, "service_road", "pav2", 50, 60),
+             cell(2, "parking_lot", "lot3", 60, 90), cell(3, "parking_lot", "lot4", 95, 120),
+             cell(4, "tunnel_ramp", "bore5", 130, 160), cell(5, "service_road", "pav6", 160, 170)]
+    band = box(-4.0, -500.0, 4.0, 500.0)
+    got = joined_ways([band], cells, carries(law, ()), law)
+    assert np.allclose(got.bounds, (-4.0, 50.0, 4.0, 90.0), atol=0.11)
+    assert joined_ways([], cells, carries(law, ()), law).is_empty
 
 
 def test_a_sliver_is_never_merged_across_the_tile_line(on):

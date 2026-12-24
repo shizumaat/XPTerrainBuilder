@@ -46,6 +46,14 @@ Terminal 4 at 337.5 on both sides, pinned at 340.3 to 341.3 between
 (33.435149, -112.000076); the lots on its upper level, 343.3, pinned at 342.0 on a
 line between two survey points 54 m apart (33.434787, -112.000045).
 
+SO IS ONE THAT RUNS ONTO WHAT IS CARRIED (coordinator 2026-12-24): the airside, a
+block it holds or the pack's ground crosses the line at its own level, and a road
+or lot that joins it in the band, at once or through another, pinned there at the
+survey is a step beside it.  MEASURED KPHX: 344.8 on a taxiway and 341.97 four
+metres on (33.43627, -112.000); 344.87 at a terminal and 342.1 one metre on
+(33.43476, -112.000).  Read off the plans alone, no survey: each tile's own run
+frees the same.  Not at a structure cut: its road meets the survey at the top.
+
 ``[emit.seam] carry_structure_cuts = false`` turns every function here into
 a no-op (:func:`carry_roles` is empty): §38's drape everywhere.
 """
@@ -61,12 +69,14 @@ from shapely.ops import unary_union
 
 from ..law import Law
 
-__all__ = ["carry_roles", "carries", "held_ways", "graticule_xy", "centre_lines",
+__all__ = ["carry_roles", "carries", "held_ways", "joined_ways", "graticule_xy", "centre_lines",
            "carried_vertices", "exact_keys"]
 
 #: metres per degree of latitude (the census's and the emitter's figure)
 _M_PER_DEG_LAT = 110540.0
 _M_PER_DEG_LON_EQ = 111320.0
+#: two plans this near one another meet (m; the snap grid closes it)
+_JOIN_M = 0.1
 
 
 def carry_roles(law: Law) -> frozenset[str]:
@@ -81,6 +91,31 @@ def carry_roles(law: Law) -> frozenset[str]:
     cuts = {r for r in law.tables.precedence.roles
             if is_value_role(law, r) and is_structure_role(law, r)}
     return frozenset(cuts | rolled_on_roles(law)) - _runway_roles(law)
+
+
+def joined_ways(bands: _t.Sequence[Polygon], cells: _t.Iterable, carried: _t.Callable,
+                law: Law):
+    """The plan in the ``bands`` of the roads and lots of ``cells`` that join there,
+    at once or through one another, a level that is ``carried`` (:func:`carries`)
+    across the tile line (module doc)."""
+    from ..law.tables import LOT_ROLES, is_structure_role
+    from ..model.planar import PIT_BANK_PREFIX, ROAD_ROLES
+    ways, held = [], []
+    zone = unary_union(bands)
+    for c in cells if carry_roles(law) and not zone.is_empty else ():
+        plan = c.polygon if hasattr(c, "polygon") else Polygon(c.ring, c.holes)
+        if not plan.intersects(zone):
+            continue
+        plan = shapely.make_valid(plan).intersection(zone)
+        if carried(c):
+            if not (is_structure_role(law, c.role) or
+                    (c.ref or "").startswith(PIT_BANK_PREFIX)):
+                held.append(plan)
+        elif c.role in (*ROAD_ROLES, *LOT_ROLES):
+            ways.append(plan)
+    held = unary_union(held)
+    return unary_union([p for p in shapely.get_parts(unary_union([w.buffer(_JOIN_M) for w in ways]))
+                        if p.dwithin(held, _JOIN_M)]).intersection(zone)
 
 
 def held_ways(airport, bands: _t.Sequence[Polygon], lots: _t.Iterable[Polygon], law: Law):
@@ -137,7 +172,8 @@ def carries(law: Law, held: _t.Iterable[str], ways=None) -> _t.Callable[..., boo
     pad the airside HOLDS (``held``: the refs of ``Registries.held``), or a
     face of the pack's authored ground (one height per structure, the tile
     line through it or not) or of ours under a road it draws, with the bank at
-    its open edge, or a road's or a lot's there in ``ways`` (:func:`held_ways`)."""
+    its open edge, or a road's or a lot's there in ``ways`` (:func:`held_ways`,
+    :func:`joined_ways`)."""
     from ..law.tables import LOT_ROLES, is_rigid_role
     from ..model.structures import on_pack_ground
     from ..model.planar import PIT_BANK_PREFIX, ROAD_ROLES, pad_block

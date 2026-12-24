@@ -110,7 +110,8 @@ edge_segments = 2048
 # seam-cut-carry-20261211.md): the faces of a value role that is a structure,
 # of the pavement aircraft roll on but the runway, whose law reads the pins, of
 # a building the airside holds, and of a road or a lot one structure holds on both
-# sides (``planar/seam_carry.carries``, ``held_ways``), are kept in the band, split at the
+# sides or that joins any of these in the band (``planar/seam_carry.carries``,
+# ``held_ways``, ``joined_ways``), are kept in the band, split at the
 # graticule line, their band-edge vertices free; every mesh
 # edge station inside the carried span is a patch vertex
 # (``emit/seam_stations``), so both tiles build one edge.  ``false`` restores

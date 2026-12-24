@@ -428,7 +428,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.geom.plate_bands",
         "auto_patch_v2.geom.plate_heights",
         "auto_patch_v2.geom.proportions",
-        "auto_patch_v2.geom.ramp_grade",
         "auto_patch_v2.geom.ramp_profile",
         "auto_patch_v2.geom.rotated_rect",
         "auto_patch_v2.geom.shape_class",
@@ -4698,7 +4697,7 @@ for _stages, _names in (
         ("classify shapes constraints.assembly verify",
          "airport.road_descent geom.item_memo"),
         ("classify",
-         "geom.pad_base_slope geom.ramp_grade"),
+         "geom.pad_base_slope"),
         ("classify shapes constraints.assembly emit verify",
          "geom.pad_front geom.proportions"),
 ):

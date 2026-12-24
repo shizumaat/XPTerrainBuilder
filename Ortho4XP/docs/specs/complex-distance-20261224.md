@@ -13,7 +13,8 @@ Owner's words: RULINGS 2026-12-24a (branch claude/project-thread-zad9bu). Plan o
 2. Every shape and every fixed-height row in a complex has that complex's number: one height change
    each, by the existing `_net` / `_lean` / `_pull`. Thresholds move last and least (2026-12-21b).
 3. A fixed row: the complex nearest to its outline (else its lowest corner) within the distance, else
-   it is alone and follows the ground at its place.
+   it is alone and follows the ground at its place. What the file says nothing near, a fixed model or
+   a chain of large models over the ground, is one only where it touches.
 4. A model over the ground that belongs to a complex keeps the author's height (`joined`) and moves
    with it; one that is loose (cart, lamp, car), a fence, or with nothing else near stays on the
    ground. Its height is found by `_Heights` as before. MEASURED: one zero per complex would match at

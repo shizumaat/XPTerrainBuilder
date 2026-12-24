@@ -149,7 +149,9 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
         at = _level(seam, mine) if k <= n else (None, 0, ())
         known = mine[on[mine] & np.isfinite(held[of[mine], 0])]
         if k <= n and len(known):
-            h, whose = map(float, held[np.bincount(of[known]).argmax()])
+            # (the height most of it stands at, however many models draw it)
+            rows, row = np.unique(held[of[known]], axis=0, return_inverse=True)
+            h, whose = map(float, rows[np.bincount(row.ravel()).argmax()])
             at = round(h, 3), int(whose), at[2] or (1.0, len(known), h, h)
         there = mine[lab[i[mine], j[mine]] == k] if k <= n else mine[:0]
         foot = np.zeros(len(origins))
@@ -165,10 +167,14 @@ def _on_level(pts: np.ndarray, of, i, j) -> np.ndarray:
     """Which points stand on the level: those at it, and a wall's under it
     with more of its model over them (a skirt let into the ground).  A model
     that is itself under the level there lies on lower ground (MEASURED KPHX:
-    the walls of a track 5.5 m down carried a pad of ours over its rails)."""
-    at = np.abs(pts[:, 2]) <= ON_LEVEL_M
+    the walls of a track 5.5 m down carried a pad of ours over its rails); and
+    a face on its way down through the level stands on nothing there (the same
+    track carried on its walls, where it comes down past its own zero: a pad of
+    430 m2 up to its underside, 5.5 m over the road beside it)."""
+    stands = pts[:, 4] >= -ON_LEVEL_M
+    at = (np.abs(pts[:, 2]) <= ON_LEVEL_M) & stands
     under = np.flatnonzero((pts[:, 3] == _FOOT) & (pts[:, 2] < -ON_LEVEL_M))
-    over = pts[:, 2] >= -ON_LEVEL_M
+    over = (pts[:, 2] >= -ON_LEVEL_M) & stands
     rows, cols = int(i.max()) + 3, int(j.max()) + 3
     key = (of.astype(np.int64) * rows + i + 1) * cols + j + 1
     drawn = np.unique(key[over])
@@ -436,7 +442,8 @@ def _clashes(new: list[Shape], pads: list[dict]) -> None:
 def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
             ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """``(points, origins, of, held)``: the points of the large models over
-    ground of ours, east, north, over their origin's ground, and their kind;
+    ground of ours, east, north, over their origin's ground, their kind and how
+    far down their faces run (:func:`_points`);
     the origins, and each point's among them; and per origin the level its
     model moves at with a structure and which (``group``: his height of the
     model's zero and the structure, per row; nan: none)."""
@@ -459,19 +466,20 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
                 continue
             hdg, over = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))
             e, n = place(at, float(hdg), m[:, 0], m[:, 2])
-            pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3]])
+            pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3], m[:, 4] + over])
             origins.append(tuple(at))
             z, whose = group.get((dsf, _o), (np.nan, _NONE))
             held.append((z - over, whose))
     of = np.repeat(np.arange(len(pts)), [len(p) for p in pts])
-    return (np.concatenate(pts) if pts else np.zeros((0, 4)),
+    return (np.concatenate(pts) if pts else np.zeros((0, 5)),
             np.array(origins, float).reshape(-1, 2), of, np.array(held, float).reshape(-1, 2))
 
 
 def _points(path: str) -> "np.ndarray | None":
-    """``(n, 4)`` points over a model's solid triangles as it is drawn from
-    near by, x, y, z and kind, one per half cell and :data:`_SLICE_M` of
-    height; ``None`` for a small one or none (a stand-in for afar)."""
+    """``(n, 5)`` points over a model's solid triangles as it is drawn from
+    near by, x, y, z, kind and how far down its face runs (:func:`_runs_down_to`),
+    one per half cell and :data:`_SLICE_M` of height; ``None`` for a small one
+    or none (a stand-in for afar)."""
     try:
         if stand_in(path):
             return None
@@ -489,7 +497,10 @@ def _points(path: str) -> "np.ndarray | None":
     a = np.maximum(np.linalg.norm(n, axis=1), 1e-9)
     # X-Plane draws a face whose corners run clockwise seen from its front
     kind = np.where(np.abs(n[:, 1]) <= _LEVEL * a, _FOOT, np.where(n[:, 1] < 0.0, _UP, _DOWN))
-    p = np.concatenate([_spread(t[kind == k], k) for k in (_UP, _DOWN, _FOOT)])
+    low = _runs_down_to(t, kind == _FOOT)
+    # (of two faces with a point at one place the one that stands is kept: it comes first)
+    p = np.concatenate([_spread(t[m], k, low[m]) for stands in (np.isinf(low), np.isfinite(low))
+                        for k in (_UP, _DOWN, _FOOT) for m in [stands & (kind == k)]])
     if not len(p):
         return None
     key = np.floor(np.c_[p[:, [0, 2]] * 2.0 / CELL_M, p[:, 1] / _SLICE_M, p[:, 3]]).astype(np.int64)
@@ -498,28 +509,53 @@ def _points(path: str) -> "np.ndarray | None":
     return p[np.unique(one, return_index=True)[1]]
 
 
-def _spread(t: np.ndarray, kind: int) -> np.ndarray:
+def _runs_down_to(t: np.ndarray, wall: np.ndarray) -> np.ndarray:
+    """How far down each of the triangles ``t`` runs that stands on no level,
+    with those it is joined to at a corner: a face that climbs, a ``wall`` none
+    of whose edges along it is level (a building's stand on a level foot); inf:
+    it stands."""
+    e = t - np.roll(t, 1, axis=1)
+    level = np.abs(e[:, :, 1]) <= 2.0 * ON_LEVEL_M
+    along = np.hypot(e[:, :, 0], e[:, :, 2]) > _SAME_M
+    low = np.full(len(t), np.inf)
+    runs = np.flatnonzero(~np.where(wall, (level & along).any(1), level.all(1)))
+    if len(runs):
+        at = np.unique(np.round(t[runs].reshape(-1, 3) / _SAME_M).astype(np.int64), axis=0,
+                       return_inverse=True)[1].reshape(-1, 3)
+        _k, one = connected_components(sparse.coo_matrix(
+            (np.ones(2 * len(at)), (at[:, [0, 0]].ravel(), at[:, [1, 2]].ravel())),
+            shape=(at.max() + 1,) * 2), directed=False)
+        least = np.full(_k, np.inf)
+        np.minimum.at(least, one[at[:, 0]], t[runs, :, 1].min(1))
+        low[runs] = least[one[at[:, 0]]]
+    return low
+
+
+def _spread(t: np.ndarray, kind: int, low: "np.ndarray | float" = np.inf) -> np.ndarray:
     """Points no further apart than half a cell over the triangles ``t``; of a
-    wall (:data:`_FOOT`) its edges, near the level alone."""
-    if kind == _FOOT:
-        t = t[t[:, :, 1].min(1) <= ON_LEVEL_M] if len(t) else t
+    wall (:data:`_FOOT`) its edges, near the level alone.  Each with its kind
+    and the ``low`` of its triangle (:func:`_runs_down_to`)."""
+    low = np.broadcast_to(low, len(t))
+    if kind == _FOOT and len(t):
+        near = t[:, :, 1].min(1) <= ON_LEVEL_M
+        t, low = t[near], low[near]
     e = t - np.roll(t, 1, axis=1)
     # (a wall's edges in height too: one that crosses the level has a point at it)
     side = np.linalg.norm(e if kind == _FOOT else e[:, :, [0, 2]], axis=2
                           ).max(1, initial=0.0) if len(t) else np.zeros(0)
     reps = np.clip(np.ceil(2.0 * side / CELL_M).astype(int), 1, 2000)
-    out = [np.zeros((0, 4))]
+    out = [np.zeros((0, 5))]
     for r in np.unique(reps):
         u = np.arange(r + 1) / r
         a, b = np.meshgrid(u, u) if kind != _FOOT else (np.r_[u, 0 * u, u], np.r_[0 * u, u, 1 - u])
         uv = np.c_[a.ravel(), b.ravel()]
         uv = uv[uv.sum(1) <= 1.0 + 1e-9]
-        k = t[reps == r]
+        k = np.flatnonzero(reps == r)
         for q in np.array_split(k, len(k) * len(uv) // 4_000_000 + 1):
-            a, b, c = (q[:, None, i] for i in range(3))
+            a, b, c = (t[q][:, None, i] for i in range(3))
             p = (a + uv[None, :, :1] * (b - a) + uv[None, :, 1:] * (c - a)).reshape(-1, 3)
-            p = p[p[:, 1] <= ON_LEVEL_M] if kind == _FOOT else p
-            out.append(np.c_[p, np.full(len(p), float(kind))])
+            p = np.c_[p, np.full(len(p), float(kind)), np.repeat(low[q], len(uv))]
+            out.append(p[p[:, 1] <= ON_LEVEL_M] if kind == _FOOT else p)
     return np.concatenate(out)
 
 

@@ -38,7 +38,8 @@ def model(path, *slabs, lod=None):
 
 def areas(tmp_path, rows, ground=None, **models):
     for name, slabs in models.items():
-        model(tmp_path / f"{name}.obj", *slabs)
+        if slabs:
+            model(tmp_path / f"{name}.obj", *slabs)
     names = list(models)
     dump = "\n".join([f"OBJECT_DEF {n}.obj" for n in names] + [
         f"OBJECT {names.index(n)} {e} {no} 0" if over is None else
@@ -188,6 +189,44 @@ def test_two_halls_under_one_track_have_two_levels(tmp_path):
     flat = with_pads(g, got, Dem())
     assert sorted(p["level"] for p in flat.pads) == [90.0, 95.0]
     assert all(p["clash"] == 0.0 and not p["own_shift"] for p in flat.pads)
+
+
+def _run(path, *corners, wide=4.0, deep=3.0):
+    """A deck ``wide`` over side walls ``deep`` through ``corners`` (x, y up)."""
+    v, idx = [], []
+    for (x0, y0), (x1, y1) in zip(corners, corners[1:]):
+        for quad in (((x0, y0, 0.0), (x1, y1, 0.0), (x1, y1, wide), (x0, y0, wide)),
+                     *(((x0, y0, z), (x1, y1, z), (x1, y1 - deep, z), (x0, y0 - deep, z))
+                       for z in (0.0, wide))):
+            idx += [len(v) + k for k in (0, 1, 2, 0, 2, 3)]
+            v += quad
+    path.write_text("\n".join(
+        ["I", "800", "OBJ", "", f"POINT_COUNTS {len(v)} 0 0 {len(idx)}"]
+        + [f"VT {x} {y} {z} 0 1 0 0 0" for x, y, z in v] + [f"IDX {i}" for i in idx]
+        + [f"TRIS 0 {len(idx)}"]) + "\n", encoding="utf-8", newline="\n")
+
+
+@pytest.mark.parametrize("corners, stands", [
+    (((0, 8.0), (60, 0.2), (150, -7.0)), False),     # (on its way down through its own zero)
+    (((0, 8.0), (60, 0.0), (150, 0.0)), True),     # (down to its own zero, and on along it)
+])
+def test_a_track_that_only_comes_down_through_its_level_has_no_pad(tmp_path, corners, stands):
+    """KPHX: the Sky Train on its walls at Terminal 3 comes down past the
+    model's zero: a flat pad of 430 m2 there, up to its underside."""
+    _run(tmp_path / "track.obj", *corners)
+    _g, got = areas(tmp_path, [("track", 0, 0, None)], track=())
+    laid = sum(a.stands.area for a in got)
+    assert laid > 300.0 if stands else laid < 60.0
+
+
+def test_a_level_is_the_one_most_of_it_stands_at_not_its_largest_model_s(tmp_path):
+    """KPHX: Terminal 3, drawn as twenty models at one height, was put at the
+    height of the one track model on its patch, 0.19 m higher."""
+    rows = [("part", 0, 0, None), ("part", 14, 0, None), ("part", 28, 0, None),
+            ("track", 0, 6, None)]
+    held = _held((90.0, 1), (90.0, 1), (90.0, 1), (90.2, 1), how="his ground")
+    _g, got = areas(tmp_path, rows, held, part=[(0, 0, 14, 12, 0.0)], track=[(0, 0, 42, 6, 0.0)])
+    assert [a.level for a in got] == [90.0]
 
 
 def test_an_origin_off_its_plan_has_a_disc_never_in_another_pad(tmp_path):

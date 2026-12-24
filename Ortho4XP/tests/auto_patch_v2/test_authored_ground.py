@@ -800,6 +800,12 @@ def test_the_terrain_fit_reads_no_floor():
     ground = N(dem=N(z_many=lambda x, y: np.full(np.shape(x), 11.0)))
     fit = _terrain(Ground("", "", "", shapes, {}), Law.for_airport(ICAO), ground)
     assert fit == {1: (pytest.approx(1.0), pytest.approx(0.0))}
+    # (the top of a rail's embankment 7 m over the survey is no place his ground meets
+    # it: KPHX 33.43314,-112.03613; alone it is all there is to read)
+    top = Shape("pad", 1, 92, ring(shapely.box(200, 0, 900, 100)), (18.0,) * 4)
+    for of, want in (((*shapes, top), 1.0), ((top,), -7.0)):
+        fit = _terrain(Ground("", "", "", of, {}), Law.for_airport(ICAO), ground)
+        assert fit == {1: (pytest.approx(want), pytest.approx(0.0))}
 
 
 @pytest.mark.parametrize("slope,beside,seated", [
@@ -1696,6 +1702,14 @@ def test_the_author_s_ground_holds_at_his_hangar_and_the_rest_is_ours():
     met = shapely.union_all([s.line for s in g.of("contact") if s.meets == "airside"])
     assert met.length == pytest.approx(4 * 30.0 + 2 * np.pi * 5.0, rel=0.02)
     assert any(set(s.z) == {99.0} for s in g.of("contact"))
+    # (his ramp under the apron is the apron's, his cut goes down through it: KPHX
+    # 33.436280,-111.998000, a garage's ramp had no floor under 6 m of apron)
+    for cls, held in (("ramp", 0.0), ("cut", 240.0)):
+        ramp = Shape("floor", 0, 3, tuple(shapely.box(20, 150, 60, 156).exterior.coords[:-1]),
+                     (93.0, 98.0, 98.0, 93.0), cls=cls)
+        q = at_objects(N(**{**vars(field), "authored_ground": dataclasses.replace(
+            g, shapes=(*g.shapes, ramp))}), cells, law, [])
+        assert q.own(ramp).area == pytest.approx(held, abs=1.0), cls
     plain = Ground("", "", "", (whole,), {})
     assert AG.at_standing_objects(plain, 5.0, 2.0) == (plain, "")
     assert at_objects(N(**{**vars(field), "authored_ground": plain}), cells, law, []) is plain

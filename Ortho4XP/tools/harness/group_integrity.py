@@ -385,7 +385,7 @@ def _g10_g11(pr: Products) -> tuple:
     bad = sorted(open_ + split, key=lambda w: -abs(w["gap_m"]))
     # (a kerb that follows the ground: where along it is farthest off)
     along = {q["models"][0]: max(q["cells"], key=lambda c: abs(c[2]))
-             for q in pr.authored.get("lying", ())}
+             for q in pr.authored.get("lying", ()) if q["cells"]}
     foot = [(round(along[k][2], 2), m["name"], "{},{}".format(*along[k])) if k in along else
             (round(s[0] + m["foot"] - m["ours"] - m["over_his"], 2), m["name"],
              f"{m['lat']},{m['lon']}") for k, (m, s) in enumerate(zip(models, seats, strict=True))

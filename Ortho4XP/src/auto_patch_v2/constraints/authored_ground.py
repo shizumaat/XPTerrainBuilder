@@ -573,6 +573,10 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
     models alone: where they stand, his ground there or their lowest point.
     What meets the airside is read there alone: the touch points set the height.
     A bridge: where its ends meet the survey (:func:`_ends_terrain`).
+    An edge a storey or more over the survey is the top of an embankment or of a
+    deck, no place his ground meets it, and says nothing beside one that is not
+    (MEASURED KPHX 33.43314,-112.03613: a rail's embankment, 7.6 m up, read as his
+    ground put two road bridges level with theirs 6.3 m down).
     The spread is infinite where nothing could be read."""
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     gap = NEAR_M
@@ -591,7 +595,9 @@ def _terrain(g, law: Law, airport: Airport) -> dict[int, tuple[float, float]]:
                 xy = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n,
                                                             normalized=True))
                 off.append(_dem(airport, xy[:, 0], xy[:, 1]) - s.at(xy))
-        return _middle(np.concatenate(off))
+        d = np.concatenate(off)
+        down = d > -storey_m(law)
+        return _middle(d[down] if down.any() else d)
     for k, shapes in by.items():
         rim = shapely.MultiPolygon(polygon_parts_with_area(shapely.union_all(
             [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")]))
@@ -834,13 +840,24 @@ def _lying(pm: PlanarMap, g: Ground, of, z, law: Law, to_ll, dem) -> list[dict]:
     (``n``), its own and its riders' in ``models``, the ``moves_mm`` of its cells, and
     per cell ``[lat, lon, metres it stands off that height]``
     (``cells``).  One that stands within ``split_tol_m`` of it everywhere by
-    its group's shift alone keeps that."""
+    its group's shift alone keeps that.  A track between two structures
+    (:meth:`Bend.between`) follows no ground: ``ends``, each ``[lat, lon, its
+    shift]``, and the ``grade`` it takes between them."""
     tol = float(law.tables.structures.placement.split_tol_m)
     kept = _dc.replace(g, shapes=tuple(
         _dc.replace(s, z=tuple(h + of[s.structure] for h in s.z))
         for s in g.ground() if s.n not in g.added))
     out = []
     for n, b in enumerate(g.lying):
+        if b.ends:
+            moves, grade = b.between(of)
+            if abs(np.ptp([of[k] for *_xy, k in b.ends])) > tol:
+                out.append({"n": n, "models": [k for k, _axes in b.frames], "cells": [],
+                            "moves_mm": np.round(1000.0 * moves).astype(int).tolist(),
+                            "grade": round(grade, 5), "ends": [
+                                [*(round(float(v), 6) for v in to_ll(x, y)), of[k]]
+                                for x, y, k in b.ends]})
+            continue
         now = kept.height(b.at_xy)
         if g.ours is not None:
             now[shapely.contains_xy(g.ours, *b.at_xy.T)] = math.nan
@@ -966,6 +983,10 @@ def lines(rec: dict) -> list[str]:
     out += [f"authored ground: contact {name} lies on the tile edge, which keeps its own height, "
             f"{off:+.2f} m off, at {lat:.6f},{lon:.6f}"
             for name, lat, lon, off in rec.get("tile_seam", ())]
+    out += [f"authored_track_between: {rec['models'][q['models'][0]][0]} takes a grade of "
+            f"{100.0 * q['grade']:.2f} % more between " + " and ".join(
+                "{:+.2f} m at {:.6f},{:.6f}".format(e[2], *e[:2]) for e in q["ends"])
+            for q in rec.get("lying", ()) if q.get("ends")]
     return out + [f"authored ground: {name} lies under a runway: {m2:.0f} m2 at {lat:.6f},{lon:.6f}"
                   + (f", worst {dz:+.2f} m from the file" if dz is not None else "")
                   + "; the runway keeps its own law there"

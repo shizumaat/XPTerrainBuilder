@@ -656,7 +656,7 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     turn = np.arange(8) * np.pi / 4.0
     ring = past_m * np.column_stack([np.cos(turn), np.sin(turn)])
 
-    def facing(s, p, ground, lies=0.0):
+    def facing(s, p, ground, lies):
         """The edge of the face ``p`` that ``ground`` meets, and what that lies over
         ``s`` at points of it, his heights ``lies`` lower than they will be."""
         beyond = areal_part(ground.intersection(shapely.box(*p.buffer(band + past_m).bounds)))
@@ -698,7 +698,11 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         low = s.n not in g.added and g.on_road(s)
         if s.structure not in kept and not low:
             continue
-        edge, rise = facing(s, p, paved)
+        # (his own ground where it will stand, not where he drew it: MEASURED KPHX
+        # 33.436271,-111.998247, a wall across the top of a ramp that meets its road;
+        # a storey off is another floor, no way he will move)
+        lies = kept.get(s.structure, 0.0) if s.n not in g.added else 0.0
+        edge, rise = facing(s, p, paved, lies if abs(lies) < storey_m(law) else 0.0)
         street_edge, over = ((shapely.LineString(), rise) if low or s.n in g.added
                              else facing(s, p, foot(s, p), kept[s.structure]))
         # (behind a wall model: any ground, and no storey asked)

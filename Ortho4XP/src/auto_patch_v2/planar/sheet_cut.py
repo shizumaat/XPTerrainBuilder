@@ -30,15 +30,17 @@ __all__ = ["Sheets", "sheet_register", "sheet_counts", "walled_gids"]
 
 
 def walled_gids(airport: _t.Any, law: _t.Any) -> frozenset:
-    """The groups a GRADED LEVEL may be cut for: those holding a
-    wall-enclosed pocket (``airport/walled_apron.walled_aprons``, whether
-    or not it rises).  RULINGS 2026-12-09l Q1 answers the pack's shelf and
+    """The groups a GRADED LEVEL may be cut for: those whose wall-enclosed
+    apron rises to their door (``airport/walled_apron.rising_aprons``; one
+    that stays has its root at the apron: MEASURED KATL ``building27``, nine
+    sheets under an apron that stays put 30 steps of up to 4.4 m in the
+    terminal's own roads).  RULINGS 2026-12-09l Q1 answers the pack's shelf and
     bank at its retaining wall's foot (LDSP); a sloped skin of a group with
     no retaining wall over the airside -- HECA's terminal curb drive, the
     roads running 8-10 m under it -- is no ground of ours (lane
     lgradedwall)."""
-    from ..airport.walled_apron import walled_aprons
-    return frozenset(int(wa.gid) for wa in walled_aprons(airport, law))
+    from ..airport.walled_apron import rising_aprons
+    return frozenset(int(wa.gid) for wa in rising_aprons(airport, law))
 
 
 class Sheets:

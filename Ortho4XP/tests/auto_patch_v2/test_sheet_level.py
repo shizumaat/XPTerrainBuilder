@@ -64,9 +64,9 @@ def test_graded_levels_only_for_groups_holding_a_walled_pocket(monkeypatch):
 
     pockets = (types.SimpleNamespace(gid=61), types.SimpleNamespace(gid=61),
                types.SimpleNamespace(gid=7))
-    monkeypatch.setattr(wa_mod, "walled_aprons", lambda airport, law: pockets)
+    monkeypatch.setattr(wa_mod, "rising_aprons", lambda airport, law: pockets)
     assert sheet_cut.walled_gids(object(), None) == frozenset({61, 7})
-    monkeypatch.setattr(wa_mod, "walled_aprons", lambda airport, law: ())
+    monkeypatch.setattr(wa_mod, "rising_aprons", lambda airport, law: ())
     assert sheet_cut.walled_gids(object(), None) == frozenset()
 
 

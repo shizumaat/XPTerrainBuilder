@@ -356,12 +356,18 @@ def _door_seat(surf: _Surface, rec: _t.Any, held_d: _t.Mapping[int, float]
     return a - float(door.y), "airside", len(got), [p for _z, _h, p in got]
 
 
-def _aloft(y: float, own: _t.Sequence[_t.Any], rec: _t.Any, storey: float) -> bool:
+def _aloft(y: float, own: _t.Sequence[_t.Any], rec: _t.Any, storey: float,
+           walled: _t.Container[int] = ()) -> bool:
     """Does the door line's wall level ``y`` stand more than one ``storey``
     over every floor of the group -- each pad's ``y_k`` and the record's
     root level (RULINGS 2026-12-18b (6): the storey bound)?  Walls reaching
     DOWN to the apron under a raised floor are its door (KPHX g40133:
-    floor +4.4, walls at 0)."""
+    floor +4.4, walls at 0).  A group of ``walled`` (it holds a wall-enclosed
+    apron, ``airport/walled_apron``) is never aloft: its own wall stands from
+    the lower ground up to the door and holds the apron there (LDSP g61: door
+    +3.0 over a root at -2.0)."""
+    if walled and int(rec.gid) in walled:
+        return False
     ys = [float(p.yk) for p in own]
     if getattr(rec, "root_y", None) is not None:
         ys.append(float(rec.root_y))
@@ -549,7 +555,8 @@ def _unframed(airport: _t.Any, recs: _t.Sequence[_t.Any]) -> list[int]:
 
 def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                 levels: _t.Mapping[int, float], out_rep: "dict | None" = None,
-                floor_reads: "tuple | None" = None) -> list[GroupSeat]:
+                floor_reads: "tuple | None" = None,
+                walled: _t.Container[int] = ()) -> list[GroupSeat]:
     """Every non-excepted group's seat and the pads it owns (module doc),
     from the GROUP RECORDS (``Airport.group_records``; their ``under_keys``
     and ``adapted_pids`` as ``airport/group_record.with_planar`` set them).
@@ -559,8 +566,10 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
     ``held_off`` (a held pad a storey off the door
     line's zero), ``no_riser``.  Rules 0 and 4-6 and ``isolated`` come out
     with their ``read`` (module doc).  ``floor_reads``: rule 1's floor zeros
-    and rule 3b's floor body, ``airport/group_floor.floor_reads`` (read by
-    the orchestrator: ``constraints`` may not import ``airport``)."""
+    and rule 3b's floor body, ``airport/group_floor.floor_reads``; ``walled``:
+    the groups whose walled apron rises, ``planar/sheet_cut.walled_gids``
+    (both read by the orchestrator: ``constraints`` may not import
+    ``airport``)."""
     from ..law.tables import storey_m
     from ..model.group_record import class_counts
     from ..model.planar import face_vertex_set
@@ -615,7 +624,7 @@ def seat_groups(planar: PlanarMap, law: Law, airport: _t.Any,
                 rep["floor_door"] += int(abs(on[0] - door[0]) > 1e-9)
                 y_door += door[0] - on[0]
                 door = on
-        if door is not None and _aloft(y_door, own, rec, storey):
+        if door is not None and _aloft(y_door, own, rec, storey, walled):
             # a door line more than a storey over every floor of the group
             # (its pads, its root) is a wall over the apron, never its floor
             # (RULINGS 2026-12-18b (6), 12-18e (2)): rules 2-3b seat it
@@ -1001,13 +1010,14 @@ def _pad_heads(law: Law) -> frozenset[str]:
 def group_seat_rewrite(planar: PlanarMap, law: Law, airport: _t.Any, cs: _t.Any,
                        levels: _t.Mapping[int, float],
                        free: _t.Collection[int] = (), *,
-                       floor_reads: "tuple | None") -> "tuple[_t.Any, dict]":
+                       floor_reads: "tuple | None",
+                       walled: _t.Container[int]) -> "tuple[_t.Any, dict]":
     """BETWEEN THE STAGES: every group seated (:func:`seat_groups`) and its
     pads pinned (:func:`pin_pads`).  The report carries EVERY seat
     (``seats``, :func:`published`'s input; spec §3.3), the seat conflicts
     (R6), the unseated groups and the counts (``by_source`` over all)."""
     rep: dict[str, _t.Any] = {}
-    seats = seat_groups(planar, law, airport, levels, rep, floor_reads)
+    seats = seat_groups(planar, law, airport, levels, rep, floor_reads, walled)
     rep.update(seats=(), groups=len(seats),
                by_source={k: sum(1 for s in seats if s.source == k) for k in _SOURCES})
     if not seats:

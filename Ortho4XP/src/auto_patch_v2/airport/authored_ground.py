@@ -44,7 +44,6 @@ from ..geom.authored_ground import (
 from ..geom.deck_end_edge import end_edge
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
-from ..law.tables import storey_m
 from ..model.airport import Building
 from ..model.placement import (
     KIND_MSL,
@@ -991,13 +990,14 @@ def _upright(v: np.ndarray, f: np.ndarray) -> np.ndarray:
 
 def between_walls(ground: Ground, models: "Models", law) -> frozenset[int]:
     """His ramps, roads, banks and cuts (:attr:`Shape.key`) that lie BETWEEN THE WALLS of
-    his models, a wall a storey high within the object pad along most of their edge:
+    his models, a wall ``wall_min_h_m`` high within the object pad along most of their edge:
     the models ride on the ground, so the file outlines none, and it is his ramp
     that they stand to (owner RULINGS 2026-12-24b, 22b.  MEASURED KPHX
     33.434554,-112.006729: a ramp between a garage's walls was dropped and the apron
     lay flat over it; six stand so, 0.61 to 1.00 of their edge walled, the five
     that lie in the open 0.07 at most)."""
-    reach = float(law.tables.structures.building_pad.author_object_pad_m)
+    pad = law.tables.structures.building_pad
+    reach, share = float(pad.author_object_pad_m), float(pad.author_walled_min_share)
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     whole = {k: shapely.union_all([s.polygon for s in v]).boundary
              for k, v in ground.drawn().items() if v[0].cls in _WHOLE}
@@ -1006,14 +1006,15 @@ def between_walls(ground: Ground, models: "Models", law) -> frozenset[int]:
     near = shapely.union_all(list(whole.values())).buffer(reach)
     shapely.prepare(near)
     q = models.walls(((name, r, 0.0) for name in sorted(ground.objects)
-                      for r in models.rows(name)), storey_m(law))
+                      for r in models.rows(name)),
+                     float(law.tables.structures.outline_groups.wall_min_h_m))
     lines = shapely.linestrings(q[:, :4].reshape(-1, 2, 2))
     tree = shapely.STRtree(lines[shapely.intersects(near, lines)])
     out = []
     for k, edge in whole.items():
         at = shapely.points(shapely.get_coordinates(shapely.segmentize(edge, step)))
         by = np.unique(tree.query(at, "dwithin", distance=reach)[0])
-        if 2 * len(by) > len(at):
+        if len(by) > share * len(at):
             out.append(k)
     return frozenset(out)
 

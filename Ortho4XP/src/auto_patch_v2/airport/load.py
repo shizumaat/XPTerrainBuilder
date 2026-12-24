@@ -872,9 +872,11 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         ground = _authored.bridged(_links.on_our_pads(
             _undersides.with_pads(ground, areas, dem), dem, law), models, ways, law,
             _authored.landed(roads, drawn, dem, law))
-        ground, osm_ways, trench = _undersides.trenched(ground, models, osm_ways, dem, law)
+        ground, trench = _undersides.trenched(
+            _undersides.on_roads(ground, osm_ways, dem, law), models, law)
         if trench:
             print(f"[authored-ground] {icao}: {trench}")
+        osm_ways = _undersides.ways_off(ground, osm_ways)
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
                sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),

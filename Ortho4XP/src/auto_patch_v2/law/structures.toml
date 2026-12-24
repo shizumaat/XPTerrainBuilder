@@ -759,6 +759,7 @@ author_furniture_m        = 1.0    # ... and a model that rises less than this o
 author_road_max_width_m   = 25.0   # a shape its author drew is a ROAD STRIP no wider than this, with ... (classify/rules.toml [service] free_max_width_m's figure)
 author_road_min_share     = 0.6    # ... a mapped road along this share of its length ([lot] through_min_fraction's figure), or
 author_road_min_aspect    = 6.0    # ... this many times as long as it is wide ([groundside] road_ribbon_min_aspect's figure) (2026-12-22b)
+author_walled_min_share   = 0.5    # his ramp, road, bank or cut with walls of his models along more than this share of its edge lies BETWEEN walls and is kept whole, whatever stands on it (2026-12-24b): a shape as long as it is wide or longer, walled on both sides, has at least half its edge walled; walled on one side alone it has less, the reach round its corners aside
 author_apron_reach_m      = 60.0   # ... and a page is apron this far from a taxi route or a stand, or where the map draws an apron; past that it is car park
 min_area_m2               = 250.0  # tiny pads fold into their host (08-24 :1687; PAD_MIN_AREA_M2)
 # THE TERMINAL PAD TAKES ITS JETWAYS (owner RULINGS 2026-10-16b (1)): a pad

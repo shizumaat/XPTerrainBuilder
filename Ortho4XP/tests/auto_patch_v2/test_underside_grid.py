@@ -8,7 +8,13 @@ import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
-from auto_patch_v2.airport.underside_grid import trenched, undersides_of, with_pads
+from auto_patch_v2.airport.underside_grid import (
+    on_roads,
+    trenched,
+    undersides_of,
+    ways_off,
+    with_pads,
+)
 from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
 
 
@@ -403,7 +409,9 @@ def _trench(tmp_path, *shapes, ways=(), more=()):
                  for k, (pts, tags) in enumerate(ways, start=1))
     dem = N(z_many=lambda x, y: np.full(np.shape(x), 106.0))
     models = Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
-    return trenched(ground, models, ways, dem, Law.for_airport("TEST"))
+    law = Law.for_airport("TEST")
+    ground, line = trenched(on_roads(ground, ways, dem, law), models, law)
+    return ground, ways_off(ground, ways), line
 
 
 ALONG = (((-300.0, 0.0), (300.0, 0.0)), {"highway": "service"})
@@ -450,3 +458,14 @@ def test_his_ramp_in_a_trench_keeps_its_slope_and_ground_at_the_survey_is_no_tre
     for none in ([], [(ALONG[0], {"highway": "service", "layer": "1", "bridge": "yes"})]):
         g, _ways, line = _trench(tmp_path, ways=none)
         assert not line and not g.roads and len(g.ground()) == 1
+
+
+@pytest.mark.parametrize("foot, held", [(0.0, True), (1.9, True), (2.1, False)])
+def test_a_wall_stands_on_the_level_its_foot_comes_down_to(foot, held):
+    """KPHX: a trench's wall drawn as a base and what stands on it, its foot on a
+    verge 0.7 m up; what hangs a wall's height over the floor is an opening."""
+    from auto_patch_v2.airport.underside_grid import _stands
+    q = np.array([[2.5, 0.0, 2.5, 9.0, 100.0 + foot, 101.0 + foot],
+                  [2.5, 0.0, 2.5, 9.0, 101.0 + foot, 106.0]])
+    got = _stands(q, 100.0, 2.0, np.zeros(2), (6, 9))
+    assert got.any() == held and not got[[0, 1, 3, 4, 5]].any()

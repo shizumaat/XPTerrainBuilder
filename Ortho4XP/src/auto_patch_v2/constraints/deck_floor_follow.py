@@ -163,13 +163,14 @@ def _edge_points(o, u, w, step: float) -> list[tuple[float, float]]:
 
 
 def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, law=None,
-                         roads: _t.Sequence[_t.Mapping] = ()) -> tuple[_t.Any, _StageTwo]:
+                         roads: _t.Sequence[_t.Mapping] = (), dem=None
+                         ) -> tuple[_t.Any, _StageTwo]:
     """``(cs with the generated decks' floor pins moved, _StageTwo)``
     (module doc).  ``levels``: stage 1's levels on the full map's ids;
     ``stage1``: the stage-1 problem (``pipeline/stage_one_map.StageOne``,
     duck-typed: ``.pm`` and ``.solved``), ``law`` for the airside set;
     ``roads``: the generated road bridges (``Airport.road_bridges``), whose
-    decks over a deck's cut land at its ends (``deck_carve``)."""
+    decks over a deck's cut land at its ends (``deck_carve``); ``dem``: the survey."""
     from shapely.geometry import Point
     from shapely.prepared import prep
 
@@ -252,7 +253,7 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
         at, tier = standing_levels(law, cs.pins), law.tables.emit.design.level_tiers.index("cut")
         cut, rep["carve"] = carve_levels(
             pm, decks, patches, air, levels, {**fixed, **crest}, law, roads,
-            {v for v, (k, _z) in at.items() if k < tier} - air)
+            {v for v, (k, _z) in at.items() if k < tier} - air, dem)
         crests = [Pin(v, z, Source(GEN, CREST_RULING, ())) for v, z in crest.items()]
         pins = [Pin(v, z, Source(GEN, CUT_RULING, ())) for v, z in cut.items() if v not in crest]
     ground = getattr(pm, "authored_ground", None)

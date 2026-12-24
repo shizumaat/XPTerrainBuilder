@@ -365,7 +365,7 @@ def test_a_corridor_floor_over_the_road_the_survey_has_is_no_ground():
     pm.faces[1] = types.SimpleNamespace(ref="tunnel_ramp", role="tunnel_ramp")
     pm.vertices[ramp].incident_faces = (0, 1)
     got = carve_levels(pm, [d], {d.object_id: _Top()}, air, {v: 173.0 for v in air}, {},
-                       Law.load())[0]
+                       Law.load(), dem=types.SimpleNamespace(z=lambda _x, _y: 164.0))[0]
     assert got[ramp] == got[road] == pytest.approx(164.0)
 
 
@@ -379,7 +379,8 @@ def test_the_ramp_owns_its_floor_over_a_corridor_that_lowered_its_ground():
     low = [v for v, vx in pm.vertices.items() if vx.xy == (40.0, 0.0)][0]
     pm.vertices[low].dem_z = 167.0                 # a tunnel ramp's floor
     got, _rep = carve_levels(pm, [_deck()], {"o4gen_t": _Top()}, air,
-                             {v: 173.0 for v in air}, {}, law)
+                             {v: 173.0 for v in air}, {}, law,
+                             dem=types.SimpleNamespace(z=lambda _x, _y: 173.0))
     ramp = [v for v, vx in pm.vertices.items() if vx.xy == (44.0, 0.0)][0]
     assert got[low] > 168.0                         # on the ramp, never the corridor's floor
     assert abs(got[ramp] - got[low]) / 4.0 <= CAP + 1e-6

@@ -320,6 +320,33 @@ def test_the_floor_is_the_decks_full_span_less_its_embankments():
     assert floor_band(p, 20.0, law) == (-5.0, 5.0)
 
 
+def test_a_corridor_floor_over_the_road_the_survey_has_is_no_ground():
+    """KPHX, two bridges by Terminal 3: past the deck the road lies 1.3 m under
+    the foot of its supports, and a tunnel ramp's end stood across it at that
+    level."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS
+    pm, air = _pm()
+    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
+                            bottom_y=-6.0, foot_y=-6.0, floor_min_m=0.0,
+                            feet=((0.0, 19.0), (0.0, -19.0)))
+    (p,) = d.carve.paths
+    d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(dataclasses.replace(
+        p, stretches=((185.0, 215.0, d.object_id),), need=(-19.0, 19.0), span=(-20.0, 20.0),
+        terrain=tuple((s, 164.0) for s, _z in p.terrain)),)))
+    at = {vx.xy: v for v, vx in pm.vertices.items()}
+    ramp, road = at[(16.0, 0.0)], at[(20.0, 0.0)]
+    pm.vertices[ramp].dem_z, pm.vertices[road].dem_z = 167.0, 164.0
+    pm.faces[1] = types.SimpleNamespace(ref="tunnel_ramp", role="tunnel_ramp")
+    pm.vertices[ramp].incident_faces = (0, 1)
+    got = carve_levels(pm, [d], {d.object_id: _Top()}, air, {v: 173.0 for v in air}, {},
+                       Law.load())[0]
+    assert got[ramp] == got[road] == pytest.approx(164.0)
+
+
 def test_the_ramp_owns_its_floor_over_a_corridor_that_lowered_its_ground():
     """lane lcarve2 (KRDU 1.0.565 ``-239``): a floor vertex whose own ground a
     corridor lowered to the deck's floor takes the ramp, not that ground."""

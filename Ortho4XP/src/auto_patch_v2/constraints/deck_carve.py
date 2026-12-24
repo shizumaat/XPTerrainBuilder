@@ -75,7 +75,8 @@ _SNAP_M = 0.5
 #: the ground the cut minted, and the roles of the ground it owns: open
 #: ground and the bore the structure pass cut under the deck
 _MINTED = (CARVE_REF + ":", "deck_skirt:")
-_CUT_GROUND = frozenset({"graded_strip", "retaining_wall", "tunnel_ramp", "tunnel_trench"})
+_CORRIDOR = frozenset({"tunnel_ramp", "tunnel_trench"})
+_CUT_GROUND = _CORRIDOR | {"graded_strip", "retaining_wall"}
 
 
 def _path_stations(p) -> tuple[np.ndarray, np.ndarray]:
@@ -529,7 +530,12 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         pt = Point(vx.xy)
         g = float(vx.dem_z) if vx.dem_z is not None else math.inf
         bore = gen_tn is not None and gen_tn.contains(pt)
-        if strict[i] or bore:
+        if np.isfinite(on_ground[i]) and (bore or any(
+                pm.faces[f].role in _CORRIDOR for f in vx.incident_faces)):
+            # (a corridor's vertex carries its own floor, no survey: MEASURED KPHX,
+            # 1.3 m over the road the survey has there, a step across it)
+            g = float(on_ground[i])
+        elif strict[i]:
             # (a road beside the band keeps its own ground: MEASURED KDFW, one 6 m
             # under the way it flares off raised to that way's level)
             g = max(g, float(on_ground[i]))

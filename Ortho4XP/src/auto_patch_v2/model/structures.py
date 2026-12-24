@@ -33,7 +33,7 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
            "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_ROAD",
            "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BRIDGE_GEN",
-           "authored_floor_of"]
+           "authored_floor_of", "on_pack_ground"]
 
 #: §45 (8) EMISSION: the channel's floor faces carry ``tunnel_trench``
 #: (already an ``emit/graded.FLOOR_ROLES`` member) and its banks the VOID
@@ -195,7 +195,8 @@ AUTHORED_CONTACT = "authored_ground.contact meets the pavement (msfs-terrain-sch
 #: (``planar/object_floor_cells.authored_ground_cells``)
 AUTHORED = "authored"
 #: ... and our ground under a road surface the pack draws, at its limit
-#: (``geom.authored_ground.Ground.limits``)
+#: (``geom.authored_ground.Ground.limits``): a road of OURS, graded as any other,
+#: so its ref carries this and never the author's mark
 UNDER_ROAD = "under_road"
 
 
@@ -206,6 +207,12 @@ def authored_floor_of(ref: str) -> "str | None":
         if ref.startswith(head + AUTHORED_MARK):
             return OBJECT_FLOOR_REF + ref[len(head):].split("#")[0]
     return None
+
+
+def on_pack_ground(ref: str) -> bool:
+    """Is the face ``ref`` the author's (:func:`authored_floor_of`), or ours under
+    a road surface the pack draws: cut whole by the map, whatever law grades it?"""
+    return authored_floor_of(ref) is not None or ref.startswith(OBJECT_FLOOR_REF + UNDER_ROAD)
 
 
 @_dc.dataclass(frozen=True)

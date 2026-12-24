@@ -20,6 +20,7 @@ from .reference_code import INSTRUMENT, PRECISION
 
 __all__ = [
     "storey_m",
+    "ground_fit_figures",
     "footprint_touch_m", "LOT_ROLES", "airside_paved_roles",
     "DEFAULT_LAW_DIR", "load_default", "law_tables_digest", "resolve_ruleset", "role_cap",
     "role_family", "role_side", "contact_roles", "is_value_role", "is_rigid_role",
@@ -1419,6 +1420,15 @@ def storey_m(law: Law) -> float:
     storey key): levels less than this apart are one level."""
     return float(getattr(law.tables.structures.building_pad,
                          "low_level_min_step_m", 0.0) or 0.0)
+
+
+def ground_fit_figures(law: Law) -> dict[str, float]:
+    """The figures ``geom.authored_ground.ground_fit`` reads a structure's ground
+    against the survey with: the step along an edge, the step a pad may hold over
+    its ground, a storey, and a taxiway's grade."""
+    return {"step": float(law.tables.structures.tunnel.object.wall_sample_m),
+            "pad_floor": float(law.tables.emit.terrace.pad_terrace_floor_m),
+            "storey": storey_m(law), "cap": role_cap(law, "primary_parallel").longitudinal}
 
 
 def footprint_touch_m(law: Law) -> float:

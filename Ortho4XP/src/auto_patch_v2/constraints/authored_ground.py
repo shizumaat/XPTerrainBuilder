@@ -35,11 +35,10 @@ import highspy
 import numpy as np
 import shapely
 
-from ..airport.authored_ground import ground_fit
-from ..geom.authored_ground import NEAR_M, STEP_M, Ground
+from ..geom.authored_ground import NEAR_M, STEP_M, Ground, ground_fit
 from ..geom.exact import hypot_array
 from ..law import Law
-from ..law.tables import road_family_roles, rolled_on_roles, storey_m
+from ..law.tables import ground_fit_figures, road_family_roles, rolled_on_roles, storey_m
 from ..model.airport import Airport
 from ..model.constraints import Diff
 from ..model.planar import PlanarMap
@@ -533,7 +532,7 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     so does one that nothing can be read of.  One of models whose height was
     only found (``Ground.unstated``) states nothing the survey could be wrong about:
     it moves as the survey says, and a bridge as its ends do."""
-    fit = ground_fit(g, law, airport)
+    fit = ground_fit(g, airport.dem, **ground_fit_figures(law))
     land = {s.structure for s in g.ground()}
     if not land or g.outlines is None:
         return {k: m for k, (m, _s) in fit.items()}, []

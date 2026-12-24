@@ -39,14 +39,13 @@ import shapely
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Tie
+from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Tie, at_its_level
 from ..geom.place_matrix import PlacedXY, anchor_at, place, turn_of
 from ..geom.rotated_rect import rotated_rectangle
 from ..geom.union_find import find_root
 from ..law.tables import storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from . import outline_nodes as _on
-from .authored_ground import at_its_level
 from .contact import _point_tri_dist2_rows
 from .dsf_rows import placement_rows
 from .line_object import is_line_shaped
@@ -1190,7 +1189,7 @@ def _between(pack: _Pack, stands: np.ndarray, isles: _Isles, feet, ties: _t.Sequ
 
 def _off_survey(shapes, of, survey, law) -> dict[int, float]:
     """Per structure (``of``: each shape's) how far the survey lies over the edge of
-    its ground where the two meet (``authored_ground.at_its_level``)."""
+    its ground where the two meet (``geom/authored_ground.at_its_level``)."""
     d: dict[int, list] = {g: [np.zeros(0)] for g in np.unique(list(of)).tolist()}
     for s, g in zip(shapes, of, strict=True):
         if s.cls != "cut":
@@ -1199,7 +1198,7 @@ def _off_survey(shapes, of, survey, law) -> dict[int, float]:
     out = {}
     for g, v in d.items():
         all_ = np.concatenate(v)
-        met = at_its_level(all_[np.isfinite(all_)], law)
+        met = at_its_level(all_[np.isfinite(all_)], storey_m(law))
         out[g] = float(np.median(met)) if met.size else math.nan
     return out
 

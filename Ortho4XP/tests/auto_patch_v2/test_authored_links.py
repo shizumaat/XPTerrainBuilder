@@ -11,9 +11,10 @@ import shapely
 from auto_patch_v2.airport import authored_links as AL
 from auto_patch_v2.airport.authored_ground import bent_splits, row_seats, seat_rows
 from auto_patch_v2.airport.obj8 import parse_obj8
-from auto_patch_v2.geom.authored_ground import Bend, DsfRows, Ground, Placed, Shape
+from auto_patch_v2.geom.authored_ground import Bend, DsfRows, Ground, Placed, Shape, ground_fit
 from auto_patch_v2.geom.place_matrix import PlacedXY
 from auto_patch_v2.law import Law
+from auto_patch_v2.law.tables import ground_fit_figures
 from test_underside_grid import model
 
 LAW = Law.for_airport("TEST")
@@ -307,11 +308,10 @@ def test_a_kerb_follows_the_ground_under_it(tmp_path, monkeypatch, ours):
     far = np.abs(x[:, None] - [40.0, 170.0]).min(axis=1) > 25.0
     assert np.allclose(moves[far], to[far], atol=0.05)
     # the ground, the groups and the shifts know nothing of it
-    from auto_patch_v2.constraints import authored_ground as CG
     flat = dc.replace(got, lying=(), low=())
     assert (flat.shapes, flat.moving(), flat.placed) == (got.shapes, got.moving(), got.placed)
-    assert CG.ground_fit(flat, LAW, type("A", (), {"dem": Dem()})) == CG.ground_fit(
-        got, LAW, type("A", (), {"dem": Dem()}))
+    law = ground_fit_figures(LAW)
+    assert ground_fit(flat, Dem(), **law) == ground_fit(got, Dem(), **law)
     rigid = seat_rows(got, of)["dsfs"][NAME]
 
     def rows(e):

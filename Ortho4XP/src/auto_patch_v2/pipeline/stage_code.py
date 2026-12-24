@@ -4750,7 +4750,7 @@ for _stage in ("planar", "solve", "late_cut", "late_solve"):
 for _stage in ("shapes", "constraints.object_floor", "constraints.assembly", "road_profile",
                "classify", "verify", "jetway_strip"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
-        "geom.authored_ground geom.union_find")}))
+        "geom.authored_ground geom.exact geom.parts geom.union_find")}))
 
 # lspeed (2026-12-23): an apron's chords are judged once per face content
 # (``constraints/apron`` reads ``geom/item_memo``), wherever apron is read

@@ -789,9 +789,9 @@ def test_the_ground_fit_reads_no_floor():
     floor or the wall between them."""
     from types import SimpleNamespace as N
 
-    from auto_patch_v2.constraints.authored_ground import ground_fit
-    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.geom.authored_ground import Ground, Shape, ground_fit
     from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import ground_fit_figures
 
     def ring(q):
         return tuple(q.exterior.coords[:-1])
@@ -801,13 +801,14 @@ def test_the_ground_fit_reads_no_floor():
               Shape("floor", 1, 90, ring(pit), (4.0,) * 4),
               Shape("wall", 1, 91, ring(pit), (10.0,) * 4, (4.0,) * 4))
     ground = N(dem=N(z_many=lambda x, y: np.full(np.shape(x), 11.0)))
-    fit = ground_fit(Ground("", "", "", shapes, {}), Law.for_airport(ICAO), ground)
+    law = ground_fit_figures(Law.for_airport(ICAO))
+    fit = ground_fit(Ground("", "", "", shapes, {}), ground.dem, **law)
     assert fit == {1: (pytest.approx(1.0), pytest.approx(0.0))}
     # (the top of a rail's embankment 7 m over the survey is no place his ground meets
     # it: KPHX 33.43314,-112.03613; alone it is all there is to read)
     top = Shape("pad", 1, 92, ring(shapely.box(200, 0, 900, 100)), (18.0,) * 4)
     for of, want in (((*shapes, top), 1.0), ((top,), -7.0)):
-        fit = ground_fit(Ground("", "", "", of, {}), Law.for_airport(ICAO), ground)
+        fit = ground_fit(Ground("", "", "", of, {}), ground.dem, **law)
         assert fit == {1: (pytest.approx(want), pytest.approx(0.0))}
 
 

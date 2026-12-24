@@ -37,7 +37,6 @@ import numpy as np
 import shapely
 from shapely.ops import substring, unary_union
 
-from ..airport.authored_ground import ground_fit
 from ..airport.object_floor import (
     FLOOR_REF,
     FLOOR_WALL_REF,
@@ -52,11 +51,11 @@ from ..airport.runway_strip import strip_band
 from ..classify.pad_cut_corridor import is_covered
 from ..classify.roles import Cell
 from ..classify.rules import load_rules
-from ..geom.authored_ground import NEAR_M, PAD_ROLE, ROLE_OF, STEP_M, on_triangles
+from ..geom.authored_ground import NEAR_M, PAD_ROLE, ROLE_OF, STEP_M, ground_fit, on_triangles
 from ..geom.fixed_overlay import fixed_difference
 from ..geom.parts import areal_part, densified_parts, line_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
-from ..law.tables import is_rigid_role, road_terrain_cap, role_side, storey_m
+from ..law.tables import ground_fit_figures, is_rigid_role, road_terrain_cap, role_side, storey_m
 from ..model.planar import ROAD_ROLES
 from ..model.road_clearance import ribbon_half_width_m
 from ..model.stage_one import deriving
@@ -533,8 +532,9 @@ def low_roads(airport, law) -> list:
 
 def lies_over(airport, g, law) -> dict[int, float]:
     """What the shift of each structure will be near: how far the survey lies over
-    his heights where his ground meets it (``airport/authored_ground.ground_fit``)."""
-    return {k: d for k, (d, spread) in ground_fit(g, law, airport).items() if np.isfinite(spread)}
+    his heights where his ground meets it (``geom/authored_ground.ground_fit``)."""
+    fit = ground_fit(g, airport.dem, **ground_fit_figures(law))
+    return {k: d for k, (d, spread) in fit.items() if np.isfinite(spread)}
 
 
 def _roads_through(airport, plans, law, band: float, notes: list[str], to_ll

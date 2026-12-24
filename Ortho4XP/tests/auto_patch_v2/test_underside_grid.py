@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
-from auto_patch_v2.airport.underside_grid import undersides_of, with_pads
+from auto_patch_v2.airport.underside_grid import trenched, undersides_of, with_pads
 from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
 
 
@@ -377,3 +377,76 @@ def test_a_pad_between_his_ramp_and_his_level_runs_from_one_to_the_other(sunk, e
     got = _between((ground, shapely.STRtree([s.polygon for s in ground])), 7, xy,
                    shapely.box(10, 0, 60, 10), 101.0, sunk)
     assert got == pytest.approx(want, abs=0.02)
+
+
+def _trench(tmp_path, *shapes, ways=(), more=()):
+    """A trench along x between two walls 60 m apart, 6 m deep in ground at 106;
+    the pads of ours in it are 10 m wide, along its middle."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.airport.authored_ground import Models
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    model(tmp_path / "wall.obj", (-100, -0.5, 100, 0.5, 6.0, "walls"))
+    model(tmp_path / "column.obj", (-1, -1, 1, 1, 6.0, "walls"))
+    rows = [("wall", 0.0, 30.0), ("wall", 0.0, -30.0), *more]
+    names = ["wall", "column"]
+    dump = "\n".join([*(f"OBJECT_DEF {n}.obj" for n in names), *(
+        f"OBJECT {names.index(n)} {e} {no} 0" for n, e, no in rows)])
+    pad = Shape("pad", 1, 1, ((-90.0, -5.0), (90.0, -5.0), (90.0, 5.0), (-90.0, 5.0)),
+                (100.0,) * 4)
+    ground = Ground("", "", "", (pad, *shapes), {}, outlines=(), added=frozenset({1}),
+                    placed=tuple(Placed("a", (k,), n, 0.0, 0.0, (e, no), 100.0, 0.0, 200.0,
+                                        (e, no), 0.0, True, 0.0, "fixed", 0)
+                                 for k, (n, e, no) in enumerate(rows)))
+    ways = tuple(OsmWay(-k, "airport_small_roads", pts, False, tags)
+                 for k, (pts, tags) in enumerate(ways, start=1))
+    dem = N(z_many=lambda x, y: np.full(np.shape(x), 106.0))
+    models = Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
+    return trenched(ground, models, ways, dem, Law.for_airport("TEST"))
+
+
+ALONG = (((-300.0, 0.0), (300.0, 0.0)), {"highway": "service"})
+
+
+def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
+    """RULINGS 2026-12-24b: flat to the foot of each wall at the pads' level,
+    nothing behind a wall, and a column in it hides no ground."""
+    g, _ways, line = _trench(tmp_path, ways=[ALONG], more=[("column", 0.0, 15.0)])
+    new = [s for s in g.ground() if s.n != 1]
+    assert line and new and {z for s in g.ground() for z in s.z} == {100.0}
+    assert {s.n for s in new} | {1} == g.roads == g.added
+    floor = shapely.union_all([s.polygon for s in g.ground()])
+    assert floor.buffer(1.0).covers(shapely.box(-88.0, -29.0, 88.0, 29.0))
+    assert shapely.box(-150.0, -32.0, 150.0, 32.0).covers(floor)
+    assert sum(s.polygon.area for s in g.ground()) == pytest.approx(floor.area, rel=1e-3)
+
+
+def test_no_mapped_road_or_rail_lies_in_a_trench(tmp_path):
+    """Each way ends at the trench's mouth and goes on past it; a bridge, a
+    bore and what is no road or railway stay as they are."""
+    across = ((0.0, -80.0), (0.0, 80.0))
+    g, ways, _line = _trench(tmp_path, ways=[
+        ALONG, (across, {"railway": "rail"}), (across, {"highway": "service", "bridge": "yes"}),
+        (across, {"railway": "rail", "tunnel": "yes"}), (across, {"barrier": "fence"})])
+    floor = shapely.union_all([s.polygon for s in g.ground()]).buffer(-0.01)
+    by = {}
+    for w in ways:
+        by.setdefault(w.id, []).append(shapely.LineString(w.points))
+    assert [len(by[-k]) for k in range(1, 6)] == [2, 2, 1, 1, 1]
+    assert all(not ln.intersects(floor) for k in (1, 2) for ln in by[-k])
+    assert all(by[-k][0].length == pytest.approx(160.0) for k in (3, 4, 5))
+
+
+def test_his_ramp_in_a_trench_keeps_its_slope_and_ground_at_the_survey_is_no_trench(tmp_path):
+    """What he drew is never floor of ours; a pad no low road runs on, or one
+    at the survey, has no trench round it."""
+    ramp = Shape("floor", 1, 2, ((0.0, 10.0), (50.0, 10.0), (50.0, 20.0), (0.0, 20.0)),
+                 (100.0, 106.0, 106.0, 100.0), cls="ramp", author_shape=2)
+    g, _ways, line = _trench(tmp_path, ramp, ways=[ALONG])
+    ours = shapely.union_all([s.polygon for s in g.ground() if s.n != 2])
+    assert line and ours.intersection(ramp.polygon).area < 1.0
+    assert next(s for s in g.ground() if s.n == 2) == ramp
+    for none in ([], [(ALONG[0], {"highway": "service", "layer": "1", "bridge": "yes"})]):
+        g, _ways, line = _trench(tmp_path, ways=none)
+        assert not line and not g.roads and len(g.ground()) == 1

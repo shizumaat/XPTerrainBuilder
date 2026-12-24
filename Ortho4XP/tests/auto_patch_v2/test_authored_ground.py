@@ -1005,35 +1005,6 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
         assert void.distance(shapely.LineString(way.points)) == pytest.approx(4.0)
 
 
-def test_the_pads_of_ours_a_low_road_runs_on():
-    """A road by its level: under a building counts, over it or a corridor
-    does not, nor one at the apron's level; the pads at its level are one floor."""
-    from types import SimpleNamespace as N
-
-    from auto_patch_v2.geom.authored_ground import Shape
-    from auto_patch_v2.law import Law
-    from auto_patch_v2.model.airport import OsmWay
-    from auto_patch_v2.planar.author_pads import _on_roads
-    from auto_patch_v2.planar.object_floor_cells import low_roads
-
-    def pad(n, x, z=5.0):
-        return Shape("pad", 1, n, ((x, 0.0), (x + 9, 0.0), (x + 9, 9.0), (x, 9.0)), (z,) * 4)
-    shapes = (pad(1, 0.0), pad(2, 9.0), pad(3, 80.0, 5.06), pad(4, 27.0, 7.5), pad(6, 0.0))
-    dem = N(z_many=lambda x, y: np.full(np.shape(x), 10.0))
-    g = N(added={1, 2, 3, 4}, ground=lambda: shapes, bridge_ends=())
-
-    def on(x, **tags):
-        way = OsmWay(-7, "airport_small_roads", ((x, 1.0), (x, 8.0)), False,
-                     {"highway": "service", **tags})
-        return _on_roads(g, [ln for ln, _half in low_roads(
-            N(osm_ways=(way,)), Law.for_airport(ICAO))], dem, 3.0, 0.5)
-    assert on(4.0) == on(4.0, covered="yes") == {1, 2, 3}
-    g.bridge_ends = (N(structure=1, z=(9.0, 9.0)),)     # (the way a bridge of theirs spans)
-    assert on(31.0) == {1, 2, 3}
-    g.bridge_ends = ()
-    assert not on(31.0) and not on(4.0, layer="1") and not on(4.0, highway="corridor")
-
-
 @pytest.mark.parametrize("why, case, hi, lo", [
     ("airside on top", "airside on top", 16.0, 10.0),
     ("airside at the foot, a lot above", "airside at the foot", 16.0, 10.0),
@@ -1321,48 +1292,6 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
         return {w.pm.vertices[v].xy: z for v, z in near.items()}
     assert taxiway(got) and taxiway(got) == pytest.approx(taxiway(world), abs=0.01)
     assert got.pm.authored_shift == pytest.approx(world.pm.authored_shift)
-
-
-@pytest.mark.parametrize("layer, rise, want, ends", [
-    (None, 5.0, 25.0, None), ("1", 5.0, 0.0, None), (None, 0.1, 0.0, None),
-    (None, -5.0, 25.0, None), (None, 5.0, 25.0, 108.0), (None, -5.0, 25.0, 91.0)])
-def test_his_higher_level_gives_way_along_a_road(layer, rise, want, ends):
-    """docs/SEATING-CONTRACT.md, no step along a road (KPHX Terminal 4: 5.8 m
-    between his two levels, 0.2 m apart on one road): the higher level is cut
-    along the road as far as it needs to climb at its steepest grade, with a
-    wall band on either side; a road mapped above the ground cuts nothing, and
-    levels a road can join stay whole.  Where the mapped way ends on the way up, the cut
-    runs on along the next (KDFW: 4 m in 8)."""
-    from types import SimpleNamespace
-
-    from auto_patch_v2.geom.authored_ground import Shape
-    from auto_patch_v2.law import Law
-    from auto_patch_v2.planar import object_floor_cells as ofc
-    law = Law.for_airport("TEST")
-
-    def floor(n, x0, x1, z):
-        return Shape("floor", 0, n, ((x0, -40.0), (x1, -40.0), (x1, 40.0), (x0, 40.0)), (z,) * 4)
-    plans = [(s, 0, s.polygon) for s in (floor(1, 0.0, 99.0, 95.0), floor(2, 100.0, 200.0,
-                                                                         95.0 + rise))]
-    stops = (-20.0, *((ends,) if ends else ()), 220.0)
-    ways = tuple(SimpleNamespace(id=-1, points=((a, 0.0), (b, 0.0)), tags={
-        "highway": "service", **({"layer": layer} if layer else {})})
-        for a, b in zip(stops, stops[1:], strict=False))
-    notes = []
-    got, road, sides = ofc._roads_through(SimpleNamespace(osm_ways=ways), plans, law, 0.5,
-                                          notes, lambda x, y: (y, x))
-    high = 2 if rise > 0.0 else 1
-    lost = {s.n: s.polygon.area for s, _k, _q in plans}
-    for s, _k, q in got:
-        lost[s.n] -= q.area
-    assert len(notes) == (want > 0.0) and lost[3 - high] == pytest.approx(0.0)
-    if not want:
-        return
-    y = road.bounds[3]
-    assert lost[high] == pytest.approx((2.0 * y + 1.0) * (want - 1.0), rel=0.02)
-    ((shape, side),) = sides
-    assert shape.n == high and side.area == pytest.approx(want - 1.0, rel=0.02)
-    assert road.intersection(shapely.union_all([q for s, _k, q in got if s.n == high])).area < 1e-6
 
 
 @pytest.mark.parametrize("why, want", [
@@ -1884,6 +1813,32 @@ def test_a_ramp_and_its_road_stay_whole_where_they_meet_a_kept_pad():
     assert w.line.length == pytest.approx(160.0) and set(w.z) == {10.0} and set(w.z2) == {5.0}
     pit = drawn.drawn()[14][0].polygon
     assert pit.buffer(0.01).covers(w.low_strip(1.0))
+
+
+@pytest.mark.parametrize("walls, kept", [(((0, -30.0), (0, 30.0)), True), (((0, 30.0),), False),
+                                         ((), False)])
+def test_his_ramp_between_the_walls_of_a_riding_model_is_kept(tmp_path, walls, kept):
+    """KPHX 33.434554,-112.006729, RULINGS 2026-12-24b: the garage rides on the
+    ground, so the file outlines nothing at its ramp; its walls along most of
+    the ramp's edge keep it, a wall along one side, or none, does not."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from test_underside_grid import model
+    law = Law.for_airport(ICAO)
+    ramp = Shape("floor", 0, 1, ((-40.0, -5.0), (40.0, -5.0), (40.0, 5.0), (-40.0, 5.0)),
+                 (3.0, 8.0, 8.0, 3.0), cls="ramp", author_shape=1)
+    ground = Ground("", "", "", (ramp,), {"a": N(msl_rows=0)}, outlines=())
+    # each wall a slab half a metre wide, 5 m tall, 7 m from the middle
+    model(tmp_path / "wall.obj", (-40, -0.25, 40, 0.25, 5.0, "walls"))
+    dump = "\n".join(["OBJECT_DEF wall.obj", *(
+        f"OBJECT 0 {e} {math.copysign(7.0, n)} 0" for e, n in walls)])
+    models = AG.Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
+    walled = AG.between_walls(ground, models, law)
+    assert walled == (frozenset({1}) if kept else frozenset())
+    got, _line = AG.at_standing_objects(ground, 5.0, 2.0, walled=walled)
+    assert bool(got.ground()) == kept
 
 
 def test_two_pieces_of_his_street_meet_along_the_mapped_road_between_them():

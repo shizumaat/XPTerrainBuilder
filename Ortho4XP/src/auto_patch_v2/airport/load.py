@@ -852,7 +852,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             float(law.tables.structures.tunnel.object.wall_sample_m),
             float(_pad.author_furniture_m),
             _authored.outline_rises(drawn, models), osm_ways,
-            float(law.tables.structures.tunnel.object.wall_face_max_thickness_m))
+            float(law.tables.structures.tunnel.object.wall_face_max_thickness_m),
+            _authored.between_walls(drawn, models, law))
         ground = _authored.walled(ground, drawn, dem, law)
         linked: tuple[str, ...] = ()
         if ground.outlines is not None:
@@ -871,6 +872,9 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         ground = _authored.bridged(_links.on_our_pads(
             _undersides.with_pads(ground, areas, dem), dem, law), models, ways, law,
             _authored.landed(roads, drawn, dem, law))
+        ground, osm_ways, trench = _undersides.trenched(ground, models, osm_ways, dem, law)
+        if trench:
+            print(f"[authored-ground] {icao}: {trench}")
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
                sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),

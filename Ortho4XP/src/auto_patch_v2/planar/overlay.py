@@ -38,6 +38,7 @@ from ..law import Law
 from ..law.reference_code import runway_status
 from ..law.tables import (authority_rank, chord_cap_m, input_quantum_m, is_rigid_role,
                           role_side, snap_margin_m)
+from ..airport.road_ways import low_roads
 from ..airport.wall_sides import band_setbacks
 from ..model.airport import Airport
 from ..model.registries import Registries
@@ -63,7 +64,6 @@ from .entrance_skirt import BACK_REF, back_road_zone
 from .fill_bank import fill_bank_pieces
 from .stack_ground import bridge_corridor_lines, deck_end_road_zone, stack_ground_pieces
 from .agp_ground import agp_ground_pieces
-from .object_floor_cells import low_roads
 from .pit_bank import banked_floors, pit_bank_pieces
 from .portal_foot import foot_cells, portal_foot_pieces
 from .deck_skirt import deck_skirt_pieces, is_deck_skirt_ref
@@ -495,7 +495,7 @@ def build_arrangement(airport: Airport, classification: Classification,
                 2.0 * input_quantum_m(law), float(law.tables.emit.design.edge_grid_m),
                 law, airside=air_cells,
                 claims=[Polygon(k) for k in classification.keepouts if len(k) >= 3],
-                streets=[ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport, law)],
+                streets=[ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport.osm_ways, law)],
                 ribbons=[Polygon(c.ring, c.holes) for c in ribbon_cells],
                 notes=_pb_notes):
             regions.append(Region("graded_strip", ref, g, None, None,

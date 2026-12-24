@@ -499,8 +499,8 @@ class Ground:
     #: the pads that are ours, under models he shaped no ground for
     #: (``airport/underside_grid``)
     added: frozenset = frozenset()
-    #: those of them on a level a mapped road runs on, a storey down
-    #: (``planar/author_pads``)
+    #: those of them on a level a mapped road runs on, a storey down: a trench's
+    #: floor (``airport/underside_grid.between_walls``)
     roads: frozenset = frozenset()
     #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
     pads: tuple = ()

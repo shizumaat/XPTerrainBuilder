@@ -334,7 +334,7 @@ def _out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: floa
     out = unary_union([out, *[b for b in bounds.buildings if b.buffer(weld).difference(b)
                               .difference(out).area < float(rules.cells.min_area_m2)]])
     shut = half + weld
-    both = out.buffer(shut, join_style="mitre").buffer(-shut, join_style="mitre")
+    both = valid_area(out.buffer(shut, join_style="mitre").buffer(-shut, join_style="mitre"))
     return valid_area(unary_union([out, both.intersection(divided)]))
 
 

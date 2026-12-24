@@ -5,15 +5,25 @@ mint, RULINGS 2026-09-30e (1)).  It lives at the ``airport`` layer so
 ``classify`` may read it (``classify`` never imports ``planar``)."""
 from __future__ import annotations
 
+import dataclasses as _dc
 import typing as _t
 
+import shapely
 from shapely.geometry import LineString
 
+from ..geom.parts import line_parts
 from ..geom.valid_area import valid_area
 from ..model.road_clearance import mapped_width_m, ribbon_half_width_m  # noqa: F401 (re-export)
 from .deck_signature import is_bridge_way, is_tunnel_way
 
-__all__ = ["road_corridors", "road_ways", "mapped_width_m", "ribbon_half_width_m"]
+if _t.TYPE_CHECKING:
+    from ..law import Law
+
+__all__ = ["low_roads", "mapped_level", "off_ground", "road_corridors", "road_ways",
+           "mapped_width_m", "ribbon_half_width_m"]
+
+#: a piece of a way shorter than this is none (m)
+_LEAST_M = 0.1
 
 
 def road_ways(osm_ways=(), rails: _t.Collection[str] = ()
@@ -35,6 +45,46 @@ def road_ways(osm_ways=(), rails: _t.Collection[str] = ()
         pts = [(float(p[0]), float(p[1])) for p in getattr(w, "points", ())]
         if len(pts) >= 2:
             out.append((w, LineString(pts)))
+    return tuple(out)
+
+
+def mapped_level(tags: _t.Mapping[str, str], law: Law) -> int:
+    """The way's mapped level: its ``layer``, else +1 for a bridge, -1 for
+    a bore, 0."""
+    try:
+        return int(str(tags.get("layer", "")).strip())
+    except ValueError:
+        pass
+    if is_bridge_way(tags):
+        return 1
+    tn = law.tables.structures.tunnel
+    return -1 if is_tunnel_way(tags, tn.admitted_values) else 0
+
+
+def low_roads(osm_ways, law: Law) -> list:
+    """``(line, half its width)`` of the mapped roads on the ground, under a
+    building too: none on an upper layer, and no corridor inside one."""
+    return [(ln, ribbon_half_width_m(w.tags, law)) for w, ln in road_ways(osm_ways)
+            if w.tags.get("highway") != "corridor" and mapped_level(w.tags, law) <= 0]
+
+
+def off_ground(osm_ways, plan) -> tuple:
+    """``osm_ways`` with the mapped roads and railways ended at ``plan``, the
+    ground whose level a building complex gives (owner RULINGS 2026-12-24b: a
+    mapped road or rail there gives no height, no cut and no profile): each way
+    is what of it lies outside, so no later reader sees one inside.  A bridge
+    and a bore stay whole: neither lies on that ground."""
+    shapely.prepare(plan)
+    out = []
+    for w in osm_ways:
+        tags = w.tags or {}
+        ln = LineString(w.points) if len(w.points) > 1 else None
+        if ln is None or not (tags.get("highway") or tags.get("railway")) \
+                or is_bridge_way(tags) or is_tunnel_way(tags) or not ln.intersects(plan):
+            out.append(w)
+            continue
+        out += [_dc.replace(w, points=tuple(q.coords), closed=False)
+                for q in line_parts(ln.difference(plan)) if q.length > _LEAST_M]
     return tuple(out)
 
 

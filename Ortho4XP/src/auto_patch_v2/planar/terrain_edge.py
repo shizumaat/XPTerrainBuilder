@@ -98,6 +98,10 @@ class EdgeReport:
     #: (``_fill_pits``), and their area
     pits_filled: int = 0
     pit_fill_m2: float = 0.0
+    #: the pieces of a taxiway's strip past a road, lot or building, given back
+    #: to the survey (``zones._on_the_pavements_side``), and their area
+    past_road: int = 0
+    past_road_m2: float = 0.0
     #: the banks that ended a taxiway's strip (:func:`taxi_banks`)
     banks: list["TaxiBank"] = _dc.field(default_factory=list)
 
@@ -119,6 +123,10 @@ class EdgeReport:
                 + ("" if self.pits_filled == 0 else
                    f"; {self.pits_filled} enclosed pit(s) filled by their region "
                    f"(#2282), {self.pit_fill_m2:,.0f} m²")
+                + ("" if self.past_road == 0 else
+                   f"; {self.past_road} piece(s) of a taxiway's strip past a road, lot or "
+                   f"building left to the survey (RULINGS 2026-12-23k), "
+                   f"{self.past_road_m2:,.0f} m²")
                 + ("" if not self.banks else
                    f"; {len(self.banks)} surveyed bank(s) ended "
                    f"{sum(b.length_m for b in self.banks):,.0f} m of taxiway strip "

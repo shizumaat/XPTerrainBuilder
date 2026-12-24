@@ -34,6 +34,7 @@ from ..geom.rotated_rect import long_axis, rotated_rectangle
 from ..law import Law
 from ..law.tables import (
     input_quantum_m,
+    rolled_on_roles,
     runway_end_profile,
     runway_safety_area_length_m,
     runway_zone_edge_offset_m,
@@ -704,7 +705,35 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
                 k += 1
             counters[(fam, cls, zone)] = k
         claimed = canonical_union([claimed, outer])
-    return out
+    return _on_the_pavements_side(out, cells, law, edge_report)
+
+
+def _on_the_pavements_side(regions: list[ZoneRegion], cells: tuple[Cell, ...], law: Law,
+                           report: EdgeReport | None) -> list[ZoneRegion]:
+    """``regions`` less the pieces of a TAXIWAY's strip past a road, a lot or a
+    building: those that meet no pavement aircraft use, nor a piece that does
+    (the parallel road or lot is cut out with its stand-off, and what the reach
+    leaves behind it is no edge of the taxiway).  The ground there is the
+    survey's (owner RULINGS 2026-12-23k, "not shaped away from the survey without
+    a reason"; 23o, out to the road that bounds it).  MEASURED KPHX (33.438010,
+    -112.011805): a strip past the perimeter road and its wall, held under the
+    taxiway's edge, 1.9 m under the boulevard beside it.  A mapped service road is
+    ribboned onto the strip and parts nothing (28p, #1982); a runway's safety area
+    runs on past a road."""
+    rolled = rolled_on_roles(law) | frozenset(RUNWAY_FAMILY)
+    tol = snap_margin_m(law)
+    tree = STRtree([z.polygon for z in regions])
+    todo = [z.polygon for z in regions if z.family != "taxi"] + [
+        Polygon(c.ring, c.holes) for c in cells if c.role in rolled and len(c.ring) >= 3]
+    met = {i for i, z in enumerate(regions) if z.family != "taxi"}
+    while todo:
+        near = set(tree.query(todo, predicate="dwithin", distance=tol)[1].tolist()) - met
+        met |= near
+        todo = [regions[i].polygon for i in sorted(near)]
+    if report is not None:
+        past = [z.polygon.area for i, z in enumerate(regions) if i not in met]
+        report.past_road, report.past_road_m2 = len(past), sum(past)
+    return [z for i, z in enumerate(regions) if i in met]
 
 
 def _end_barrier_cut(key, u, law: Law, runways: tuple, status_of: dict, letter,

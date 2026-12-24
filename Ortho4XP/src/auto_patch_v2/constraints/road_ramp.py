@@ -34,7 +34,8 @@ from .public_road_release import contact_cap, steep_vertex_caps
 __all__ = ["GEN", "RULING", "RULING_CEILING", "JOIN_RULING",
            "CONTACT_RULING", "road_ramp_rows", "road_join_rows",
            "road_contact_rows", "reach_seed_rewrite", "BANK_RULING",
-           "between_levels_rewrite", "airside_joins", "welded_join_release",
+           "between_levels_rewrite", "strip_to_road_rewrite",
+           "airside_joins", "welded_join_release",
            "terrace_rewrite", "terrace_profile", "wall_terrace_rows",
            "wall_release", "pad_weld_release", "WALL_LOT_RULING", "WALL_STEP_RULING"]
 
@@ -706,7 +707,8 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     """THE STAGE-2 REWRITE of the groundside road (§20b's
     ``stage2_rewrite``): the reach seed (27a (11), :func:`_reach_seed`)
     and then the between-levels road (29x, :func:`between_levels_rewrite`)
-    — both read stage 1's solved airside levels as constants.  The report
+    and the strip beside a higher road (:func:`strip_to_road_rewrite`)
+    — all read stage 1's solved airside levels as constants.  The report
     carries the seed's keys and the between-levels report under
     ``between_levels``."""
     cs, rep = _reach_seed(planar, law, cs, levels)
@@ -724,6 +726,7 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     cs, rep["cut_kerb"] = cut_kerb_rewrite(planar, law, cs, levels)
     cs, rep["wall_release"] = wall_release(planar, law, cs, levels)
     cs, rep["between_levels"] = between_levels_rewrite(planar, law, cs, levels)
+    cs, rep["strip_to_road"] = strip_to_road_rewrite(planar, law, cs, levels)
     cs, rep["welded_join"] = welded_join_release(planar, law, cs, levels)
     # LAST: the rewrites above carry every vertex's §37 (6) row as the
     # floor of their profiles, so the rim's rows leave after them
@@ -1685,6 +1688,91 @@ def between_levels_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     rep["max_step_m"] = round(rep["max_step_m"], 3)
     rep["max_bank_slope"] = round(rep["max_bank_slope"], 3)
     return _dc.replace(cs, linears=tuple(linears), bands=tuple(bands)), rep
+
+
+def strip_to_road_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
+                          levels: _t.Mapping[int, float]
+                          ) -> tuple[ConstraintSet, dict[str, _t.Any]]:
+    """A TAXIWAY'S STRIP RISES TO THE ROAD BESIDE IT (owner RULINGS 2026-12-23i /
+    23k: the locked airside's edge slopes to the locked groundside beside it,
+    never a step).  29x's one bank where the road stands over ONE pavement: a
+    strip vertex across the stand-off from a groundside road or lot that stands
+    over the band's ceiling there gives up its band for the plane from the road's
+    edge to its pavement foot, no steeper than ``[design] bank_slope``: what a
+    narrower strip leaves is a step at the road (``bank_over_slope``).  The road's
+    level is stage 1's where they weld, else its pin's or its own row's; none
+    (``unlevelled``), or at or under the band, leaves the band as it is.  After
+    :func:`between_levels_rewrite`, whose lowered targets it reads and whose
+    low-side ceiling it replaces.  MEASURED KPHX (33.427213, -112.020240): 3 m of
+    strip held down from an apron, 0.72 m under the road on its other side."""
+    from .groundside import groundside_face_roles
+    rep: dict[str, _t.Any] = {"strip": 0, "unlevelled": 0, "bank_over_slope": 0,
+                              "max_bank_slope": 0.0}
+    taxi = "adjacent_ground:taxi"
+    level, bands = {**levels, **{p.v: float(p.z) for p in cs.pins}}, {}
+    for row in cs.linears:
+        v = row_vertex(row.source)
+        if len(row.terms) == 1 and row.lo is not None and row.lo == row.hi:
+            level.setdefault(row.terms[0][0], row.hi)
+        elif (row.source.generator == _ZONE_GEN and row.hi is not None
+              and row.source.ruling.split(" (")[0].strip() == _ZONE_HEAD
+              and all(t in levels for t, _c in row.terms if t != v)
+              and all(planar.faces[f].ref.startswith(taxi)
+                      for f in planar.vertices[v].incident_faces)):
+            bands[v] = row
+    banked = (getattr(planar, "road_terrace", None) or {}).get("bank") or {}
+    ids = sorted(v for v in bands if v not in banked)
+    edges = sorted({(min(a, b), max(a, b)) for f in planar.faces.values()
+                    if f.role in groundside_face_roles(law) for cyc in (f.ring, *f.holes)
+                    for vs in (planar.ring_vertices(cyc),)
+                    for a, b in zip(vs, (*vs[1:], vs[0]), strict=True) if a != b})
+    if not ids or not edges:
+        return cs, rep
+    from shapely import STRtree
+    from shapely.geometry import LineString, Point
+
+    from ..law.tables import snap_margin_m
+    xy = lambda v: planar.vertices[v].xy                   # noqa: E731
+    lines = [LineString([xy(a), xy(b)]) for a, b in edges]
+    pts = [Point(xy(v)) for v in ids]
+    (src, hit), gap = STRtree(lines).query_nearest(
+        pts, max_distance=(float(law.tables.zones.adjacent_ground.groundside_cutback_m)
+                           + float(law.tables.emit.identity.weld_spacing_m)
+                           + snap_margin_m(law)),
+        return_distance=True, all_matches=False)
+    steep = float(law.tables.emit.design.bank_slope)
+    banks: dict[int, Linear] = {}
+    for i, k, w in zip(src.tolist(), hit.tolist(), gap.tolist(), strict=True):
+        v, (a, b), foot = ids[i], edges[k], [(t, -c) for t, c in bands[ids[i]].terms
+                                             if t != ids[i]]
+        t = lines[k].project(pts[i], normalized=True)
+        road = [(q, c) for q, c in ((a, 1.0 - t), (b, t)) if c > 1e-6]
+        if any(q not in level for q, _c in road):
+            rep["unlevelled"] += 1
+            continue
+        rise = sum(c * level[q] for q, c in road) - sum(c * float(levels[q]) for q, c in foot)
+        if rise <= bands[v].hi:
+            continue
+        d = pts[i].distance(Point(sum(c * xy(q)[0] for q, c in foot),
+                                  sum(c * xy(q)[1] for q, c in foot)))
+        slope = rise / max(w + d, 1e-6)
+        rep["max_bank_slope"] = max(rep["max_bank_slope"], round(slope, 3))
+        over = slope > steep
+        rep["bank_over_slope"] += int(over)
+        lam = 1.0 if over else w / max(w + d, 1e-6)
+        terms = {v: 1.0}
+        for q, c in (*((q, (1.0 - lam) * c) for q, c in road), *((q, lam * c) for q, c in foot)):
+            if c:
+                terms[q] = terms.get(q, 0.0) - c
+        lift = steep * d if over else 0.0
+        banks[v] = Linear(tuple(terms.items()), lift, lift,
+                          Source(_ZONE_GEN, BANK_RULING, (f"vertex:{v}", f"road:{a}")),
+                          follows=v)
+    rep["strip"] = len(banks)
+    kept = [r for r in cs.linears if not (
+        r.source.generator == _ZONE_GEN and row_vertex(r.source) in banks
+        and r.source.ruling.split(" (")[0].strip() in (_ZONE_HEAD, BANK_RULING.split(" (")[0]))]
+    return _dc.replace(cs, linears=(*kept, *banks.values())), rep
 
 
 def _cut_kerb(planar: PlanarMap, law: Law) -> frozenset[int]:

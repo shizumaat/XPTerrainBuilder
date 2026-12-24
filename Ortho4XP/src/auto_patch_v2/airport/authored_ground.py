@@ -64,7 +64,8 @@ from .road_ways import road_ways
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
            "bent_splits", "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
-           "named", "ground_fit", "at_its_level", "at_standing_objects", "walled", "Models", "outlined", "stood_on",
+           "named", "ground_fit", "at_its_level", "at_standing_objects", "walled", "Models",
+           "outlined", "stood_on",
            "outline_rises", "shapes_line", "bridged", "taxi_size_sources"]
 
 #: the file a pack ships its authored ground in, at its root

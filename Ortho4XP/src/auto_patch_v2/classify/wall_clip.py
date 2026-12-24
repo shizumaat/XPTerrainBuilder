@@ -18,8 +18,8 @@ stepping across them by their height) and retain more than
 ``[service] retaining_wall_level_m`` — the owner's noticeable elevation
 difference (20ax: "treat it as a retaining wall and the pavement on
 either side should be at different levels"): the wall itself is the
-change, a vertical one.  A wall-shaped part with no step across it does not cut (20ax's same-elevation case: no witness in
-the geometry tells a retaining wall standing on level ground from any
+change, a vertical one.  A wall-shaped part with no step across it does
+not cut (20ax's same-elevation case: no witness in the geometry tells a retaining wall standing on level ground from any
 other wall-shaped part, and cutting every facade would split every
 apron a building fronts).
 
@@ -57,13 +57,11 @@ import typing as _t
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+from ..airport.wall_sides import overhang
 from ..geom.parts import polygon_parts_with_area
 
 __all__ = ["CuttingWall", "clip_at_walls", "cutting_walls"]
 
-#: the last metre of a side band: pavement reaching into it runs on past
-#: the band (it is not an overhang)
-_OUTER_M = 1.0
 _EPS_M2 = 1e-6
 
 
@@ -95,29 +93,6 @@ def cutting_walls(airport, walls: _t.Iterable, cfg) -> list[CuttingWall]:
     return out
 
 
-def _overhang(g, cw: CuttingWall):
-    """The part of ``g`` (the footprint already out) that is an overhang
-    across ``cw`` (module doc, step 2), or ``None`` for a two-level
-    polygon; an empty Polygon when nothing overhangs."""
-    outer = cw.poly.buffer(cw.ring).difference(cw.poly.buffer(cw.ring - _OUTER_M))
-    parts = []
-    for band in (cw.upper, cw.lower):
-        if band.is_empty or not g.intersects(band):
-            parts.append((Polygon(), False))
-            continue
-        on = g.intersection(band)
-        runs_on = g.intersection(band.intersection(outer)).area > _EPS_M2
-        parts.append((on, runs_on))
-    (up, up_on), (lo, lo_on) = parts
-    if up_on and lo_on:
-        return None
-    if up_on:
-        return lo
-    if lo_on:
-        return up
-    return up if up.area < lo.area else lo
-
-
 def clip_at_walls(polys: _t.Sequence[tuple[str, Polygon]],
                   walls: _t.Sequence[CuttingWall], min_area_m2: float = 0.0
                   ) -> tuple[list[tuple[str, Polygon]], dict]:
@@ -141,7 +116,7 @@ def clip_at_walls(polys: _t.Sequence[tuple[str, Polygon]],
                 continue
             hit = True
             cut_g = cut_g.difference(cw.poly)
-            over = _overhang(cut_g, cw)
+            over = overhang(cut_g, cw, cw.ring)
             if over is None:
                 stats["wall_clip_two_level"] += 1
             elif over.area > _EPS_M2:

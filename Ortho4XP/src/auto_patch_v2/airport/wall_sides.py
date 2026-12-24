@@ -535,12 +535,46 @@ def _ground_out(dem, face: LineString, stations: _t.Sequence[float], out_m: floa
                                          np.array([q.y for q in qs]))]
 
 
-def far_side_cut(geom, walls: _t.Sequence[WallSides], judge=None, grow_m: float = 0.0):
+#: the last metre of a side band: pavement on a metre of its length runs on
+#: past the band (it is not an overhang).  Less is the corner round the wall's
+#: end, where the next wall of a row stands (MEASURED KBIL ``dsf:pol75`` at
+#: ``KBIL_Wall_F6..8``: 0.2-0.4 m2, a 0.15 m sliver kept along the foot)
+_OUTER_M = 1.0
+
+
+def overhang(g, w, ring_m: float):
+    """The part of the page ``g`` (the footprint already out) that is an
+    overhang across the wall ``w`` (its ``poly``, its side bands ``upper`` and
+    ``lower``, ``ring_m`` wide): what ends inside the band of one side
+    (``classify/wall_clip``, step 2; the smaller where it ends in both), an
+    empty Polygon when nothing does, ``None`` for a TWO-LEVEL page, which runs
+    on past both (RULINGS 2026-10-20ax)."""
+    outer = w.poly.buffer(ring_m).difference(w.poly.buffer(ring_m - _OUTER_M))
+    parts = []
+    for band in (w.upper, w.lower):
+        if band is None or band.is_empty or not g.intersects(band):
+            parts.append((Polygon(), False))
+            continue
+        parts.append((g.intersection(band), g.intersection(
+            band.intersection(outer)).area >= _OUTER_M ** 2))
+    (up, up_on), (lo, lo_on) = parts
+    if up_on and lo_on:
+        return None
+    if up_on:
+        return lo
+    if lo_on:
+        return up
+    return up if up.area < lo.area else lo
+
+
+def far_side_cut(geom, walls: _t.Sequence[WallSides], judge=None, grow_m: float = 0.0,
+                 page: bool = False):
     """``geom`` cut back at every wall it reaches: the footprint (grown by
     ``grow_m``, the identity snap's margin, so no snapped vertex lands in
     it) out and the band of the face ``judge`` (default ``geom`` itself)
-    holds LESS of out — the road is on one side of a wall.  ``geom``
-    itself when no wall reaches it."""
+    holds LESS of out — the road is on one side of a wall.  A ``page`` (a lot,
+    no road) loses its :func:`overhang` alone: what runs on past the wall on
+    both sides has two levels.  ``geom`` itself when no wall reaches it."""
     if geom is None or geom.is_empty or not walls:
         return geom
     judge = geom if judge is None else judge
@@ -551,7 +585,9 @@ def far_side_cut(geom, walls: _t.Sequence[WallSides], judge=None, grow_m: float 
         lo = judge.intersection(w.lower).area if w.lower is not None else 0.0
         foot = w.poly.buffer(grow_m, join_style="mitre") if grow_m > 0.0 else w.poly
         cut = [foot]
-        if up > 0.0 or lo > 0.0:
+        if page:
+            cut.append(overhang(geom.difference(foot), w, w.smear))
+        elif up > 0.0 or lo > 0.0:
             cut.append(w.upper if up < lo else w.lower)
         geom = geom.difference(unary_union([g for g in cut if g is not None]))
     return geom

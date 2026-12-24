@@ -10,7 +10,9 @@ ribbons, the DSF road pages:
 * :func:`cut_roads_at_walls` — every road-family cell loses each retaining
   wall's footprint AND the side band of the face it holds less of
   (``airport/wall_sides.far_side_cut``): a road is never on both sides of
-  a wall.  MEASURED KATL (capture ``lkatl3``, solved l1633): face
+  a wall (a lot or open page is, where it runs on past both: RULINGS
+  2026-10-20ax; MEASURED KBIL ``dsf:pol70``, 91 m of ``KBIL_Wall_E1..7``
+  through one car park, lost the band of one side or the other per wall).  MEASURED KATL (capture ``lkatl3``, solved l1633): face
   ``route10`` carried 11 vertices in ``muro_27R.obj``'s upper band and 7
   inside its footprint, held at the foot road's level 2-10 m beyond the
   wall's back — the "trench".
@@ -34,10 +36,12 @@ __all__ = ["cut_roads_at_walls", "cut_lines_at_walls"]
 
 def cut_roads_at_walls(cells: _t.Sequence, roles: _t.Collection[str],
                        walls: _t.Sequence[WallSides], min_area_m2: float, grow_m: float = 0.0,
-                       body=None) -> tuple[list, dict[str, float]]:
+                       body=None, pages: _t.Collection[str] = ()
+                       ) -> tuple[list, dict[str, float]]:
     """``cells`` with every cell of ``roles`` cut back at ``walls``
     (``Airport.retaining_walls``; the footprints grown by ``grow_m``, the
-    identity snap's margin) and out of ``body`` grown the same (the
+    identity snap's margin; ``pages`` the roles among them that are no road)
+    and out of ``body`` grown the same (the
     runway-end walled plates' plan, ``airport/walled_plate.body_plan``:
     no road under a runway-end body, #2054 round 2 R3 — the remainder ends
     at the body's edge on its own profile); parts under ``min_area_m2``
@@ -62,7 +66,7 @@ def cut_roads_at_walls(cells: _t.Sequence, roles: _t.Collection[str],
         if not under and not any(poly.intersects(r) for r in reach):
             out.append(c)
             continue
-        kept = far_side_cut(poly, walls, grow_m=grow_m)
+        kept = far_side_cut(poly, walls, grow_m=grow_m, page=c.role in pages)
         walled = poly.area - kept.area
         if under:
             kept = kept.difference(body)

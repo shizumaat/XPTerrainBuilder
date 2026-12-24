@@ -35,6 +35,15 @@ def _canonical(geoms) -> list:
     return sorted(live, key=lambda g: shapely.to_wkb(shapely.normalize(g)))
 
 
+def _valid(g):
+    return g if g.is_valid else shapely.make_valid(g)
+
+
+def _on_grid(g, grid: float):
+    """``g``, overlaid in full precision, with its coordinates on ``grid``."""
+    return shapely.make_valid(shapely.transform(g, lambda c: (c / grid).round() * grid))
+
+
 def canonical_union(geoms, grid: float = OVERLAY_GRID_M):
     """The union of ``geoms`` on ``grid``, independent of their order (an
     empty Polygon for none)."""
@@ -47,8 +56,7 @@ def canonical_union(geoms, grid: float = OVERLAY_GRID_M):
         # edges all but on one another cross once rounded (MEASURED KMRY:
         # "side location conflict"): the union in full precision, then its
         # coordinates on the grid
-        out = shapely.union_all([g if g.is_valid else shapely.make_valid(g) for g in live])
-        return shapely.make_valid(shapely.transform(out, lambda c: (c / grid).round() * grid))
+        return _on_grid(shapely.union_all([_valid(g) for g in live]), grid)
 
 
 def fixed_difference(a, b, grid: float = OVERLAY_GRID_M):
@@ -58,7 +66,11 @@ def fixed_difference(a, b, grid: float = OVERLAY_GRID_M):
     #1136) so the result can be the next overlay's operand."""
     if b is None or b.is_empty or a.is_empty:
         return a
-    out = shapely.difference(a, b, grid_size=grid)
+    try:
+        out = shapely.difference(a, b, grid_size=grid)
+    except shapely.errors.GEOSException:
+        # (as the union's.  MEASURED KPDX: "unable to assign free hole to a shell")
+        out = _on_grid(shapely.difference(_valid(a), _valid(b)), grid)
     return areal_part(out) if shapely.get_dimensions(a) == 2 else out
 
 

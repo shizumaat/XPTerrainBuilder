@@ -545,3 +545,27 @@ def test_the_staged_solve_leaves_every_airside_value_of_the_ribbon_free_airport(
     z0 = {pm0.vertices[v].xy: sol0.z[v] for v in airside_stage_vertices(pm0, law)}
     at1 = {pm1.vertices[v].xy: v for v in range(len(pm1.vertices))}
     assert z0 and all(sol1.z[at1[xy]] == z for xy, z in z0.items())
+
+
+def test_the_lock_is_the_full_maps_airside_only(law):
+    """HECA 30.1247,31.3956: pads only the full map carries closed a yard off
+    to aircraft; it is groundside there, and stage 1's apron locked its edge
+    (39 levels, 2.48 m).  A level is locked where the full map has airside."""
+    from auto_patch_v2.constraints import generate
+    from auto_patch_v2.constraints.no_step import hold_pass
+    from auto_patch_v2.pipeline.stage_one_map import stage_one_problem
+    from auto_patch_v2.solve import solve_design
+    from auto_patch_v2.solve.design_roles import airside_stage_vertices
+    a1 = _with(_way(-3, RWY_END, highway="tertiary"))
+    cl1 = classify(a1, law)
+    pm1, _ = planar_build(a1, cl1, law)
+    s1 = stage_one_problem(cl1, _derive(a1, law)).bind(pm1)
+    before = airside_stage_vertices(pm1, law)
+    shut = max((f for f in pm1.faces.values() if f.role == "apron"), key=lambda f: f.id)
+    pm1.faces[shut.id] = _dc.replace(shut, role="groundside_pavement", side="groundside")
+    air = airside_stage_vertices(pm1, law)
+    assert before - air                      # the fixture discriminates
+    cs1, _c, _w = generate(pm1, law, a1)
+    _sol, rep = solve_design(pm1, cs1, law, hold=hold_pass(pm1, law), stage1=s1)
+    locked = {r.v for r in rep.levels["rows"] if r.source.generator == "lock"}
+    assert locked and locked <= air

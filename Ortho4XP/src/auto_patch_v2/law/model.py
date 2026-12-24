@@ -615,6 +615,7 @@ class BuildingPad:
     footprint_outside_pad_m: float
     groundside_cutback_m: float
     author_object_pad_m: float
+    complex_apart_m: float
     author_furniture_m: float
     author_road_max_width_m: float
     author_road_min_share: float

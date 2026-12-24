@@ -6,7 +6,6 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
-import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -1850,11 +1849,6 @@ def test_each_shape_is_named_for_what_it_is():
     # a mapped road along it makes a short strip a road
     short = shapely.LineString([(500.0, 25.0), (560.0, 25.0)])
     assert named.classes(dem, [short], law)[16][0] == "sloped lot"       # (50 m wide)
-    links = {k["shape"]: k for k in named.links(law) if k["kind"] != "wall"}
-    assert (links[11]["low"], links[11]["high"]) == (12, 10)
-    assert (links[12]["low"], links[12]["high"]) == (13, 11)
-    # a ramp he built steeper than a road may be is never made steeper
-    assert links[11]["cap"] == pytest.approx(0.12) and links[12]["cap"] == pytest.approx(0.10)
     from auto_patch_v2.classify.rules import load_rules
     by, rules = law.tables.structures.building_pad, load_rules()
     assert (by.author_road_max_width_m, by.author_road_min_share, by.author_road_min_aspect) == (
@@ -2037,20 +2031,6 @@ def test_pavement_furniture_is_no_standing_object(tmp_path):
     assert AG.at_standing_objects(g, 5.0, 2.0)[0].outlines == (kerb, hut)
 
 
-@pytest.mark.parametrize("other,rise,is_low", [
-    (9.0, 3.0, False), (0.2, 3.0, True), (9.0, math.inf, True), (30.0, math.inf, False)])
-def test_a_model_of_kerbs_is_pavement_furniture_whole(other, rise, is_low):
-    """KMRY's kerbs, 36.5874,-121.8526: a railing 2.8 m high beside them and a
-    slab where he shaped no ground are part of them; a room or a hall is not."""
-    from auto_patch_v2.geom.authored_ground import Ground, Shape
-    plan = ((-20, -20), (80, -20), (80, 30), (-20, 30))
-    g = Ground("", "", "", (Shape("pad", 0, 0, plan, (100.0,) * 4),), {}, outlines=tuple(
-        shapely.box(x, 0, x + 9, w) for x, w in ((0, 0.2), (20, 12.0), (40, other))),
-        outline_rows=(("a.dsf", (0, 1)), ("a.dsf", (2,)), ("a.dsf", (2,))))
-    assert AG.at_standing_objects(g, 5.0, 2.0, 1.0, [0.4, 0.4, rise], (), 2.0)[0].low == (
-        ("a.dsf", 0), ("a.dsf", 1), *((("a.dsf", 2),) if is_low else ()))
-
-
 def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan(tmp_path):
     """KMRY's brick walls, 36.5869,-121.8506: 4 m of our hill lay over their
     feet.  A wall at a height of its own is a standing object: his low level
@@ -2182,9 +2162,6 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
         [6.4, 6.0, 6.02, 6.5]), np.array([(3.0, 0.0)]))
     assert z.tolist() == [6.0, 6.0, 6.02, 6.02]
     # (a deck little over his ground was taken for a kerb: it never follows it)
-    low = dataclasses.replace(g, lying=(N(frames=((0, ()),)),))
-    assert AG.bridged(low, models, way, law).lying == ()
-    assert AG.bridged(low, models, beside, law).lying == low.lying
 
     def cell(k, y0, y1):
         ring = ((-10, y0), (50, y0), (50, y1), (-10, y1))

@@ -851,16 +851,15 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             drawn, float(_pad.author_object_pad_m),
             float(law.tables.structures.tunnel.object.wall_sample_m),
             float(_pad.author_furniture_m),
-            _authored.outline_rises(drawn, models), osm_ways,
-            float(law.tables.structures.tunnel.object.wall_face_max_thickness_m))
+            _authored.outline_rises(drawn, models), osm_ways)
         ground = _authored.walled(ground, drawn, dem, law)
         linked: tuple[str, ...] = ()
         if ground.outlines is not None:
-            # what of it belongs together moves together (2026-12-22b to 22f)
+            # what of it lies near together moves as one (2026-12-24a)
             ground, linked = _links.grouped(ground, drawn, sel.root, texts, to_xy, dem, law,
                                             ends=_authored.deck_ends(models, ways, law),
                                             roads=roads)
-        for line in filter(None, (over, held, _authored.shapes_line(ground, law), *linked)):
+        for line in filter(None, (over, held, _authored.shapes_line(ground), *linked)):
             print(f"[authored-ground] {icao}: {line}")
     if ground is not None and ground.outlines is not None:
         # models he shaped no ground for: a pad of ours under them, and what
@@ -868,9 +867,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         areas = _undersides.undersides_of(
             sel.root, texts, ground, to_xy,
             float(_pad.author_object_pad_m))
-        ground = _authored.bridged(_links.on_our_pads(
-            _undersides.with_pads(ground, areas, dem), dem, law), models, ways, law,
-            _authored.landed(roads, drawn, dem, law))
+        ground = _authored.bridged(_undersides.with_pads(ground, areas, dem), models, ways, law,
+                                   _authored.landed(roads, drawn, dem, law))
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
                sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),

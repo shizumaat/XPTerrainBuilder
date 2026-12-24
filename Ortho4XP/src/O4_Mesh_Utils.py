@@ -690,9 +690,13 @@ def build_curv_tol_weight_map(tile, weight_array, fit=False):
     the ground's own (coastline, then the posting its data carries), then
     what an airport raises over it (its rectangle, its inset box, the
     held plans), which the data's posting never lowers: the finest detail
-    stays at the airport.  With ``fit``, returns the inset boxes whose open
-    ground is fitted to the lidar instead (``O4_Selected_Ground``)."""
+    stays at the airport.  With ``fit``, returns the boxes whose open ground
+    is fitted point by point instead (``O4_Selected_Ground``): an airport's
+    to its lidar, the rest of the tile to the raster; and the weights of the
+    mesher's FIRST run then (None: these), which spread the rest of the tile
+    evenly and so say how many vertices it may take."""
     fitted = []
+    even = None
     _apply_coast_curv_weights(tile, weight_array)
     DATA_POSTING.apply_data_posting_weights(tile, weight_array)
     if tile.apt_curv_tol != tile.curvature_tol and tile.apt_curv_tol > 0:
@@ -739,12 +743,16 @@ def build_curv_tol_weight_map(tile, weight_array, fit=False):
             )
         if fit:
             fitted = SELECTED.plan(tile, weight_array)
+    if fit:
+        even = weight_array.copy()
+        # the rest of the tile first: an airport's lidar speaks after it
+        fitted = SELECTED.plan_tile(tile, weight_array, fitted) + fitted
     _apply_hold_curv_weights(tile, weight_array)
     # It could be of interest to write the weight file as a png for user
     # editing from PIL import Image
     # Image.fromarray((weight_array!=1).astype(numpy.uint8)*255).save(
     # 'weight.png')
-    return fitted
+    return fitted, even
 
 
 ################################################################################
@@ -2936,9 +2944,9 @@ def build_mesh(tile):
     Tri_option = switches_for(tile.min_angle)
 
     weight_array = numpy.ones((1001, 1001), dtype=numpy.float32)
-    fitted = build_curv_tol_weight_map(tile, weight_array, fit=binary_io)
-    weight_array.tofile(weight_file)
-    del weight_array
+    (fitted, even) = build_curv_tol_weight_map(tile, weight_array,
+                                               fit=binary_io)
+    (weight_array if even is None else even).tofile(weight_file)
 
     # Hack
     # Better meshes by not modifying curv_tol but having limit_tris set
@@ -2972,6 +2980,7 @@ def build_mesh(tile):
     if preflight is not None:
         preflight.result()                  # a report: it never refuses
     if finished and fitted and not UI.red_flag:
+        weight_array.tofile(weight_file)
         finished = SELECTED.fit(
             fitted, alt_file, poly_file, mesh_cmd[-1],
             lambda points: _mesh_with_retries(

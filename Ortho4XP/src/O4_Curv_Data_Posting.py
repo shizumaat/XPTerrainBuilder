@@ -93,8 +93,8 @@ def _ring_regions(tile):
             in enumerate(ELEVATION_LEVEL.approach_rung_ladder(), start=1)]
 
 
-def _posting_multiplier(tile, grid_m, base_m, boxes, regions=()):
-    """The ``WEIGHT_CELLS``-square multiplier of the module rule."""
+def _posting_cells(tile, base_m, boxes, regions=()):
+    """The finest data's posting (m) in every weight cell."""
     posting = numpy.full((WEIGHT_CELLS, WEIGHT_CELLS), base_m,
                          dtype=numpy.float32)
     for (box, posting_m) in boxes:
@@ -111,8 +111,30 @@ def _posting_multiplier(tile, grid_m, base_m, boxes, regions=()):
         inside = shapely.contains_xy(region, lon, lat)
         posting[inside] = numpy.minimum(posting[inside],
                                         numpy.float32(posting_m))
-    return (numpy.float32(grid_m)
-            / numpy.maximum(posting, numpy.float32(grid_m)))
+    return posting
+
+
+def _grid_m(tile):
+    return (tile.dem.y1 - tile.dem.y0) / (tile.dem.nydem - 1) * GEO.lat_to_m
+
+
+def finest_posting_m(tile):
+    """The posting (m) the ground's data carries in every weight cell, never
+    finer than the working grid's."""
+    factor = int(getattr(tile, "working_grid_factor", 1) or 1)
+    grid_m = _grid_m(tile)
+    if factor <= 1:
+        return numpy.full((WEIGHT_CELLS, WEIGHT_CELLS), grid_m,
+                          dtype=numpy.float32)
+    return numpy.maximum(_posting_cells(
+        tile, grid_m * factor, _finer_data_boxes(tile), _ring_regions(tile)),
+        numpy.float32(grid_m))
+
+
+def _posting_multiplier(tile, grid_m, base_m, boxes, regions=()):
+    """The ``WEIGHT_CELLS``-square multiplier of the module rule."""
+    return numpy.float32(grid_m) / numpy.maximum(
+        _posting_cells(tile, base_m, boxes, regions), numpy.float32(grid_m))
 
 
 def apply_data_posting_weights(tile, weight_array):
@@ -123,8 +145,7 @@ def apply_data_posting_weights(tile, weight_array):
     if factor <= 1:
         return 0
     try:
-        grid_m = (tile.dem.y1 - tile.dem.y0) / (
-            tile.dem.nydem - 1) * GEO.lat_to_m
+        grid_m = _grid_m(tile)
         multiplier = _posting_multiplier(
             tile, grid_m, grid_m * factor, _finer_data_boxes(tile),
             _ring_regions(tile))

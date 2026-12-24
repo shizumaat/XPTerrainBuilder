@@ -1,12 +1,14 @@
 """``O4_Selected_Ground``: where an airport's lidar points go, and what they
 never touch.  Synthetic lattices; no network, no X-Plane, no mesher."""
 
+import pickle
 import types
 
 import numpy
 import O4_Selected_Ground as SELECTED
 import O4_Triangle_Binary as TRI_BIN
 import pytest
+import shapely
 
 STEP = 3.0 / 111120.0
 
@@ -35,9 +37,15 @@ def _targeted(lidar, held=None, held_z=0.0):
     return box
 
 
+def _fit(box):
+    SELECTED._fit_boxes([(box, numpy.empty((0, 3)))],
+                        SELECTED.POINTS_PER_KM2
+                        * max(box.area_km2, SELECTED.MIN_BOX_KM2))
+
+
 def test_the_points_gather_on_the_cliff():
     box = _targeted(_cliff())
-    SELECTED._fit_box(box, numpy.empty((0, 3)))
+    _fit(box)
     near = box.chosen[:, 90:110].sum() / 20
     far = box.chosen[:, 20:60].sum() / 40
     assert near > 10 * far
@@ -48,7 +56,7 @@ def test_a_box_never_takes_more_points_than_it_may(monkeypatch):
     rough = numpy.random.default_rng(1).normal(0.0, 3.0, (150, 150))
     monkeypatch.setattr(SELECTED, "MIN_BOX_KM2", 0.2)
     box = _targeted(rough)
-    SELECTED._fit_box(box, numpy.empty((0, 3)))
+    _fit(box)
     assert box.chosen.sum() <= SELECTED.POINTS_PER_KM2 * 0.21
     assert box.tolerance > SELECTED.TOLERANCE_M
 
@@ -153,7 +161,7 @@ def test_the_points_follow_the_given_vertices(tmp_path, monkeypatch):
     box = _targeted(_cliff())
 
     def choose(boxes, *_files):
-        SELECTED._fit_box(boxes[0], numpy.empty((0, 3)))
+        _fit(boxes[0])
 
     monkeypatch.setattr(SELECTED, "_choose", choose)
     monkeypatch.setattr(SELECTED, "_refine", lambda *_a: 0)
@@ -164,3 +172,105 @@ def test_the_points_follow_the_given_vertices(tmp_path, monkeypatch):
     assert asked == [len(table) - 2] * 2 and asked[0] > 0
     assert numpy.array_equal(table[:2], given)
     assert not SELECTED.fit([box], "", "", f"{base}.poly", lambda points: False)
+
+
+# -- the rest of the tile ---------------------------------------------------
+
+def _tile(monkeypatch, tmp_path, airports=(), posting=30.0):
+    import O4_Curv_Data_Posting as DATA_POSTING
+    import O4_File_Names as FNAMES
+
+    apt = tmp_path / "t.apt"
+    apt.write_bytes(pickle.dumps(
+        {n: {"boundary": area} for (n, area) in enumerate(airports)}))
+    monkeypatch.setattr(FNAMES, "apt_file", lambda tile: str(apt))
+    monkeypatch.setattr(DATA_POSTING, "finest_posting_m", lambda tile:
+                        numpy.full((1001, 1001), posting, numpy.float32))
+    return types.SimpleNamespace(
+        lat=0, lon=0, curvature_tol=2.0, dem=types.SimpleNamespace(
+            x0=0.0, x1=1.0, y0=0.0, y1=1.0, nxdem=3601, nydem=3601))
+
+
+def test_the_tile_is_covered_once_and_the_airport_left_alone(
+        monkeypatch, tmp_path):
+    airport = shapely.box(0.4, 0.4, 0.43, 0.42)
+    tile = _tile(monkeypatch, tmp_path, [airport])
+    weights = numpy.full((1001, 1001), 3.0, dtype=numpy.float32)
+    boxes = SELECTED.plan_tile(tile, weights, [])
+    assert weights[590, 415] == 3.0                    # on the airport
+    assert weights[100, 100] == numpy.float32(SELECTED.BOX_WEIGHT)
+    x = numpy.concatenate([b.x[b.core[1]] for b in boxes[:SELECTED.TILE_BOXES]])
+    assert numpy.allclose(numpy.diff(x), x[1] - x[0])
+    assert x[0] < 0.001 and x[-1] > 0.999
+    closed = sum(int(b.closed[b.core].sum()) for b in boxes)
+    cell = (boxes[0].lattice / 111320.0) ** 2
+    assert closed * cell == pytest.approx(airport.area, rel=0.03)
+
+
+def test_the_ground_is_held_tighter_beside_an_airport(monkeypatch, tmp_path):
+    tile = _tile(monkeypatch, tmp_path, [shapely.box(0.4, 0.4, 0.43, 0.42)])
+    boxes = SELECTED.plan_tile(tile, numpy.ones((1001, 1001)), [])
+    assert min(b.allow.min() for b in boxes) == numpy.float32(
+        SELECTED.NEAR_MISS_M)
+    assert boxes[0].allow.min() == numpy.float32(SELECTED.TILE_MISS_M)
+
+
+def test_the_lattice_follows_the_data_and_has_a_limit(monkeypatch, tmp_path):
+    coarse = _tile(monkeypatch, tmp_path, posting=30.0)
+    ones = numpy.ones((1001, 1001))
+    assert SELECTED.plan_tile(coarse, ones, [])[0].lattice == 30.0
+    fine = _tile(monkeypatch, tmp_path, posting=1.0)
+    monkeypatch.setattr(SELECTED, "TILE_CELLS", 2.0e6)
+    boxes = SELECTED.plan_tile(fine, ones, [])
+    cells = sum(b.closed[b.core].size for b in boxes)
+    assert cells == pytest.approx(2.0e6, rel=0.02)
+
+
+def _tile_box(raster):
+    box = _box(raster)
+    (box.lidar, box.lattice, box.tolerance) = (None, 6.3, 1.0)
+    (rows, cols) = raster.shape
+    box.core = (slice(0, rows), slice(0, cols))
+    box.closed = numpy.zeros(raster.shape, dtype=bool)
+    box.allow = numpy.full(raster.shape, 3.4)
+    return box
+
+
+def test_a_ridge_is_rounded_and_a_cliff_edge_is_not():
+    across = numpy.abs(numpy.arange(200) - 100.0) * 6.3
+    ridge = numpy.tile(200.0 - across, (200, 1))        # 45 degrees each side
+    edge = numpy.tile(numpy.minimum(200.0, 200.0 - (
+        numpy.arange(200) - 100.0) * 6.3), (200, 1))
+    kept = numpy.zeros((200, 200), dtype=bool)
+    rounded = SELECTED._rounded(_tile_box(ridge), ridge, kept)
+    assert 4.0 < ridge[100, 100] - rounded[100, 100] < 15.0
+    assert abs(rounded - ridge)[:, :80].max() < 0.2     # the flanks stand
+    assert abs(SELECTED._rounded(_tile_box(edge), edge, kept)
+               - edge).max() < 0.2
+
+
+def test_a_road_on_a_ridge_keeps_its_ground():
+    ridge = numpy.tile(200.0 - numpy.abs(numpy.arange(200) - 100.0) * 6.3,
+                       (200, 1))
+    kept = numpy.zeros((200, 200), dtype=bool)
+    kept[95:105] = True
+    rounded = SELECTED._rounded(_tile_box(ridge), ridge, kept)
+    assert (rounded[95:105] == ridge[95:105]).all()
+
+
+def test_points_stay_off_closed_ground_and_in_the_core():
+    box = _tile_box(_cliff(height=60.0))
+    box.closed[:80] = True
+    box.core = (slice(0, 150), slice(0, 200))
+    none = numpy.zeros((200, 200), dtype=bool)
+    SELECTED._set_target(box, _cliff(height=60.0), _cliff(height=60.0), none,
+                         none, numpy.zeros((200, 200)))
+    _fit(box)
+    assert box.chosen[80:150].any()
+    assert not box.chosen[:80].any() and not box.chosen[150:].any()
+    table = numpy.zeros((2, 6))
+    table[:, :2] = [(box.x[150], box.y[40]), (box.x[150], box.y[120])]
+    table[:, 2] = -1.0
+    flat = table.ravel()
+    SELECTED.apply_heights([box], flat, numpy.zeros((0, 3), int))
+    assert flat.reshape(-1, 6)[:, 2].tolist() == [-1.0, 60.0]

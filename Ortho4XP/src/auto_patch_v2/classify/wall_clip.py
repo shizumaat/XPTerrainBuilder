@@ -19,9 +19,9 @@ stepping across them by their height) and retain more than
 difference (20ax: "treat it as a retaining wall and the pavement on
 either side should be at different levels"): the wall itself is the
 change, a vertical one.  A wall-shaped part with no step across it does
-not cut (20ax's same-elevation case: no witness in the geometry tells a retaining wall standing on level ground from any
-other wall-shaped part, and cutting every facade would split every
-apron a building fronts).
+not cut (20ax's same-elevation case: no witness in the geometry tells a
+retaining wall standing on level ground from any other wall-shaped part, and
+cutting every facade would split every apron a building fronts).
 
 WHICH PAVEMENT: every source polygon, the pack's own and the borrowed
 alike (20ax supersedes the spec's "borrowed only" default).  Called from

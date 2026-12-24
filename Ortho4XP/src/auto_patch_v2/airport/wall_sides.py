@@ -55,7 +55,7 @@ from shapely.ops import nearest_points, substring, unary_union
 from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear_m
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
-           "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground"]
+           "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground", "overhang"]
 
 
 @_dc.dataclass(frozen=True)
@@ -181,7 +181,8 @@ def _median_ground(dem, face: LineString, out_m: float) -> float:
 def wall_sides(airport, cfg, comps=None, top_of=None, foot_of=None
                ) -> tuple[WallSides, ...]:
     """Every retaining piece of ``airport``'s pack walls (``wall_class``,
-    ``retains``, its retained step over ``[service] retaining_wall_level_m``) read as two levels.  ``cfg`` is ``classify/rules.toml``'s
+    ``retains``, its retained step over ``[service] retaining_wall_level_m``)
+    read as two levels.  ``cfg`` is ``classify/rules.toml``'s
     ``[service]`` record, supplied by the caller; ``comps`` the wall-class
     components when the caller has them; ``top_of(comp, piece, face)`` the
     wall's top along its upper face (``airport/wall_top.top_profile``,

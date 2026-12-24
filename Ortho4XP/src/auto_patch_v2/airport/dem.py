@@ -28,8 +28,8 @@ import numpy as np
 from ..geom.trend import dem_many as dem_z_many
 from ..model.frame import Frame
 
-__all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "InsetSurvey", "on_survey",
-           "DemSampler", "resolve_dem_files", "hgt_name", "load_dem"]
+__all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "InsetSurvey",
+           "on_survey", "DemSampler", "resolve_dem_files", "hgt_name", "load_dem"]
 
 _LAT_SCALE = 111320.0
 
@@ -192,8 +192,9 @@ class _SurveyGround:
 def on_survey(airport: _t.Any) -> _t.Any:
     """``airport`` with the ground A WALL IS READ ON: its survey at its own
     posting (:class:`InsetSurvey`), the working grid only where none covers;
-    ``airport`` itself where it has none.  THE ONE reading of the wall class,
-    its two sides, its cut and its seat.  The grid a build samples is some
+    ``airport`` itself where it has none.  THE ONE survey reading of the
+    walls: the class of one drawn under its zero, and every wall's two sides,
+    cut and seat.  The grid a build samples is some
     10 m, wider than the step at a wall.  MEASURED KBIL (57 walls, a 1 m
     survey): steps of 0.6-3.7 m read 0.2-2.7 m on the grid."""
     dem = getattr(airport, "dem", None)

@@ -55,8 +55,7 @@ WALL_FILL_MARK = "#fill"
 
 def is_wall_fill_ref(ref: str) -> bool:
     """A wall's fill piece (:data:`WALL_FILL_MARK`): held at the wall's top
-    and narrower than a zone strip by construction, so never a sliver zone
-    (``planar/overlay.dissolve_sliver_zones``)."""
+    and narrower than a zone strip by construction."""
     return is_wall_slope_ref(ref) and WALL_FILL_MARK in str(ref)
 
 

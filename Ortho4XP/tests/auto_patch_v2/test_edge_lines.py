@@ -270,15 +270,31 @@ class _StepDem:
 
 def test_the_buried_witness_retains_the_step_within_the_buried_face():
     ap = types.SimpleNamespace(dem=_StepDem())
-    got = wall_class._buried_step(ap, WALL, 0.5, 8.0, 4.2, CFG)
-    assert got == pytest.approx(2.8)
+    far = (0.0, 1000.0)
+    def read(depth, zero=35.3, origin=far, top_y=3.8):
+        return wall_class._buried_step(ap, WALL, 0.5, 8.0, depth, top_y, zero, origin, CFG)
+    assert read(4.2) == pytest.approx((2.8, 35.3))
+    # an origin in the wall's own step: its zero is the high side's ground
+    assert read(4.2, 33.9, (100.0, 0.0)) == pytest.approx((2.8, 35.3))
     # the depth and the solid height witnesses do not match a 2.8 m step
     assert not wall_class._retains_its_height(ap, WALL, 0.5, 8.0, CFG, 4.2)
-    # a step under the wall-class height, or past the buried face, is none
-    assert wall_class._buried_step(ap, WALL, 0.5, 8.0, 2.0, CFG) == 0.0
+    # past the buried face, or a high side off the wall's zero, is none
+    assert read(2.0) is None and read(4.2, 40.0) is None and read(4.2, 34.0, top_y=0.3) is None
+    # a garden wall or a barrier: level ground (within half a metre) on both sides
     ap.dem = types.SimpleNamespace(z_many=lambda xs, ys: np.where(
-        np.asarray(ys, float) < 0.25, 34.0, 32.5))
-    assert wall_class._buried_step(ap, WALL, 0.5, 8.0, 4.2, CFG) == 0.0
+        np.asarray(ys, float) < 0.25, 32.9, 32.5))
+    assert read(4.2, 32.9) is None
+
+
+def test_a_wall_is_read_on_the_survey_the_grid_only_where_none_covers():
+    from auto_patch_v2.airport.dem import on_survey
+    grid = types.SimpleNamespace(z_many=lambda xs, ys: np.full(len(xs), 7.0))
+    assert on_survey(types.SimpleNamespace(dem=grid)).dem is grid           # no survey
+    grid.survey = lambda post: types.SimpleNamespace(
+        z_many=lambda xs, ys: np.where(np.asarray(xs) > 0.0, 9.0, np.nan))
+    got = on_survey(types.SimpleNamespace(dem=grid))
+    assert list(got.dem.z_many(np.array([1.0, -1.0]), np.zeros(2))) == [9.0, 7.0]
+    assert on_survey(got) is got
 
 
 def _fence_airport(tmp_path, base_y, name="Misc/Fence_Terminal_1.obj"):

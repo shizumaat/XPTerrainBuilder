@@ -139,8 +139,8 @@ def _stand_off(zones: _t.Sequence, cells: _t.Sequence, cut_m: float, held: _t.Co
     the wall's foot, and the ground there stood 1.6 m up its face.  An airside
     cell (``held``, by identity) is never cut at a wall, and the ground within
     the zones' weld spacing of it is joined to its rim (``planar/zone_pass``):
-    across the wall the slope stands off :data:`FILL_SLOT_M` (``KBIL_Wall_G2``, a taxiway under the wall:
-    joined, the slope behind the wall solved 6 m over the ground)."""
+    across the wall the slope stands off :data:`FILL_SLOT_M` (``KBIL_Wall_G2``,
+    a taxiway under the wall: joined, the slope behind the wall solved 6 m over the ground)."""
     tree = shapely.STRtree(cells)
 
     def off(w, band, other):

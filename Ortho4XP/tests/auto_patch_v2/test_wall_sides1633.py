@@ -254,3 +254,21 @@ def test_a_band_at_a_retaining_wall_ends_at_its_upper_face(law):
     read = dc.replace(flipped, upper=box(8.0, -100, 28.0, 100), lower=box(0.0, -100, 3.0, 100),
                       upper_face=LineString([(8.0, -100.0), (8.0, 100.0)]))
     assert reach((read,)) == pytest.approx(3.0)
+
+
+def test_a_lot_running_on_past_both_sides_keeps_both_levels():
+    """RULINGS 2026-10-20ax (KBIL ``dsf:pol70``, one car park at the top and at
+    the foot of ``KBIL_Wall_E1..7``): a page loses the footprint alone, a road
+    its far side; what of a page only overhangs the wall goes as well."""
+    walls = _walls()
+    lot = box(20.0, -90.0, 105.0, 90.0)
+    kept = WS.far_side_cut(lot, walls, page=True)
+    assert kept.area == pytest.approx(lot.area - 5.0 * 180.0)
+    road = WS.far_side_cut(lot, walls)
+    assert road.area < kept.area - 1000.0
+    hung = box(20.0, -90.0, 68.0, 90.0)               # 3 m over the low side
+    assert WS.far_side_cut(hung, walls, page=True).bounds[2] <= 60.0 + 1e-6
+    # round the wall's end only: a corner is no run past the band
+    corner = hung.union(box(60.0, 89.0, 85.0, 89.5))
+    assert WS.far_side_cut(corner, walls, page=True).intersection(
+        box(65.1, -80.0, 85.0, 80.0)).area < 1e-6

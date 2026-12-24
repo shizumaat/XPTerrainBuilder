@@ -12,7 +12,8 @@ ribbons, the DSF road pages:
   (``airport/wall_sides.far_side_cut``): a road is never on both sides of
   a wall (a lot or open page is, where it runs on past both: RULINGS
   2026-10-20ax; MEASURED KBIL ``dsf:pol70``, 91 m of ``KBIL_Wall_E1..7``
-  through one car park, lost the band of one side or the other per wall).  MEASURED KATL (capture ``lkatl3``, solved l1633): face
+  through one car park, lost the band of one side or the other per wall).
+  MEASURED KATL (capture ``lkatl3``, solved l1633): face
   ``route10`` carried 11 vertices in ``muro_27R.obj``'s upper band and 7
   inside its footprint, held at the foot road's level 2-10 m beyond the
   wall's back — the "trench".

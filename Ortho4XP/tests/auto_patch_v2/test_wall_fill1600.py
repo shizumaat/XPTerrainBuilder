@@ -13,9 +13,12 @@ import types
 from auto_patch_v2.airport import wall_sides as WS
 from auto_patch_v2.constraints import road_ramp as RR
 from auto_patch_v2.constraints import wall_zone as WZ
+from auto_patch_v2.law import Law
 from auto_patch_v2.model.wall_reach import FILL_SLOT_M, ON_GROUND, WALL_SLOPE_REF_PREFIX
 from auto_patch_v2.planar.wall_slope import wall_slopes
 from shapely.geometry import box
+
+LAW = Law.for_airport("KATL")
 
 WALL = box(60.0, -100.0, 65.0, 100.0)
 
@@ -78,12 +81,12 @@ def test_a_fill_vertex_off_both_faces_is_held_at_the_top():
 
 def test_only_slope_vertices_in_the_fill_are_held():
     lines = [_line(((0.0, 300.0), (200.0, 300.0)))]
-    fill = types.SimpleNamespace(ref=f"{WALL_SLOPE_REF_PREFIX}w#fill2")
-    pad = types.SimpleNamespace(ref="building7")
+    fill = types.SimpleNamespace(ref=f"{WALL_SLOPE_REF_PREFIX}w#fill2", role="graded_strip")
+    pad = types.SimpleNamespace(ref="building7", role="building")
     vx = {1: types.SimpleNamespace(incident_faces=(0,)),
           2: types.SimpleNamespace(incident_faces=(0, 1))}
     pm = types.SimpleNamespace(vertices=vx, faces={0: fill, 1: pad})
-    got = RR._wall_levels(pm, lines, {1: (63.0, 0.0), 2: (62.0, 10.0)})
+    got = RR._wall_levels(pm, LAW, lines, {1: (63.0, 0.0), 2: (62.0, 10.0)})
     assert got == {1: (300.0, RR.WALL_TOP_RULING)}
 
 
@@ -124,7 +127,7 @@ def test_the_fill_welds_to_the_airside_on_the_upper_face():
     assert got and min(g.bounds[0] for g in got) <= 60.0 + 1e-6
 
 
-def test_a_fill_is_never_a_sliver_zone():
+def test_a_walls_fill_or_slope_is_never_a_sliver_zone():
     from auto_patch_v2.planar.overlay import Region, dissolve_sliver_zones
     fill = box(60.0, -10.0, 62.0, 10.0)             # 2 m wide, 40 m2
     apron = box(40.0, -10.0, 60.0, 10.0)
@@ -133,6 +136,10 @@ def test_a_fill_is_never_a_sliver_zone():
              (apron, Region("apron", "pav1", apron, None, None, "airside", "cell"))]
     got, dissolved, dropped, _a, _r = dissolve_sliver_zones(faces, 50.0, 3.0, ("apron",))
     assert (dissolved, dropped) == (0, 0) and got == faces
-    strip = [(fill, Region("graded_strip", f"{WALL_SLOPE_REF_PREFIX}w#3", fill,
+    # (the bands of a 2 m wall are 3 m wide: KBIL ``KBIL_Wall_A1..10``)
+    slope = [(fill, Region("graded_strip", f"{WALL_SLOPE_REF_PREFIX}w#3", fill,
+                           None, None, "airside", "zone")), faces[1]]
+    assert dissolve_sliver_zones(slope, 50.0, 3.0, ("apron",))[1:3] == (0, 0)
+    strip = [(fill, Region("graded_strip", "adjacent_ground:taxi:D:zone1#3", fill,
                            None, None, "airside", "zone")), faces[1]]
     assert dissolve_sliver_zones(strip, 50.0, 3.0, ("apron",))[1] == 1

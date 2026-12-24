@@ -215,6 +215,45 @@ def test_the_ground_under_a_bridge_on_supports_stands_at_their_feet(shipped):
     assert road[-60.0] == road[96.0] == pytest.approx(163.7, abs=0.05)      # the survey
 
 
+@pytest.mark.parametrize("slab", [False, True])
+def test_under_a_bridge_the_ground_is_what_its_author_draws_there(slab):
+    """KDFW, taxiway bridges with walls that end 2-6 m under the ground he draws below
+    them: the road stands on his ground, not on their footings, and past its edge it
+    comes down to the survey at a road's grade.  A floor of his in the bridge itself
+    (0.3 m under its top) is no ground of the road."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels, in_slab
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS
+    law, (pm, air) = Law.load(), _pm()
+
+    def floor(n, x0, x1, z):
+        return Shape("floor", 0, n, ((x0, -19.0), (x1, -19.0), (x1, 19.0), (x0, 19.0)), (z,) * 4)
+    shapes = (floor(0, -12.5, 2.0, 167.0), floor(1, 2.0, 24.0, 172.7) if slab
+              else floor(1, 2.0, 12.5, 167.0))
+    pm.authored_ground = Ground("", "", "", shapes, {})
+    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
+                            bottom_y=-9.0, foot_y=-9.0, floor_min_m=0.0,
+                            feet=((0.0, 19.0), (0.0, -19.0)))
+    (p,) = d.carve.paths
+    p = dataclasses.replace(p, terrain=tuple((s, 163.7) for s, _z in p.terrain),
+                            need=(-19.0, 19.0), span=(-20.0, 20.0),
+                            stretches=((187.5, 212.5, d.object_id),))
+    d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(p,)))
+    tops = {d.object_id: _Top()}
+    got = carve_levels(pm, [d], tops, air, {v: 173.0 for v in air}, {}, law,
+                       dem=types.SimpleNamespace(z=lambda _x, _y: 163.7))[0]
+    road = {vx.xy[0]: got[v] for v, vx in pm.vertices.items() if v in got and vx.xy[1] == 0.0}
+    cap = law.tables.structures.tunnel.ramp_max_grade
+    his = 2.0 if slab else 12.5
+    for at, z in road.items():
+        off = max(-12.5 - at, at - his, 0.0)
+        assert z == pytest.approx(max(163.7, 167.0 - cap * off), abs=0.05), at
+    up = in_slab(pm, [d], tops, law)([(10.0, 0.0), (20.0, 0.0), (0.0, 0.0)], [172.7, 172.7, 167.0])
+    assert up.tolist() == [True, slab, False]
+
+
 def test_the_cut_never_raises_the_ground_a_pack_ships():
     """A vertex the author states a level for is never the cut's, on the bridge's
     own floor included (owner: his levels are the map of the ground under it;

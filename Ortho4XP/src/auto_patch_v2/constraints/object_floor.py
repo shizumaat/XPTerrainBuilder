@@ -330,6 +330,12 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
         planar.faces[f].role == "retaining_wall" for f in planar.vertices[int(v)].incident_faces)
         for v in ids])
     top = np.array([int(v) in open_side for v in ids]) & edge
+    # (a vertex a way's face carries is the way's, never the wall's top: MEASURED KDFW,
+    # roads climbing between two pads of his 4-6 m apart, their edges held at the upper)
+    ways = set(road_family_roles(law))
+    way = np.array([any(planar.faces[f].role in ways for f in planar.vertices[int(v)]
+                        .incident_faces) for v in ids])
+    ok, edge = ok & ~way, edge & ~way
     ids, at, top = ids[ok | edge], at[ok | edge], top[ok | edge]
     two = {int(v) for v in ids if len({
         f.ref.split("#")[0] for i in planar.vertices[int(v)].incident_faces

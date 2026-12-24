@@ -32,6 +32,7 @@ airport.
 from __future__ import annotations
 
 import dataclasses as _dc
+import math
 import typing as _t
 
 from ..geom.coons_patch import CoonsPatch, edge_profiles
@@ -249,7 +250,7 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
     cut, pins, crests = {}, [], []
     if law is not None:
         from ..law.tables import snap_margin_m, standing_levels
-        from .deck_carve import carve_levels
+        from .deck_carve import carve_levels, in_slab
         at, tier = standing_levels(law, cs.pins), law.tables.emit.design.level_tiers.index("cut")
         cut, rep["carve"] = carve_levels(
             pm, decks, patches, air, levels, {**fixed, **crest}, law, roads,
@@ -258,10 +259,14 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
         pins = [Pin(v, z, Source(GEN, CUT_RULING, ())) for v, z in cut.items() if v not in crest]
     ground = getattr(pm, "authored_ground", None)
     if ground is not None and cut:
-        # ... and his ground under a face that is not his states his level too
-        his = Source(GEN, AUTHORED_LEVEL, ())
-        pins += [Pin(v, round(stood(pm, *h), 4), his) for v, h in zip(cut, ground.standing(
-            [pm.vertices[v].xy for v in cut], snap_margin_m(law)), strict=True) if h is not None]
+        # ... and his ground under a face that is not his states his level too,
+        # but on the road under a bridge what is up in the bridge
+        his, xy = Source(GEN, AUTHORED_LEVEL, ()), [pm.vertices[v].xy for v in cut]
+        lies = [math.nan if h is None else stood(pm, *h)
+                for h in ground.standing(xy, snap_margin_m(law))]
+        pins += [Pin(v, round(z, 4), his) for v, z, up in zip(
+            cut, lies, in_slab(pm, decks, patches, law)(xy, lies), strict=True) if z == z and not (
+                up and low & {pm.faces[f].role for f in pm.vertices[v].incident_faces})]
     # the same problem without the cut: its answer holds the stage-2 airside
     shadow = {"pins": (*cs.pins, *crests), "flats": cs.flats, "fixed": dict(fixed),
               "free": frozenset(free), "hold": _stage_two_airside(pm, law)} if cut else {}

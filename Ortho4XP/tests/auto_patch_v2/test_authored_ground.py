@@ -1185,7 +1185,8 @@ def test_a_floor_the_band_covers_whole_keeps_its_height():
     band; their vertices are the author's, not whatever the ground beyond
     asks (drawn 5.8 m high).  So is the edge of his ground between two walls;
     where our apron comes to it, it is met there, and with nothing beyond
-    the edge of a floor that is still there is the wall's top."""
+    the edge of a floor that is still there is the wall's top.  The edge of a road
+    cut through his ground is the road's (KDFW: held 4 m up, a step along it)."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.constraints.object_floor import _walled_over
@@ -1195,12 +1196,12 @@ def test_a_floor_the_band_covers_whole_keeps_its_height():
          for k, x, w, z in ((0, 0.0, 9.0, 5.0), (1, 9.0, 0.6, 4.0), (2, 9.6, 0.6, 3.0),
                             (3, 10.2, 9.0, 2.0))]
     at = {1: (9.3, 10.0), 2: (9.9, 10.0), 3: (9.6, 12.0), 4: (9.3, 0.1), 5: (9.3, 40.0),
-          6: (9.9, 0.1), 7: (9.3, 29.9), 8: (9.9, 29.9), 9: (9.5, 12.0)}
+          6: (9.9, 0.1), 7: (9.3, 29.9), 8: (9.9, 29.9), 9: (9.5, 12.0), 10: (9.3, 15.0)}
     pm = N(authored_ground=Ground("", "", "", tuple(s), {}), authored_shift={1: 0.5},
-           vertices={v: N(xy=p, incident_faces=(0, 1 if v == 4 else 2 * (v == 9)), dem_z=0.0)
+           vertices={v: N(xy=p, incident_faces=(0, {4: 1, 9: 2, 10: 3}.get(v, 0)), dem_z=0.0)
                      for v, p in at.items()},
            faces={0: N(role="retaining_wall", ref="w1#0"), 1: N(role="apron", ref="a"),
-                  2: N(role="retaining_wall", ref="w2#0")},
+                  2: N(role="retaining_wall", ref="w2#0"), 3: N(role="service_road", ref="r")},
            edges={0: N(a=7, b=8, left_face=0, right_face=None),
                   1: N(a=6, b=2, left_face=0, right_face=0)})
     law = Law.for_airport(ICAO)
@@ -1322,14 +1323,16 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     assert got.pm.authored_shift == pytest.approx(world.pm.authored_shift)
 
 
-@pytest.mark.parametrize("layer, rise, want", [
-    (None, 5.0, 25.0), ("1", 5.0, 0.0), (None, 0.1, 0.0), (None, -5.0, 25.0)])
-def test_his_higher_level_gives_way_along_a_road(layer, rise, want):
+@pytest.mark.parametrize("layer, rise, want, ends", [
+    (None, 5.0, 25.0, None), ("1", 5.0, 0.0, None), (None, 0.1, 0.0, None),
+    (None, -5.0, 25.0, None), (None, 5.0, 25.0, 108.0), (None, -5.0, 25.0, 91.0)])
+def test_his_higher_level_gives_way_along_a_road(layer, rise, want, ends):
     """docs/SEATING-CONTRACT.md, no step along a road (KPHX Terminal 4: 5.8 m
     between his two levels, 0.2 m apart on one road): the higher level is cut
     along the road as far as it needs to climb at its steepest grade, with a
     wall band on either side; a road mapped above the ground cuts nothing, and
-    levels a road can join stay whole."""
+    levels a road can join stay whole.  Where the mapped way ends on the way up, the cut
+    runs on along the next (KDFW: 4 m in 8)."""
     from types import SimpleNamespace
 
     from auto_patch_v2.geom.authored_ground import Shape
@@ -1341,10 +1344,12 @@ def test_his_higher_level_gives_way_along_a_road(layer, rise, want):
         return Shape("floor", 0, n, ((x0, -40.0), (x1, -40.0), (x1, 40.0), (x0, 40.0)), (z,) * 4)
     plans = [(s, 0, s.polygon) for s in (floor(1, 0.0, 99.0, 95.0), floor(2, 100.0, 200.0,
                                                                          95.0 + rise))]
-    way = SimpleNamespace(id=-1, points=((-20.0, 0.0), (220.0, 0.0)),
-                          tags={"highway": "service", **({"layer": layer} if layer else {})})
+    stops = (-20.0, *((ends,) if ends else ()), 220.0)
+    ways = tuple(SimpleNamespace(id=-1, points=((a, 0.0), (b, 0.0)), tags={
+        "highway": "service", **({"layer": layer} if layer else {})})
+        for a, b in zip(stops, stops[1:], strict=False))
     notes = []
-    got, road, sides = ofc._roads_through(SimpleNamespace(osm_ways=(way,)), plans, law, 0.5,
+    got, road, sides = ofc._roads_through(SimpleNamespace(osm_ways=ways), plans, law, 0.5,
                                           notes, lambda x, y: (y, x))
     high = 2 if rise > 0.0 else 1
     lost = {s.n: s.polygon.area for s, _k, _q in plans}

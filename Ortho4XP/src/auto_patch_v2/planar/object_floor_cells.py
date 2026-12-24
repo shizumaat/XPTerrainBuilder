@@ -55,6 +55,7 @@ from ..geom.authored_ground import NEAR_M, PAD_ROLE, ROLE_OF, STEP_M, ground_fit
 from ..geom.fixed_overlay import fixed_difference
 from ..geom.parts import areal_part, densified_parts, line_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
+from ..geom.vector import unit_vector
 from ..law.tables import ground_fit_figures, is_rigid_role, road_terrain_cap, role_side, storey_m
 from ..model.planar import ROAD_ROLES
 from ..model.road_clearance import ribbon_half_width_m
@@ -64,6 +65,7 @@ from .bank_cut import bank_width
 from .cell_knife import knife_cells
 from .floor_decks import floor_decks
 from .grade_separation import mapped_level
+from .structure_approach import approach
 
 __all__ = ["add_object_floor_cells", "aircraft_pavement", "authored_ground_cells",
            "decks_frame_off", "floor_mouths", "lies_over", "not_floors",
@@ -551,7 +553,9 @@ def _roads_through(airport, plans, law, band: float, notes: list[str], to_ll
     (:func:`low_roads`) runs from one of his levels to another and is too short
     between them for the steepest grade a road takes (``road_terrain_cap``), the
     HIGHER gives way along the road (spec lcarve E 5) from its edge as far as
-    the road needs to climb, no further than it lies there: under his
+    the road needs to climb, no further than it lies there, and where the way ends
+    on it along the road that runs on from there (MEASURED KDFW 32.89863,-97.03897:
+    4 m up in 8, two ways that end where they join): under his
     upper floor the ground is the lower road's.  The corridor is the road's
     width; a wall band parts it from what stays of the higher level on either
     side."""
@@ -587,6 +591,17 @@ def _roads_through(airport, plans, law, band: float, notes: list[str], to_ll
                                               else (run[0], run[1] + 2.0 * band)))
             through.append(way.buffer(half, cap_style="flat"))
             cut.setdefault(face, []).append(way.buffer(half + band, cap_style="flat"))
+            end, rest = (s1, short - (s1 - s0)) if rise > 0.0 else (s0, short - (s1 - s0))
+            if rest > _SAME_M and min(end, ln.length - end) <= _SAME_M:
+                (x0, y0), (x1, y1) = (ln.interpolate(p).coords[0] for p in (
+                    end, end + (-1.0 if rise > 0.0 else 1.0) * min(1.0, ln.length)))
+                on = substring(shapely.LineString(approach((x0, y0), unit_vector(
+                    (x0, y0), (x1, y1)), airport.osm_ways, rest)), 0.0, rest)
+                bend = shapely.Point(x0, y0)
+                wide = [unary_union([bend.buffer(r), on.buffer(r, cap_style="flat")])
+                        for r in (half, half + band)]
+                through.append(wide[0].intersection(plans[face][2]))
+                cut[face].append(wide[1])
             notes.append(f"authored_road_through: {run[1] - run[0]:.1f} m of road through "
                          f"{_named(plans[face][0])} at {_ll(to_ll, way)}, {abs(rise):.2f} m "
                          f"over {_named(plans[i if rise > 0.0 else j][0])}")

@@ -120,7 +120,6 @@ def _deck_floors(decks, tops, law, below) -> tuple[dict, dict]:
     slab = float(law.tables.structures.deck_gen.thickness_m)
     probe = float(law.tables.structures.deck_gen.level_probe_m)
     rings = {d.object_id: prep(deck_polygon(d)) for d in decks}
-    by_id = {d.object_id: d for d in decks}
     floors: dict[str, float] = {}
     srep: dict = {}
     for d in decks:
@@ -137,12 +136,11 @@ def _deck_floors(decks, tops, law, below) -> tuple[dict, dict]:
                                      slab, probe)
                 if got is None:
                     continue
-                floor, top = got[0], tops[oid]
+                floor = got[0]
                 if oid in below.drawn:
                     floor = float(below([frame.at(q)[0] for q in np.linspace(a, b, 9)]).min())
-                elif by_id[oid].stated:
-                    floor = by_id[oid].foot_level(
-                        _middle(top), float(np.median(np.interp(np.linspace(a, b, 9), s, r))))
+                elif oid in below.feet:
+                    floor = below.feet[oid]
                 floors[oid] = min(floors.get(oid, math.inf), floor)
                 srep[(id(p), a)] = {"deck": oid, "s": [round(a, 1), round(b, 1)],
                                     "lidar_floor": round(got[1], 3),
@@ -475,8 +473,9 @@ def in_slab(pm, decks, tops, law) -> _t.Callable:
 
 class _Below:
     """THE GROUND UNDER A BRIDGE ON SUPPORTS: what he draws there, and off it down
-    from its edges at a road's grade; where he draws none, the level its deepest
-    walls and piers end at (where he does, those are footings, in his ground).
+    from its edges at a road's grade; where he draws none, the level its walls and
+    piers end at (``DeckBridge.foot_level``; where he does, the deepest: footings,
+    in his ground).
     ``below(xy)``: over the whole underside, and between two bridges too close for
     a road to come down and climb again (:func:`~..geom.carve_profile.merged`);
     beside it down at a road's grade; -inf: none.  ``drawn``: the bridges he
@@ -495,13 +494,21 @@ class _Below:
         self.tree = shapely.STRtree([s.polygon for s in self.his])
         under = {d.object_id: deck_polygon(d) for d in decks
                  if d.stated and tops.get(d.object_id) is not None}
-        feet = {d.object_id: d.foot_level(_middle(tops[d.object_id]), -math.inf)
-                for d in decks if d.object_id in under}
-        self.at = [(q, feet[k], self._drawn(q)) for k, q in under.items()]
-        self.drawn = frozenset(k for k, (_q, _z, his) in zip(under, self.at, strict=True) if his)
-        for p in {id(p): p for d in decks for p in getattr(
-                getattr(d, "carve", None), "paths", ()) or () if len(p.terrain) >= 2}.values():
-            s, r = _path_stations(p)
+        his = {k: self._drawn(q) for k, q in under.items()}
+        self.drawn = frozenset(k for k, got in his.items() if got)
+        paths = {id(p): (p, *_path_stations(p)) for d in decks for p in getattr(
+            getattr(d, "carve", None), "paths", ()) or () if len(p.terrain) >= 2}.values()
+        road: dict[str, float] = {}     # the lowest road the survey has under each
+        for p, s, r in paths:
+            for a, b, k in p.stretches:
+                if k in under and k not in self.drawn:
+                    road[k] = min(road.get(k, math.inf), float(np.median(
+                        np.interp(np.linspace(a, b, 9), s, r))))
+        self.feet = feet = {d.object_id: d.foot_level(
+            _middle(tops[d.object_id]), road.get(d.object_id, -math.inf))
+            for d in decks if d.object_id in under}
+        self.at = [(q, feet[k], his[k]) for k, q in under.items()]
+        for p, s, r in paths:
             st = sorted(q for q in p.stretches if q[2] in under)
             for (_a, a1, oa), (b0, _b, ob) in zip(st, st[1:], strict=False):
                 low = r[(s > a1) & (s < b0)].min(initial=math.inf)

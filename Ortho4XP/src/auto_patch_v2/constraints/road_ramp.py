@@ -372,12 +372,18 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     # only a pair with its LOW end on a wall's lot side is the wall's step
     # (a road's own longitudinal chord past a bent wall is not)
     low = {v for r in walls.values() for v in (r.get("lower") or ())}
+    # -- or with ONE end on a face of a wall that retains, where the ground and
+    # the groundside pavement are held at that face's own level
+    from .wall_zone import retaining_lines
+    held = retaining_lines(walls)
+    tops = _wall_levels(planar, law, held, xy)
+    level = dict.fromkeys(low, WALL_FOOT_RULING) | {v: r for v, (_z, r) in tops.items()}
 
     def crosses(vs, any_side: bool = False) -> bool:
         vs = [v for v in vs if v in xy]
         for i, a in enumerate(vs):
             for b in vs[i + 1:]:
-                if not any_side and (a in low) == (b in low):
+                if not any_side and level.get(a) == level.get(b):
                     continue
                 seg = LineString([xy[a], xy[b]])
                 if len(ltree.query(seg, predicate="intersects")):
@@ -397,9 +403,7 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     # #1139: a RETAINING wall splits the adjacent ground — the pavement's
     # side is flat at its edge, the far side (an overhanging edge included)
     # is released (``constraints/wall_zone``)
-    from .wall_zone import retaining_lines, split
-    held = retaining_lines(walls)
-    tops = _wall_levels(planar, held, xy)   # wall-slope ground at top / foot
+    from .wall_zone import split
     rep["zone_flat"] = 0
     pave = frozenset(r for r, spec in law.tables.precedence.roles.items()
                      if spec.value and spec.side == "airside")
@@ -590,10 +594,13 @@ def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
     return row
 
 
-def _wall_levels(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple]
+def _wall_levels(planar: PlanarMap, law: Law, held: _t.Sequence, xy: _t.Mapping[int, tuple]
                  ) -> dict[int, tuple[float | None, str]]:
-    """#1661 (Q299 (a)) / #1662: every vertex only wall slopes hold
-    (``planar/wall_slope``) that stands on a wall's upper face, -> the
+    """#1661 (Q299 (a)) / #1662: every vertex only wall slopes
+    (``planar/wall_slope``) and GROUNDSIDE PAVEMENT hold (a road, a lot: the
+    ground is flush with it at both levels, RULINGS 2026-12-23b; never an
+    airside or pad vertex, never a deck, and not at a wall read by the ground
+    that lies there) that stands on a wall's upper face, -> the
     wall's top as it sits there (``wall_zone.face_top``; in its fill,
     ``wall_zone.fill_top``, #1600 -- ``None`` in a retaining block's fill,
     which its upper face carries: ``wall_zone.fill_wall``, 2120-W3 F1), or
@@ -604,10 +611,22 @@ def _wall_levels(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple
     if not any(getattr(w, "top_profile", None) or getattr(w, "foot_profile", None)
                for w in held):
         return {}
+    from .groundside import groundside_face_roles
+    paved = groundside_face_roles(law) if held[0].low_side != ON_GROUND else ()
+    decks = {d.ref for tn in getattr(planar, "structures", ()) or () for d in tn.decks}
     out: dict[int, tuple[float, str]] = {}
     for v, p in xy.items():
-        inc = planar.vertices[v].incident_faces
-        if not inc or not all(is_wall_slope_ref(planar.faces[f].ref) for f in inc):
+        inc = [planar.faces[f] for f in planar.vertices[v].incident_faces]
+        if not inc:
+            continue
+        if not all(is_wall_slope_ref(f.ref) for f in inc):
+            if all(is_wall_slope_ref(f.ref) or f.role in paved and f.ref not in decks
+                   for f in inc):
+                for z, ruling in ((face_top(held, p), WALL_TOP_RULING),
+                                  (face_foot(held, p), WALL_FOOT_RULING)):
+                    if z is not None:
+                        out[v] = (z, ruling)
+                        break
             continue
         z = face_top(held, p)
         if z is None and fill_wall(held, p) is not None:

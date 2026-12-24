@@ -552,7 +552,8 @@ def airside_edge_flip(final: list[list], cells, law: Law,
                        to_xy=None, fences=None,
                        stands: _t.Sequence[Polygon] = (),
                        access_cuts: dict | None = None,
-                       taxi_routes=(), ground=None, ways=()) -> tuple[int, int]:
+                       taxi_routes=(), ground=None, ways=(),
+                       buildings: _t.Sequence[Polygon] = ()) -> tuple[int, int]:
     """§27 AN AIRSIDE EDGE MAKES A LOT AIRSIDE (owner RULINGS 2026-09-12c:
     "shapeID 81 ... cannot be groundside because it shares a long edge
     with an apron. Something can only be groundside if it has no
@@ -622,7 +623,8 @@ def airside_edge_flip(final: list[list], cells, law: Law,
 
     RULINGS 2026-12-02b: a face that meets the edge test flips only where
     an aircraft of the airport's smallest code reaches it from a taxi face,
-    a runway or a stand, never across a fence (``_by_access``); a face it
+    a runway or a stand, never across a fence or through one of the
+    ``buildings`` (``_by_access``); a face it
     SLICES lands in ``access_cuts`` (index -> None), for
     ``fence_division.rejoin_unsplit``'s ``keep``.
 
@@ -674,8 +676,8 @@ def airside_edge_flip(final: list[list], cells, law: Law,
              + [Polygon(c.ring, c.holes) for c in cells if c.role in seed_roles] + list(stands))
     access = Access(smallest_half_width(law, [f[3] for f in final if f[0] in taxi]
                                         + [c.code_letter for c in cells if c.role in taxi]) or 0.0,
-                    weld_m, None if fences is None else
-                    unary_union([ln.buffer(0.05) for ln in fences.lines]), ground)
+                    weld_m, unary_union([*buildings, *(ln.buffer(0.05) for ln in (
+                        () if fences is None else fences.lines))]), ground)
     access_read = False
     route_lines = [ln for ln in taxi_routes if ln is not None and not ln.is_empty]
     route_tree = STRtree(route_lines) if route_lines else None

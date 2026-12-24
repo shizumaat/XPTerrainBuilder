@@ -181,25 +181,25 @@ def _median_ground(dem, face: LineString, out_m: float) -> float:
 def wall_sides(airport, cfg, comps=None, top_of=None, foot_of=None
                ) -> tuple[WallSides, ...]:
     """Every retaining piece of ``airport``'s pack walls (``wall_class``,
-    ``retains``, its retained step over ``[service] retaining_wall_clear_
-    step_m``) read as two levels.  ``cfg`` is ``classify/rules.toml``'s
+    ``retains``, its retained step over ``[service] retaining_wall_level_m``) read as two levels.  ``cfg`` is ``classify/rules.toml``'s
     ``[service]`` record, supplied by the caller; ``comps`` the wall-class
     components when the caller has them; ``top_of(comp, piece, face)`` the
     wall's top along its upper face (``airport/wall_top.top_profile``,
     bound by ``airport/wall_shade``), none read without it; ``foot_of``
     the same along its lower face (``wall_top.foot_profile``, #1662)."""
-    dem = getattr(airport, "dem", None)
+    from .dem import on_survey
+    dem = getattr(on_survey(airport), "dem", None)
     if cfg is None or dem is None or getattr(airport, "partition", None) is None:
         return ()
     if comps is None:
         from .wall_class import wall_class_components
         comps = wall_class_components(airport, cfg)
-    clear = float(getattr(cfg, "retaining_wall_clear_step_m", 0.0) or 0.0)
+    level = float(getattr(cfg, "retaining_wall_level_m", 0.0) or 0.0)
     plates = _walled_plate_ids(airport)
     out = []
     for w in comps:
         h = float(w.retained_m or w.height_m)
-        if not w.retains or h <= clear or getattr(getattr(w, "member", None), "id", None) in plates:
+        if not w.retains or h <= level or getattr(getattr(w, "member", None), "id", None) in plates:
             continue
         smear = wall_smear_m(h)
         sheets = getattr(w, "low_side_source", "") == "sheets"
@@ -233,7 +233,7 @@ def wall_sides(airport, cfg, comps=None, top_of=None, foot_of=None
                 # witness of its ground (#1952), the foot is the sheets'
                 foot = _foot_retaining(foot if sheets else
                                        _foot_on_ground(dem, lf, foot, smear),
-                                       lf, uf, raw, clear)
+                                       lf, uf, raw, level)
             kept = None
             if getattr(w, "reseated", False):
                 from ..model.wall_reach import wall_reach_m
@@ -474,11 +474,11 @@ def _foot_on_ground(dem, face: LineString, profile: tuple, smear: float) -> tupl
 
 
 def _foot_retaining(profile: tuple, face: LineString, upper_face: LineString,
-                    top: tuple | None, clear: float) -> tuple | None:
+                    top: tuple | None, level: float) -> tuple | None:
     """``profile`` (the foot along the LOWER ``face``, raised to its ground)
     with ``z`` None at every station where the wall's top (``top``, its raw
-    ``top_profile`` along ``upper_face``) stands no more than ``clear``
-    (``[service] retaining_wall_clear_step_m``) over it: the low side's
+    ``top_profile`` along ``upper_face``) stands no more than ``level``
+    (``[service] retaining_wall_level_m``) over it: the low side's
     ground meets the wall at its top there, so the wall retains nothing and
     no foot is held (the mirror of :func:`_retaining_stations`); ``None``
     when no station retains.  MEASURED KCLT ``paredes_10_charlotte`` (#1662
@@ -496,7 +496,7 @@ def _foot_retaining(profile: tuple, face: LineString, upper_face: LineString,
     out = []
     for s_, z in profile:
         tz = float(np.interp(upper_face.project(face.interpolate(s_)), a[:, 0], a[:, 1]))
-        out.append((s_, z if tz - z >= clear else None))
+        out.append((s_, z if tz - z >= level else None))
     return tuple(out) if any(z is not None for _s, z in out) else None
 
 

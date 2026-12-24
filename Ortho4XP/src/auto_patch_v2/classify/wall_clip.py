@@ -15,10 +15,10 @@ pavement's edge, the sliver stayed at the upper level and an 8.13 m
 WHICH WALLS: the wall-class components that RETAIN THEIR OWN HEIGHT
 (``airport/wall_class``: slender, standing on the ground, the ground
 stepping across them by their height) and retain more than
-``[service] retaining_wall_clear_step_m`` — the owner's clear elevation
-step, "more than 2 m of elevation change in less than 3 m" (20ba): the
-wall itself is the change, a vertical one.  A wall-shaped part with no
-step across it does not cut (20ax's same-elevation case: no witness in
+``[service] retaining_wall_level_m`` — the owner's noticeable elevation
+difference (20ax: "treat it as a retaining wall and the pavement on
+either side should be at different levels"): the wall itself is the
+change, a vertical one.  A wall-shaped part with no step across it does not cut (20ax's same-elevation case: no witness in
 the geometry tells a retaining wall standing on level ground from any
 other wall-shaped part, and cutting every facade would split every
 apron a building fronts).
@@ -81,7 +81,7 @@ def cutting_walls(airport, walls: _t.Iterable, cfg) -> list[CuttingWall]:
     """Every wall that cuts pavement (module doc, WHICH WALLS) with its
     side bands; ``cfg`` is ``classify/rules.toml``'s ``[service]``."""
     from ..airport.wall_class import retaining_sides
-    step = float(cfg.retaining_wall_clear_step_m)
+    step = float(cfg.retaining_wall_level_m)
     out = []
     for w in walls:
         held = float(getattr(w, "retained_m", 0.0) or w.height_m)

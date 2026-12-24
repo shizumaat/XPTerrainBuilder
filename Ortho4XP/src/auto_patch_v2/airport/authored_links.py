@@ -61,7 +61,7 @@ from .stage_cache import value_digest
 from .underside_grid import _UP, CELL_M, SMALL_M, _spread
 from .wall_class import WallComponent
 
-__all__ = ["derived", "reads", "grouped", "on_our_pads"]
+__all__ = ["derived", "reads"]
 
 #: two solid parts this near touch (m)
 _TOUCH_M = 0.1
@@ -514,7 +514,7 @@ class _Heights:
     one most of them state and that lets its faces meet its neighbours'.
 
     (4) ITS ENDS: but where that would set the ends of a bridge a taxiway runs
-    over from side to side (``ends`` of :func:`grouped`) further off the ground
+    over from side to side (``ends`` of :func:`_grouped`) further off the ground
     there than the survey leaves open (:data:`_COARSE_M`), the deck meets the
     ground at its ends: what he states near a bridge may be the floor of the
     cut it spans (MEASURED KDFW: 8.7 m too high over two taxiways).  Not where it
@@ -902,7 +902,7 @@ def _met_ends(pack: _Pack, k: int, kept: _t.Callable, survey: _t.Callable,
 
 # ── the groups ───────────────────────────────────────────────────────────
 
-def grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str], to_xy, dem,
+def _grouped(ground: Ground, drawn: Ground, root: str, texts: _t.Mapping[str, str], to_xy, dem,
             law, *, ends: _t.Callable = lambda *_model: (),
             roads: _t.Callable = lambda *_model: (),
             workers: "int | None" = None) -> tuple[Ground, tuple[str, ...]]:
@@ -1483,7 +1483,7 @@ def _numbered(ground: Ground, pack: _Pack, z, how, over, isles: _Isles, group, t
                        placed=tuple(placed), ties=tuple(ties)), ties
 
 
-def on_our_pads(ground: Ground, dem, law) -> Ground:
+def _on_our_pads(ground: Ground, dem, law) -> Ground:
     """``ground`` with what stands on a pad of ours (:attr:`Ground.added`, made
     after the groups) in the pad's structure: a model whose lowest corner is within
     :data:`_STANDS_M` of it, his ground that meets its edge at one height (read on
@@ -1550,7 +1550,7 @@ def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:
 
 def _said(ground: Ground, isles: int, feet, loops, pack: _Pack, stiff,
           spans, apart, took) -> tuple[str, ...]:
-    """The log lines of :func:`grouped`."""
+    """The log lines of :func:`_grouped`."""
     kinds: dict[str, int] = {}
     for t in ground.ties:
         kinds[t.kind] = kinds.get(t.kind, 0) + 1
@@ -1615,7 +1615,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     """``(ground, log lines)``: the pack's authored ``ground`` as read made the one
     the build takes: what each of his shapes is, as he drew it (owner RULINGS
     2026-12-22b), his ground at his standing objects (2026-12-21d), what of it
-    moves together (:func:`grouped`), and a pad of ours under the models he
+    moves together (:func:`_grouped`), and a pad of ours under the models he
     shaped no ground for, with what our ground stays under there (2026-12-21c).
     A function of :func:`reads`, the law and the survey ``dem`` alone, so a
     build keeps it (``airport/stage_cache``)."""
@@ -1635,14 +1635,14 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     if ground.outlines is not None:
         # what of it belongs together moves together (2026-12-22b to 22f)
         laps.section("what belongs together")
-        ground, linked = grouped(ground, drawn, root, texts, to_xy, dem, law,
+        ground, linked = _grouped(ground, drawn, root, texts, to_xy, dem, law,
                                  ends=_authored.deck_ends(models, ways, law), roads=roads)
         said += linked
         laps.section("undersides")
         areas = _undersides.undersides_of(root, texts, ground, to_xy,
                                           float(pad.author_object_pad_m))
         laps.section("pads and bridges")
-        ground = _authored.bridged(on_our_pads(
+        ground = _authored.bridged(_on_our_pads(
             _undersides.with_pads(ground, areas, dem), dem, law), models, ways, law,
             _authored.landed(roads, drawn, dem, law))
         at = [p for p in ground.pads if p["level"] is not None]

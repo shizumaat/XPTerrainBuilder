@@ -61,7 +61,7 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
     msl = [i for i, r in enumerate(rows) if r[4]]
     ground = Ground("", "f", "", tuple(pad(*i) for i in isles), {NAME: DsfRows(
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
-    got, lines = AL.grouped(ground, drawn or ground, str(tmp_path), {NAME: text},
+    got, lines = AL._grouped(ground, drawn or ground, str(tmp_path), {NAME: text},
                             to_xy, dem or Dem(), LAW, ends=ends, roads=roads, workers=1)
     return got, lines, text
 
@@ -184,7 +184,7 @@ def test_two_pieces_of_one_level_sheet_side_by_side_are_one_level(
     model(tmp_path / "hall.obj", *HALL)
     text = "OBJECT_DEF hall.obj\n" + "\n".join(
         f"OBJECT_MSL 0 {e} 10 98.0 0" for e in (end - 34, x + 10))
-    got, lines = AL.grouped(ground, drawn, str(tmp_path), {NAME: text},
+    got, lines = AL._grouped(ground, drawn, str(tmp_path), {NAME: text},
                             lambda lon, lat: (lon, lat), Dem(step), LAW, workers=1)
     assert (len({s.structure for s in got.ground()}) == 1) is one
     assert (len(set(groups(got))) == 1) is one
@@ -247,13 +247,13 @@ def test_what_stands_on_or_meets_a_pad_of_ours_goes_with_it():
         objects={NAME: DsfRows("s", 6, 3, {k: ((k, k),) for k in (3, 4, 5)})})
     dem = SimpleNamespace(z_many=lambda x, _y: np.full(len(x), 100.0))
     low = SimpleNamespace(z_many=lambda x, _y: np.where(x < 40.0, 100.0, 90.0))
-    assert [s.structure for s in AL.on_our_pads(g, low, LAW).shapes] == [0, 1, 2]
-    got = AL.on_our_pads(g, dem, LAW)
+    assert [s.structure for s in AL._on_our_pads(g, low, LAW).shapes] == [0, 1, 2]
+    got = AL._on_our_pads(g, dem, LAW)
     assert [s.structure for s in got.shapes] == [0, 0, 2]
     assert [p.group for p in got.placed] == [0, 4, 5]
     assert got.objects[NAME].fixed == {0: ((3, 3),), 4: ((4, 4),), 5: ((5, 5),)}
     bare = dc.replace(g, added=frozenset())
-    assert AL.on_our_pads(bare, dem, LAW) is bare
+    assert AL._on_our_pads(bare, dem, LAW) is bare
 
 
 @pytest.mark.parametrize("up,wall,cls,one", [
@@ -272,7 +272,7 @@ def test_two_level_pads_with_a_bare_step_between_them_are_two(tmp_path, up, wall
     text = "OBJECT_DEF hall.obj\nOBJECT_DEF wall.obj\n" + "\n".join((
         "OBJECT_MSL 0 20.2 10 100.0 0", f"OBJECT_MSL 1 {40.2 if wall else 30} 5 "
         f"{100.0 + up * wall} 0"))
-    got, _lines = AL.grouped(ground, ground, str(tmp_path), {NAME: text},
+    got, _lines = AL._grouped(ground, ground, str(tmp_path), {NAME: text},
                              lambda lon, lat: (lon, lat), Dem(), LAW, workers=1)
     low, high = (s.structure for s in sorted(got.ground(), key=lambda s: s.n))
     assert (low == high) is one
@@ -312,7 +312,7 @@ def lain(tmp_path, monkeypatch, ours=100.3, kerb=KERB, turn="", more=()):
         "s", len(rows), len(rows), {0: ((0, len(rows) - 1),)})}, outlines=(), low=((NAME, 0),))
     whole = dc.replace(kept, shapes=(Shape("pad", 0, 0, ((-10, 0), (240, 0), (240, 40), (-10, 40)),
                                            (100.0,) * 4),))
-    got, lines = AL.grouped(kept, whole, str(tmp_path), {NAME: text}, lambda lon, lat: (lon, lat),
+    got, lines = AL._grouped(kept, whole, str(tmp_path), {NAME: text}, lambda lon, lat: (lon, lat),
                             Dem(), LAW, workers=1)
     monkeypatch.setattr(CG, "_ours", lambda _pm, _z, xy, _dem: np.full(len(xy), ours))
     of = {s.structure: 0.6 if s.n == 0 else 0.0 for s in got.ground()}
@@ -586,7 +586,7 @@ def test_a_ramp_of_his_keeps_both_its_ends(tmp_path, monkeypatch):
     monkeypatch.setattr(Ground, "links", lambda self, _law: (
         {"kind": "ramp", "shape": 2, "low": 0, "high": 1, "grade": 0.1, "cap": 0.2},))
     ground = Ground("", "f", "", (pad(0, 0.0, 100.0), pad(1, 80.0, 104.0), ramp), {}, outlines=())
-    got, _l = AL.grouped(ground, ground, str(tmp_path), {}, lambda a, b: (a, b), Dem(), LAW,
+    got, _l = AL._grouped(ground, ground, str(tmp_path), {}, lambda a, b: (a, b), Dem(), LAW,
                          workers=1)
     assert {s.structure for s in got.ground()} == {0}
 

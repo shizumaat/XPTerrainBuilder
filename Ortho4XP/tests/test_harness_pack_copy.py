@@ -191,7 +191,7 @@ def test_two_airports_of_a_tile_take_one_whole_copy(tmp_path, monkeypatch):
     src = tmp_path / "in" / "Pack"
     for i in range(300):
         (src / f"d{i % 20}").mkdir(parents=True, exist_ok=True)
-        (src / f"d{i % 20}" / f"f{i}").write_text("x")
+        (src / f"d{i % 20}" / f"f{i}").write_text("x", encoding="utf-8", newline="\n")
     monkeypatch.setattr(pack_copy, "_copy_root", lambda root: str(tmp_path / "out" / "Pack"))
     monkeypatch.setattr(pack_copy, "write_guard", lambda target: None)
     seen, gate = [], threading.Barrier(4)

@@ -441,6 +441,6 @@ def test_a_wait_for_another_build_is_no_phase():
 
 def test_phases_reads_the_store(tmp_path, capsys):
     (tmp_path / "AAAA.json").write_text(json.dumps(
-        [_record(load=20.0), _record(load=200.0)]), encoding="utf-8")
+        [_record(load=20.0), _record(load=200.0)]), encoding="utf-8", newline="\n")
     assert check_build_time.main(["--phases", "--airport-store", str(tmp_path)]) == 1
     assert "AAAA load 200.0 s" in capsys.readouterr().out

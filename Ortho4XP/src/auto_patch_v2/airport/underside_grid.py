@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import os
 import typing as _t
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import shapely
@@ -28,6 +29,7 @@ from ..geom.place_matrix import anchor_at, place
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import placement_rows
 from .obj8 import parse_obj8, stand_in
+from .pool import map_files
 
 __all__ = ["Area", "undersides_of", "with_pads"]
 
@@ -55,6 +57,8 @@ _FAR_M = 1.0
 _UP, _DOWN, _FOOT = 0, 1, 2
 #: the structure of a shape of ours no structure of the file moves
 _NONE = -1
+#: threads the plans of the map are drawn on (GEOS runs outside the lock)
+_PLAN_THREADS = 8
 
 
 class Area(_t.NamedTuple):
@@ -160,13 +164,18 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
         there = mine[lab[i[mine], j[mine]] == k] if k <= n else mine[:0]
         foot = np.zeros(len(origins))
         np.minimum.at(foot, of[there], pts[there, 2])
-        out.append(Area(_plan(here, corner), origins[home == k], hung[home == k], tuple(
-            (float(z[m].min()), _plan(m, corner)) for h in np.unique(step[np.isfinite(step)])
+        # (its plans: masks yet, :func:`_plan`)
+        out.append(Area((here, corner), origins[home == k], hung[home == k], tuple(
+            (float(z[m].min()), (m, corner)) for h in np.unique(step[np.isfinite(step)])
             for m in [step == h]), *at, sunk=-float(foot[home == k].max(initial=-np.inf))
             if len(there) else 0.0, feet=_wall_feet(
                 pts[there], origins[of[there]], here, i[there] - box[0].start,
                 j[there] - box[1].start, corner) if k <= n else ()))
-    return tuple(out)
+    with ThreadPoolExecutor(_PLAN_THREADS) as pool:
+        plans = pool.map(lambda q: _plan(*q), [
+            q for a in out for q in (a.stands, *(m for _z, m in a.over))])
+        return tuple([a._replace(stands=next(plans), over=tuple(
+            [(z, next(plans)) for z, _m in a.over])) for a in out])
 
 
 def _wall_feet(p: np.ndarray, whose: np.ndarray, here: np.ndarray, i, j, corner):
@@ -207,9 +216,12 @@ def _on_level(pts: np.ndarray, of, i, j) -> np.ndarray:
     rows, cols = int(i.max()) + 3, int(j.max()) + 3
     key = (of.astype(np.int64) * rows + i + 1) * cols + j + 1
     drawn = np.unique(key[over])
+    cells, back = np.unique(key[under], return_inverse=True)
+    near = np.zeros(len(cells), bool)
     for a in (-1, 0, 1):
         for b in (-1, 0, 1):
-            at[under] |= np.isin(key[under] + a * cols + b, drawn)
+            near |= np.isin(cells + a * cols + b, drawn)
+    at[under] |= near[back.ravel()]
     return at
 
 
@@ -499,8 +511,7 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
     the origins, and each point's among them; and per origin the level its
     model moves at with a structure and which (``group``: his height of the
     model's zero and the structure, per row; nan: none)."""
-    models: dict[str, "np.ndarray | None"] = {}
-    pts, origins, held = [], [], []
+    rows = []
     for dsf, text in texts.items():
         lines = text.splitlines()
         defs = [ln.split(None, 1)[1].strip() for ln in lines if ln.startswith("OBJECT_DEF ")]
@@ -511,23 +522,27 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
             at = anchor_at(to_xy, float(t[3]), float(t[2]))
             if shapely.contains_xy(own, *at):
                 continue
-            if name not in models:
-                models[name] = _points(os.path.join(pack_root, *name.split("/")))
-            m = models[name]
-            if m is None:
-                continue
             hdg, over = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))
-            e, n = place(at, float(hdg), m[:, 0], m[:, 2])
-            pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3], m[:, 4] + over])
-            origins.append(tuple(at))
-            z, whose = group.get((dsf, _o), (np.nan, _NONE))
-            held.append((z - over, whose))
+            rows.append((name, at, float(hdg), over, group.get((dsf, _o), (np.nan, _NONE))))
+    files = sorted({name for name, *_row in rows})
+    models = dict(zip(files, map_files(_points, [
+        os.path.join(pack_root, *f.split("/")) for f in files],
+        what="authored ground: undersides"), strict=True))
+    pts, origins, held = [], [], []
+    for name, at, hdg, over, (z, whose) in rows:
+        m = models[name]
+        if m is None:
+            continue
+        e, n = place(at, hdg, m[:, 0], m[:, 2])
+        pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3], m[:, 4] + over])
+        origins.append(tuple(at))
+        held.append((z - over, whose))
     of = np.repeat(np.arange(len(pts)), [len(p) for p in pts])
     return (np.concatenate(pts) if pts else np.zeros((0, 5)),
             np.array(origins, float).reshape(-1, 2), of, np.array(held, float).reshape(-1, 2))
 
 
-def _points(path: str) -> "np.ndarray | None":
+def _points(_state, path: str) -> "np.ndarray | None":
     """``(n, 5)`` points over a model's solid triangles as it is drawn from
     near by, x, y, z, kind and how far down its face runs (:func:`_runs_down_to`),
     one per half cell and :data:`_SLICE_M` of height; ``None`` for a small one

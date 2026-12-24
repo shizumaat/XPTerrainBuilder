@@ -249,7 +249,7 @@ def _tile(tmp: str, out: str) -> None:
         "ran": sorted(ran), "opened": sorted(opened),
         "why": why,
         "states": [(s, r["state"]) for s, r in w.res.report["cache"]["stages"].items()]}),
-        encoding="utf-8")
+        encoding="utf-8", newline="\n")
 
 
 def test_the_second_tile_of_an_authored_airport_derives_nothing(tmp_path):
@@ -335,3 +335,19 @@ def test_a_changed_input_derives_the_authored_ground_again(tmp_path, monkeypatch
                "the taxi lines": {"taxi": (LineString([(0.0, 0.0), (9.0, 0.0)]),)},
                "the frame": {"frame": Frame("TEST", (10.0, 20.00001), 9)}}[change]
     assert _keep(root, **how) != "hit"
+
+
+def test_what_the_machine_measured_is_no_input(tmp_path, monkeypatch):
+    """A pool reads the peaks its jobs measured, and every job rewrites them: a record
+    whose stage used one was refused at every airport large enough to start a pool."""
+    import O4_Machine_Jobs as jobs
+    peaks = tmp_path / "job_peaks.json"
+    monkeypatch.setenv(jobs.ENV_PEAKS, str(peaks))
+    pack = type("P", (), {"name": "Made up", "root": str(tmp_path)})
+    for state in ("miss", "hit"):
+        peaks.write_text(json.dumps({"pool": len(state)}), encoding="utf-8", newline="\n")
+        keep = LoadRecords("TEST", Law.for_airport("TEST"), enabled=True,
+                           mod_cache_root=str(tmp_path / "mod"))
+        keep("authored_ground", pack, None, lambda: {"a": 1},
+             lambda _law, _dem: (jobs._read_peaks(), []))
+        assert keep.stages["authored_ground"]["state"] == state

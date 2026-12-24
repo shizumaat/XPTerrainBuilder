@@ -57,6 +57,7 @@ from ..model.placement import (
 from .backup_state import pristine_dsf_path
 from .deck_signature import bridge_lines, is_bridge_way
 from .file_hash import sha256_file
+from .pool import map_files
 from .road_ways import road_ways
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
@@ -564,6 +565,7 @@ def stood_on(ground: Ground, models: "Models", survey, ways: _t.Iterable, law
     if not np.isfinite(off).any():
         return ground, ""
     off, lost, n = float(np.nanmedian(off)), 0.0, 0
+    models.read(ground.outline_rows)
 
     def place_of(name: str, r: int) -> tuple:
         t = models.rows(name)[r]
@@ -644,6 +646,7 @@ def outline_rises(ground: Ground, models: "Models") -> np.ndarray:
     less his pads' and floors' heights under them.  What lies below his ground
     (a skirt into the slope) is not its height.  ``inf``: an outline none of
     whose model stands over his ground, or whose model cannot be read."""
+    models.read(ground.outline_rows)
     placed: dict[tuple, np.ndarray] = {}
     out = np.full(len(ground.outlines or ()), np.inf)
     for k, (o, (name, rows)) in enumerate(zip(ground.outlines or (), ground.outline_rows,
@@ -671,6 +674,7 @@ class Models:
         self._tree = shapely.STRtree([s.polygon for s in self._own])
         self._dumps: dict[str, tuple] = {}
         self._files: dict[str, "tuple | None"] = {}
+        self._plans: dict[str, _t.Any] = {}         # (of a file's solid faces)
 
     def his(self, xy: np.ndarray) -> np.ndarray:
         """His ground at ``xy`` (nan: none), the highest where two lie."""
@@ -680,6 +684,17 @@ class Models:
             i = at[on == k]
             z[i] = np.fmax(z[i], self._own[int(k)].at(xy[i]))
         return z
+
+    def read(self, of: _t.Iterable[tuple[str, tuple[int, ...]]], fn: "_t.Callable | None" = None,
+             into: "dict | None" = None) -> None:
+        """``fn`` of the files that ``(DSF, rows)`` place (their solid faces), in the
+        pool, those ``into`` does not hold yet."""
+        fn, into = fn or _solid, self._files if into is None else into
+        files = sorted({self._dump(dsf)[0][int(t[1])] for dsf, rows in of for r in rows
+                        for t in [self.rows(dsf).get(r)] if t is not None} - into.keys())
+        into.update(zip(files, map_files(fn, [
+            os.path.join(self._root, *f.split("/")) for f in files],
+            what="authored ground: what his shapes are"), strict=True))
 
     def rows(self, dsf: str) -> dict[int, list]:
         """The placement rows of ``dsf``, by number."""
@@ -703,7 +718,7 @@ class Models:
             return None
         obj = defs[int(t[1])]
         if obj not in self._files:
-            self._files[obj] = _solid(os.path.join(self._root, *obj.split("/")))
+            self._files[obj] = _solid(None, os.path.join(self._root, *obj.split("/")))
         if self._files[obj] is None:
             return None
         return obj, anchor_at(self._to_xy, float(t[3]), float(t[2])), float(
@@ -733,16 +748,10 @@ class Models:
     def plans(self, of: _t.Sequence[tuple[str, tuple[int, ...]]]) -> list:
         """Per ``(DSF, rows)`` the plan of the rows' solid faces, a wall's its
         thickness; on threads (GEOS runs outside the interpreter's lock)."""
+        self.read(of, _file_plan, self._plans)
+        plans = self._plans
         placed = [[got for got in (self._at(dsf, r) for r in rows) if got] for dsf, rows in of]
-        files = sorted({got[0] for at in placed for got in at})
-
-        def file_plan(obj: str):
-            v, f, _hard = self._files[obj]
-            return shapely.union_all(shapely.buffer(shapely.convex_hull(
-                shapely.multipoints(v[f][:, :, [0, 2]])), STEP_M, join_style="mitre"))
-
         with ThreadPoolExecutor(_PLAN_THREADS) as pool:
-            plans = dict(zip(files, pool.map(file_plan, files), strict=True))
             return list(pool.map(lambda at: shapely.union_all([shapely.transform(
                 plans[obj], lambda q, xy=xy, h=heading: np.c_[place(xy, h, q[:, 0], q[:, 1])])
                 for obj, xy, heading, _t0 in at]), placed))
@@ -941,7 +950,17 @@ def _tops(t: np.ndarray, xy: np.ndarray, reach: float = 0.0) -> np.ndarray:
     return z
 
 
-def _solid(path: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | None":
+def _file_plan(_state, path: str):
+    """The plan of a model's solid faces, a wall's its thickness (``None``: none)."""
+    got = _solid(None, path)
+    if got is None:
+        return None
+    v, f, _hard = got
+    return shapely.union_all(shapely.buffer(shapely.convex_hull(
+        shapely.multipoints(v[f][:, :, [0, 2]])), STEP_M, join_style="mitre"))
+
+
+def _solid(_state, path: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | None":
     """``(corners, triangles, hard ones)`` of a model's solid faces drawn over
     the terrain."""
     from .obj8 import parse_obj8

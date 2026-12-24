@@ -78,21 +78,26 @@ def mapped_level(tags: _t.Mapping[str, str], law: Law) -> int:
     return -1 if is_tunnel_way(tags, tn.admitted_values) else 0
 
 
-def graded_ways(airport, law: Law, ground=None) -> list[tuple[str, _t.Any, _t.Any, _t.Any]]:
-    """``[(kind, way, xy, on it)]``: the airport's mapped roads and railways on
+def graded_ways(airport, law: Law, ground=None) -> list[tuple]:
+    """``[(kind, way, xy, on it, may be on a deck)]``: the airport's mapped roads and railways on
     the ground, every ``WAY_STEP_M`` along: no bridge, no bore, none under a
     building; ``on it`` False where the way is on a bridge, whose ends
     are C4's: at the node it shares with a bridge way, and, for that way or one
     mapped over the ground, on the road the pack draws there (``ground``) out to
-    its abutment.  The one list the rows (``constraints/pad_road_reach.way_rows``)
-    and the check (``pipeline/publication.way_profiles``) read."""
+    its abutment; the last: mapped over the ground, or for a track, whose
+    level the map seldom says, a pad of ours under a model
+    (``geom/ramp_grade.on_a_deck``).  The one list the rows
+    (``constraints/pad_road_reach.way_rows``) and the check
+    (``pipeline/publication.way_profiles``) read."""
     import numpy as np
     import shapely
 
     rules = load_rules().osm_roads
     drawn = shapely.union_all([s.polygon for s in ground.limits()] if ground else []).buffer(
         law.tables.structures.tunnel.object.wall_face_max_thickness_m)
-    shapely.prepare(drawn)
+    ours = shapely.union_all([s.polygon for s in ground.ground() if s.n in ground.added]
+                             if ground else [])
+    shapely.prepare([drawn, ours])
     ends = {tuple(np.round(p[:2], 2)) for w in airport.osm_ways if len(w.points) > 1
             and is_bridge_way(w.tags or {}) for p in (w.points[0], w.points[-1])}
     out, seen = [], set()
@@ -108,10 +113,12 @@ def graded_ways(airport, law: Law, ground=None) -> list[tuple[str, _t.Any, _t.An
                 0.0, ln.length, max(2, int(round(ln.length / WAY_STEP_M)) + 1))))
             on = np.ones(len(xy), bool)
             at = [k for k in (0, -1) if tuple(np.round(xy[k], 2)) in ends]
-            if at or mapped_level(w.tags, law) > 0:
+            over = mapped_level(w.tags, law) > 0
+            if at or over:
                 on = ~shapely.contains_xy(drawn, *xy.T)
                 on[at] = False
-            out.append((kind, w, xy, on))
+            out.append((kind, w, xy, on, np.full(len(xy), over) | (
+                (kind == "rail") & shapely.contains_xy(ours, *xy.T))))
     return out
 
 

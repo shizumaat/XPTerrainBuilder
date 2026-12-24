@@ -25,9 +25,9 @@ import heapq
 import typing as _t
 
 from ..geom import exact
-from ..geom.ramp_grade import grade_envelope
+from ..geom.ramp_grade import grade_envelope, on_a_deck
 from ..law import Law
-from ..law.tables import is_rigid_role, role_cap, standing_levels, way_caps
+from ..law.tables import is_rigid_role, role_cap, standing_levels, storey_m, way_caps
 from ..model.constraints import Band, ConstraintSet, Diff, Linear, Pin, Source
 from ..model.planar import PlanarMap, face_edge_ids, pad_road_faces
 
@@ -479,7 +479,9 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     models on it would be buried: the pad stands and the way takes no row there.
     The author's levels never do (the underside map; they stay relative to each
     other): where levels that stay leave no grade between them the mapped line is
-    not on both, and takes no row there.  Returns the records ``{kind, way,
+    not on both, and takes no row there, nor on a model's deck
+    (``geom/ramp_grade.on_a_deck``: another floor, no ground of the way).
+    Returns the records ``{kind, way,
     off_m, over_m, at, holders, vertices}``, one per stretch, the worst first;
     ``vertices`` 0 = nothing gives way, no row."""
     import numpy as np
@@ -499,11 +501,19 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     tri, wt = np.full((ends[-1], 3), -1), np.zeros((ends[-1], 3))
     tri[at], wt[at] = tris, np.where(weights > 1e-9, weights, 0.0)
     rows, give, out = [], set(), []
-    for (kind, w, xy, on), t, u in zip(ways, np.split(tri, ends[:-1]), np.split(wt, ends[:-1]),
+    for (kind, w, xy, on, may), t, u in zip(ways, np.split(tri, ends[:-1]), np.split(wt, ends[:-1]),
                                        strict=True):
         on = on & (t[:, 0] >= 0)
         d = exact.hypot_array(*np.diff(xy, axis=0).T)
         h, r, on_his = _holds(t, u, on, held, rank, ref.keys() - rank.keys())
+        deck = on_a_deck(xy, h, caps["road"], storey_m(law), may)
+        if deck.any():
+            k = int(np.flatnonzero(deck)[0])
+            low, top = np.nanmin(h), np.nanmax(h[deck])
+            out.append({"kind": kind, "way": str(w.id), "off_m": round(float(low - top), 3),
+                        "over_m": float(deck.sum()), "at": xy[k].tolist(),
+                        "holders": ["a model's deck"], "vertices": 0})
+        on, h = on & ~deck, np.where(deck, np.nan, h)
         # (the slope the author built is no conflict: the way follows his ground)
         top = np.maximum(caps[kind], np.where(on_his[:-1] & on_his[1:], np.minimum(
             np.abs(np.diff(h)) / d, caps["road"]), 0.0))

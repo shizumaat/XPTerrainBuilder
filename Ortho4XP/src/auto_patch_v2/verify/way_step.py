@@ -3,9 +3,10 @@ owner 2026-12-11, 12-12, 12-23) -- family ``way_step``.
 
 ``pipeline/publication.way_profiles`` walks the solved surface along every mapped at-grade road
 and railway of the airport (``airport/road_ways``: no bridge, no tunnel; none
-under a building's roof) at one metre and :func:`read_ways` records each place where two
-neighbouring points stand further apart than the way's own top grade carries
-over their distance (a road ``law.tables.road_terrain_cap``, a railway
+under a building's roof, none on a model's deck: ``geom/ramp_grade.on_a_deck``)
+at one metre and :func:`read_ways` records each place where two neighbouring
+points stand further apart than the way's own top grade carries over their distance
+(a road ``law.tables.road_terrain_cap``, a railway
 ``[tunnel] rail_ramp_max_grade``) plus the contract's contact bar.  A wall or a
 pad's edge across the way is no excuse.  The records are published
 (``way_step``); :func:`way_step` is v2 verify's reader of them, the census has
@@ -18,6 +19,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..geom.ramp_grade import WAY_STEP_M as STEP_M
+from ..geom.ramp_grade import on_a_deck
 from .frame import Patch, Row, row
 
 __all__ = ["FAMILY_WAY_STEP", "CONTACT_M", "STEP_M", "read_ways", "way_lines", "way_step"]
@@ -31,17 +33,19 @@ _TRACK_M = 20.0
 
 
 def read_ways(profiles, law, to_ll) -> tuple[list[dict], dict]:
-    """Of the ways' ``(kind, way, xy, z)`` (``pipeline/publication.way_profiles``):
+    """Of the ways' ``(kind, way, xy, z, may be on a deck)``
+    (``pipeline/publication.way_profiles``):
     ``([{kind, way, class, rise_m, over_m, z, x, y, lat, lon}, ...], {metres,
     over_aim_m, over_cap_m, worst, lat, lon})``: the steps, worst first, one
     record per place (consecutive samples over the bar the same way are one), a
     place two ways share once; and the railways on the patch, their grade read
     over ``_TRACK_M`` of track."""
-    from ..law.tables import way_caps
+    from ..law.tables import storey_m, way_caps
     tn, caps = law.tables.structures.tunnel, way_caps(law)
     out: dict[tuple, dict] = {}
     rail = {"metres": 0, "over_aim_m": 0, "over_cap_m": 0, "worst": 0.0}
-    for kind, w, xy, h in profiles:
+    for kind, w, xy, h, may in profiles:
+        h = np.where(on_a_deck(xy, h, caps["road"], storey_m(law), may), np.nan, h)
         if kind == "rail":
             _track(rail, xy, h, float(tn.rail_ramp_grade), caps["rail"], to_ll)
         d = np.diff(h)

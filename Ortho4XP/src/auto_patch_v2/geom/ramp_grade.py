@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import typing as _t
 
-__all__ = ["least_grade", "built_grade", "grade_envelope", "GRADE_SLACK", "WAY_STEP_M"]
+__all__ = ["least_grade", "built_grade", "grade_envelope", "on_a_deck", "GRADE_SLACK", "WAY_STEP_M"]
 
 #: The ulp of slack that makes the LEAST grade's own station read as met.
 GRADE_SLACK = 1.0 + 1e-9
@@ -65,3 +65,29 @@ def grade_envelope(ss: _t.Sequence[float], vals: _t.Sequence[float], grade: floa
     for i in range(len(out) - 2, -1, -1):                   # backward
         out[i] = pick(out[i], out[i + 1] + k * (ss[i + 1] - ss[i]))
     return {s_: z_ for s_, z_ in zip(ss, out, strict=True)}
+
+
+def on_a_deck(xy, h, cap: float, storey: float, may):
+    """The stations of a way that are on a model's deck, no ground: where the heights
+    ``h`` under it (nan: none) change by a ``storey`` or more, all the way steeper than
+    ``cap`` (the steepest ground a road takes: a floor's edge, no slope), and the upper
+    side ``may`` be one, all of that side, to the next such change.
+    MEASURED: KMRY's car deck, a storey over the apron its road ends at on the map;
+    a KPHX station's track, 3.9 m over the track beside it."""
+    import numpy as np
+    out, k = np.zeros(len(h), bool), np.flatnonzero(np.isfinite(h))
+    d = np.diff(h[k])
+    up = np.where(np.abs(d) > cap * np.hypot(*np.diff(np.asarray(xy)[k], axis=0).T),
+                  np.sign(d), 0.0)
+    ends = []           # (its first station, its last, up or down)
+    for q in np.split(np.arange(len(d)), np.flatnonzero(np.diff(up)) + 1):
+        if len(q) and up[q[0]] and abs(d[q].sum()) >= storey:
+            a, b = int(k[q[0]]), int(k[q[-1] + 1])
+            if may[b if up[q[0]] > 0.0 else a]:
+                ends.append((a, b, up[q[0]]))
+    for n, (a, b, s) in enumerate(ends):
+        if s > 0.0:
+            out[a + 1:ends[n + 1][0] + 1 if n + 1 < len(ends) else len(h)] = True
+        else:
+            out[ends[n - 1][1] if n else 0:b] = True
+    return out

@@ -198,7 +198,8 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     of ours under models of his at no stated height (``Ground.added``) holds the apron
     on it at its level (owner
     2026-12-23T00:43Z; our ground never covers an object, RULINGS 2026-12-21b)
-    by a hard row in the pads' tier, which every airside grade outranks; along an
+    by a hard row in the pads' tier, which every airside grade outranks, or down to
+    the foot of its one model's walls (``Shape.z2``); along an
     airside contact beside an outlined object
     the apron stays pinned (MEASURED KPHX: a floor alone left it up to 2.4 m
     over his contacts on such a pad, and 1.3 m over the feet of Terminal 4's
@@ -258,7 +259,9 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
             continue                    # a contact of his, beside his object: pinned, below
         on_ours.add(v)
         if takes:
-            held.append(Band(v, z, None if road else z,
+            s = of[fid]
+            down_to = float(s.at([vx.xy])[0] - s.at([vx.xy], second=True)[0]) if s.z2 else 0.0
+            held.append(Band(v, z - down_to, None if road else z,
                              Source(GEN, AUTHORED_CONTACT, (fid, fl.object_id))))
     return kept | off | on_ours, held
 

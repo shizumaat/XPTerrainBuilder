@@ -924,7 +924,7 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
 
 
 def way_profiles(pm, z, airport, law) -> _t.Iterator[tuple]:
-    """``(kind, way, xy, z)`` along every mapped at-grade way
+    """``(kind, way, xy, z, may be on a deck)`` along every mapped at-grade way
     (``planar/grade_separation.graded_ways``), ``z`` nan off the patch and
     where the way runs on a road the pack draws over the ground."""
     import numpy as np
@@ -934,10 +934,10 @@ def way_profiles(pm, z, airport, law) -> _t.Iterator[tuple]:
     ways = graded_ways(airport, law, getattr(pm, "authored_ground", None))
     if not ways:
         return
-    zs = surface_at(pm, z, *np.concatenate([xy for _k, _w, xy, _on in ways]).T)[0]
-    for (kind, w, xy, on), h in zip(ways, np.split(zs, np.cumsum(
+    zs = surface_at(pm, z, *np.concatenate([xy for _k, _w, xy, *_on in ways]).T)[0]
+    for (kind, w, xy, on, may), h in zip(ways, np.split(zs, np.cumsum(
             [len(q[2]) for q in ways])[:-1]), strict=True):
-        yield kind, w, xy, np.where(on, h, np.nan)
+        yield kind, w, xy, np.where(on, h, np.nan), may
 
 
 def _deck_anchor_records(planar: PlanarMap, law: Law) -> list[dict]:

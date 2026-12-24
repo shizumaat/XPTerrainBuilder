@@ -212,15 +212,22 @@ def _on_level(pts: np.ndarray, of, i, j) -> np.ndarray:
     stands = pts[:, 4] >= -ON_LEVEL_M
     at = (np.abs(pts[:, 2]) <= ON_LEVEL_M) & stands
     under = np.flatnonzero((pts[:, 3] == _FOOT) & (pts[:, 2] < -ON_LEVEL_M))
-    over = (pts[:, 2] >= -ON_LEVEL_M) & stands
+    if not len(under):
+        return at
+    # (only a model with a wall under the level is asked what it has over it)
+    sunk = np.zeros(int(of.max()) + 1, bool)
+    sunk[of[under]] = True
+    over = np.flatnonzero((pts[:, 2] >= -ON_LEVEL_M) & stands & sunk[of])
     rows, cols = int(i.max()) + 3, int(j.max()) + 3
-    key = (of.astype(np.int64) * rows + i + 1) * cols + j + 1
-    drawn = np.unique(key[over])
-    cells, back = np.unique(key[under], return_inverse=True)
+    drawn, key = (((of[k].astype(np.int64) * rows + i[k] + 1) * cols + j[k] + 1)
+                  for k in (over, under))
+    drawn = np.append(np.unique(drawn), np.iinfo(np.int64).max)
+    cells, back = np.unique(key, return_inverse=True)
     near = np.zeros(len(cells), bool)
     for a in (-1, 0, 1):
         for b in (-1, 0, 1):
-            near |= np.isin(cells + a * cols + b, drawn)
+            q = cells + a * cols + b
+            near |= drawn[np.searchsorted(drawn, q)] == q
     at[under] |= near[back.ravel()]
     return at
 
@@ -560,7 +567,9 @@ def _points(_state, path: str) -> "np.ndarray | None":
     key = np.floor(np.c_[p[:, [0, 2]] * 2.0 / CELL_M, p[:, 1] / _SLICE_M, p[:, 3]]).astype(np.int64)
     key -= key.min(0)
     one = np.ravel_multi_index(tuple(key.T), tuple(key.max(0) + 1))
-    return p[np.unique(one, return_index=True)[1]]
+    # (runs of one key go first: the points along a thin face are thousands of one)
+    new = np.flatnonzero(np.r_[True, one[1:] != one[:-1]])
+    return p[new[np.unique(one[new], return_index=True)[1]]]
 
 
 def _runs_down_to(t: np.ndarray, wall: np.ndarray) -> np.ndarray:

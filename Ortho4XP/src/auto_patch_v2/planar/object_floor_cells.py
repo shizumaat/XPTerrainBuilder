@@ -59,7 +59,7 @@ from ..law.tables import is_rigid_role, road_terrain_cap, role_side, storey_m
 from ..model.planar import ROAD_ROLES
 from ..model.road_clearance import ribbon_half_width_m
 from ..model.stage_one import deriving
-from ..model.structures import AUTHORED, AUTHORED_MARK, UNDER_ROAD
+from ..model.structures import AUTHORED, UNDER_ROAD
 from .bank_cut import bank_width
 from .cell_knife import knife_cells
 from .floor_decks import floor_decks
@@ -77,9 +77,6 @@ _ON_LINE_M = 1e-6
 #: two lines of the authored file this near are one line: wider than the
 #: file's own rounding, far under its least wall
 _SAME_M = 0.1
-#: the ground under a drawn road stands with no structure of the file: its
-#: limit is a final height, which no structure's shift moves again
-_NO_STRUCTURE = -1
 
 
 def _parts(geom) -> list:
@@ -360,7 +357,7 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
     pieces, plans = _parts(ground), [q for _s, q in limits]
     on, over = shapely.STRtree(pieces), shapely.STRtree(plans)
     for i, (s, plan) in enumerate(limits):
-        fid = f"{FLOOR_REF}{AUTHORED_MARK}{_NO_STRUCTURE}.{s.n}"
+        fid = f"{FLOOR_REF}{UNDER_ROAD}.{s.n}"
         lower = [plans[j] for j in over.query(plan, predicate="intersects") if j < i]
         parts = _parts(unary_union([c for j in on.query(plan, predicate="intersects")
                                     for c in _parts(pieces[j].intersection(plan))])

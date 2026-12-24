@@ -45,12 +45,9 @@ _LAP_M = 15.0
 
 
 def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
-    """``g`` with the stretches of its walls that hold ground (``Ground.retaining``)
-    and its pads of ours ended at them: a pad stays on the side of a wall whose
-    level is the nearer to its own, the lower one going on under the wall to
-    its upper face (the step is in the wall, never in front of it).  Each stretch
-    is counted by its case, and the ones nothing beside them decides are listed
-    by place."""
+    """The stretches of ``g``'s walls that hold ground (``Ground.retaining``).
+    Each is counted by its case, and the ones nothing beside them decides are
+    listed by place."""
     own = unary_union([s.polygon for s in g.ground()])
     lane = float(law.tables.emit.road_profile.lane_width_m)
     rails = road_ways(airport.osm_ways, load_rules().osm_roads.railways)
@@ -74,13 +71,29 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
                 f"{lo:.2f}: no step there")
     notes.append("authored_walls: " + ", ".join(
         f"{case} {m:.0f} m" for case, m in sorted(total.items())))
+    return walls
+
+
+def _pads_ended(g, notes: list[str]):
+    """``g`` with its pads of ours ended at the walls that hold ground: a pad
+    stays on the side of a wall whose level is the nearer to its own, the lower
+    one going on under the wall to its upper face (the step is in the wall,
+    never in front of it).  And at a road the pack draws lower than the pad
+    (``Ground.limits``): the model stands over the road, not on the ground there
+    (MEASURED KPHX 33.434818,-112.001239: 1.9-2.4 m of ground on the road under
+    a pier)."""
+    limits, walls, buried = g.limits(), g.retaining, 0.0
+    over = shapely.STRtree([q.polygon for q in limits])
     n, out, added = max(s.n for s in g.shapes), [], set(g.added)
     for s in g.shapes:
         if s.n not in g.added or not s.z:
             out.append(s)
             continue
         z, here = np.mean(s.z), s.polygon.buffer(_SAME_M)
-        off, under = [], [s.polygon]
+        off = [limits[i].polygon for i in over.query(s.polygon, predicate="intersects").tolist()
+               if min(limits[i].z2) < z]
+        buried += unary_union(off).intersection(s.polygon).area
+        under = [s.polygon]
         for w in walls:
             if abs(z - np.mean([t[1] for t in w.top_profile])) < abs(
                     z - np.mean([t[1] for t in w.foot_profile])):
@@ -100,7 +113,10 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
             out.append(_dc.replace(s, n=n if k else s.n, pts=tuple(map(tuple, xy.tolist())),
                                    z=tuple(s.at(xy).tolist())))
             added.add(out[-1].n)
-    return _dc.replace(g, shapes=tuple(out), added=frozenset(added), retaining=walls)
+    if buried:
+        notes.append(f"authored_pad_over_road: {buried:.0f} m2 of our pads left to the lower "
+                     f"road the pack draws under the model")
+    return _dc.replace(g, shapes=tuple(out), added=frozenset(added))
 
 
 def _on_roads(g, roads, dem, storey: float, level: float) -> frozenset:
@@ -164,7 +180,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
         return g
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     if g.stood:
-        g = _at_walls(g, airport, cells, law, level, notes)
+        g = _dc.replace(g, retaining=_at_walls(g, airport, cells, law, level, notes))
+    g = _pads_ended(g, notes)
     g = _dc.replace(g, roads=_on_roads(
         g, [ln for ln, _half in low_roads(airport, law)], airport.dem, storey_m(law), level))
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]

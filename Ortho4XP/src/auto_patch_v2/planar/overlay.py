@@ -71,7 +71,7 @@ from .ground_chords import near_any, road_ground_densifier
 from ..model.planar import (RUNWAY_ZONE_PREFIX, ROAD_ROLES, is_agp_ground_ref,
                             is_collar_ref, is_pit_bank_ref,
                             is_stack_apron_ref, is_stack_ground_ref)
-from ..model.structures import authored_floor_of
+from ..model.structures import on_pack_ground
 from ..airport.old_dem_fill import fill_model_of
 
 __all__ = ["Region", "SourceLine", "Arrangement", "build_arrangement", "seam_bands",
@@ -1182,7 +1182,7 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
             if j == i or keep[j] is None:
                 continue
             pj, rj = keep[j]
-            if rj.role in refused or authored_floor_of(rj.ref or "") is not None or \
+            if rj.role in refused or on_pack_ground(rj.ref or "") or \
                     (thawed and rj.role in hosts) or \
                     ((stepped or runway_zone) and rj.side == "groundside"):
                 continue

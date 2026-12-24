@@ -687,6 +687,7 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
     # vertex -> body, from the bodies' own components
     body_of_vertex: dict[int, int] = {}
     centroid: dict[int, np.ndarray] = {}
+    solids: dict[int, list[np.ndarray]] = {}
     #: the SEGMENT map (11f (2)): an authored triangle this body owns
     #: outright, senior to every vote below
     tri_owner: dict[tuple[int, int, int], int] = {}
@@ -719,17 +720,28 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
             for v in vi.tolist():
                 body_of_vertex[int(v)] = b.body_id
             pts.append(verts[vi[vi < verts.shape[0]]])
+        solids[b.body_id] = pts
         centroid[b.body_id] = (np.concatenate(pts).mean(axis=0) if pts
                                else np.zeros(3))
     if not body_of_vertex:
         return SplitResult(pristine_path, (), "no_bodies", counts)
     ids = [b.body_id for b in bodies]
-    cen = np.asarray([centroid[i] for i in ids])
     bands = _band.Bands(bodies, src.vt)
+    box = np.asarray([(k, *q.min(axis=0), *q.max(axis=0))
+                      for k, bid in enumerate(ids) for q in solids[bid] if len(q)]
+                     or [(0.0,) * 7])
 
     def nearest(p: np.ndarray) -> int:
-        d = (cen[:, 0] - p[0]) ** 2 + (cen[:, 2] - p[2]) ** 2
-        return bands.pick(ids[int(np.argmin(d))], p)
+        """The body one of whose components ``p`` stands nearest to (their
+        boxes; of several, the one with the nearest corner).  Never the nearest
+        CENTRE: a lamp on a long terminal is nearer the centre of a small piece
+        hung 300 m off, and went 4.9 m down with it (CYYZ)."""
+        gap = np.maximum(0.0, np.maximum(box[:, 1:4] - p, p - box[:, 4:7]))
+        d = np.einsum("ij,ij->i", gap, gap)
+        near = np.unique(box[d <= d.min() + 1e-6, 0]).astype(int).tolist()
+        k = near[0] if len(near) == 1 else min(near, key=lambda k: min(
+            float(((q - p) ** 2).sum(axis=1).min()) for q in solids[ids[k]] if len(q)))
+        return bands.pick(ids[k], p)
 
     n_idx = int(src.idx.shape[0])
     nv = verts.shape[0]

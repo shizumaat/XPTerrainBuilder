@@ -289,7 +289,9 @@ def test_group_walls_set_the_ramp_grade_on_their_side():
 
 def test_a_wings_own_wall_read_as_a_building_is_no_pad(monkeypatch):
     """CYYZ #2239: the wall's footprint floated 0.5 m over the cut's own DEM, its
-    slope pad stood at the wall's top and the cut beside it rose to it."""
+    slope pad stood at the wall's top and the cut beside it rose to it.  So it is
+    where the wall bends: its pad's rectangle is 40 m wide, and the pad itself
+    wider than a wall (taxiway T's and M's, 1 to 5 m of bank up the road side)."""
     from types import SimpleNamespace as NS
 
     from auto_patch_v2.planar import wing_cut as W
@@ -305,9 +307,16 @@ def test_a_wings_own_wall_read_as_a_building_is_no_pad(monkeypatch):
     cl = Cl((pad("building5", box(-0.5, -0.5, 100.5, 1.5)), pad("building6", box(0, 0.5, 100, 20)),
              pad("ap", box(0, 0, 100, 1), "apron")))
     groups = [NS(wings=(("w", "wall.obj"),))]
+    bent = box(0, 0, 100, 1.2).union(box(98.8, 0, 100, 40))
+    with monkeypatch.context() as mp:
+        mp.setattr(W._mg, "_solids", lambda o, cache, law: (bent, 5.0, 0))
+        cl2 = Cl((pad("building7", bent.buffer(0.9, join_style=2)),))
+        assert not W._without_wing_pads(cl2, groups, {"w": object()}, None,
+                                        Law.for_airport("XXXX"))[0].cells
     got, notes = W._without_wing_pads(cl, groups, {"w": object()}, None, Law.for_airport("XXXX"))
     assert [c.ref for c in got.cells] == ["building6", "ap"]
-    assert notes == [f"{W.WING_PAD}building5 removed, the wall's own (202.0 m2, 2.00 m wide)"]
+    assert notes == [f"{W.WING_PAD}building5 removed, the wall's own"
+                     " (202.0 m2, its wing 1.20 m wide)"]
     assert W._without_wing_pads(got, groups, {"w": object()}, None,
                                 Law.for_airport("XXXX"))[0] is got
 
@@ -329,7 +338,8 @@ def test_a_wings_slab_keeps_its_pad(monkeypatch):
     got, notes = W._without_wing_pads(cl, [NS(wings=(("w", "slab.obj"),))], {"w": object()},
                                       None, Law.for_airport("XXXX"))
     assert got is cl
-    assert notes == [f"{W.WING_PAD}building7 kept, a building's (2400.0 m2, 40.00 m wide)"]
+    assert notes == [f"{W.WING_PAD}building7 kept, a building's"
+                     " (2400.0 m2, its wing 40.00 m wide)"]
 
 
 def test_a_wings_walls_are_read_where_its_group_seats_it(monkeypatch):

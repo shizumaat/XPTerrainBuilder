@@ -62,7 +62,8 @@ per-body chain (``placement_plan.build_splits``) ever sees it:
   MSL seat where they agree (``_soft_bodies``; owner RULINGS 2026-12-10e:
   HECA's ground plates anchored a kilometre off and 6-37 m over their
   ground);
-* a row with no rigid part drawn IN a building another file at its point
+* a row with no rigid part -- or a piece about to leave a row with one --
+  drawn IN a building another file at its point
   draws (a tower's glass) stands with it: each piece, listed in the plan or
   not, that lies on the plan of one of that building's written
   bodies at its own height takes THAT body's height (:func:`_with_mates`);
@@ -509,6 +510,29 @@ def _row_bodies(m: _t.Any, ctx: _Ctx) -> list[_Body]:
     return bodies
 
 
+def _leavers_with_mates(m: _t.Any, idx: int, row: _t.Any, ctx: _Ctx, out: dict,
+                        bodies: list[_Body]) -> list[_Body]:
+    """A rigid row's ``bodies``, the pieces about to leave it on their own
+    ground first offered to the building another file at its point draws
+    (:func:`_with_mates`): one that stands in it goes with it, unless it would
+    hold it a storey or more off its own ground (as :func:`_inside`)."""
+    leave = [b for b in bodies if b.gid < 0]
+    held = [h for b in leave for h in _with_mates(m, row, ctx, b.parts)[0]
+            if abs(h.z - b.z) < ctx.storey_m]
+    gone = {int(p.comp) for b in held for p in b.parts}
+    for b in leave:
+        b.parts = [p for p in b.parts if int(p.comp) not in gone]
+    bodies = [b for b in bodies if b.parts]
+    for h in held:
+        same = next((b for b in bodies if b.gid >= 0 and abs(b.z - h.z) < 1e-3), None)
+        if same is None:
+            bodies.append(h)
+        else:
+            same.parts.extend(h.parts)
+    out["guests"] += sorted({(idx, h.gid) for h in held if h.gid >= 0})
+    return bodies
+
+
 def _inside(bodies: _t.Sequence[_Body], pieces: _t.Sequence[list], zy: float,
             ctx: _Ctx) -> list[list]:
     """NOTHING INSIDE A GROUP IS CUT FROM IT (owner RULINGS 2026-12-13a/d/f):
@@ -635,29 +659,34 @@ def _extents(ctx: _Ctx, m: _t.Any, row: _t.Any) -> _t.Any:
     return ctx.plans[key]
 
 
-def _with_mates(m: _t.Any, row: _t.Any, ctx: _Ctx) -> tuple[list[_Body], list]:
+def _with_mates(m: _t.Any, row: _t.Any, ctx: _Ctx, only: _t.Sequence = ()
+                ) -> tuple[list[_Body], list]:
     """The bodies of row ``m`` that stand in a building another file at its
     point draws, and the parts of ``m`` in none: ONE MODEL'S CONNECTED PIECES
     ARE NEVER IN TWO GROUPS (``SEATING-CONTRACT.md`` item 2), in however many
     files it comes.  A piece (a part of the plan, or a component no part names:
-    a pane that stands on no foot; the row has no rigid part) takes the height of the body
+    a pane that stands on no foot; of a row with a rigid part ``only`` the pieces
+    about to leave it) takes the height of the body
     whose components at its own height (their spans within ``touch_m``) hold
     ``inside_frac`` of its drawn edges on their plan, within ``touch_m`` -- a
     fence that only meets the building does not.  Both files' heights are over
     one origin, so the piece needs no ground of its own."""
     import numpy as np
     import shapely
+    mine = list(only or m.parts)
     if ctx.inside_frac <= 0.0:
-        return [], list(m.parts)
+        return [], mine
     la, lo, *kind = _point(row)
     mates = [s for i in (-1, 0, 1) for j in (-1, 0, 1)
-             for s in ctx.stood.get((la + i, lo + j, *kind), ())]
+             for s in ctx.stood.get((la + i, lo + j, *kind), ()) if s[0] is not m]
     if not mates:
-        return [], list(m.parts)
+        return [], mine
     lat0, lon0, reach = float(row.lat), float(row.lon), ctx.touch_m
-    parts = {int(p.comp): p for p in m.parts}
+    parts = {int(p.comp): p for p in mine}
     held: dict[float, _Body] = {}
     for c, x in enumerate(_extents(ctx, m, row)):
+        if only and c not in parts:
+            continue
         edges = _drawn_plan(ctx, m, row, c, lat0, lon0)[0]
         length = 0.0 if edges is None else float(shapely.length(edges).sum())
         best, on = None, ctx.inside_frac * length
@@ -797,10 +826,8 @@ def _seat(idx: int, row: _t.Any, z: float) -> MslSeat:
 
 
 def _write_row(m: _t.Any, idx: int, row: _t.Any, ctx: _Ctx, out: dict,
-               bodies: "list[_Body] | None" = None) -> None:
-    """One rigid row (or a soft row's settled ``bodies``): a row seat, or a
-    cut (module doc)."""
-    bodies = bodies or _row_bodies(m, ctx)
+               bodies: list[_Body]) -> None:
+    """One row of ``bodies``: a row seat, or a cut (module doc)."""
     ref = PlacementRef(idx, str(row.def_path), float(row.lon), float(row.lat),
                        float(row.heading_deg))
     out["zeros"][idx] = tuple(round(b.z, 4) for b in bodies)
@@ -954,13 +981,25 @@ def write_groups(plan: _t.Any, dump: _t.Any, surface: _t.Callable, *, tol_m: flo
                 ctx.counts["g4_chain_no_row"] += 1
                 continue
             routed.append((m, idx, _route(m, ctx)))
-    # the rows with no rigid part last, the largest first: they may stand in a
-    # building of their point (:func:`_with_mates`)
-    routed.sort(key=lambda r: (r[2] in _LOOSE, -len(r[0].parts) if r[2] in _LOOSE else 0))
+    # the rows with no rigid part last, the largest first, before them the rigid
+    # rows a piece leaves: both may stand in a building of their point
+    # (:func:`_with_mates`).  Two rows may each hold a piece of the other, so
+    # what stays of a row stands there before any piece is offered.
+    rigid = {idx: _row_bodies(m, ctx) for m, idx, how in routed if how == "rigid"}
+    leaving = {idx for idx, bodies in rigid.items() if any(b.gid < 0 for b in bodies)}
+    for m, idx, _how in routed:
+        if idx in leaving:
+            ctx.stood[_point(rows[idx])] += [
+                (m, rows[idx], b, frozenset(int(p.comp) for p in b.parts))
+                for b in rigid[idx] if b.gid >= 0]
+    routed.sort(key=lambda r: (2, -len(r[0].parts)) if r[2] in _LOOSE else
+                (int(r[1] in leaving), 0))
     for m, idx, how in routed:
-        soft = None
+        soft = rigid.get(idx)
         if how in _LOOSE:
             how, soft = _loose_bodies(m, idx, rows[idx], how, ctx, out)
+        elif idx in leaving:
+            soft = _leavers_with_mates(m, idx, rows[idx], ctx, out, soft)
         ctx.counts[f"g4_{how}"] += 1
         if how.startswith("chain"):
             if any((r := ctx.rec_of.get(int(p.pid))) is not None and r.cls in _SEATED

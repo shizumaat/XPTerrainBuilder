@@ -55,7 +55,7 @@ from ..airport.wall_lines import Station, wall_line, wall_line_feet
 from ..classify.roles import Cell
 from ..geom.fixed_overlay import canonical_union, fixed_difference, is_hairline
 from ..geom.parts import polygon_parts_with_area
-from ..geom.rotated_rect import rectangle_axes
+from ..geom.proportions import inscribed_width_m
 from ..law.tables import airside_stage_roles, is_structure_role, is_value_role, role_side
 from ..model.wing_cut import WING_CUT_REF, WallLine, WingCut
 from .cut_feet import at_mouth
@@ -419,18 +419,21 @@ def wing_cuts(airport, objects, cache, decks, tunnels, classification, law
 
 def _without_wing_pads(classification, groups, by_id, cache, law) -> tuple:
     """``(classification less the pads that are a wing's own walls, notes)``: a
-    pad most of which lies on a group's wing wall (grown by a lattice) and no
-    wider, square to the wall, than a wall (``wall_face_max_thickness_m``) and a
-    lattice is that wall's footprint read as a building (it floats over the
-    cut's own DEM, ``geom/slope_pad``): the cut beside the wall would yield to
-    it and rise to the wall's top (CYYZ #2239).  A wider pad on a wing is a
-    building's, and stays (SPEC-L0c W3).  Each one is named, with its area and
-    width, in a note starting :data:`WING_PAD`."""
+    pad most of which lies on a group's wing (grown by a lattice), where the
+    wing's own plan is nowhere wider than a wall (``wall_face_max_thickness_m``),
+    is that wall's footprint read as a building (it floats over the cut's own
+    DEM, ``geom/slope_pad``): the cut beside the wall would yield to it and rise
+    to the wall's top (CYYZ #2239).  The wing is measured, not the pad: a pad
+    round a wall that bends is wider than the wall, and its ground stood 1 to 3 m
+    up the wall's road side.  A pad on a wider wing is a building's, and stays
+    (SPEC-L0c W3).  Each one is named, with its area and the wing's width, in a
+    note starting :data:`WING_PAD`."""
     grow = float(law.tables.emit.identity.min_distinct_spacing_m)
-    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m) + grow
+    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     reads = [_mg._solids(by_id[w], cache, law) for gr in groups for w, _res in gr.wings
              if w in by_id]
-    walls = unary_union([r[0] for r in reads if r is not None]).buffer(grow)
+    wings = [q for r in reads if r is not None for q in polygon_parts_with_area(r[0])]
+    walls = unary_union(wings).buffer(grow)
     gone, notes = set(), []
     for c in classification.cells:
         if c.role != "building":
@@ -438,12 +441,12 @@ def _without_wing_pads(classification, groups, by_id, cache, law) -> tuple:
         p = Polygon(c.ring, c.holes).buffer(0.0)
         if 2.0 * p.intersection(walls).area <= p.area:
             continue
-        wide = rectangle_axes(p)[2]
+        wide = max(inscribed_width_m(q) for q in wings if q.distance(p) <= grow)
         if wide <= thick:
             gone.add(id(c))
         notes.append(f"{WING_PAD}{c.ref} " + ("removed, the wall's own" if wide <= thick
                                                else "kept, a building's")
-                     + f" ({p.area:.1f} m2, {wide:.2f} m wide)")
+                     + f" ({p.area:.1f} m2, its wing {wide:.2f} m wide)")
     if not gone:
         return classification, notes
     return (_dc.replace(classification, cells=tuple(c for c in classification.cells

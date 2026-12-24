@@ -431,18 +431,19 @@ def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
 
 
 def test_no_mapped_road_or_rail_lies_in_a_trench(tmp_path):
-    """Each way ends at the trench's mouth and goes on past it; a bridge, a
-    bore and what is no road or railway stay as they are."""
+    """Each way ends one station inside the trench's mouth, where it meets its level,
+    and goes on past it; a bridge, a bore and what is no road or railway stay as they are."""
     across = ((0.0, -80.0), (0.0, 80.0))
     g, ways, _line = _trench(tmp_path, ways=[
         ALONG, (across, {"railway": "rail"}), (across, {"highway": "service", "bridge": "yes"}),
         (across, {"railway": "rail", "tunnel": "yes"}), (across, {"barrier": "fence"})])
-    floor = shapely.union_all([s.polygon for s in g.ground()]).buffer(-0.01)
+    floor = shapely.union_all([s.polygon for s in g.ground()])
     by = {}
     for w in ways:
         by.setdefault(w.id, []).append(shapely.LineString(w.points))
     assert [len(by[-k]) for k in range(1, 6)] == [2, 2, 1, 1, 1]
-    assert all(not ln.intersects(floor) for k in (1, 2) for ln in by[-k])
+    assert all(ln.intersection(floor).length == pytest.approx(1.0, abs=0.2)
+               for k in (1, 2) for ln in by[-k])
     assert all(by[-k][0].length == pytest.approx(160.0) for k in (3, 4, 5))
 
 

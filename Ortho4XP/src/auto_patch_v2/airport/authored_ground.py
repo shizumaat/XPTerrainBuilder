@@ -990,15 +990,15 @@ def _upright(v: np.ndarray, f: np.ndarray) -> np.ndarray:
 
 def between_walls(ground: Ground, models: "Models", law) -> frozenset[int]:
     """His ramps, roads, banks and cuts (:attr:`Shape.key`) that lie BETWEEN THE WALLS of
-    his models, a wall ``wall_min_h_m`` high within the object pad along most of their edge:
-    the models ride on the ground, so the file outlines none, and it is his ramp
-    that they stand to (owner RULINGS 2026-12-24b, 22b.  MEASURED KPHX
+    his models, a wall ``wall_min_h_m`` high on most of their edge, at most half a wall's
+    thickness off it: the models ride on the ground, so the file outlines none, and it
+    is his ramp that they stand to (owner RULINGS 2026-12-24b, 22b.  MEASURED KPHX
     33.434554,-112.006729: a ramp between a garage's walls was dropped and the apron
-    lay flat over it; six stand so, 0.61 to 1.00 of their edge walled, the five
-    that lie in the open 0.07 at most)."""
+    lay flat over it; five stand so, 0.58 to 0.96 of their edge walled.  What has a wall
+    on one side or some way off has 0.33 at most: a pit under KMRY's terraces)."""
     pad = law.tables.structures.building_pad
-    reach, share = float(pad.author_object_pad_m), float(pad.author_walled_min_share)
-    step = float(law.tables.structures.tunnel.object.wall_sample_m)
+    ob, share = law.tables.structures.tunnel.object, float(pad.author_walled_min_share)
+    reach = 0.5 * float(ob.wall_face_max_thickness_m)
     whole = {k: shapely.union_all([s.polygon for s in v]).boundary
              for k, v in ground.drawn().items() if v[0].cls in _WHOLE}
     if not whole:
@@ -1012,7 +1012,7 @@ def between_walls(ground: Ground, models: "Models", law) -> frozenset[int]:
     tree = shapely.STRtree(lines[shapely.intersects(near, lines)])
     out = []
     for k, edge in whole.items():
-        at = shapely.points(shapely.get_coordinates(shapely.segmentize(edge, step)))
+        at = shapely.points(shapely.get_coordinates(shapely.segmentize(edge, reach)))
         by = np.unique(tree.query(at, "dwithin", distance=reach)[0])
         if len(by) > share * len(at):
             out.append(k)

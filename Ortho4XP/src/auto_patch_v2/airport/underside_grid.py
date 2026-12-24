@@ -665,16 +665,19 @@ def _floors(ground: Ground) -> list[tuple[float, dict[int, Shape]]]:
 
 def ways_off(ground: Ground, osm_ways) -> tuple:
     """INSIDE A COMPLEX THE OBJECTS ALONE GIVE THE LEVELS (owner RULINGS 2026-12-24b): the
-    ``osm_ways`` ended at its ground (``road_ways.off_ground``), its trenches' floors,
-    the pads of ours, his roads, ramps and cuts, and his other shapes under his
-    standing objects.  In the margin round those the street beside keeps the
-    ground (``planar/author_pads``).  MEASURED KPHX: a kilometre of flat floor between
+    ``osm_ways`` ended (``road_ways.off_ground``) at the ground of every structure with
+    a trench (:func:`_floors`): its floors, the pads of ours, his roads, ramps and
+    cuts, and his other shapes under his standing objects.  In the margin round those,
+    and at a structure with no trench, the street beside keeps the ground
+    (``planar/author_pads``).  MEASURED KPHX: a kilometre of flat floor between
     the terminals' walls, seven mapped roads in it from 1.5 m under to 4.7 m over it."""
+    floors = [s for _z, level in _floors(ground) for s in level.values()]
+    deep = {s.structure for s in floors}
     slabs = shapely.union_all(list(ground.outlines or ()))
     return off_ground(osm_ways, shapely.union_all([
-        *(s.polygon for _z, level in _floors(ground) for s in level.values()),
+        *(s.polygon for s in floors),
         *(s.polygon if s.n in ground.added or ground.on_road(s)
-          else s.polygon.intersection(slabs) for s in ground.ground())]))
+          else s.polygon.intersection(slabs) for s in ground.ground() if s.structure in deep)]))
 
 
 def trenched(ground: Ground, models, law) -> tuple[Ground, str]:

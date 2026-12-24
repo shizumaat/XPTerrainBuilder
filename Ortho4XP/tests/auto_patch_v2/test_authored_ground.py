@@ -1815,12 +1815,12 @@ def test_a_ramp_and_its_road_stay_whole_where_they_meet_a_kept_pad():
     assert pit.buffer(0.01).covers(w.low_strip(1.0))
 
 
-@pytest.mark.parametrize("walls, kept", [(((0, -30.0), (0, 30.0)), True), (((0, 30.0),), False),
+@pytest.mark.parametrize("walls, kept", [((-5.5, 5.5), True), ((5.5,), False), ((-9.0, 9.0), False),
                                          ((), False)])
 def test_his_ramp_between_the_walls_of_a_riding_model_is_kept(tmp_path, walls, kept):
     """KPHX 33.434554,-112.006729, RULINGS 2026-12-24b: the garage rides on the
     ground, so the file outlines nothing at its ramp; its walls along most of
-    the ramp's edge keep it, a wall along one side, or none, does not."""
+    the ramp's edge keep it; a wall along one side, two some way off, or none, do not."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Ground, Shape
@@ -1830,10 +1830,10 @@ def test_his_ramp_between_the_walls_of_a_riding_model_is_kept(tmp_path, walls, k
     ramp = Shape("floor", 0, 1, ((-40.0, -5.0), (40.0, -5.0), (40.0, 5.0), (-40.0, 5.0)),
                  (3.0, 8.0, 8.0, 3.0), cls="ramp", author_shape=1)
     ground = Ground("", "", "", (ramp,), {"a": N(msl_rows=0)}, outlines=())
-    # each wall a slab half a metre wide, 5 m tall, 7 m from the middle
+    # each wall a slab half a metre wide, 5 m tall
     model(tmp_path / "wall.obj", (-40, -0.25, 40, 0.25, 5.0, "walls"))
     dump = "\n".join(["OBJECT_DEF wall.obj", *(
-        f"OBJECT 0 {e} {math.copysign(7.0, n)} 0" for e, n in walls)])
+        f"OBJECT 0 0 {n} 0" for n in walls)])
     models = AG.Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
     walled = AG.between_walls(ground, models, law)
     assert walled == (frozenset({1}) if kept else frozenset())

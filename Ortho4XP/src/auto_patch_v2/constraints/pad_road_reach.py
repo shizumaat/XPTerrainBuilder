@@ -509,16 +509,18 @@ def _his_ramps(planar: PlanarMap, level, air, cap: float
     ramps = {f"{OBJECT_FLOOR_REF}{AUTHORED_MARK}{s.structure}.{s.n}"
              for s in (g.ground() if g is not None else ())
              if s.n not in g.added and s.cls in ("ramp", "road strip") and s.grade <= cap}
-    faces = {f.id: f for f in planar.faces.values() if ".".join(f.ref.split("#")[0].split(".")[:2]) in ramps}
+    faces = {f.id: f for f in planar.faces.values()
+             if ".".join(f.ref.split("#")[0].split(".")[:2]) in ramps}
     ring = {k: set(planar.ring_vertices(f.ring)) for k, f in faces.items()}
     xy = {v: planar.vertices[v].xy for f in faces.values() for r in (f.ring, *f.holes)
           for v in planar.ring_vertices(r)}
     for q in _components(list(faces.values()), {k: vs & level.keys() for k, vs in ring.items()}):
         vs = set().union(*(ring[f.id] for f in q))
         his = [level[v] for v in vs & level.keys()]
-        vs -= {v for v in vs & air.keys() if not his or min(his) <= air[v] <= max(his) or any(
-            planar.faces[f].ref.startswith(OBJECT_FLOOR_WALL_REF)
-            for f in planar.vertices[v].incident_faces)}
+        vs -= {v for v in vs & air.keys()
+               if not his or min(his) <= air[v] <= max(his) or any(
+                   planar.faces[f].ref.startswith(OBJECT_FLOOR_WALL_REF)
+                   for f in planar.vertices[v].incident_faces)}
         if vs & air.keys():
             yield vs, {(min(e), max(e)) for f in q for t in face_triangles(
                 xy, list(planar.ring_vertices(f.ring)),

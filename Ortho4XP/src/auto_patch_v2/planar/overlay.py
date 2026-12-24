@@ -490,11 +490,11 @@ def build_arrangement(airport: Airport, classification: Classification,
         for ref, g in pit_bank_pieces(
                 floors, airport, [r.polygon for r in regions if r.source == "zone"],
                 [r.polygon for r in regions if r.source != "zone"]
-                + [Polygon(c.ring, c.holes) for c in ribbon_cells]
-                + [Polygon(k) for k in classification.keepouts if len(k) >= 3],
+                + [Polygon(c.ring, c.holes) for c in ribbon_cells],
                 law.tables.zones.adjacent_ground.groundside_cutback_m + snap_margin_m(law),
                 2.0 * input_quantum_m(law), float(law.tables.emit.design.edge_grid_m),
                 law, airside=air_cells,
+                claims=[Polygon(k) for k in classification.keepouts if len(k) >= 3],
                 streets=[ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport, law)],
                 ribbons=[Polygon(c.ring, c.holes) for c in ribbon_cells],
                 notes=_pb_notes):

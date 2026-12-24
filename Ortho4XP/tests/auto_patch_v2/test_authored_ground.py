@@ -1382,6 +1382,37 @@ def test_a_bank_stops_at_the_foot_of_a_street():
     assert bank(8.0, shapely.box(-90.0, 44.0, 150.0, 48.0)).contains(shapely.box(5, 20, 55, 26))
 
 
+def test_a_bank_starts_at_his_edge_whatever_the_map_rounds():
+    """KPHX 33.4335,-112.0360: the pad's own cell, a rounding wider than the pad,
+    and the keep-out round two pads 0.7 m apart each held the bank half its width
+    off the track: 8 m of sheer ground with spikes in it."""
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.pit_bank import pit_bank_pieces
+    pads = [shapely.box(0.0, 0.0, 60.0, 20.0), shapely.box(60.7, 0.0, 90.0, 20.0)]
+    airport = SimpleNamespace(runways=(), dem=SimpleNamespace(
+        z_many=lambda xs, ys: np.full(len(xs), 50.0)))
+    floors = [SimpleNamespace(
+        id=f"object_floor:ag1.{k}", kind="authored", hidden=False, footprint=pad, zero_z=0.0,
+        bank_m=0.0, rim_banks=True, rim_tops=tuple(
+            (float(a), float(b), 58.0) for a, b in shapely.get_coordinates(
+                pad.exterior.segmentize(1.0))[:-1])) for k, pad in enumerate(pads)]
+    want = shapely.box(5.0, 20.01, 85.0, 26.0)
+
+    def bank(apart, airside=(), claims=()):
+        return shapely.union_all([q for _r, q in pit_bank_pieces(
+            floors, airport, [], apart, 0.5, 0.002, 5.0, Law.for_airport("TEST"),
+            airside=airside, claims=claims)])
+    cell = shapely.box(0.0, 0.0, 60.0, 20.0004)
+    assert bank([]).contains(want)
+    assert bank([cell], [cell]).contains(want)
+    assert bank([], claims=[shapely.box(0.0, 0.0, 90.0, 20.0)]).contains(want)
+    # (another's cell beside him, and a road that runs out of his ground, keep
+    # their stand-off)
+    road = shapely.box(20.0, 5.0, 26.0, 28.0)
+    assert bank([road]).intersection(road.buffer(3.0)).area < 0.01
+    assert bank([shapely.box(20.0, 20.0, 40.0, 24.0)]).intersection(want).area < 0.8 * want.area
+
+
 def test_pavement_drawn_past_his_wall_is_his_ground(monkeypatch):
     """KPHX 33.434829,-111.992797: 305 m2 of an apron's drawing lay over his bank
     at the foot of a bridge, joined to the apron by a neck 1 m wide."""

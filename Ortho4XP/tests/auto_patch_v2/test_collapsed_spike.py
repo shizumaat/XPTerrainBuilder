@@ -57,3 +57,17 @@ def test_a_build_failure_names_its_stage_and_regions():
     assert "planar/pad_cut.py" in note and "_stage" in note
     assert "dsf:pol43" in note
     assert raised_at(ValueError("outside")) == ""
+
+
+def test_a_missing_key_names_the_table_it_was_looked_up_in():
+    """MEASURED KPDX: the whole failure read ``[v2] 34251``."""
+    def _stage():
+        faces_at, xy = {}, {34251: (0.0, 0.0)}
+        return [(faces_at[v], xy[v]) for v in xy]
+
+    _stage.__code__ = _stage.__code__.replace(co_filename="/x/auto_patch_v2/planar/build.py")
+    try:
+        _stage()
+    except KeyError as exc:
+        note = raised_at(exc)
+    assert note.endswith("; not in faces_at)")

@@ -14,7 +14,7 @@ from auto_patch_v2.constraints import car_lot_follow as clf
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import role_cap
 from auto_patch_v2.model.constraints import ConstraintSet, Diff, Pin, Source
-from auto_patch_v2.pipeline.stage_one_map import late_constraints, late_followers
+from auto_patch_v2.pipeline.stage_one_map import late_constraints
 
 LAW = Law.for_airport("KBNA")
 
@@ -94,10 +94,7 @@ def test_the_weld_step_is_a_law_key():
     assert LAW.tables.emit.terrace.car_lot_weld_step_m == 0.5
 
 
-def test_the_lots_stage_follows_the_lots_alone_and_keeps_no_coupling_row():
-    pm = _lot_beside("building")
-    free, rep = late_followers(pm, lots_only=True)
-    assert free == {4, 5, 6, 7} and rep["car_lot_faces"] == 1
+def test_the_lots_stage_keeps_no_coupling_row():
     src = Source("pad_frontage_gs", "groundside_frontage (28)", ())
     inside = Source("roads", "road_within_shape", ())
     cs = ConstraintSet.from_rows([

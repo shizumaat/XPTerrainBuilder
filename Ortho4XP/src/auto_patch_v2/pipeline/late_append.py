@@ -7,8 +7,9 @@ read (:func:`append_cells`): no standing vertex, edge end or face id changes,
 and a level of the base is that vertex's level here by its id.
 
 HOW A PIECE MEETS WHAT STANDS.  Its corner within the weld spacing of a
-standing vertex IS that vertex; one within the stand-off of a standing edge
-lands on the edge; the ring then follows the standing edges between them, and
+standing vertex IS that vertex, and a side that passes one as close runs
+through it; a corner within the stand-off of a standing edge lands on the
+edge; the ring then follows the standing edges between them, and
 a sliver of bare ground left between the two is the piece's.  A corner in the
 middle of a standing edge SPLITS it: the old edge id is its first half, a new
 one its second, in the rings of both faces and in every breakline on it
@@ -49,7 +50,7 @@ from ..model.planar import (
     validate,
 )
 from ..planar.build import cell_marks, region_face, vertex_records
-from ..planar.overlay import cell_region
+from ..planar.overlay import Region, cell_region, ring_reader
 from ..planar.ribbons import _grid_parts
 
 __all__ = ["Added", "LateProblem", "append_cells", "late_problem", "road_channels", "unknowns",
@@ -91,6 +92,7 @@ class _Table:
                               [[self.xy[v] for v in pm.ring_vertices(h)] for h in f.holes])
                       for f in pm.faces.values()]
         self.ftree = STRtree(self.polys)
+        self.fids = list(pm.faces)
         self.new_edges: list[int] = []            # added since, or a split's second half
         self.fresh: _t.Any = None                 # their lines (``None``: to be read again)
         self.new_polys: list[Polygon] = []
@@ -121,6 +123,15 @@ class _Table:
                                                              distance=reach)]
         near += [q for q in self.new_polys if q.distance(g) <= reach]
         return unary_union([q if q.is_valid else q.buffer(0) for q in near])
+
+    def regions(self, pm, g, reach: float) -> list[Region]:
+        """The standing faces within ``reach`` of ``g``."""
+        got = []
+        for i in sorted(self.ftree.query(g, predicate="dwithin", distance=reach).tolist()):
+            f = pm.faces[self.fids[i]]
+            got.append(Region(f.role, f.ref, self.polys[i], f.code_number, f.code_letter,
+                              f.side, "cell"))
+        return got
 
     def vertex(self, p) -> int:
         """The vertex at ``p``: the one there, one set into the edge there
@@ -220,10 +231,23 @@ def _settled(t: _Table, poly: Polygon, weld: float, off: float) -> list[Polygon]
             if i is not None and lines[i].distance(q) <= _ON_M:
                 cuts[i].add((q.x, q.y))
             return (q.x, q.y)
+
+        def ring(coords, nodes=nodes, land=land):
+            """The ring landed, and through each standing vertex it passes
+            closer than two vertices may stand."""
+            cs, out = [land(c) for c in coords], []
+            for a, b in zip(cs, [*cs[1:], cs[0]], strict=True):
+                out.append(a)
+                if a != b:
+                    seg = LineString([a, b])
+                    out.extend(t.xy[v] for _at, v in sorted(
+                        (seg.project(p), v) for v, p in nodes.items() if p.distance(seg) <= weld
+                        and min(p.distance(Point(a)), p.distance(Point(b))) > weld))
+            return out
         was = {shapely.normalize(g).wkb for g in parts}
         landed = [g for q in parts for g in polygon_parts_with_area(shapely.make_valid(Polygon(
-            [land(c) for c in q.exterior.coords[:-1]],
-            [h for h in ([land(c) for c in r.coords[:-1]] for r in q.interiors)
+            ring(q.exterior.coords[:-1]),
+            [h for h in (ring(r.coords[:-1]) for r in q.interiors)
              if len(set(h)) >= 3])))]
         if not landed:
             return []
@@ -273,9 +297,13 @@ def append_cells(pm, cells: _t.Sequence[_t.Any], law: Law, airport,
     bands = unary_union([Polygon(r) for r in pm.seam_band_rings])
     faces = dict(pm.faces)
     rep = {"cells": len(cells), "faces": 0, "small": 0, "refused": [], "area_m2": 0.0}
+    rings_of = ring_reader(airport, law, cells, t.regions(
+        pm, unary_union([Polygon(c.ring, c.holes) for c in cells]), snap_margin_m(law)))
     for c in cells:
         region = cell_region(c)
-        body = region.polygon.difference(bands).difference(t.standing(region.polygon, 0.0))
+        outer, *holes = (r.coords for r in rings_of([region]))
+        body = shapely.make_valid(Polygon(outer, holes)).difference(bands).difference(
+            t.standing(region.polygon, 0.0))
         for q in _grid_parts(body, grid):
             for part in _settled(t, q, weld, off) if meets else [q]:
                 part = orient(part, sign=1.0)

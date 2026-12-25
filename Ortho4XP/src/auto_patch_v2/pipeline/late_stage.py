@@ -35,6 +35,7 @@ from .stage_one_map import late_constraints, over_standing
 
 __all__ = ["run_last_stages", "late_cut", "late_solve", "LateCut", "with_cells"]
 
+
 def follower_join_yields(pm, cs: ConstraintSet, fixed: _t.Mapping[int, float],
                          yield_heads: _t.AbstractSet[str]) -> list[dict]:
     """A FOLLOWER'S JOIN PIN THE LAST STAGE RELEASES IS A YIELD (owner
@@ -70,8 +71,8 @@ def late_cut(cl, airport, law: Law, base_solution: _t.Mapping[str, _t.Any], *,
              rules=None, out: _t.Callable[[str], None] = print,
              lots_only: bool = False) -> LateCut:
     """STEP (i) of the module docstring: ``cl`` with the graded roads run on
-    past the patch's edge and the ramp-foot run-outs (or, ``lots_only``, the car lots cut against the solved map,
-    ``pipeline/car_lot_stage``)."""
+    past the patch's edge and the ramp-foot run-outs (or, ``lots_only``, the car
+    lots cut against the solved map, ``pipeline/car_lot_stage``)."""
     if rules is None:
         from ..classify.rules import load_rules
         rules = load_rules()
@@ -271,8 +272,7 @@ def solve_added(prob, cs: ConstraintSet, airport, law: Law, base_solution, optio
 
 def with_cells(cl_cut, extra: _t.Sequence[_t.Any]):
     """The next stage's classification: the stage before's cut ``cl_cut``
-    with ``extra`` (the car lots) appended under fresh
-    ids."""
+    with ``extra`` appended under fresh ids."""
     nid = max((c.id for c in cl_cut.cells), default=-1) + 1
     return _dc.replace(cl_cut, cells=tuple(cl_cut.cells) + tuple(
         _dc.replace(c, id=nid + k) for k, c in enumerate(extra)))

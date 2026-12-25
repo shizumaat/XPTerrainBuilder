@@ -1204,7 +1204,7 @@ def late_stage(stage: _t.Mapping[str, _t.Any]) -> dict[str, _t.Any]:
     """Sidecar ``late_stage`` (spec §55 (15) rule B 1): what the last stage
     USED, as ``terrace_joints`` publishes the joints — ``floor_m`` (the
     floor its all-unknown ceilings were widened by) and ``followers`` (the
-    follower ribbons' refs) — from ``pipeline/late_stage.run_late_stage``'s
+    follower ribbons' refs) — from ``pipeline/late_stage.run_last_stages``'s
     ``report["stage"]``.  A LAW-INPUT key (``check_grade.SIDECAR_LAW_KEYS``):
     the census prices a pair of two last-stage unknowns at ``cap·d +
     floor_m``.  Written only by a build that ran the last stage."""

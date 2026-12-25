@@ -223,6 +223,7 @@ def test_the_last_stage_grades_the_run_at_an_airport_with_nothing_else_to_do(law
     """Owner RULINGS 2026-12-12d, EVERY airport: no pad road, no ramp foot and
     no car lot; the run-out rows bring the road to its ground, nothing
     standing moves."""
+    from auto_patch_v2.airport.road_profile import core_profiles
     from auto_patch_v2.pipeline.late_stage import run_last_stages
     from auto_patch_v2.pipeline.prefix import Deriver
     from auto_patch_v2.solve import Options
@@ -233,9 +234,11 @@ def test_the_last_stage_grades_the_run_at_an_airport_with_nothing_else_to_do(law
     road = {v for f in pm0.faces.values() if f.ref == "small_roads:-1"
             for v in pm0.ring_vertices(f.ring)}
     z = [703.0 if v in road else 700.0 for v in sorted(pm0.vertices)]
-    pm, sol, rep = run_last_stages(cl, airport, law, derive, {"pm": pm0, "z": z, "cs": cs0},
-                                   options=Options(), out=lambda m: None)
-    assert rep["one_map"]["stages"] == ["runouts"]
+    profiles = core_profiles(airport, pm0, law, INPUTS.road_grade_limit, INPUTS.lane_width_m)[0]
+    pm, sol, rep = run_last_stages(
+        cl, airport, law, {"pm": pm0, "z": z, "cs": cs0, "road_profiles": profiles},
+        options=Options(), out=lambda m: None)
+    assert derive.runs == 1                  # nothing is derived a second time
     at = {tuple(q.xy): z[v] for v, q in pm0.vertices.items()}
     assert all(sol.z[v] == pytest.approx(at[tuple(q.xy)], abs=1e-6)
                for v, q in pm.vertices.items() if tuple(q.xy) in at)

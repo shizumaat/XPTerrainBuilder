@@ -331,8 +331,8 @@ def _late_arm(root: Path | None, **kw) -> dict:
         SR.identity(keys0.get("pm"), got.digest), law, Options())
     lines: list[str] = []
     pm1, sol1, rep = run_last_stages(
-        cl, airport, law, derive,
-        {"pm": pm0, "z": sol0.z, "pin_yield": list(got.value.design.pin_yield or ()),
+        cl, airport, law,
+        {"pm": pm0, "cs": cs0, "road_profiles": derive.last.road_profiles, "z": sol0.z, "pin_yield": list(got.value.design.pin_yield or ()),
          "hard_conflict": list(got.value.design.hard_conflict)},
         options=Options(), out=lines.append, records=records)
     return {"pm": pm1, "sol": sol1, "rep": rep, "lines": lines,
@@ -426,7 +426,7 @@ def test_t9c_a_late_record_with_a_moved_z_is_refused_by_the_certificate(
     _same_late(late_cold, got)
 
 
-def test_the_late_records_key_on_the_derive_and_the_cut(late_warm):
+def test_the_late_records_key_on_the_base_and_the_cut(late_warm):
     rep = late_warm[1]["cache"]["stages"]
     assert {"late.cut.1", "late.solve.1"} <= set(rep)
     assert prefix_identity({}) is None

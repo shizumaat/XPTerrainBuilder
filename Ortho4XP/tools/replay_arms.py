@@ -205,21 +205,28 @@ def drop_gate(drop, generators, heads) -> None:
 def late_oracle(pm, report, law, airport) -> list[str]:
     """THE LAST STAGE'S WINDOW AGAINST THE WHOLE MAP (``pipeline/late_append``):
     every generator run on ``pm`` and on the window of the new faces must give
-    the same rows naming an unknown of the last stage.  The lines: the counts,
-    then each generator that differs (none: the window reaches far enough)."""
+    the same rows naming an unknown of the last stage (a car lot's own alone:
+    its stage takes no row that couples it to standing ground).  The lines: the
+    counts, then each generator that differs (none: the window reaches far
+    enough)."""
     from collections import Counter
 
     from auto_patch_v2.constraints import generate
-    from auto_patch_v2.model.planar import face_vertex_set
+    from auto_patch_v2.model.planar import face_vertex_set, is_car_lot_ref
     from auto_patch_v2.pipeline.late_append import window
     from auto_patch_v2.pipeline.stage_one_map import row_vertices
     added, fixed = report["added"], report["fixed"]
     free = {v for f in added for v in face_vertex_set(pm, pm.faces[f])
             if v not in fixed or added.issuperset(pm.vertices[v].incident_faces)}
+    lots = {v for f in added if is_car_lot_ref(pm.faces[f].ref)
+            for v in face_vertex_set(pm, pm.faces[f])}
+
+    def reads(vs) -> bool:
+        return not free.isdisjoint(vs) and (lots.isdisjoint(vs) or lots.issuperset(vs))
 
     def rows(m) -> Counter:
         return Counter((r.source.generator, repr(r)) for r in generate(m, law, airport)[0].rows()
-                       if not free.isdisjoint(row_vertices(r)))
+                       if reads(row_vertices(r)))
     whole, near = rows(pm), rows(window(pm, added))
     out = [f"LATE ORACLE: {sum(whole.values())} rows name one of {len(free)} unknowns on the "
            f"whole map, {sum(near.values())} on the window of {len(added)} faces"]

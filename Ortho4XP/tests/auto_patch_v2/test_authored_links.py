@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import types
 
 import numpy as np
 import pytest
@@ -58,14 +57,16 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
     pack = AL._Pack(ground, str(tmp_path), {NAME: text}, to_xy, LAW, 1)
     fixed = np.flatnonzero(pack.fixed).tolist()
-    ground = dataclasses.replace(ground, outlines=tuple(AL._plan(pack, k) for k in fixed),
+    ground = dataclasses.replace(ground, outlines=tuple(AL._plan({"tri": pack.tri, "cut": pack.cut}, (
+        pack.at[k], pack.parts[k], slice(None))) for k in fixed),
                                  outline_rows=tuple((NAME, tuple(pack.rows[k][1])) for k in fixed))
-    stand = AL._standing(pack, ground, np.full(len(fixed), np.inf), LAW)
     drawn = drawn or ground
-    if cut:
-        ground, _line = at_standing_objects(ground, 5.0, 2.0, stand.aside)
-    got, lines = AL._grouped(ground, drawn, pack, stand, dem or Dem(), LAW, ends=ends,
-                             roads=roads, workers=1)
+    with pack.at_work(1):
+        stand = AL._standing(pack, ground, np.full(len(fixed), np.inf), LAW)
+        if cut:
+            ground, _line = at_standing_objects(ground, 5.0, 2.0, stand.aside)
+        got, lines = AL._grouped(ground, drawn, pack, stand, dem or Dem(), LAW, ends=ends,
+                                 roads=roads)
     return got, lines, text
 
 
@@ -347,7 +348,7 @@ def test_a_plan_geos_refuses_on_the_grid_is_taken_in_full_precision(tmp_path, mo
             raise shapely.errors.GEOSException("TopologyException: unable to assign free hole")
         return real(geoms, *a, **k)
     monkeypatch.setattr(shapely, "union_all", refuses)
-    square = np.array([[[0, 0, 5], [20, 0, 5], [20, 20, 5]], [[0, 0, 5], [20, 20, 5], [0, 20, 5]]],
+    square = np.array([[[0, 5, 0], [20, 5, 0], [20, 5, 20]], [[0, 5, 0], [20, 5, 20], [0, 5, 20]]],
                       float)
-    pack = types.SimpleNamespace(parts=[None], tris=lambda k, parts: square)
-    assert AL._plan(pack, 0).area == pytest.approx(400.0)
+    placed = np.array([0, 0, 1, 0, 0, 1], float), [0], slice(None)
+    assert AL._plan({"tri": square, "cut": [0, 2]}, placed).area == pytest.approx(400.0)

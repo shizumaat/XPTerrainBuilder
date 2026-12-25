@@ -35,7 +35,7 @@ from .obj8 import parse_obj8, stand_in
 from .pool import map_files
 from .road_ways import low_roads, off_ground
 
-__all__ = ["Area", "among", "floor_pads", "floors_of", "on_roads", "under_tracks",
+__all__ = ["Area", "among", "floor_pads", "floors_of", "on_columns", "on_roads", "under_tracks",
            "undersides_of", "ways_off",
            "with_pads"]
 
@@ -869,6 +869,12 @@ def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
           np.mean(e.z) - np.mean(s.z) >= storey)]))
 
 
+def _plans_of(paved: _t.Iterable) -> list:
+    """The plans of the pavements ``paved``; a ring that is no polygon has none."""
+    return [areal_part(shapely.make_valid(shapely.Polygon(
+        p.outer, [h for h in p.holes if len(h) > 2]))) for p in paved if len(p.outer) > 2]
+
+
 def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
                  ) -> tuple[Ground, str]:
     """``(ground, its log line)``: OUR GROUND STAYS UNDER A RAIL TRACK THAT CAME DOWN
@@ -888,9 +894,7 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
         ground, dem, **ground_fit_figures(law)).items() if np.isfinite(spread)}
     far = {k for k, d in fit.items() if abs(d) >= storey_m(law)}
     bends = {b.model: b for b in ground.tracks if all(e[2] in fit for e in b.ends)}
-    taken = canonical_union([*(s.polygon for s in ground.ground()), *(
-        areal_part(shapely.make_valid(shapely.Polygon(p.outer, [h for h in p.holes if len(h) > 2])))
-        for p in paved if len(p.outer) > 2)])
+    taken = canonical_union([*(s.polygon for s in ground.ground()), *_plans_of(paved)])
     behind = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     n, new = max((s.n for s in ground.shapes), default=-1), []
     for k in sorted({*bends, *(j for b in bends.values() for *_xy, j in b.joints)}):
@@ -932,6 +936,88 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
         f"authored_track_cut: {sum(s.polygon.area for s in new):.0f} m2 of our ground lie under "
         f"the rail of {len({s.structure for s in new})} complex(es) that came down, between its "
         f"own walls, in {len(new)} piece(s)")
+
+
+def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
+               ) -> tuple[Ground, str]:
+    """``(ground, its log line)``: A MODEL ON COLUMNS STANDS ON THE PAD BESIDE IT.  One
+    with most of its plan between columns that end, most of them, at the level of a pad
+    of ours beside them, and most of those on no pad there, has it run on under it
+    (columns stand on a level and never make one, ``docs/SEATING-CONTRACT.md``).
+    MEASURED KPHX 33.434814,-111.983932: a garage of 2 ha on 49 columns had a pad under
+    its stairs alone, and hung 1.7 to 3.3 m over the lot.
+
+    Never where a mapped road runs between the columns, on the airport's paving (the piers
+    of its terminals: the apron runs on under them), or beside ground he shaped himself."""
+    ours = [s for s in ground.ground() if s.n in ground.added and s.z
+            and max(s.z) - min(s.z) <= ON_LEVEL_M]
+    if not ours:
+        return ground, ""
+    models.read((p.dsf, p.rows) for p in ground.placed)
+    wide = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    pads = shapely.STRtree([s.polygon for s in ours])
+    level = np.array([np.mean(s.z) for s in ours])
+    taken = roads = None
+    n, new = max(s.n for s in ground.shapes), []
+    for p in ground.placed:
+        walls = models.walls(((p.dsf, r, p.z) for r in p.rows), ON_LEVEL_M)
+        if not len(walls):
+            continue
+        near = pads.query(shapely.box(*walls[:, :4].reshape(-1, 2).min(0),
+                                      *walls[:, :4].reshape(-1, 2).max(0)),
+                          predicate="dwithin", distance=CELL_M)
+        for z in np.unique(np.round(level[near], 1)):
+            feet = _columns(walls[walls[:, 4] <= z + ON_LEVEL_M], wide)
+            there = np.abs(feet[:, 2] - z) <= ON_LEVEL_M
+            if 2 * there.sum() <= len(feet):
+                continue
+            stand = shapely.points(feet[there, :2])
+            room = shapely.multipoints(stand).convex_hull
+            at = [int(k) for k in near if abs(level[k] - z) <= ON_LEVEL_M
+                  and ours[k].polygon.dwithin(room, CELL_M)]
+            if room.area < LEAST_M2 or not at or 2 * shapely.dwithin(shapely.union_all(
+                    [ours[k].polygon for k in at]), stand, CELL_M).sum() >= len(stand):
+                continue
+            if taken is None:
+                taken = canonical_union([*(s.polygon for s in ground.ground()), *_plans_of(paved)])
+                roads = shapely.union_all([ln for ln, _w in low_roads(osm_ways, law)])
+            if roads.intersection(room.buffer(-CELL_M)).length > CELL_M:
+                continue
+            lo, low = _lowest_floor(models.faces(p.dsf, r, p.z) for r in p.rows)
+            plan = _plan(ndimage.binary_fill_holes(np.isfinite(low)), lo)
+            if 2.0 * plan.intersection(room).area <= plan.area:
+                continue
+            best = ours[max(at, key=lambda k: ours[k].polygon.area)]
+            for q in hole_free_parts(shapely.difference(plan, taken), LEAST_M2):
+                pts = tuple(map(tuple, shapely.get_coordinates(q.exterior)[:-1].tolist()))
+                n += 1
+                new.append(Shape("pad", best.structure, n, pts,
+                                 (round(float(np.mean(best.z)), 3),) * len(pts)))
+                taken = canonical_union([taken, q])
+    if not new:
+        return ground, ""
+    return _dc.replace(ground, shapes=(*ground.shapes, *new), added=ground.added.union(
+        s.n for s in new)), (
+        f"authored_columns: {sum(s.polygon.area for s in new):.0f} m2 of ground under models on "
+        f"columns are at the level of the pad beside them, in {len(new)} pad(s)")
+
+
+def _columns(walls: np.ndarray, wide: float) -> np.ndarray:
+    """``(east, north, foot)`` of each column among the upright faces ``walls``
+    (``Models.walls``): faces that touch, together no wider than ``wide``."""
+    if not len(walls):
+        return np.zeros((0, 3))
+    lines = shapely.linestrings(walls[:, :4].reshape(-1, 2, 2))
+    i, j = shapely.STRtree(lines).query(lines, predicate="dwithin", distance=_SAME_M)
+    lab = connected_components(sparse.coo_matrix(
+        (np.ones(len(i)), (i, j)), (len(lines),) * 2), directed=False)[1]
+    ends, foot = walls[:, :4].reshape(-1, 2, 2), np.full(lab.max() + 1, np.inf)
+    lo, hi = np.full((len(foot), 2), np.inf), np.full((len(foot), 2), -np.inf)
+    np.minimum.at(lo, lab, ends.min(1))
+    np.maximum.at(hi, lab, ends.max(1))
+    np.minimum.at(foot, lab, walls[:, 4])
+    slim = (hi - lo).max(1) <= wide
+    return np.c_[0.5 * (lo + hi), foot][slim]
 
 
 def _lowest_floor(faces: _t.Iterable) -> tuple[np.ndarray, np.ndarray]:

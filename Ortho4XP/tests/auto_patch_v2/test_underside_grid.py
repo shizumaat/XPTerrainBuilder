@@ -11,6 +11,7 @@ import shapely
 from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
 from auto_patch_v2.airport.underside_grid import (
     among,
+    on_columns,
     on_roads,
     under_tracks,
     undersides_of,
@@ -585,3 +586,47 @@ def test_our_ground_stays_under_a_track_that_came_down(tmp_path, plain, cut):
     s, = (s for s in under_tracks(ground, models, Dem(), law, [lot, short])[0].shapes if s.n != 1)
     assert s.polygon.intersection(shapely.Polygon(lot.outer)).area < 1e-3
     assert under_tracks(dataclasses.replace(ground, tracks=()), models, Dem(), law)[1] == ""
+
+
+@pytest.mark.parametrize("what", [
+    "a garage", "a road along it", "a road between the columns", "on the paving",
+    "beside ground of his", "the pad is lower", "most columns end lower", "a track past them"])
+def test_a_model_on_columns_stands_on_the_pad_beside_it(tmp_path, what):
+    """KPHX 33.434814,-111.983932: a garage of 2 ha hung over the lot, a pad of ours at its
+    columns' feet under its stairs alone.  Not where a road passes between them, on the paving
+    (a pier of its terminal), beside ground its author shaped, or under a track that has a
+    few such columns at one end."""
+    from auto_patch_v2.airport.authored_ground import Models
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    at = [(e, n) for e in range(-30, 31, 15) for n in range(-20, 21, 20)]
+    drawn = -2.0 if what == "most columns end lower" else 0.0
+    slab = (-32, -22, 400 if what == "a track past them" else 32, 22, 4.0)
+    model(tmp_path / "garage.obj", slab, *(
+        (e - 0.5, -n - 0.5, e + 0.5, -n + 0.5, 3.9, 0.0 if k < 5 else drawn)
+        for k, (e, n) in enumerate(at)))
+    pad = Shape("pad", 7, 1, ((-45.0, -5.0), (-30.8, -5.0), (-30.8, 5.0), (-45.0, 5.0)),
+                (98.0 if what == "the pad is lower" else 100.0,) * 4)
+    ground = Ground("", "", "", (pad,), {}, outlines=(), placed=(Placed(
+        "a", (0,), "garage.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 0.0, 64.0, (0.0, 0.0), 0.0,
+        False, 0.0, "his level", 7),),
+        added=frozenset() if what == "beside ground of his" else frozenset({1}))
+    dump = "OBJECT_DEF garage.obj\n\nOBJECT 0 0 0 0"
+    models = Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
+    e = {"a road along it": -33.0, "a road between the columns": -7.0}.get(what)
+    ways = () if e is None else (OsmWay(-1, "airport_small_roads", (
+        (e, -80.0), (e, 80.0)), False, {"highway": "service"}),)
+    paved = [SimpleNamespace(outer=((-90, -90), (90, -90), (90, 90), (-90, 90)), holes=())][
+        :what == "on the paving"]
+    got, line = on_columns(ground, models, ways, Law.for_airport("TEST"), paved)
+    new = [s for s in got.shapes if s.n != 1]
+    if what not in ("a garage", "a road along it"):
+        assert got is ground and line == ""
+        return
+    assert {(s.kind, s.structure, *s.z[:1]) for s in new} == {("pad", 7, 100.0)}
+    assert got.added == {s.n for s in got.shapes} and "authored_columns" in line
+    under = shapely.union_all([s.polygon for s in new])
+    whole = shapely.union(under, pad.polygon)       # (the grid's cells are 1 m)
+    assert whole.covers(shapely.box(-31, -21, 31, 21))
+    assert under.within(shapely.box(-34, -24, 34, 24))
+    assert under.intersection(pad.polygon).area < 1e-6

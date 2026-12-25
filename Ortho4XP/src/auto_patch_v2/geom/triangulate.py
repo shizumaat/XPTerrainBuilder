@@ -85,14 +85,34 @@ def face_triangles(xy: _t.Mapping[int, XY], ring: _t.Sequence[int],
     return out
 
 
-def stage_surface(stage1, pts) -> np.ndarray:
+def stage_surface(stage1, pts, airside: _t.Collection[str] = (),
+                  weld_m: float = 0.0) -> np.ndarray:
     """Stage 1's solved surface (:func:`surface_at`; its pins, then its answer)
     at frame points ``pts``: the level of an airside vertex the full map alone
-    carries.  ``stage1``: ``pipeline/stage_one_map.StageOne``, duck-typed."""
+    carries.  ``stage1``: ``pipeline/stage_one_map.StageOne``, duck-typed.
+    A point off its levelled faces but within ``weld_m`` of the edge of a face
+    of an ``airside`` role IS on that edge (each map snaps the points it nodes
+    an edge at to the lattice, so one map's fall just outside the other's) and
+    takes the edge's level at its foot."""
     z = np.full(len(stage1.pm.vertices), np.nan)
     for v, h in (*((p.v, p.z) for p in stage1.cs.pins), *stage1.solved.items()):
         z[v] = h
-    return surface_at(stage1.pm, z, *np.reshape(list(pts), (-1, 2)).T)[0]
+    xy = np.reshape(list(pts), (-1, 2))
+    out = surface_at(stage1.pm, z, *xy.T)[0]
+    off = np.flatnonzero(np.isnan(out))
+    if len(off) and airside:
+        import shapely
+        rings = [list(stage1.pm.ring_vertices(r)) for f in stage1.pm.faces.values()
+                 if f.role in airside for r in (f.ring, *f.holes)]
+        ends = np.array([e for r in rings for e in zip(r, r[1:] + r[:1], strict=True)
+                         if not np.isnan(z[list(e)]).any()], int).reshape(-1, 2)
+        lines = shapely.linestrings(np.reshape(
+            [[stage1.pm.vertices[v].xy for v in e] for e in ends.tolist()], (-1, 2, 2)))
+        at = shapely.points(xy[off])
+        i, k = shapely.STRtree(lines).query_nearest(at, max_distance=weld_m, all_matches=False)
+        t = shapely.line_locate_point(lines[k], at[i], normalized=True)
+        out[off[i]] = z[ends[k, 0]] * (1.0 - t) + z[ends[k, 1]] * t
+    return out
 
 
 def surface_at(pm, z, xs, ys) -> tuple[np.ndarray, np.ndarray]:

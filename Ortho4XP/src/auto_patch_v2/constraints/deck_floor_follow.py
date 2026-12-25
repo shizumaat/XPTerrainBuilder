@@ -68,9 +68,6 @@ class _StageTwo:
     fixed: dict = _dc.field(default_factory=dict)
     free: frozenset = frozenset()
     tops: dict = _dc.field(default_factory=dict)
-    #: the stage-2 problem without the cut and the airside to hold at its
-    #: answer (``solve/stage_shadow``)
-    shadow: dict = _dc.field(default_factory=dict)
 
     def stage_two(self, rep: _t.Mapping) -> dict:
         """The keys the caller's rewrite report takes: this report, and the
@@ -84,9 +81,6 @@ class _StageTwo:
             out["stage2_free"] = frozenset(rep.get("stage2_free") or ()) | self.free
         if self.tops:
             out["generated_tops"] = dict(self.tops)
-        if self.shadow:
-            out["stage2_shadow"] = {**self.shadow, "free": frozenset(
-                rep.get("stage2_free") or ()) | frozenset(self.shadow.get("free") or ())}
         return out
 
 
@@ -267,9 +261,6 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
         pins += [Pin(v, round(z, 4), his) for v, z, up in zip(
             cut, lies, in_slab(pm, decks, patches, law)(xy, lies), strict=True) if z == z and not (
                 up and low & {pm.faces[f].role for f in pm.vertices[v].incident_faces})]
-    # the same problem without the cut: its answer holds the stage-2 airside
-    shadow = {"pins": (*cs.pins, *crests), "flats": cs.flats, "fixed": dict(fixed),
-              "free": frozenset(free), "hold": _stage_two_airside(pm, law)} if cut else {}
     pins = [*crests, *pins]
     free.update(cut)
     rep["fixed"], rep["freed"], rep["levels"] = len(fixed), len(free), len(pins)
@@ -293,25 +284,7 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
         rep["carve"]["_vertices"]["flats_left"] = sum(
             1 for f in cs2.flats if set(f.group) & set(cut))
         cs2 = _dc.replace(cs2, flats=flats, linears=linears)
-    return cs2, _StageTwo(rep, fixed, frozenset(free), tops, shadow)
-
-
-def _stage_two_airside(pm, law) -> frozenset:
-    """The AIRSIDE-CLASS vertices: every vertex of a face whose role is
-    stage 1's (``law.tables.airside_stage_roles``), a road's weld to the
-    pavement among them.  Those stage 2 solves -- a plateau's or a lower
-    level's pavement, a vertex the full map minted, a stage-1 level a
-    rewrite hands stage 2 (``stage2_free``) -- are held
-    (``solve/stage_shadow``); the rest are stage-2 constants already, the
-    cut's own among them."""
-    from ..law.tables import airside_stage_roles
-    roles = set(airside_stage_roles(law))
-    out: set[int] = set()
-    for f in pm.faces.values():
-        if f.role in roles:
-            for ring in (f.ring, *f.holes):
-                out.update(pm.ring_vertices(ring))
-    return frozenset(out)
+    return cs2, _StageTwo(rep, fixed, frozenset(free), tops)
 
 
 def _tin(stage1, opened) -> "_t.Callable | None":

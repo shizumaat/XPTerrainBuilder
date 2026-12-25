@@ -194,9 +194,13 @@ LIGHT: dict[str, "frozenset[str] | None"] = {
     "airport/authored_links.py": frozenset(("reads", "_objects")),
     "airport/file_readings.py": frozenset(("file_shas", "_file_sha")),
     "airport/obj8.py": frozenset(("library_index_path", "read_library_index")),
+    # (the mapped ways ended at his ground, MEASURED KPHX: 0.2 s over 9,713 ways)
+    "airport/road_ways.py": frozenset(("off_ground",)),
+    "airport/underside_grid.py": frozenset(("ways_off",)),
     "geom/authored_ground.py": frozenset((
-        "Ground.__getstate__", "Ground.moving", "Ground.of", "Ground.plan", "Shape.__getstate__",
-        "Shape.polygon", "_fields_of")),
+        "Ground.__getstate__", "Ground.ground", "Ground.moving", "Ground.of", "Ground.on_road",
+        "Ground.plan", "Shape.__getstate__", "Shape.key", "Shape.line", "Shape.polygon",
+        "_fields_of")),
 }
 
 

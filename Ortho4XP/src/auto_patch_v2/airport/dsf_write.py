@@ -1387,6 +1387,45 @@ def _with_road_cover(pack_root: str, dsf_path: str,
     return dict(gen_recipe or {}, drop_network=cover[0])
 
 
+def _road_exclusions(pack_root: str, dsf_path: str, tool: str, seats: bool) -> list[str]:
+    """The ``PROPERTY sim/exclude_net`` rows this airport pack's DSF gains
+    where a LOWER pack's roads run into its objects (owner 2026-12-25;
+    ``exclusion.road_boxes``).  Read on every write, never recorded.  Only
+    for a pack that seats an airport (``seats``) or carries an ``apt.dat``,
+    never our own overlay.  What cannot be read is one warning, no rows."""
+    import O4_File_Names as FNAMES
+    import O4_Overlay_Pack as _OP  # lazy: the engine's install reading
+    import O4_Scenery_Packs as _SP
+    import O4_UI_Utils as UI
+
+    from . import exclusion as _excl
+    from .tile_route import tile_of_dsf
+    tile = tile_of_dsf(dsf_path)
+    if tile is None or _OP.is_ours(pack_root) or not (seats or os.path.isfile(
+            os.path.join(_SP.earth_nav_data(pack_root), "apt.dat"))):
+        return []
+    try:
+        boxes = _excl.road_boxes(pack_root, dsf_path, tile, tool, _dsf.mod_cache_dir(
+            FNAMES.airport_mod_cache_root(), os.path.basename(os.path.normpath(pack_root))))
+    except Exception as exc:  # noqa: BLE001 -- a road left drawn never fails an airport
+        UI.vprint(0, f"   WARNING: {os.path.basename(dsf_path)}: roads of other packs are "
+                     f"not hidden under this airport's objects: {exc}")
+        return []
+    if boxes:
+        UI.vprint(1, f"   {os.path.basename(dsf_path)}: {len(boxes)} box(es) hide other "
+                     "packs' roads under this airport's objects.")
+    return ["PROPERTY sim/exclude_net " + "/".join(f"{v:.7f}" for v in b) for b in boxes]
+
+
+def _with_properties(text: str, rows: _t.Sequence[str]) -> str:
+    """The dump with ``rows`` after its last ``PROPERTY`` row."""
+    if not rows:
+        return text
+    lines = text.splitlines(keepends=True)
+    at = max(i for i, raw in enumerate(lines) if raw.startswith("PROPERTY ")) + 1
+    return "".join([*lines[:at], *(r + "\n" for r in rows), *lines[at:]])
+
+
 def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
                allow_live_install: bool = False,
                work_dir: str | None = None,
@@ -1603,6 +1642,7 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
     siblings, sibling_rows = _sibling_plans(prior_entry, plan, text,
                                             backup_sha, drop, notes,
                                             stale_guests)
+    road_rows = _road_exclusions(pack_root, dsf_path, tool, bool(plan.icao or sibling_rows))
     # #1246: a split DSFTool cannot place (a body off the tile) is undone
     # — the placement is written whole — and never fails the pack.
     undone: dict[int, str] = dict.fromkeys(
@@ -1633,6 +1673,7 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
         if refused_rows:
             raise ValueError(f"{len(refused_rows)} object row(s) the encoder "
                              f"cannot place, first {refused_rows[0]}")
+        edited = _with_properties(edited, road_rows)
         with open(edited_text, "w", encoding="utf-8",
                   errors="surrogateescape", newline="\n") as fh:
             fh.write(edited)

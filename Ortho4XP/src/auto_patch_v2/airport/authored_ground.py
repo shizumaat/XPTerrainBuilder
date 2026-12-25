@@ -30,6 +30,7 @@ import shapely
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
+from ..geom.fixed_overlay import canonical_union
 from ..geom.authored_ground import (
     BURIED,
     NEAR_M,
@@ -292,9 +293,9 @@ def _across(ground: Ground, law) -> Ground:
     level = float(law.tables.emit.terrace.pad_terrace_floor_m)
     long = float(law.tables.structures.building_pad.author_road_min_aspect)
     whole = [v for v in ground.drawn().values() if v[0].cls in _WHOLE]
-    plans = np.array([shapely.union_all([s.polygon for s in v], grid_size=0.01)
+    plans = np.array([canonical_union([s.polygon for s in v], 0.01)
                       for v in whole], object)
-    his = shapely.union_all([s.polygon for s in ground.ground()], grid_size=0.01)
+    his = canonical_union([s.polygon for s in ground.ground()], 0.01)
     n, new = max((s.n for s in ground.shapes), default=-1), []
     for i, j in shapely.STRtree(plans).query(plans, "dwithin", distance=2.0 * reach).T:
         if i >= j:
@@ -466,7 +467,7 @@ def walled(ground: Ground, drawn: Ground, survey, law) -> Ground:
         if pieces[0].model:
             continue
         e = ground.rim(pieces, survey, law)
-        edge = shapely.union_all([s.polygon for s in was[k]], grid_size=0.01).boundary
+        edge = canonical_union([s.polygon for s in was[k]], 0.01).boundary
         mid = shapely.points(e.ends.mean(axis=1))
         on = e.wall & (e.who == 0) & shapely.dwithin(edge, mid, 0.1) & ~shapely.dwithin(
             stated, mid, 0.1)
@@ -701,7 +702,9 @@ class Models:
     def points(self, dsf: str, row: int) -> np.ndarray:
         """The corners ``(east, north, up)`` of a row's solid faces."""
         v, f = self.faces(dsf, row)
-        return v[np.unique(f)]
+        used = np.zeros(len(v), bool)
+        used[f] = True
+        return v[used]
 
     def faces(self, dsf: str, row: int, zero: "float | None" = None
               ) -> tuple[np.ndarray, np.ndarray]:

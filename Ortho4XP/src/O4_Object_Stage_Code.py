@@ -427,6 +427,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.geom.diameter",
     "auto_patch_v2.geom.dsf_cell",
     "auto_patch_v2.geom.exact",
+    "auto_patch_v2.geom.fixed_overlay",
     "auto_patch_v2.geom.foot_planes",
     "auto_patch_v2.geom.grid_pickle",
     "auto_patch_v2.geom.line_walk",

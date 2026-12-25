@@ -4748,7 +4748,8 @@ for _stage in ("planar", "solve", "late_cut", "late_solve"):
         "planar.author_pads classify.sources")}))
 for _stage in ("shapes", "constraints.object_floor", "constraints.assembly"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
-        "geom.authored_ground geom.exact geom.parts geom.union_find")}))
+        "geom.authored_ground geom.exact geom.fixed_overlay geom.parts geom.union_find")}))
+CODE_MODULES["channels"] = tuple(sorted({*CODE_MODULES["channels"], *_mods("geom.fixed_overlay")}))
 for _stage in ("road_profile", "verify", "jetway_strip"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "geom.exact geom.parts geom.union_find")}))

@@ -14,6 +14,7 @@ fallback) and a union's members are read in a canonical order.
 """
 from __future__ import annotations
 
+import numpy as np
 import shapely
 from shapely.geometry import Polygon
 
@@ -29,10 +30,11 @@ __all__ = ["OVERLAY_GRID_M", "canonical_union", "fixed_difference",
 OVERLAY_GRID_M = 1e-6
 
 
-def _canonical(geoms) -> list:
+def _canonical(geoms) -> np.ndarray:
     """``geoms`` without empties, in an order fixed by their own shape."""
-    live = [g for g in geoms if g is not None and not g.is_empty]
-    return sorted(live, key=lambda g: shapely.to_wkb(shapely.normalize(g)))
+    live = np.array(list(geoms), object)
+    live = live[~(shapely.is_missing(live) | shapely.is_empty(live))]
+    return live[np.argsort(shapely.to_wkb(shapely.normalize(live)), kind="stable")]
 
 
 def _valid(g):
@@ -48,7 +50,7 @@ def canonical_union(geoms, grid: float = OVERLAY_GRID_M):
     """The union of ``geoms`` on ``grid``, independent of their order (an
     empty Polygon for none)."""
     live = _canonical(geoms)
-    if not live:
+    if not len(live):
         return Polygon()
     try:
         return shapely.union_all(live, grid_size=grid)

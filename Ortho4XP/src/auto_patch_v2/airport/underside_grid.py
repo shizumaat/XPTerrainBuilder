@@ -138,11 +138,14 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     x, y = (lo[k] + CELL_M * (np.arange(size[k]) + 0.5) for k in (0, 1))
     ours = ~shapely.contains_xy(own, *np.meshgrid(x, y, indexing="ij"))
     seam = _seam(ground, pts, reach)
-    order = np.argsort(home[of], kind="stable")
-    cuts = np.flatnonzero(np.diff(home[of][order])) + 1
     patch = ndimage.find_objects(lab)
+    # (a model's points lie together: its patch's are the runs of its models)
+    first = np.searchsorted(of, np.arange(len(home) + 1))
+    by = np.argsort(home, kind="stable")
+    by = by[first[by + 1] > first[by]]
     out = []
-    for mine in np.split(order, cuts):
+    for models in np.split(by, np.flatnonzero(np.diff(home[by])) + 1):
+        mine = np.concatenate([np.arange(first[m], first[m + 1]) for m in models])
         k = int(home[of[mine[0]]])
         a, b = i[mine], j[mine]
         box = (slice(a.min(), a.max() + 1), slice(b.min(), b.max() + 1))
@@ -216,15 +219,22 @@ def _on_level(pts: np.ndarray, of, i, j) -> np.ndarray:
     stands = pts[:, 4] >= -ON_LEVEL_M
     at = (np.abs(pts[:, 2]) <= ON_LEVEL_M) & stands
     under = np.flatnonzero((pts[:, 3] == _FOOT) & (pts[:, 2] < -ON_LEVEL_M))
-    over = (pts[:, 2] >= -ON_LEVEL_M) & stands
+    if not len(under):
+        return at
+    # (only a model with a wall under the level is asked what it has over it)
+    sunk = np.zeros(int(of.max()) + 1, bool)
+    sunk[of[under]] = True
+    over = np.flatnonzero((pts[:, 2] >= -ON_LEVEL_M) & stands & sunk[of])
     rows, cols = int(i.max()) + 3, int(j.max()) + 3
-    key = (of.astype(np.int64) * rows + i + 1) * cols + j + 1
-    drawn = np.unique(key[over])
-    cells, back = np.unique(key[under], return_inverse=True)
+    drawn, key = (((of[k].astype(np.int64) * rows + i[k] + 1) * cols + j[k] + 1)
+                  for k in (over, under))
+    drawn = np.append(np.unique(drawn), np.iinfo(np.int64).max)
+    cells, back = np.unique(key, return_inverse=True)
     near = np.zeros(len(cells), bool)
     for a in (-1, 0, 1):
         for b in (-1, 0, 1):
-            near |= np.isin(cells + a * cols + b, drawn)
+            q = cells + a * cols + b
+            near |= drawn[np.searchsorted(drawn, q)] == q
     at[under] |= near[back.ravel()]
     return at
 
@@ -561,10 +571,18 @@ def _points(_state, path: str) -> "np.ndarray | None":
                         for k in (_UP, _DOWN, _FOOT) for m in [stands & (kind == k)]])
     if not len(p):
         return None
-    key = np.floor(np.c_[p[:, [0, 2]] * 2.0 / CELL_M, p[:, 1] / _SLICE_M, p[:, 3]]).astype(np.int64)
+    key = np.c_[_place_of(p[:, :3]), p[:, 3]].astype(np.int64)
     key -= key.min(0)
     one = np.ravel_multi_index(tuple(key.T), tuple(key.max(0) + 1))
     return p[np.unique(one, return_index=True)[1]]
+
+
+def _place_of(p: np.ndarray) -> np.ndarray:
+    """The half cell and the slice of height of each of the points ``p``."""
+    q = p[..., [0, 2, 1]]
+    q[..., :2] = q[..., :2] * 2.0 / CELL_M
+    q[..., 2] /= _SLICE_M
+    return np.floor(q, out=q)
 
 
 def _runs_down_to(t: np.ndarray, wall: np.ndarray) -> np.ndarray:
@@ -592,7 +610,9 @@ def _runs_down_to(t: np.ndarray, wall: np.ndarray) -> np.ndarray:
 def _spread(t: np.ndarray, kind: int, low: "np.ndarray | float" = np.inf) -> np.ndarray:
     """Points no further apart than half a cell over the triangles ``t``; of a
     wall (:data:`_FOOT`) its edges, near the level alone.  Each with its kind
-    and the ``low`` of its triangle (:func:`_runs_down_to`)."""
+    and the ``low`` of its triangle (:func:`_runs_down_to`).  Of a face, a point at
+    the place of the one before it or a step back is left out: a thin face has
+    thousands at one (MEASURED KPHX: a garage, 20 million for 2)."""
     low = np.broadcast_to(low, len(t))
     if kind == _FOOT and len(t):
         near = t[:, :, 1].min(1) <= ON_LEVEL_M
@@ -611,9 +631,17 @@ def _spread(t: np.ndarray, kind: int, low: "np.ndarray | float" = np.inf) -> np.
         k = np.flatnonzero(reps == r)
         for q in np.array_split(k, len(k) * len(uv) // 4_000_000 + 1):
             a, b, c = (t[q][:, None, i] for i in range(3))
-            p = (a + uv[None, :, :1] * (b - a) + uv[None, :, 1:] * (c - a)).reshape(-1, 3)
-            p = np.c_[p, np.full(len(p), float(kind)), np.repeat(low[q], len(uv))]
-            out.append(p[p[:, 1] <= ON_LEVEL_M] if kind == _FOOT else p)
+            p = a + uv[None, :, :1] * (b - a) + uv[None, :, 1:] * (c - a)
+            if kind == _FOOT:
+                new = p[:, :, 1] <= ON_LEVEL_M
+            else:
+                at, new = _place_of(p), np.ones(p.shape[:2], bool)
+                new[:, 1:] = (at[:, 1:] != at[:, :-1]).any(2)
+                row = np.repeat(np.arange(1, r + 1), np.arange(r, 0, -1))
+                new[:, r + 1:] &= (at[:, r + 1:] != at[:, np.arange(r + 1, len(uv)) - (r + 2 - row)]
+                                   ).any(2)
+            p, of = p[new], np.nonzero(new)[0]
+            out.append(np.c_[p, np.full(len(p), float(kind)), low[q][of]])
     return np.concatenate(out)
 
 
@@ -742,7 +770,8 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
             new.append(Shape("pad", of, n + len(new) + 1, pts, (round(z, 3),) * len(pts)))
         taken = canonical_union([taken, more])
         shut.append(barred)
-        hidden |= _behind(ground, of, z, taken, barred, law)
+        hidden |= _behind(ground, of, z, canonical_union([
+            more, *(s.polygon for s in level.values())]), taken, barred, law)
     if not levels:
         return ground, ""
     mine = frozenset(s.n for s in new)
@@ -755,19 +784,25 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
         f"({', '.join(f'{z:.2f}' for z, _q in levels)})")
 
 
-def _behind(ground: Ground, of: int, z: float, floor, barred, law) -> set[int]:
-    """The drawn surfaces of the structure ``of`` (``Ground.limits``) that run on from the
-    trench ``floor`` at ``z`` past a wall it ends at (``barred``), nowhere else out of it,
-    and climb no storey there (each cut from its surface within ``ON_LEVEL_M``): they lead
-    to no ground, so they lie in it and are no limit for it (MEASURED KPHX
+def _behind(ground: Ground, of: int, z: float, trench, floor, barred, law) -> set[int]:
+    """The drawn surfaces of the structure ``of`` (``Ground.limits``) no storey over the
+    level ``z`` that limit no ground: those over the ``trench`` alone, which has its level
+    under them (at the top of its wall they held the street behind it down to it), and those
+    that run on from there past a wall it ends at (``barred``), nowhere else out of the
+    ``floor`` his ground and ours make, and climb no storey there (each cut from its
+    surface within ``ON_LEVEL_M``): they lead to no ground, so they lie in it (MEASURED KPHX
     33.434733,-112.007094: a slab under a garage's bridge deck, 5 m past the wall, drew the
     apron and a street down 3.6 m to it; the deck's own ramps, 33.434874,-112.006283, go
     on up from the trench to it)."""
-    drawn = [(s, q) for s in ground.limits() if s.structure == of
+    top, limits = z + storey_m(law), [s for s in ground.limits() if s.structure == of]
+    out = {s.n for s in limits if min(s.z2) > z - ON_LEVEL_M and max(s.z2) < top
+           and shapely.difference(s.polygon, trench).area <= _SPECK_M2}
+    stay: set[int] = set()
+    drawn = [(s, q) for s in limits
              for q in polygon_parts_with_area(shapely.difference(s.polygon, floor))
              if q.area > _SPECK_M2]
     if not drawn:
-        return set()
+        return out
     plans = [q for _s, q in drawn]
     i, j = shapely.STRtree(plans).query(plans, predicate="dwithin", distance=ON_LEVEL_M)
     low, high = (np.array([f(s.z2) for s, _q in drawn]) for f in (min, max))
@@ -776,10 +811,9 @@ def _behind(ground: Ground, of: int, z: float, floor, barred, law) -> set[int]:
         (np.ones(on.sum()), (i[on], j[on])), (len(drawn),) * 2), directed=False)[1]
     # (not the last of the floor, along the wall's own far face)
     open_ = shapely.difference(floor, barred).buffer(-CELL_M).buffer(CELL_M)
-    out, stay = set(), set()
     for run in (np.flatnonzero(lab == k) for k in np.unique(lab)):
         past = canonical_union([plans[n] for n in run])
-        behind = high[run].max() < z + storey_m(law) and past.dwithin(
+        behind = high[run].max() < top and past.dwithin(
             barred, 0.5 * CELL_M) and not shapely.difference(past, barred).dwithin(
             open_, 0.5 * CELL_M)
         (out if behind else stay).update(drawn[n][0].n for n in run)

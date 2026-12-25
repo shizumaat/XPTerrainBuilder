@@ -931,31 +931,148 @@ def test_pavement_no_aircraft_reaches_after_the_cut_is_groundside(why):
     assert [c.side for c in zone_cells(cells, field, law)] == [side[c.ref] for c in cells]
 
 
-@pytest.mark.parametrize("gap, up, walled, model", [
-    (0.0, 9.0, True, False), (0.3, 9.0, True, False), (0.3, 0.0, False, False),
-    (1.5, 9.0, False, False), (0.0, 9.0, True, True)])
-def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled, model):
+@pytest.mark.parametrize("gap, up, walled", [
+    (0.0, 9.0, True), (0.3, 9.0, True), (0.3, 0.0, False), (1.5, 9.0, False)])
+def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
     """KMRY: a terrace stood 25 m over a pad 0.3 m from its edge, the map put
-    both on one vertex, and the pad drew 18 m high there.  Where a wall of his
-    stands on the higher's edge the band is under it (KPHX, 44th St)."""
+    both on one vertex, and the pad drew 18 m high there."""
+    _plans, (low, high), _notes = _stepped(shapely.box(0.0, 0.0, 20.0, 20.0), shapely.box(
+        20.0 + gap, 0.0, 30.0, 20.0), None, up=up)
+    assert high.is_empty and low.is_empty is not walled
+    if walled:
+        assert low.area == pytest.approx(20.0, abs=1.5) and low.bounds[0] > 18.5
+
+
+def _stepped(low, high, wall, up=5.0, fixed=(), z=(1.0,) * 4):
+    """``_steps`` of two faces, ``up`` apart, with the ``wall`` (a plan, its first side
+    the one seen from the low ground) between: no point of the map is asked for two levels
+    that is not without a wall there (at the ends of the edge)."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Shape
     from auto_patch_v2.planar.object_floor_cells import _steps
+    from tools.authored_map_check import asked_twice, new_rows
+    faces = np.zeros((0, 6)) if wall is None else np.array([
+        (*a, *b, 0.0, 10.0) for w in (wall if isinstance(wall[0], list) else [wall])
+        for a, b in zip(w, [*w[1:], w[0]], strict=True)])
+    plans, notes = [], []
+    for n, q in enumerate((low, *shapely.get_parts(high))):
+        xy = list(q.exterior.coords)[:-1]
+        plans.append((Shape("pad", 1, n, tuple(xy), (1.0 + up,) * len(xy) if n else z), 0, q))
+    g = N(of=lambda *_k: [], outlines=None, added=(), bridge_ends=(), faces=faces)
+    plans, voids = _steps(g, plans, 1.0, 0.5, 0.5, notes, lambda *p: p, (), fixed)
+    if wall is not None:
+        was = _stepped(low, high, None, up, fixed, z)
+        two, had = (asked_twice([(str(i), "his", q.difference(v), s.at) for i, ((s, _k, q), v) in
+                                 enumerate(zip(p, w, strict=True))], w, 0.5, 0.7, lambda *_k: 0.5)
+                    for p, w in ((plans, voids), was[:2]))
+        assert new_rows(two, had, 0.9) == []
+    return plans, voids, notes
 
-    def face(n, x0, x1, z):
-        s = Shape("pad", 1, n, ((x0, 0.0), (x1, 0.0), (x1, 20.0), (x0, 20.0)), (z,) * 4)
-        return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=None, added=(), bridge_ends=(), retaining=[
-        N(poly=shapely.box(20.0, 0.0, 22.0, 20.0))] * model), [
-            face(1, 0.0, 20.0, 1.0), face(2, 20.0 + gap, 30.0, 1.0 + up)],
-                       1.0, 0.7, 0.5, [], lambda *p: p)
-    if model:
-        assert high.bounds == pytest.approx((20.0, 0.0, 21.0, 20.0))
-        low, high = high, low
-    assert high.is_empty and low.is_empty is not walled
-    if walled:
-        assert low.area == pytest.approx(20.0, abs=1.5) and (model or low.bounds[0] > 18.5)
+
+def test_the_map_check_names_a_point_asked_for_two_levels():
+    """KPHX 33.434791,-111.992609: a trench floor and the end of a bridge had one point."""
+    from tools.authored_map_check import asked_twice, new_rows
+
+    def at(z):
+        return lambda xy: np.full(len(xy), z)
+    floor, deck = shapely.box(0.0, 0.0, 4.0, 4.0), shapely.box(4.1, 1.0, 9.0, 3.0)
+    faces = [("floor", "his", floor, at(338.9)), ("deck", "his", deck, at(344.6))]
+    got = asked_twice(faces, [], 0.5, 0.7, lambda *_k: 0.5)
+    assert {r["xy"] for r in got if r["off"] == 0.0} == {(4.0, 1.0), (4.0, 3.0)}
+    assert got[0]["apart"] == 5.7 and got[0]["faces"] == ["deck 344.60", "floor 338.90"]
+    assert new_rows(got, got, 1.0) == [] and new_rows(got, [], 1.0) == got
+    strip = shapely.box(3.5, 0.0, 4.0, 4.0)
+    faces[0] = ("floor", "his", floor.difference(strip), at(338.9))
+    assert asked_twice(faces, [strip], 0.5, 0.7, lambda *_k: 0.5) == []
+
+
+def _ground(plans, voids, n):
+    return shapely.union_all([q.difference(v) for (s, _k, q), v in
+                              zip(plans, voids, strict=True) if s.n == n])
+
+
+_LOW, _HIGH = shapely.box(0.0, 0.0, 20.0, 20.0), shapely.box(20.0, -10.0, 40.0, 30.0)
+
+
+def _wall(face, thick, y0=-10.0, y1=30.0):
+    return [(face, y0), (face, y1), (face + thick, y1), (face + thick, y0)]
+
+
+@pytest.mark.parametrize("why, face, thick, low, high", [
+    ("T1 its face on the edge", 20.0, 2.2, 20.0, 20.5), ("T2 behind it", 21.2, 2.2, 21.5, 22.0),
+    ("T3 in front of it", 19.3, 2.2, 19.5, 20.0),
+    ("free, thinner than the grid", 21.0, 0.3, 21.0, 21.5),
+    ("it hides the strip as it is", 18.0, 2.2, 19.0, 20.0), ("too far off", 22.5, 2.2, 19.0, 20.0),
+    ("no wall", None, 0.0, 19.0, 20.0)])
+def test_a_step_stands_in_the_wall_a_model_has_there(why, face, thick, low, high):
+    """KPHX 33.434736,-111.993376: the walls between the road trench and the apron, parts
+    of bigger models or thinner than the step, had our slope up to them in front."""
+    plans, voids, _notes = _stepped(_LOW, _HIGH, None if face is None else _wall(face, thick))
+    here = shapely.box(-1.0, 1.5, 41.0, 18.5)       # (off the ends of the edge: below)
+    foot, top = (_ground(plans, voids, n).intersection(here) for n in (0, 1))
+    assert foot.symmetric_difference(shapely.box(0.0, 1.5, low, 18.5)).area < 0.1
+    assert top.symmetric_difference(shapely.box(high, 1.5, 40.0, 18.5)).area < 0.1
+    assert shapely.union_all([q for _s, _k, q in plans]).area == pytest.approx(1200.0, abs=0.1)
+
+
+@pytest.mark.parametrize("why", ["T4 a deck behind it", "T5 our pavement"])
+def test_a_step_with_no_room_behind_the_wall_stays(why):
+    """KPHX 33.434737,-111.992593: the ground of a trench ran on under the end of a bridge,
+    and had one point of the map with its deck."""
+    deck = shapely.box(20.2, -10.0, 40.0, 30.0)
+    high = _HIGH.difference(deck) if "deck" in why else shapely.box(60.0, 0.0, 70.0, 9.0)
+    wall = _wall(20.2 if "deck" in why else 20.0, 2.2)
+    got, was = (_stepped(_LOW, high, w, fixed=(deck,)) for w in (wall, None))
+    assert [q.equals(p) for (_s, _k, q), (_s2, _k2, p) in zip(got[0], was[0], strict=True)] \
+        == [True, True]
+    assert all(q.symmetric_difference(p).area < 1e-6 for q, p in zip(got[1], was[1], strict=True))
+    assert any(n.startswith("authored_step_in_front: 20 m, no room") for n in got[2]) is (
+        "deck" in why)
+
+
+@pytest.mark.parametrize("why, y0, y1, turn", [
+    ("T6 at 45 degrees", -10.0, 30.0, 45.0), ("T6 at 20 degrees", -10.0, 30.0, 20.0),
+    ("T7 along half the edge", 8.0, 30.0, 0.0), ("T7 a gate in it", -10.0, 9.0, 33.0)])
+def test_the_ends_of_a_step_in_a_wall_are_closed(why, y0, y1, turn):
+    """No point of the map is of both levels, however the wall lies on its grid."""
+    from shapely.affinity import rotate
+    def at(q):
+        return rotate(q, turn, origin=(0.0, 0.0))
+    wall = list(at(shapely.Polygon(_wall(20.9, 0.3, y0, y1))).exterior.coords)[:-1]
+    wall = wall if shapely.Polygon(wall).exterior.is_ccw is False else wall[::-1]
+    plans, voids, notes = _stepped(at(_LOW), at(_HIGH), wall)
+    assert _ground(plans, voids, 0).area > 400.0 + 0.5 * (min(y1, 20.0) - max(y0, 0.0) - 4.0) - (
+        20.0 - min(y1, 20.0) + max(y0, 0.0) + 3.0)
+    assert "authored_step_in_wall: 0 m" not in notes[-2]
+
+
+def test_a_ramp_between_two_walls_is_whole_from_foot_to_foot():
+    """KPHX Terminal 4's garage ramps: a step a metre wide was cut out of the ramp along
+    both its side walls."""
+    ramp = shapely.box(0.0, 0.0, 6.0, 40.0)
+    sides = shapely.MultiPolygon([shapely.box(-20.0, -5.0, 0.0, 45.0),
+                                  shapely.box(6.0, -5.0, 26.0, 45.0)])
+    walls = [_wall(7.0, 1.0, -5.0, 45.0),
+             [(-1.0, 45.0), (-1.0, -5.0), (-2.0, -5.0), (-2.0, 45.0)]]
+    plans, voids, _notes = _stepped(ramp, sides, walls, up=6.0, z=tuple(
+        3.0 * y / 40.0 for _x, y in list(ramp.exterior.coords)[:-1]))
+    here = shapely.box(-30.0, 2.0, 30.0, 38.0)
+    foot = _ground(plans, voids, 0).intersection(here)
+    assert foot.symmetric_difference(shapely.box(-1.0, 2.0, 7.0, 38.0)).area < 0.1
+    for n, x in ((1, -1.5), (2, 7.5)):
+        top = _ground(plans, voids, n).intersection(here)
+        assert top.distance(shapely.Point(x, 20.0)) < 0.01 and not top.contains(
+            shapely.Point(x, 20.0))
+
+
+def test_an_upright_face_is_seen_from_its_left():
+    """A model's triangles run clockwise as they are seen (east, up, south)."""
+    from auto_patch_v2.airport.authored_ground import _upright
+    v = np.array([(0.0, 0.0, 0.0), (0.0, 3.0, 0.0), (4.0, 3.0, 0.0), (4.0, 0.0, 0.0)])
+    (a, b, c, d, low, high), = _upright(v, np.array([(0, 1, 2)]))     # (from the south)
+    assert (low, high) == (0.0, 3.0) and (b, d) == (0.0, 0.0) and (a, c) == (4.0, 0.0)
+    assert (_upright(v, np.array([(0, 2, 1)]))[0, :4] == (0.0, 0.0, 4.0, 0.0)).all()
 
 
 @pytest.mark.parametrize("why, walled", [
@@ -995,7 +1112,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (
         FIELD if why.endswith("street") or "between" in why else z,) * 2, meets="airside")
     of = {"contact": [] if "no contact" in why else [kept]}
-    g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
+    g = N(faces=None, added=frozenset() if why.startswith("his") else {3}, outlines=(),
           landings=(), bridge_ends=(),
           roads={3} if "road" in why and "up" not in why and not why.endswith("alone") else (),
           retaining=(
@@ -1010,7 +1127,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     if "between" in why:                        # (his ground goes on at every other edge)
         q = shapely.box(-9.0, -9.0, 40.0, 29.0).difference(s.polygon)
         plans += [(Shape("pad", 1, 9, tuple(q.exterior.coords[:-1]), (z,) * 8), 0, q)]
-    void, *_rest = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, _storey_edges(
+    _plans, (void, *_rest) = _steps(g, plans, 1.0, 0.5, 0.5, [], lambda *p: p, _storey_edges(
         ap, g, plans, (shapely.Polygon() if "alone" in why else shapely.box(
             40.0, -10.0, 90.0, 30.0), shapely.box(40.0, -10.0, 90.0, 30.0)), law, 1.0, notes,
         lambda *p: p))
@@ -1133,7 +1250,7 @@ def _box_shape(n, x0, y0, x1, y1, z=(10.0,) * 4, **kw):
     return Shape(kw.pop("kind", "pad"), 1, n, ((x0, y0), (x1, y0), (x1, y1), (x0, y1)), z, **kw)
 
 
-@pytest.mark.parametrize("why", ["a part of the wall", "a thin model on its face", "his own"])
+@pytest.mark.parametrize("why", ["a part of the wall", "a thin model on its face"])
 def test_the_low_side_goes_on_under_the_part_of_a_wall_it_fronts(why):
     """KPHX Terminal 4's side walls (33.434830,-111.996980): the step is in the
     wall and none is drawn in front of it, whatever share of the wall is fronted."""
@@ -1141,8 +1258,7 @@ def test_the_low_side_goes_on_under_the_part_of_a_wall_it_fronts(why):
     if "thin" in why:
         walls.append(shapely.box(27.4, -1.0, 27.6, 31.0))
     top = 10.0 if "part" in why else 30.0
-    got, _notes = _walled([_box_shape(3, 0.0, 0.0, 27.5, top)],
-                          () if why == "his own" else {3}, walls)
+    got, _notes = _walled([_box_shape(3, 0.0, 0.0, 27.5, top)], {3}, walls)
     low = shapely.union_all([s.polygon for s in got.ground()])
     assert shapely.box(0.0, 0.0, 29.5, top).difference(low).area < 0.5
     assert low.difference(shapely.box(0.0, -1.0, 29.6, top + 1.0)).area < 0.5
@@ -1211,11 +1327,12 @@ def test_walls_that_end_by_one_another_make_one_line():
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
           of=lambda *k: of.get(k[0], []), shapes=(s, *of["contact"]), placed=(),
           bridges=(), moving=lambda: (1,))
-    void, = _storey_edges(N(dem=Dem(), osm_ways=()), g, [(s, 0, s.polygon)],
+    got = _storey_edges(N(dem=Dem(), osm_ways=()), g, [(s, 0, s.polygon)],
                           (shapely.box(40.0, -10.0, 90.0, 30.0), shapely.Polygon()),
                           Law.for_airport(ICAO), 1.0, [],
                           lambda *p: p)
-    assert shapely.LineString(s.pts[1:3]).difference(shapely.union_all(void).buffer(0.01)).is_empty
+    assert shapely.LineString(s.pts[1:3]).difference(
+        shapely.union_all([q for _i, q, _run, _dz in got]).buffer(0.01)).is_empty
 
 
 def test_a_corner_the_map_welds_to_a_higher_pad_has_its_band():
@@ -1231,10 +1348,11 @@ def test_a_corner_the_map_welds_to_a_higher_pad_has_its_band():
         s = Shape("pad", n, n, ((x, y), (x + 20.0, y), (x + 20.0, y + 20.0), (x, y + 20.0)),
                   (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}, bridge_ends=(),
+    _plans, (low, high) = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}, faces=None,
+                                   bridge_ends=(),
                          retaining=()),
                        [face(1, 0.0, 0.0, 1.0), face(2, 20.12, 20.0, 6.0)],
-                       1.0, 0.7, 0.5, [], lambda *p: p)
+                       1.0, 0.5, 0.5, [], lambda *p: p)
     assert high.is_empty and low.contains(shapely.Point(19.5, 19.5)) and low.area < 2.0
 
 

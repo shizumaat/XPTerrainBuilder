@@ -57,7 +57,7 @@ from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
            "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground", "overhang",
-           "short_of_walls", "upper_ground"]
+           "short_of_walls", "upper_ground", "wall_foot"]
 
 
 @_dc.dataclass(frozen=True)
@@ -452,6 +452,51 @@ def short_of_walls(walls: _t.Sequence, pavements: _t.Sequence, dem, level: float
                             holes=tuple(tuple(h.coords)[:-1] for h in g.interiors))
                 for k, g in enumerate(polygon_parts_with_area(cut)) if g.area > 1.0]
     return tuple(out)
+
+
+def wall_foot(at: np.ndarray, out: np.ndarray, mid: np.ndarray, faces: np.ndarray, tree,
+              reach: float, grid: float) -> tuple[np.ndarray, np.ndarray]:
+    """``(foot, thick)`` per point ``at`` of an edge between two levels, a point every
+    ``grid`` or less: how far behind it (``out``: the unit vector to the upper ground) the
+    low face of the wall that stands there is, within ``reach`` of it (nan: there is
+    none), and how thick that wall is (inf: its back is farther than that).  The wall is of
+    ``faces`` (``Ground.faces``, ``tree`` their lines), whichever model it is part of
+    (MEASURED KPHX 33.434736,-111.993376: 47 m of a shed's wall 6 m high), and stands at
+    the height ``mid``, half way up from the one to the other."""
+    n = len(at)
+    foot, thick = np.full(n, np.nan), np.full(n, np.inf)
+    ray = shapely.linestrings(np.stack([at - reach * out, at + 2.0 * reach * out], axis=1))
+    i, j = tree.query(ray, predicate="intersects")
+    a, along = faces[j, :2], faces[j, 2:4] - faces[j, :2]
+    across = out[i, 0] * along[:, 1] - out[i, 1] * along[:, 0]
+    # (at that height, and not one the ray runs along)
+    ok = (faces[j, 4] <= mid[i]) & (faces[j, 5] >= mid[i]) & (
+        np.abs(across) > 0.3 * np.hypot(*along.T))
+    i, a, along, across = (q[ok] for q in (i, a, along, across))
+    t = ((a - at[i])[:, 0] * along[:, 1] - (a - at[i])[:, 1] * along[:, 0]) / across
+    front = across > 0.0                    # (seen from its left: from the lower side)
+    by = np.argsort(i, kind="stable")
+    hits = [(t[q][front[q]], t[q][~front[q]]) for q in np.split(
+        by, np.searchsorted(i[by], np.arange(1, n)))]
+    fronts = [q[abs(q) <= reach] for q, _b in hits]
+    near = np.array([q[abs(q).argmin()] if len(q) else np.nan for q in fronts])
+    # (not a column's before or behind it: the one most of the edge near by has)
+    span = int(round(3.0 * reach / grid))
+    for k in np.flatnonzero(np.isfinite(near)):
+        most = np.nanmedian(near[max(k - span, 0):k + span + 1])
+        foot[k] = fronts[k][abs(fronts[k] - most).argmin()]
+        # (what stands nearer behind it than the map tells two points apart is that wall)
+        ahead, backs = hits[k]
+        ends = [b for b in backs if b > foot[k] - 0.01 and not (
+            (ahead > b) & (ahead <= b + grid)).any()]
+        thick[k] = min(ends) - foot[k] if ends else np.inf
+    on = np.flatnonzero(np.isfinite(foot))
+    # (a joint or a post: the wall goes on)
+    for q, r in zip(on[:-1], on[1:], strict=True):
+        if 1 < r - q <= 1.5 * reach / grid:
+            foot[q + 1:r] = np.interp(np.arange(q + 1, r), (q, r), foot[[q, r]])
+            thick[q + 1:r] = min(thick[q], thick[r])
+    return foot, thick
 
 
 def _upper_index(dem, wall, i: int, faces, smear: float) -> int | None:

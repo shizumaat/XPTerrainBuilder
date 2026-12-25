@@ -35,8 +35,8 @@ from .obj8 import parse_obj8, stand_in
 from .pool import map_files
 from .road_ways import low_roads, off_ground
 
-__all__ = ["Area", "among", "floor_pads", "floors_of", "on_roads", "undersides_of", "ways_off",
-           "with_pads"]
+__all__ = ["Area", "among", "floor_pads", "floors_of", "on_roads", "undersides_of", "wall_faces",
+           "ways_off", "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0
@@ -959,6 +959,26 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
         f"{sum(s.polygon.area for s in new):.0f} m2 among the objects of a complex are at "
         f"their level, in {len(new)} pad(s), at {len(levels)} level(s) a storey under the survey "
         f"({', '.join(f'{z:.2f}' for z, _q in levels)})")
+
+
+def wall_faces(ground: Ground, models, law) -> np.ndarray:
+    """:attr:`Ground.faces` of ``ground``: the upright faces of the models that move with
+    it (``Models.walls``), as long as the map can tell two points apart, that a step at an
+    edge of it may stand behind (``wall_sides.wall_foot``): no farther off, and no
+    storey over the ground there."""
+    here = ground.ground()
+    if not here or not ground.placed:
+        return np.zeros((0, 6))
+    models.read((p.dsf, p.rows) for p in ground.placed)
+    q = models.walls(((p.dsf, r, p.z) for p in ground.placed for r in p.rows), ON_LEVEL_M)
+    q = q[np.hypot(*(q[:, 2:4] - q[:, :2]).T) >= float(
+        law.tables.emit.identity.min_distinct_spacing_m)]
+    i, j = shapely.STRtree(shapely.linestrings(q[:, :4].reshape(-1, 2, 2))).query(
+        [s.polygon.boundary for s in here], "dwithin", distance=1.5 * float(
+            law.tables.structures.tunnel.object.wall_face_max_thickness_m))
+    low, high = (np.array([f(s.z) for s in here])[i] for f in (min, max))
+    j = j[(q[j, 4] <= high + storey_m(law)) & (q[j, 5] >= low)]
+    return np.unique(np.round(q[np.unique(j)], 2), axis=0)      # (a quad's two are one)
 
 
 def _behind(ground: Ground, of: int, z: float, trench, floor, barred, law) -> set[int]:

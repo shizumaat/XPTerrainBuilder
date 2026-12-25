@@ -131,8 +131,8 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
     """``g`` with its pads of ours ended at the walls that hold ground: a pad
     stays on the side of a wall whose level is the nearer to its own, the lower
     one going on under the part of the wall it fronts to its upper face (the step is
-    in the wall, never in front of it), one of ours under it where the ground in front
-    is his.  What is left of a level of the complex (``Ground.levels``) behind the
+    in the wall, never in front of it: ``object_floor_cells._into_walls``).  What is left
+    of a level of the complex (``Ground.levels``) behind the
     wall it ends at is the upper side's (:func:`_behind_walls`).  And at a road the
     pack draws lower than the pad (``Ground.limits``): the model stands over the road,
     not on the ground there
@@ -185,43 +185,11 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
             for same in (roads, levels):
                 same.update({out[-1].n} if s.n in same else ())
     out = _behind_walls(out, levels & added, walls, level)
-    for s, q, z in _under_his(out, added, walls, 0.5 * thick):
-        n += 1
-        out.append(Shape("pad", s.structure, n, q, z))
-        added.add(n)
-        roads.update({n} if g.on_road(s) else ())
     if buried:
         notes.append(f"authored_pad_over_road: {buried:.0f} m2 of our pads left to the lower "
                      f"road the pack draws under the model")
     return _dc.replace(g, shapes=tuple(out), added=frozenset(added), roads=frozenset(roads),
                        levels=frozenset(levels))
-
-
-def _under_his(shapes: list, added: _t.Collection[int], walls, step: float) -> list[tuple]:
-    """``(his shape, a plan, its heights)`` of the parts of the walls that his own low
-    ground fronts and nothing of ours (``added``) lies under, where the ``step`` up to
-    the upper side has room there: at his height along the wall's foot."""
-    taken, out = unary_union([s.polygon for s in shapes if s.n in added]), []
-    for s in shapes:
-        if not s.z or s.kind not in ("pad", "floor") or s.derived or s.n in added:
-            continue
-        here = s.polygon.buffer(_SAME_M)
-        for w in walls:
-            front = w.lower_face.intersection(here)
-            if not front.length or not _low_at(w, float(np.mean(
-                    s.at(shapely.get_coordinates(front))))):
-                continue
-            free = _under(w, front).difference(unary_union([taken, s.polygon]))
-            for q in hole_free_parts(free, _SAME_M):
-                if q.buffer(-0.5 * step).is_empty:
-                    continue
-                xy = shapely.get_coordinates(q.exterior)[:-1]
-                foot = shapely.line_interpolate_point(
-                    w.lower_face, shapely.line_locate_point(w.lower_face, shapely.points(xy)))
-                out.append((s, tuple(map(tuple, xy.tolist())),
-                            tuple(s.at(shapely.get_coordinates(foot)).tolist())))
-                taken = taken.union(q)
-    return out
 
 
 def _behind_walls(shapes: list, low: _t.Collection[int], walls, level: float) -> list:

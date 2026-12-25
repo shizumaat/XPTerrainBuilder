@@ -28,7 +28,7 @@ CLASSES = 3
 DARKEST = 20.0
 STRONGEST = 14.0
 #: Below this L* a face is in shadow, whose cast is the sky's, not the rock's:
-#: from here to :data:`DARKEST` it takes the lit faces' (a*, b*).
+#: from here to :data:`DARKEST` it fades to grey.
 SHADED = 32.0
 #: Two colours this far apart (Lab) share little of a face, and a class with
 #: less than the least share is not drawn there.
@@ -99,10 +99,8 @@ def face_colours(rgb):
     lab[known] = _srgb_to_lab(numpy.clip(rgb[known], 0, 255))
     lab[known, 0] = numpy.maximum(lab[known, 0], DARKEST)
     lab[known, 1:] = numpy.clip(lab[known, 1:], -STRONGEST, STRONGEST)
-    lit = known & (lab[:, 0] >= SHADED)
-    if lit.any():
-        shade = numpy.clip((SHADED - lab[known, :1]) / (SHADED - DARKEST), 0, 1)
-        lab[known, 1:] += shade * (lab[lit, 1:].mean(axis=0) - lab[known, 1:])
+    lab[known, 1:] *= numpy.clip(
+        (lab[known, :1] - DARKEST) / (SHADED - DARKEST), 0, 1)
     lab[~known] = lab[known].mean(axis=0)
     return lab
 

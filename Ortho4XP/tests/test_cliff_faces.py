@@ -216,11 +216,10 @@ def test_a_few_lit_green_faces_keep_their_class_and_plant_the_rock():
     assert TEX.is_planted(lab)
 
 
-def test_a_face_in_shadow_takes_the_lit_faces_hue():
-    rgb = numpy.array([(150.0, 110, 80), (25, 32, 48)])
-    lab = TEX.face_colours(rgb)
-    assert lab[1, 0] == TEX.DARKEST and lab[1, 2] > 0
-    assert TEX.face_colours(rgb[1:])[0, 2] < 0          # nothing lit to ask
+def test_a_face_in_shadow_loses_the_skys_blue():
+    lab = TEX.face_colours(numpy.array([(150.0, 110, 80), (25, 32, 48)]))
+    assert lab[0, 2] > 5
+    assert numpy.allclose(lab[1], (TEX.DARKEST, 0, 0))
 
 
 def test_a_face_without_a_photo_takes_the_others_colour():

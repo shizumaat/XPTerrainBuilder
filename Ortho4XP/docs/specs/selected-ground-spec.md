@@ -62,7 +62,7 @@ for the steepest, near vertical walls".
 - X-Plane's picture of steep rock, 150 m a repeat, in at most three colours
   taken from the tile's own photo round those faces, blended on each face.
   Planted rock where a fifth of the faces are green, bare rock elsewhere.
-  A face in shadow takes the lit faces' hue, not the sky's blue.
+  A face in shadow is drawn grey, without the sky's blue.
 - Rocks in the sea the photo does not show (#2358) are drawn as before.
 
 ## Photo shadow beside a cliff

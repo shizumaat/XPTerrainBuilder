@@ -682,7 +682,7 @@ class Models:
     def walls(self, of: _t.Iterable[tuple[str, int, float]], tall: float) -> np.ndarray:
         """``(n, 6)``: the upright solid faces, ``tall`` or more, of the rows ``of``
         (its DSF, its number, the height of its model's zero): the two ends of
-        each in plan, its lowest and its highest point."""
+        each in plan, seen from its left, its lowest and its highest point."""
         out = [np.zeros((0, 6))]
         for dsf, row, zero in of:
             got = self._at(dsf, row)
@@ -915,10 +915,14 @@ def _upright(v: np.ndarray, f: np.ndarray) -> np.ndarray:
     """:meth:`Models.walls` of one model's own corners and triangles."""
     t = v[f]
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-    t = t[np.abs(n[:, 1]) < math.sqrt(1.0 - _FLAT ** 2) * np.linalg.norm(n, axis=1)]
+    on = np.abs(n[:, 1]) < math.sqrt(1.0 - _FLAT ** 2) * np.linalg.norm(n, axis=1)
+    t, n = t[on], n[on]
     side = np.hypot(*(t - np.roll(t, 1, axis=1))[:, :, [0, 2]].transpose(2, 0, 1))
     k, a = side.argmax(axis=1), np.arange(len(t))
-    return np.c_[t[a, k][:, [0, 2]], t[a, k - 1][:, [0, 2]], t[:, :, 1].min(1), t[:, :, 1].max(1)]
+    p, q = t[a, k][:, [0, 2]], t[a, k - 1][:, [0, 2]]
+    # (a face is seen from where its corners run clockwise)
+    turn = (n[:, 0] * (q - p)[:, 1] - n[:, 2] * (q - p)[:, 0] > 0.0)[:, None]
+    return np.c_[np.where(turn, q, p), np.where(turn, p, q), t[:, :, 1].min(1), t[:, :, 1].max(1)]
 
 
 def between_walls(ground: Ground, models: "Models", law) -> frozenset[int]:

@@ -848,10 +848,11 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         def derive(law_: _t.Any, dem_: _t.Any) -> tuple:
             got, lines = _links.derived(
                 icao, ground, sel.root, texts, to_xy, dem_, osm_ways, ways, law_)
-            got, line_ = _undersides.among(
-                _undersides.on_roads(got, osm_ways, dem_, law_),
-                _authored.Models(got, sel.root, texts, to_xy), dem_, law_)
-            return got, (*lines, *filter(None, (line_,)))
+            got = _undersides.on_roads(got, osm_ways, dem_, law_)
+            models = _authored.Models(got, sel.root, texts, to_xy)
+            got, line_ = _undersides.among(got, models, dem_, law_)
+            return _dc.replace(got, faces=_undersides.wall_faces(got, models, law_)), (
+                *lines, *filter(None, (line_,)))
         ground, said = derive(law, dem) if kept is None else kept(
             "authored_ground", sel, dem, lambda: _links.reads(
                 ground, sel.root, texts, frame, osm_ways, ways), derive)

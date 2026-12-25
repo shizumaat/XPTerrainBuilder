@@ -55,7 +55,7 @@ from shapely.ops import nearest_points, substring, unary_union
 from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear_m
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
-           "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground", "overhang"]
+           "smear_sampler", "band_setbacks", "behind_faces", "SideGround", "sides_on_ground", "overhang"]
 
 
 @_dc.dataclass(frozen=True)
@@ -406,6 +406,96 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                                      None if core.is_empty else core, uf, tops, lf, foot,
                                      ON_GROUND))
     return tuple(out), rows
+
+
+def _off_line(line: np.ndarray) -> np.ndarray:
+    """Per corner of the line ``(n, 2)`` the vector to its left as long as brings the two
+    sides that meet there one metre over."""
+    d = np.diff(line, axis=0)
+    side = np.c_[-d[:, 1], d[:, 0]] / np.hypot(*d.T)[:, None]
+    a, b = side[np.r_[0, :len(side)]], side[np.r_[:len(side), -1]]
+    return (a + b) / np.maximum(1.0 + (a * b).sum(axis=1), 0.5)[:, None]
+
+
+def _to_grid(want: np.ndarray, line: np.ndarray, least: float, grid: float) -> np.ndarray:
+    """Per corner of ``line`` the point of the map's grid nearest to ``want`` that lies
+    ``least`` or more to the left of both sides that meet there (the last of them all)."""
+    d = np.diff(line, axis=0)
+    side = np.c_[-d[:, 1], d[:, 0]] / np.hypot(*d.T)[:, None]
+    k = grid * np.stack(np.meshgrid(*2 * (np.arange(-3, 4),), indexing="ij"), -1).reshape(-1, 2)
+    at = np.round(want / grid)[:, None] * grid + k          # (corners, 49, 2)
+    off = np.minimum(*(((at - line[:, None]) * side[i][:, None]).sum(axis=2) for i in (
+        np.r_[0, :len(side)], np.r_[:len(side), -1])))
+    far = np.hypot(*(at - want[:, None]).transpose(2, 0, 1))
+    return at[np.arange(len(at)), np.where(off >= least - 0.02, far, 99.0 + far).argmin(axis=1)]
+
+
+def behind_faces(run: LineString, low: _t.Callable, rise: float, faces: np.ndarray, tree,
+                 step: float, grid: float) -> list[tuple]:
+    """``(the stretch of run, the lower ground's end, the upper's, back)`` where a wall stands at
+    the edge ``run`` between two levels, the upper on its left and ``rise`` over the
+    lower, ``low`` at points: THE STEP IS IN THE WALL, whichever model it is part of
+    (owner 2026-12-25: no terrain on the road side of a wall).  The lower ground runs on to
+    the wall's face, the upper to its back, no nearer than ``grid`` and no farther than
+    ``step``; both ends on the map's grid.  The face is of ``faces`` (``Ground.faces``,
+    ``tree`` their lines) the nearest the upper ground half way up, seen from the lower
+    side: within a ``step`` of the edge, or as far out as three where the lower ground
+    passes the back of the wall (``back``: it ends there); else the wall hides the step as
+    it is.  MEASURED
+    KPHX 33.434736,-111.993376: 47 m of a wall that is part of a shed's model, 6 m high,
+    the slope a metre in front of it."""
+    at = shapely.get_coordinates(run.segmentize(step))
+    n = _off_line(at)
+    n /= np.hypot(*n.T)[:, None]
+    ray = shapely.linestrings(np.stack([at - 3.0 * step * n, at + 3.0 * step * n], axis=1))
+    i, j = tree.query(ray, predicate="intersects")
+    z = np.asarray(low(at)) + 0.5 * rise
+    i, j = (q[(faces[j, 4] <= z[i]) & (faces[j, 5] >= z[i])] for q in (i, j))
+    a, along = faces[j, :2], faces[j, 2:4] - faces[j, :2]
+    across = n[i, 0] * along[:, 1] - n[i, 1] * along[:, 0]
+    ok = np.abs(across) > 0.3 * np.hypot(*along.T)          # (not one the ray runs along)
+    i, j, a, along, across = (q[ok] for q in (i, j, a, along, across))
+    t = ((a - at[i])[:, 0] * along[:, 1] - (a - at[i])[:, 1] * along[:, 0]) / across
+    fronts = across > 0.0                   # (seen from its left: from the lower side)
+    fronts, behind = fronts & (t <= step), ~fronts
+    face, back = np.full(len(at), -np.inf), np.full(len(at), np.inf)
+    np.maximum.at(face, i[fronts], t[fronts])
+    # (not a column's before or behind it: the one most of the edge near by has)
+    most = [np.median(q[np.isfinite(q)]) if np.isfinite(q).any() else 0.0 for q in (
+        face[max(k - 6, 0):k + 7] for k in range(len(at)))]
+    near = np.lexsort((np.abs(t - np.array(most)[i]), i))
+    near = near[fronts[near]]
+    who, first = np.unique(i[near], return_index=True)
+    face[who] = t[near[first]]
+    past = behind & (t > face[i] + 0.05)
+    np.minimum.at(back, i[past], t[past])
+    over = (face < -step) & (back < -0.5 * grid)
+    on = (face >= -step) | over & np.isfinite(face)
+    gone = np.flatnonzero(on)
+    if not len(gone):
+        return []
+    # (a sample or two that meets none, a joint or a post: the wall goes on)
+    out = []
+    for q in np.split(gone, np.flatnonzero((np.diff(gone) > 3) | np.diff(over[gone])) + 1):
+        k = np.arange(q[0], q[-1] + 1)
+        if len(k) < 2 or shapely.LineString(at[k]).length < min(2.0 * step, run.length - 0.1):
+            continue
+        d = np.interp(k, q, face[q])
+        d = np.max([d, np.r_[d[1:], d[-1]], np.r_[d[0], d[:-1]]], axis=0)
+        line = shapely.LineString(at[k] + d[:, None] * n[k]).simplify(0.1)
+        line = shapely.get_coordinates(line)
+        if len(line) < 2 or not np.hypot(*np.diff(line, axis=0).T).all():
+            continue
+        thick = np.where(np.isfinite(back[q]), back[q] - face[q], step)
+        wide = float(np.clip(np.median(thick), grid, step))
+        foot = _to_grid(line, line, 0.0, grid)
+        keep = np.r_[True, np.hypot(*np.diff(foot, axis=0).T) > 0.0]
+        foot = foot[keep]
+        if len(foot) < 2:
+            continue
+        top = _to_grid(foot + wide * _off_line(foot), foot, 0.9 * grid, grid)
+        out.append((shapely.LineString(at[k]), foot, top, bool(over[q[0]])))
+    return out
 
 
 def _upper_index(dem, wall, i: int, faces, smear: float) -> int | None:

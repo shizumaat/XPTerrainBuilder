@@ -427,6 +427,9 @@ class Ground:
     #: cells (``airport/wall_sides.sides_on_ground``)
     stood: tuple[_t.Any, ...] = ()
     retaining: tuple[_t.Any, ...] = ()
+    #: the upright faces of those models near its edges, ``(n, 6)``: two ends, seen from
+    #: the left, the lowest and the highest point (``airport/underside_grid.wall_faces``)
+    faces: _t.Any = None
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`, read

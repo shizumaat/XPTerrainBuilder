@@ -16,7 +16,10 @@ Owner's words: RULINGS 2026-12-24a (branch claude/project-thread-zad9bu). Plan o
    others of its kind, goes with it (cars in a garage, KMRY's hill walls); the rest join nothing, hold
    none of his ground, and follow ours. `airport/authored_links.py` `_standing`, `_numbered`.
 1b. HIS GROUND goes with the complex whose models hold most of it, that is the 5 m round its models
-   and the ramps, roads and banks that meet it, not the sheet. The rest of the sheet is ours.
+   and the ramps, roads and banks that meet it, not the sheet; what no model holds goes with the
+   nearest within 20 m, itself or by others (the approaches of a bridge, 14 m apart at KPHX). The rest
+   of the sheet is ours, and so is a ramp near no complex (KMRY 36.58474,-121.84763 on its own stood
+   1.7 m over the survey).
    WHY THE MODELS PLACED OVER THE GROUND TOO: the file alone parts KPHX's Terminals 3 and 4 and the
    east side (most piers stand 50 to 140 m from anything the file outlines).
 2. Every shape and every fixed-height row in a complex has that complex's number: one height change

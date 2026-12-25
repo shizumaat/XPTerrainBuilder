@@ -168,16 +168,18 @@ def test_a_sheet_of_his_ground_joins_nothing(tmp_path):
     assert held.intersects(shapely.Point(33.0, 34.0))       # (round the wall that touches it)
 
 
-def test_his_ramp_goes_with_the_ground_it_meets_and_cars_with_their_garage(tmp_path):
+def test_his_ramp_goes_with_the_ground_it_is_near_and_cars_with_their_garage(tmp_path):
     """A ramp of his down from the ground a hall stands on is of that hall, and so
-    is what is parked in the hall; a sheet no model stands on is one by itself."""
-    got, _l, _t = world(tmp_path, [("hall", 10, 10, 100.0, True), ("cars", 12, 8, 105.0, True),
-                                   ("hall", 200, 10, 100.0, True)],
-                        isles=((0, 0.0, 100.0), (1, 40.0, 98.0), (2, 120.0, 98.0)),
-                        hall=HALL, cars=CARS)
+    are the approach across the gap of a bridge (KPHX 33.43777,-112.03251, 14 m) and
+    what is parked in the hall; a piece no complex is near is open ground, and ours
+    (KMRY 36.58474,-121.84763: a ramp 73 m from the next stood 1.7 m over the survey)."""
+    got, lines, _t = world(tmp_path, [("hall", 10, 10, 100.0, True), ("cars", 12, 8, 105.0, True),
+                                      ("hall", 300, 10, 100.0, True)],
+                           isles=((0, 0.0, 100.0), (1, 40.0, 98.0), (2, 94.0, 98.0), (3, 180.0, 98.0)),
+                           hall=HALL, cars=CARS)
     a, cars, far = groups(got)
-    on = {s.n: s.structure for s in got.ground()}
-    assert a == cars == on[0] == on[1] and len({a, far, on[2]}) == 3
+    assert {s.n: s.structure for s in got.ground()} == {0: a, 1: a, 2: a} and a == cars != far
+    assert "1 piece(s) of his ground (1600 m2) near none are ours" in lines[0]
 
 
 @pytest.mark.parametrize("slabs,one", [(SPAN, True), (FENCE, False)])

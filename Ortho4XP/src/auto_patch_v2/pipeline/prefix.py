@@ -316,11 +316,9 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
         f"{sum(a <= v < b for v in size)} by {t}" for a, b, t in (
             (0.0, 0.3, "under 0.3 m"), (0.3, 1.0, "0.3 to 1 m"), (1.0, 3.0, "1 to 3 m"),
             (3.0, float("inf"), "3 m or more"))))
-    kept = [k for k in got.facts["as_delivered"] if k[0] in land]
-    if got.facts["as_delivered"]:
+    if kept := got.facts["as_delivered"]:
         say(f"[{airport.icao}]   authored_island_as_delivered: {len(kept)} group(s) of his ground "
-            f"and {len(got.facts['as_delivered']) - len(kept)} of models alone move as the rest, "
-            "the survey at their edge being no level of theirs: " + "; ".join(
+            "move as the rest, the survey at their edge being no level of theirs: " + "; ".join(
                 "{} {:+.2f} m at {:.6f},{:.6f}".format(k, m, *ll(x, y)) for k, m, x, y in kept))
     for k, x, y, m, to, sv in sorted(got.facts["wrong"], key=lambda q: -abs(q[3])):
         say(f"[{airport.icao}]   authored_anchor_wrong: structure {k} at "

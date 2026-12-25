@@ -40,7 +40,6 @@ import contextlib
 import dataclasses as _dc
 import typing as _t
 
-from ..model.planar import face_vertex_set as _face_vertices
 from ..model.constraints import (Band, ConstraintSet, Diff, Flat, Linear,
                                  Offset, Pin)
 

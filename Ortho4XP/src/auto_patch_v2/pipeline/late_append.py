@@ -53,8 +53,7 @@ from ..planar.build import cell_marks, region_face, vertex_records
 from ..planar.overlay import Region, cell_region, ring_reader
 from ..planar.ribbons import _grid_parts
 
-__all__ = ["Added", "LateProblem", "append_cells", "late_problem", "road_channels", "unknowns",
-           "window"]
+__all__ = ["Added", "append_cells", "late_problem", "unknowns", "window"]
 
 #: metres: a point ON a line, a coordinate the overlay computed
 _ON_M = 1e-6

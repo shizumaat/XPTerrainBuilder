@@ -6,10 +6,9 @@ hold binding, for one classification.
 The main pass runs it on the build's classification through the build's
 cache (``pipeline/front_cache.py``; the constraint and jetway-strip records
 of ``pipeline/constraint_records.py``); the ribbon-free pass
-(``stage_one_map.stage_one_problem``) and the late stage's derives
-(``late_stage``) run it on another classification through the SAME records,
-each keyed by its own classification and map (spec §4b.3, a
-:class:`Deriver` holding the cache); ``tools/v2_solve_replay.py`` runs it
+(``stage_one_map.stage_one_problem``) runs it on another classification
+through the SAME records, keyed by its own classification and map (spec
+§4b.3, a :class:`Deriver` holding the cache); ``tools/v2_solve_replay.py`` runs it
 with no cache.  The main pass says its lines; a re-run is silent."""
 from __future__ import annotations
 
@@ -589,7 +588,7 @@ def _say_constraints(icao: str, stage, cs, counts: dict, gwalls: dict, wall_s: f
 
 class Deriver:
     """A ``derive(cl) -> (pm, cs, strips, hold)`` over :func:`run_prefix`
-    (silent) for ``stage_one_problem`` and the late stage; ``last`` is the
+    (silent) for ``stage_one_problem``; ``last`` is the
     last run's :class:`PrefixRecord`.  With the build's ``cache`` (and its
     ``common`` inputs) every run goes through the records, keyed by its
     own classification, and is reported as ``<stage>@prefix<n>`` (spec

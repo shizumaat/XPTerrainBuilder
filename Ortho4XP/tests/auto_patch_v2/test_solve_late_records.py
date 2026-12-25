@@ -364,6 +364,8 @@ def _same_late(a: dict, b: dict) -> None:
             assert _unclocked(ra[k].as_dict()) == _unclocked(rb[k].as_dict())
         elif k in ("cs", "cs_full"):
             assert ra[k].rows() == rb[k].rows()
+        elif k == "shape":
+            assert dc.replace(ra[k], wall_s=0.0) == dc.replace(rb[k], wall_s=0.0)
         else:
             assert _unclocked(ra[k]) == _unclocked(rb[k]), k
     assert _equal(a["registries"], b["registries"])

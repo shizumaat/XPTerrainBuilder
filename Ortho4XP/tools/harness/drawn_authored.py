@@ -25,6 +25,9 @@ never the engine's plan.  Bars are absolute:
   every other row is the pack's own, none is lost (RULINGS 2026-12-21b); a model
   of which no point comes near the drawn ground
   is LISTED.
+* ``on_ground`` -- every model the author stood on the ground (a row on the ground, or
+  one the pack's list states no height for) has its feet, what of it is within
+  :data:`FOOT_M` of its zero, within :data:`GROUND_M` of the drawn mesh.
 * ``under_deck`` -- between the author's floors on either side of a pack deck
   the drawn ground stays within :data:`HUMP_M` over the straight line and has
   no step over ``drawn_roads.ROAD_STEP_M``.
@@ -69,7 +72,7 @@ for _p in (_HERE, os.path.dirname(_HERE), os.path.join(_HERE, "..", "..", "src")
         sys.path.insert(0, _p)
 
 __all__ = ["BAR_M", "IN_M", "FLOOR_M", "HUMP_M", "OFF_M", "authored_layer", "Scene", "load",
-           "floors", "as_delivered", "under_deck", "roads_clear", "survey", "reasons",
+           "floors", "as_delivered", "on_ground", "under_deck", "roads_clear", "survey", "reasons",
            "CHECKS", "main"]
 
 #: the format's own step (``terrain_contract.STEP_M``): heights this close
@@ -81,6 +84,10 @@ IN_M = 2.0
 _POINTS = 40
 #: an object the author stood on a floor stands this near it (goal card)
 FLOOR_M = 0.15
+#: a model's feet: its lowest point in each :data:`FOOT_CELL_M` square of its plan
+#: that is this near its zero; how far off the drawn ground one may stand; and round it
+#: the ground that is nearest to it counts (it may stand at the edge of a wall)
+FOOT_M, FOOT_CELL_M, GROUND_M, ROUND_M = 0.3, 4.0, 0.5, 0.6
 #: a floor face with another so near over it is hidden: nothing stands between
 HIDDEN_M = 0.5
 #: a BUILDING model: wider and taller than this; what stands ON one is smaller
@@ -417,6 +424,52 @@ def as_delivered(scene: Scene) -> dict:
                    floating=_off_ground(scene))
 
 
+def _lowest(tris: np.ndarray) -> np.ndarray:
+    """The lowest corner of the placed ``tris`` in each :data:`FOOT_CELL_M` square."""
+    v = np.unique(np.round(tris.reshape(-1, 3), 2), axis=0)
+    cell = np.floor(v[:, :2] / FOOT_CELL_M).astype(np.int64)
+    o = np.lexsort((v[:, 2], cell[:, 1], cell[:, 0]))
+    return v[o][np.r_[True, (np.diff(cell[o], axis=0) != 0).any(1)]]
+
+
+def on_ground(scene: Scene) -> dict:
+    """The feet of what the author stood on the ground against the drawn mesh, a site
+    per model (its files together) at the foot that is farthest off."""
+    said, feet, of = _authored(scene), [], []
+    for k, r in enumerate(scene.rows):
+        over = said[k][1] if k in said else None if r.kind == "OBJECT_MSL" else r.stated
+        tris = scene.model(r.object)[0]
+        if over is None or abs(over) > BAR_M or not len(tris):
+            continue
+        v = _lowest(scene.placed(r, tris))
+        v = v[np.abs(v[:, 2] - r.base) <= FOOT_M]
+        feet.append(v)
+        of.append(np.full(len(v), k))
+    if not feet:
+        return _result([], 0, len)
+    v, of = np.concatenate(feet), np.concatenate(of)
+    gaps = np.stack([v[:, 2] - scene.z(v[:, :2] + ROUND_M * np.array(d)) for d in (
+        (0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))])
+    gap = gaps[np.nan_to_num(np.abs(gaps), nan=np.inf).argmin(0), np.arange(len(v))]
+    v, of, gap = (a[np.isfinite(gap)] for a in (v, of, gap))
+    models: dict = collections.defaultdict(list)
+    for q in np.split(np.arange(len(of)), np.flatnonzero(np.diff(of)) + 1) if len(of) else ():
+        r = scene.rows[of[q[0]]]
+        models[said.get(of[q[0]], (r.object.rsplit("/", 1)[-1],))[0],
+               round(r.lat, 5), round(r.lon, 5)].append(q)
+    sites = []
+    for (name, _la, _lo), q in models.items():
+        q = np.concatenate(q)
+        w = q[np.argmax(np.abs(gap[q]))]
+        if abs(gap[w]) > GROUND_M:
+            la, lo = scene.ll(v[w, :2])
+            sites.append({"lat": la, "lon": lo, "off_m": round(float(gap[w]), 2), "model": name,
+                          "median_m": round(float(np.median(gap[q])), 2), "feet": len(q),
+                          "off": int((np.abs(gap[q]) > GROUND_M).sum()),
+                          "row": scene.rows[of[w]].kind})
+    return _result(sites, len(models), lambda s: abs(s["off_m"]), bar_m=GROUND_M)
+
+
 def _off_ground(scene: Scene) -> list:
     """The big models of which no point comes near the drawn ground, for a
     pack that states no structure (LISTED: a bridge between two buildings
@@ -426,11 +479,7 @@ def _off_ground(scene: Scene) -> list:
         tris, wide, _tall, _low = scene.model(r.object)
         if wide < BIG_M:
             continue
-        v = np.unique(np.round(scene.placed(r, tris).reshape(-1, 3), 1), axis=0)
-        # the lowest point of each 4 m square
-        cell = np.floor(v[:, :2] / 4.0).astype(np.int64)
-        o = np.lexsort((v[:, 2], cell[:, 1], cell[:, 0]))
-        v = v[o][np.r_[True, (np.diff(cell[o], axis=0) != 0).any(1)]]
+        v = _lowest(scene.placed(r, tris))
         gap = v[:, 2] - scene.z(v[:, :2])
         if np.isfinite(gap).any():
             key = (round(r.lat, 5), round(r.lon, 5), round(r.base, 1))
@@ -851,8 +900,8 @@ def groups(scene: Scene) -> dict:
 
 
 #: the checks the command runs, in order
-CHECKS = {"floors": floors, "as_delivered": as_delivered, "under_deck": under_deck,
-          "roads_clear": roads_clear, "survey": survey, "groups": groups}
+CHECKS = {"floors": floors, "as_delivered": as_delivered, "on_ground": on_ground,
+          "under_deck": under_deck, "roads_clear": roads_clear, "survey": survey, "groups": groups}
 
 
 # -- the drawn mesh and the product files --------------------------------------

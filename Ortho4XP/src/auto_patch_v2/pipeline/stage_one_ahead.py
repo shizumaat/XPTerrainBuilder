@@ -8,11 +8,11 @@ things of the main pass: the classification (known before it starts) and
 the FULL map's decks and deck anchors (``model/stage_one.from_full``, deck
 redesign §1) — and those are final once the target channels have run
 (``constraints/runway_chord`` derives the anchors; nothing after it
-touches them).  The main pass's shapes, constraint generators and jetway
+touches them).  The main pass's constraint generators and jetway
 strips that follow (KDEN 1.0.509: 87 s) are work stage 1 never reads.
 
-So the moment the main pass's channels are done (``run_prefix``'s
-``after_channels``), ONE pool worker runs stage 1's derive on the
+So the moment the main pass has its shapes, the channels in their record
+(``run_prefix``'s ``after_channels``), ONE pool worker runs stage 1's derive on the
 ribbon-free classification, under the same three blocks the build's own
 call runs it in (no door pads, no group levels, the full map's decks and
 anchors), while the build finishes its main pass here.  When the build

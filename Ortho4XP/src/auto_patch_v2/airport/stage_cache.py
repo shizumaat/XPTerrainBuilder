@@ -60,7 +60,9 @@ __all__ = ["CACHE_VERSION", "CAP_BYTES", "MAGIC", "digest_of", "canonical_digest
 
 #: Bump when the SHAPE of a record changes (the code digests cover a change
 #: in what a stage produces).
-CACHE_VERSION = 5   # v5: an output is named by its VALUE, and a generator
+CACHE_VERSION = 6   # v6: the shape record carries the target channels'
+                    # lines, reports and yield records;
+                    # v5: an output is named by its VALUE, and a generator
                     # record carries its registry writes (#2205, #2206);
                     # v4: gridded geometry carries its precision grid
                     # (#1092, ``geom/grid_pickle``); v3: the header

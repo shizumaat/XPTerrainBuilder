@@ -174,6 +174,23 @@ def test_no_contact_crosses_a_declared_walls_line():
     assert _rows(pm, {})[0] == []
 
 
+@pytest.mark.parametrize("authored", [True, False])
+def test_a_street_at_the_top_of_a_wall_does_not_follow_the_foot_along_it(authored):
+    """KPHX 33.434886,-112.007143: past the street's edge no ground lies behind the wall of
+    his trench, so the wall's rim stands on the level at its foot, and the street followed
+    it 4 m down.  A wall of a pit of ours stands on the survey there: it is followed."""
+    from auto_patch_v2.pipeline.connected_pavement import BEHIND_STEP
+    # the street x 0..10 behind the wall y -1..0, which goes on to x 20 with none behind it
+    coords = [(0.0, 0.0), (10.0, 0.0), (10.0, 20.0), (0.0, 20.0),
+              (0.0, -1.0), (20.0, -1.0), (20.0, 0.0), (11.0, 0.0)]
+    pm = _pm(coords, [("groundside_pavement", "gap:7", (0, 1, 2, 3)),
+                      ("retaining_wall", "object_floor_wall:ag0.6", (4, 5, 6, 7, 1, 0))])
+    if authored:
+        object.__setattr__(pm, "authored_ground", object())
+    holds = _rows(pm, {4: 5.0, 5: 5.0, 6: 5.0, 7: 5.0}, behind_step=BEHIND_STEP)[1]["holds"]
+    assert (1 in {h[0] for h in holds}) is not authored
+
+
 def test_no_contact_crosses_a_walls_own_face():
     """The strip between his pad and a road at another level: no row ties the two
     across it, whichever of them asks.  With no wall there they meet, and so do

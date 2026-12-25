@@ -251,9 +251,13 @@ def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
 
     @functools.cache
     def flat(f: int) -> bool:
-        # (an airport with no routes says nothing of where aircraft go)
-        return planar.faces[f].role in apron or planar.faces[f].role == JUNCTION_ROLE and bool(
-            routes) and routes.read(_face_poly(planar, f))[0] == ""
+        # (an airport with no routes says nothing of where aircraft go; of a pack that
+        # ships no ground the junction meets a building's front as it does without his
+        # ground, owner RULINGS 2026-09-10l (10).  MEASURED KRDM 44.258902,-121.146209:
+        # a hangar's yard, a route across its far end, 1.2 m under survey and hangar)
+        if planar.faces[f].role in apron or planar.faces[f].role != JUNCTION_ROLE:
+            return planar.faces[f].role in apron
+        return not g.stated or bool(routes) and routes.read(_face_poly(planar, f))[0] == ""
     held: list[Row] = []
     on_ours: set[int] = set()
     for v in sorted(air - kept):

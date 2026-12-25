@@ -328,7 +328,9 @@ class _Side:
         a = min(a, max(b - 1.0, 0.0))
         deep = np.maximum(np.where(np.isfinite(self.far), self.far, 0.0),
                           np.maximum(self.past, self.smear))[r]
-        face = shapely.offset_curve(substring(self.face, a, b), -back)
+        # (a bend sharper than the shift leaves crumbs of the curve beside it)
+        face = max(shapely.get_parts(shapely.offset_curve(substring(self.face, a, b), -back)),
+                   key=lambda q: q.length)
         rim = self.at[r] + deep[:, None] * self.out[r]
         ends = [shapely.get_coordinates(face.interpolate(t))[0] + deep[i] * self.out[r[i]]
                 for t, i in ((0.0, 0), (face.length, -1))]

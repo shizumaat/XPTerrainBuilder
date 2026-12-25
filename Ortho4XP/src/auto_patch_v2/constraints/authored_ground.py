@@ -113,6 +113,15 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     from .runway_chord import with_runway_chord
     g = pm.authored_ground
     terrain, kept = _seated(g, law, airport)
+    if not g.stated:
+        # (nothing here is one complex to place, and a pad of ours asks for its level by a
+        # row every airside grade outranks: the airside as solved decides, its routes
+        # yielding between two held places.  MEASURED KBIL 45.804134,-108.542393: one
+        # building sunk 2.6 m to the plain budget, the apron and the next one's edge with it)
+        of = {k: round(float(terrain[k]), 3) for k in g.moving()}
+        return Shifts(of, terrain, tuple(of), {}, (), {
+            "points": 0, "pairs": 0, "no_route": 0, "grade": 0.0, "slack_m": 0.0, "wrong": [],
+            "corrected": (), "as_delivered": kept, "routes_s": 0.0, "lp_s": 0.0, "inputs": []})
     aside = {k for k, *_more in kept} | g.bridges
     t0 = time.perf_counter()
     ref = with_runway_chord(pm, law, airport)

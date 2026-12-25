@@ -927,15 +927,16 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
                over: _t.Mapping[int, _t.Any], reach: float, apart: float) -> np.ndarray:
     """Per piece of his ground its complex (:func:`_numbered`): that of the models
     that hold most of it, by the file's outlines and by the plans of those ``over``
-    the ground, else of the nearest piece within ``apart``, itself or by others;
-    -1: near none."""
+    the ground, else of the nearest piece within ``apart``, itself or by others, of
+    a complex with an outline (MEASURED KMRY 36.589470,-121.846878: a sign placed over
+    the ground took 3 ha of taxiway verges with it, and sank 1.3 m); -1: near none."""
     land = np.full(len(pieces), -1)
     if not pieces:
         return land
     his = np.array([s.polygon for s in pieces], object)
-    held = [(q, int(group[k])) for q, k in (
-        *zip(ground.outlines or (), _models_of(pack, ground), strict=False),
-        *((q, k) for k, q in over.items())) if k >= 0 and group[k] >= 0]
+    stated = [(q, int(group[k])) for q, k in zip(
+        ground.outlines or (), _models_of(pack, ground), strict=False) if k >= 0 <= group[k]]
+    held = stated + [(q, int(group[k])) for k, q in over.items() if group[k] >= 0]
     geoms = np.array([q for q, _g in held], object)
     i, j = shapely.STRtree(geoms).query(his, "dwithin", distance=reach)
     at = shapely.area(shapely.intersection(his[i], shapely.buffer(geoms[j], reach)))
@@ -945,7 +946,8 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
     i, j = shapely.STRtree(his).query(his, "dwithin", distance=apart)
     by = np.lexsort((shapely.area(his[j]), -shapely.distance(his[i], his[j])))
     i, j = i[by], j[by]
-    while (new := (land[i] < 0) & (land[j] >= 0)).any():
+    of = np.array(sorted({k for _q, k in stated}), int)
+    while (new := (land[i] < 0) & np.isin(land[j], of)).any():
         land[i[new]] = land[j[new]]
     return land
 

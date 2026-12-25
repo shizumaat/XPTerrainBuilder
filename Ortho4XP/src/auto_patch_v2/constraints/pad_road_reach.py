@@ -590,6 +590,13 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
         # (the slope the author built is no conflict: the way follows his ground)
         top = np.maximum(caps[kind], np.where(on_his[:-1] & on_his[1:], np.minimum(
             np.abs(np.diff(h)) / d, caps["road"]), 0.0))
+        # (nor is the slope between two pieces of his ground: straight from one to the
+        # other.  MEASURED KMRY 36.592494,-121.856909: a road level between two pads
+        # 2.3 m apart in height, 12 m apart, climbed 0.9 m in its first)
+        far = np.flatnonzero(on & ~np.isnan(h))
+        for a, b in zip(far[:-1].tolist(), far[1:].tolist(), strict=True):
+            if b > a + 1 and on_his[a] and on_his[b] and on[a:b].all():
+                top[a:b] = np.maximum(top[a:b], abs(h[b] - h[a]) / d[a:b].sum())
         s = np.concatenate([[0.0], np.cumsum(d * top / caps[kind])])
         apart = np.zeros(len(xy), bool)
         piece = np.cumsum(~on)

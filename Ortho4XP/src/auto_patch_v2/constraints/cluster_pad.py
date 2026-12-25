@@ -552,6 +552,27 @@ def _piece_stem(cid: str) -> str | None:
     return stem if sep and tail.isdigit() and stem else None
 
 
+def _authored_pads(planar: PlanarMap, law: Law) -> dict[str, list[int]]:
+    """The faces of each pad of ours in several pieces under models of a pack that states
+    its ground (``Ground.pads``, no level of his): the pieces of one area are under ONE
+    model, which stands at one height, so they are one plane as a cluster's are.  MEASURED
+    KPHX 33.424084,-112.012896: 34,000 m2 of buildings in one model, on eight levels
+    0.6 m apart, stood up to 1.5 m over them."""
+    ground = getattr(planar, "authored_ground", None)
+    of = {n: p["n"][0] for p in (ground.pads if ground is not None else ())
+          if p["level"] is None and len(p["n"]) > 1 for n in p["n"]}
+    out: dict[str, list[int]] = {}
+    if of:
+        at = {s.n: s.polygon for s in ground.shapes if s.n in of}
+        ns, polys = list(at), _pad_polys(planar, law)
+        i, j = STRtree([at[n] for n in ns]).query([q for *_f, q in polys], "intersects")
+        for a, b in zip(i.tolist(), j.tolist(), strict=True):
+            fid, _ref, _group, q = polys[a]
+            if 2.0 * q.intersection(at[ns[b]]).area > q.area:
+                out.setdefault(f"authored:{of[ns[b]]}", []).append(fid)
+    return out
+
+
 def _plane_groups(planar: PlanarMap, law: Law, airport: Airport | None,
                   groups: list[tuple[int, str, list[int]]]
                   ) -> list[tuple[int, str, list[int], tuple[int, ...]]]:
@@ -560,7 +581,7 @@ def _plane_groups(planar: PlanarMap, law: Law, airport: Airport | None,
     plain = [(fid, ref, group, (fid,)) for fid, ref, group in groups]
     if airport is None:
         return plain
-    faces = cluster_pad_faces(planar, law, airport)
+    faces = {**cluster_pad_faces(planar, law, airport), **_authored_pads(planar, law)}
     if not faces:
         return plain
     plate = {fid for fid, _r, _g in groups}

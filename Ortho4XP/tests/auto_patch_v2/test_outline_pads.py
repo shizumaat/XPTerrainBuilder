@@ -395,3 +395,22 @@ def test_the_floor_shade_holds_each_floor_and_corridor_and_the_frame_rows():
     assert ids == {"o1", "o2", "o3"}
     assert shade.contains(box(0, 0, 10, 10)) and shade.contains(box(50, 0, 60, 10))
     assert floor_shade(NS(dem=None), [], law) == (None, frozenset())
+
+
+def test_the_pieces_of_one_authored_pad_are_one_plane(monkeypatch):
+    """KPHX 33.424084,-112.012896: one model stands on several pieces of one pad of ours
+    with no level; a pad of one piece, and one at his level, stay by themselves."""
+    from auto_patch_v2.constraints import cluster_pad as CP
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    at = {n: box(100 * n, 0, 100 * n + 20, 20) for n in range(5)}
+    ground = Ground("", "", "", tuple(
+        Shape("pad", -1, n, tuple(q.exterior.coords[:-1]), ()) for n, q in at.items()), {},
+        pads=({"n": [0, 1], "level": None}, {"n": [2], "level": None},
+              {"n": [3, 4], "level": 7.0}))
+    groups = [(n, f"building{n}", [4 * n + k for k in range(4)]) for n in at]
+    planar = types.SimpleNamespace(authored_ground=ground, faces={
+        n: types.SimpleNamespace(ref=r) for n, r, _g in groups})
+    monkeypatch.setattr(CP, "cluster_pad_faces", lambda *_a: {})
+    monkeypatch.setattr(CP, "_pad_polys", lambda *_a: [(*g, at[g[0]]) for g in groups])
+    got = CP._plane_groups(planar, None, object(), groups)
+    assert sorted(q for _f, _r, _g, q in got) == [(0, 1), (2,), (3,), (4,)]

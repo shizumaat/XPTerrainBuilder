@@ -11,7 +11,7 @@ brightens:
 * **dark is relative**: the tile's own land luminance is sampled (triangle
   centroids, at a small mip of each photo); a node is fully dark at or
   below ``DARK_FRACTION`` of its median and not dark at all from
-  ``LIT_FRACTION`` of it (smoothstep between);
+  ``PHOTOS.LIT_FRACTION`` of it (smoothstep between);
 * **only the dark that touches a cliff**: the dark nodes connected to a
   region's nodes through dark nodes, along land edges, at most ``REACH_M``
   from the region (tapered over its last ``RAMP_M``);
@@ -20,7 +20,7 @@ brightens:
   (:func:`_below_the_rim`);
 * **only where the sun casts it**: a dark region whose face turns toward
   the sun the photo shows (``O4_Cliff_Sun``) and darker than the lit line
-  (``LIT_FRACTION`` of the median) is dark rock -- it seeds no
+  (``PHOTOS.LIT_FRACTION`` of the median) is dark rock -- it seeds no
   carry, its nodes are never shadow, and it is named in
   ``stats.rock_regions`` for the caller to leave to the photo;
 * **a soft end**: beyond that dark set the opacity ramps from 1 to 0 over
@@ -37,21 +37,30 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy
+import O4_Cliff_Faces as FACES
+import O4_Cliff_Photos as PHOTOS
 import O4_Cliff_Sun as SUN
 
-__all__ = ["DARK_FRACTION", "LIT_FRACTION", "REACH_M", "RAMP_M",
-           "photo_pixel_coords", "shadow_alpha"]
+__all__ = ["DARK_FRACTION", "REACH_M", "RAMP_M", "RIBBED_MAX",
+           "hides_smooth_ground", "shadow_alpha"]
 
 #: Fully dark at or below this fraction of the tile's median land luminance.
 DARK_FRACTION = 0.35
-#: ... and not dark at all from this fraction up.
-LIT_FRACTION = 0.6
 #: The overlay is carried at most this far (m, along mesh edges) beyond a
 #: cliff region over dark photo ...
 REACH_M = 500.0
 #: ... and fades out over this distance (m): past the dark band, and over
 #: the last part of the reach.
 RAMP_M = 80.0
+#: The ground under a shadow is smooth when the slopes in it, averaged over
+#: this far (m), lose at most this share of their size ...
+RIB_M = 400.0
+RIBBED_MAX = 0.08
+#: ... and the gentle ground in shadow is this many times the cliff's own
+#: steep area: less is no shadow to speak of, more is a mountain's.
+SHADOW_SHARE = (1 / 6, 3.0)
+#: A slope counts as no steeper than this rise per metre.
+STEEPEST = 1.7
 #: Land samples of the tile's reference luminance ...
 REFERENCE_SAMPLES = 4000
 #: ... read from at most this many photos (the most-sampled first) ...
@@ -95,17 +104,43 @@ class ShadeStats:
                                                    len(self.rock_regions)))
 
 
-def photo_pixel_coords(lonlat, attrs, size):
-    """(..., 2) pixel (col, row) of lon/lat points in a ``size``-pixel
-    rendering of photo ``attrs`` ``(til_x, til_y, zl, provider)``; beyond
-    its edges for points beyond."""
-    til_x, til_y, zl = attrs[0], attrs[1], attrs[2]
-    lon, lat = lonlat[..., 0], lonlat[..., 1]
-    mult = 2 ** (zl - 5)
-    s = (lon / 180 + 1) * mult - til_x // 16
-    ratio_y = numpy.log(numpy.tan((90 + lat) * numpy.pi / 360)) / numpy.pi
-    t = 1 - ((1 - ratio_y) * mult - til_y // 16)
-    return numpy.stack((s * size, (1 - t) * size), -1)
+def hides_smooth_ground(layout, xyz, tri_idx, extra, steep):
+    """(r,) bool: region ``r`` of ``layout`` (found with ``extra``) is
+    carried over photo shadow that lies on SMOOTH ground, and as much of it
+    as a cliff of its size casts (:data:`SHADOW_SHARE`; ``steep`` is the
+    slope the cliff starts at, degrees).
+
+    A shadow on ribs and gullies draws them, and rock over it would hide the
+    shape of the cliff (Na Pali, owner 2026-12-23); on a smooth foot it only
+    hides the ground (LICJ, owner 2026-11-15).  Told apart by the mesh: in
+    :data:`RIB_M` squares, how much of the slope cancels out.  Median over
+    the carried ground: LICJ 0.04, Billings 0.21, Monterey 0.25, Na Pali
+    0.40."""
+    slope, normal, area = FACES.triangle_slopes(xyz, tri_idx)
+    normal = numpy.where(normal[:, 2:] < 0, -normal, normal)
+    fall = -normal[:, :2] / numpy.maximum(normal[:, 2:], 0.1)
+    size = numpy.hypot(fall[:, 0], fall[:, 1])
+    fall *= numpy.minimum(1.0, STEEPEST / numpy.maximum(size, 1e-9))[:, None]
+    fall *= (area * numpy.cos(numpy.radians(slope)))[:, None]
+    smooth = numpy.zeros(len(layout.region_tris), dtype=bool)
+    for (r, tris) in enumerate(layout.region_tris):
+        tris = numpy.asarray(tris)
+        cliff = area[tris[slope[tris] >= steep]].sum()
+        tris = tris[extra[tri_idx[tris]].max(axis=1) > 0]
+        foot = tris[slope[tris] < steep]
+        ground = (area[foot] * numpy.cos(numpy.radians(slope[foot]))).sum()
+        if not (0 < SHADOW_SHARE[0] * cliff <= ground
+                <= SHADOW_SHARE[1] * cliff):
+            continue
+        square = numpy.unique(
+            (xyz[tri_idx[tris], :2].mean(axis=1) // RIB_M).astype(int),
+            axis=0, return_inverse=True)[1].ravel()
+        (east, north) = (numpy.bincount(square, fall[tris, k])
+                         for k in (0, 1))
+        whole = numpy.hypot(fall[tris, 0], fall[tris, 1]).sum()
+        smooth[r] = (numpy.hypot(east, north).sum()
+                     >= (1.0 - RIBBED_MAX) * whole)
+    return smooth
 
 
 def _smoothstep(x):
@@ -151,7 +186,7 @@ class _Luminance:
             if lum is None:
                 continue
             idx = numpy.asarray(groups[attrs])
-            px = photo_pixel_coords(lonlat[idx], attrs, lum.shape[0])
+            px = PHOTOS.photo_pixel_coords(lonlat[idx], attrs, lum.shape[0])
             c = numpy.clip(px[:, 0].astype(int), 0, lum.shape[1] - 1)
             r = numpy.clip(px[:, 1].astype(int), 0, lum.shape[0] - 1)
             out[idx] = lum[r, c]
@@ -203,7 +238,6 @@ def _reference(lum, lonlat_tris, land, reader):
 
 def _rock(stats, layout, xyz, tri_idx, ref_ids, ref_values, near, values):
     """(r,) bool dark-rock regions (``O4_Cliff_Sun``); fills ``stats``."""
-    import O4_Cliff_Faces as FACES
     slopes, normals, areas = FACES.triangle_slopes(xyz, tri_idx)
     sun = SUN.sun_direction(ref_values, normals[ref_ids], slopes[ref_ids])
     node_lum = numpy.full(len(xyz), numpy.nan)
@@ -294,7 +328,7 @@ def shadow_alpha(layout, xyz, lonlat, tri_idx, land, photo_at, read_photo,
         lum, lonlat[tri_idx], land, read_reference or read_photo)
     stats.photos = lum.photos_read()
     stats.dark = DARK_FRACTION * stats.median
-    stats.lit = LIT_FRACTION * stats.median
+    stats.lit = PHOTOS.LIT_FRACTION * stats.median
     if not stats.median > 0:
         return None, stats
     ok = numpy.isfinite(values)

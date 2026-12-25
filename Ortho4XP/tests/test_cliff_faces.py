@@ -3,13 +3,13 @@
 Synthetic meshes only: a flat grid with one column of cells raised into a
 near-vertical wall."""
 import array
-import collections
 import dataclasses
 import struct
 
 import numpy
 import O4_Cliff_DSF as CLIFF
 import O4_Cliff_Faces as FACES
+import O4_Cliff_Photos as PHOTOS
 import O4_Cliff_Texture as TEX
 import O4_DSF_Pools as POOLS
 import pytest
@@ -88,94 +88,23 @@ def test_small_regions_stay_photo():
 def test_lab_round_trip():
     rgb = numpy.random.default_rng(1).integers(0, 256, (50, 3)).astype(
         numpy.uint8)
-    back = TEX._lab_to_srgb(TEX.srgb_to_lab(rgb))
+    back = TEX._lab_to_srgb(TEX._srgb_to_lab(rgb))
     assert numpy.abs(back.astype(int) - rgb).max() <= 1
 
 
 def test_match_lab_moves_the_statistics():
     rgb = numpy.random.default_rng(2).integers(60, 200, (64, 64, 3)).astype(
         numpy.uint8)
-    out = TEX.match_lab(rgb, (55.0, 5.0, 12.0), (8.0, 2.0, 3.0))
-    lab = TEX.srgb_to_lab(out).reshape(-1, 3)
+    out = TEX._match_lab(rgb, (55.0, 5.0, 12.0), (8.0, 2.0, 3.0))
+    lab = TEX._srgb_to_lab(out).reshape(-1, 3)
     assert numpy.allclose(lab.mean(0), (55, 5, 12), atol=1.0)
     assert numpy.allclose(lab.std(0), (8, 2, 3), atol=1.0)
-
-
-def test_quilt_wraps_without_a_seam():
-    """A smooth exemplar: every step between neighbouring pixels is small,
-    so a seam is a step far above the rest.  The wrap edge of the quilt is
-    not one; the wrap edge of the exemplar itself (naive tiling) is."""
-    rng = numpy.random.default_rng(3)
-    y, x = numpy.mgrid[0:192, 0:192] / 192.0
-    ex = numpy.stack([127 + 100 * numpy.sin(2 * numpy.pi * (f * x + g * y)
-                                             + rng.uniform(0, 6))
-                      for f, g in ((1.3, 0.4), (0.5, 1.7), (2.1, 1.1))], -1)
-    ex = ex.astype(numpy.uint8)
-    tile = TEX.quilt(ex, size=256, rng=rng).astype(int)
-    assert tile.shape == (256, 256, 3)
-
-    def jump(a, b):
-        return numpy.abs(a - b).sum(-1).mean()
-    inner = numpy.percentile([jump(tile[:, i], tile[:, i + 1])
-                              for i in range(255)], 90)
-    naive = jump(ex[:, -1].astype(int), ex[:, 0].astype(int))
-    assert naive > 4 * inner
-    assert jump(tile[:, -1], tile[:, 0]) < 2 * inner
-    assert jump(tile[-1], tile[0]) < 2 * inner
-
-
-def test_pick_exemplar_prefers_the_target_colour():
-    img = numpy.zeros((64, 64, 3), numpy.uint8)
-    img[:, :32] = (40, 120, 40)
-    img[:, 32:] = (170, 160, 140)
-    img = img + numpy.random.default_rng(4).integers(
-        0, 30, img.shape).astype(numpy.uint8)
-    target = TEX.srgb_to_lab(numpy.array((170, 160, 140)))
-    r, c = TEX.pick_exemplar(img, numpy.ones((64, 64), bool), target, 16)
-    assert c >= 32
 
 
 def test_blend_ramp_reads_the_same_either_way_up():
     ramp = TEX.blend_ramp(64, 2)[:, 0].astype(int)
     assert (ramp == ramp[::-1]).all()
     assert ramp[0] <= 4 and ramp[31] >= 250
-
-
-def test_dsf_band_points_terrain_and_plan(tmp_path, monkeypatch):
-    xyz, tris = _wall_mesh()
-    k = 111319.49
-    nodes = numpy.stack((13.0 + xyz[:, 0] / (k * numpy.cos(numpy.radians(
-        38.5))), 38.0 + xyz[:, 1] / k, xyz[:, 2], numpy.zeros(len(xyz)),
-        numpy.zeros(len(xyz))), 1)
-    planes, base = CLIFF.add_cliff_band(7 * numpy.ones(3, "int"), 1)
-    assert base == 3 and planes[3] == 9
-    pools = POOLS.DsfPointPools(1, planes)
-    pool_param = {0: (1, 13, 1, 38, 771, 0, 2, -1, 2, -1, 1, 0, 1, 0,
-                      1, 0, 1, 0)}
-    (tmp_path / "textures").mkdir()
-    tile = type("Tile", (), {"lat": 38, "lon": 13, "mesh_zl": 18,
-                             "build_dir": str(tmp_path),
-                             "terrain_staging": str(tmp_path)})
-    monkeypatch.setattr(FACES, "CliffParams", lambda: LOOSE)
-    dico, textured, overlays = {"terrain_Water": 0}, {0: {}}, set()
-    tert, plan = CLIFF.emit_cliff_overlays(
-        tile, nodes, tris, numpy.zeros(len(tris), int),
-        array.array("H", [0] * (5 * len(nodes))),
-        {i: 0 for i in range(len(nodes))}, pool_param, pools, base, 1,
-        collections.defaultdict(lambda: (0, 0, 17, "BI")), textured, dico,
-        overlays)
-    assert tert == b"terrain/cliff_+38+013_000.ter\0"
-    assert len(plan) == 1 and plan[0]["texture"] == "cliff_+38+013_000.dds"
-    assert overlays == {1} and textured[1]
-    assert pool_param[pools.geometric[base]][10:14] == (
-        CLIFF.UV_RANGE, 0, CLIFF.UV_RANGE, 0)
-    pts = numpy.frombuffer(pools.points[base], numpy.uint16).reshape(-1, 9)
-    assert (pts[:, 7] == 32768).all()
-    assert pts[:, 8].max() == 32768       # alpha 1 -> t2 = 0.5
-    ter = (tmp_path / "cliff_+38+013_000.ter").read_text(encoding="utf-8")
-    assert "BASE_TEX ../textures/cliff_+38+013_000.dds" in ter
-    assert "BORDER_TEX ../textures/_shared/cliff_blend.png" in ter
-    assert (tmp_path / "textures" / "_shared" / "cliff_blend.png").is_file()
 
 
 def test_cliff_arm_values():
@@ -191,81 +120,24 @@ def test_cliff_arm_values():
     assert CLIFF._cliff_arm(False) is CLIFF._cliff_arm("False") is None
 
 
-def test_xplane_arm_draws_the_default_terrain(monkeypatch):
-    """The ``xplane`` arm: 7-plane overlay points (s = alpha, t = 0) on the
-    library terrain the default DSF has there; water takes the majority."""
-    import O4_Default_Terrain_Map as DEFTER
-    xyz, tris = _wall_mesh()
+def _wall_nodes(xyz):
     k = 111319.49
-    nodes = numpy.stack((13.0 + xyz[:, 0] / (k * numpy.cos(numpy.radians(
+    return numpy.stack((13.0 + xyz[:, 0] / (k * numpy.cos(numpy.radians(
         38.5))), 38.0 + xyz[:, 1] / k, xyz[:, 2], numpy.zeros(len(xyz)),
         numpy.zeros(len(xyz))), 1)
-    planes, base = CLIFF.add_cliff_band(7 * numpy.ones(3, "int"), 1,
-                                        "xplane")
-    assert base == 3 and planes[3] == 7
-    pools = POOLS.DsfPointPools(1, planes)
-
-    class Map:
-        terrain_paths = ["lib/g10/terrain10/rock_cld_wet_steep.ter",
-                         "lib/g10/terrain10/water_lake.ter"]
-
-        def terrain_index_at(self, lon, lat):
-            return 1 if lat > 38.0 + 300 / k else 0
-
-        def terrain_indices_at(self, lons, lats):
-            return [self.terrain_index_at(lon, lat)
-                    for (lon, lat) in zip(lons, lats, strict=True)]
-
-        def is_projected(self, i):
-            return True
-
-    monkeypatch.setattr(DEFTER.DefaultTerrainMap, "from_tile",
-                        classmethod(lambda cls, lat, lon, d="": Map()))
-    monkeypatch.setattr(FACES, "CliffParams",
-                        lambda **k: dataclasses.replace(LOOSE, **k))
-    tile = type("Tile", (), {"lat": 38, "lon": 13, "mesh_zl": 18})
-    dico, textured, overlays = {"terrain_Water": 0}, {0: {}}, set()
-    tert, plan = CLIFF.emit_cliff_overlays(
-        tile, nodes, tris, numpy.zeros(len(tris), int),
-        array.array("H", [0] * (5 * len(nodes))),
-        {i: 0 for i in range(len(nodes))}, {}, pools, base, 1,
-        None, textured, dico, overlays, "xplane")
-    assert tert == b"lib/g10/terrain10/rock_cld_wet_steep.ter\0"
-    assert plan == [] and overlays == {1} and textured[1]
-    pts = numpy.frombuffer(pools.points[base], numpy.uint16).reshape(-1, 7)
-    assert pts[:, 5].max() == 65535 and pts[:, 5].min() < 65535
-    assert (pts[:, 6] == 0).all()
 
 
-def test_xpface_arm_lays_the_cliff_texture_in_face_charts(tmp_path,
-                                                          monkeypatch):
-    """``xpface``: the landclass's AUTO_SLOPE_CLIFF texture is LINKED once
-    into ``textures/_shared/`` (never copied per tile, owner 2026-11-15)
-    and drawn in 9-plane face charts W m along the contour and H m down
-    the fall line, with the landclass's decal and roughness."""
+class _OnePhoto(dict):
+    def get(self, key, default=None):
+        return (0, 0, 17, "BI")
+
+
+def _emit(tmp_path, monkeypatch, colour, patch=None):
+    """The wall's overlay over a photo of one ``colour`` (None: no photo)."""
     import O4_Cliff_Library as LIBRARY
     xyz, tris = _wall_mesh()
-    k = 111319.49
-    nodes = numpy.stack((13.0 + xyz[:, 0] / (k * numpy.cos(numpy.radians(
-        38.5))), 38.0 + xyz[:, 1] / k, xyz[:, 2], numpy.zeros(len(xyz)),
-        numpy.zeros(len(xyz))), 1)
-    soil = (tmp_path / "Resources" / "default scenery" / "1000 world terrain"
-            / "textures10" / "soil")
-    soil.mkdir(parents=True)
-    dds = soil / "cliff_cld_wet.dds"
-    dds.write_bytes(b"DDS ")
-    material = ("SUPER_ROUGHNESS 0.5",
-                "DECAL_LIB lib/g10/decals/maquify_1_alpha_key.dcl")
-    monkeypatch.setattr(LIBRARY, "region_cliff_textures",
-                        lambda tile, lonlat, regions, _p: [
-                            LIBRARY._CliffTexture(str(dds), 2160.0, 1080.0,
-                                                 material)
-                        ] * len(regions))
-    monkeypatch.setattr(FACES, "CliffParams",
-                        lambda **k: dataclasses.replace(LOOSE, **{
-                            n: v for n, v in k.items() if n == "max_regions"}))
-    planes, base = CLIFF.add_cliff_band(7 * numpy.ones(3, "int"), 1,
-                                        "xpface")
+    planes, base = CLIFF.add_cliff_band(7 * numpy.ones(3, "int"), 1)
+    assert base == 3 and planes[3] == 9
     pools = POOLS.DsfPointPools(1, planes)
     pool_param = {0: (1, 13, 1, 38, 771, 0, 2, -1, 2, -1, 1, 0, 1, 0,
                       1, 0, 1, 0)}
@@ -273,25 +145,88 @@ def test_xpface_arm_lays_the_cliff_texture_in_face_charts(tmp_path,
     tile = type("Tile", (), {"lat": 38, "lon": 13, "mesh_zl": 18,
                              "build_dir": str(tmp_path),
                              "terrain_staging": str(tmp_path)})
+    rock = numpy.random.default_rng(1).integers(
+        60, 140, (64, 64, 3)).astype(numpy.uint8)
+    asked = []
+    monkeypatch.setattr(LIBRARY, "rock_picture", lambda tile, planted:
+                        asked.append(planted) or rock)
+    monkeypatch.setattr(CLIFF.LIDAR_SHORE, "_load_product", lambda tile: None)
+    monkeypatch.setattr(PHOTOS, "photo_reader", lambda tile, fetch=True: (
+        lambda attrs: None if colour is None
+        else numpy.full((256, 256, 3), colour, numpy.uint8)))
     dico, textured, overlays = {"terrain_Water": 0}, {0: {}}, set()
-    tert, plan = CLIFF.emit_cliff_overlays(
-        tile, nodes, tris, numpy.zeros(len(tris), int),
-        array.array("H", [0] * (5 * len(nodes))),
-        {i: 0 for i in range(len(nodes))}, pool_param, pools, base, 1,
-        None, textured, dico, overlays, "xpface")
-    name = "xp_textures10_soil_cliff_cld_wet"
-    terrain = CLIFF._face_terrain_name("_shared/%s.dds" % name, material)
-    assert terrain.startswith("cliff_" + name + "_")
-    assert terrain != CLIFF._face_terrain_name("_shared/%s.dds" % name, ())
-    assert tert == b"terrain/%s.ter\0" % terrain.encode() and plan == []
-    assert overlays == {1} and textured[1]
-    shared = tmp_path / "textures" / "_shared" / (name + ".dds")
-    assert shared.is_symlink() and shared.resolve() == dds.resolve()
-    assert not list((tmp_path / "textures").glob("*.dds"))  # no copy
-    ter = (tmp_path / ("%s.ter" % terrain)).read_text(encoding="utf-8")
-    assert "BASE_TEX ../textures/_shared/%s.dds" % name in ter
-    assert ter.splitlines()[-2:] == list(material)
-    assert len(pools.points[base])
+    tert = CLIFF.emit_cliff_overlays(
+        tile, _wall_nodes(xyz), tris, numpy.zeros(len(tris), int),
+        array.array("H", [0] * (5 * len(xyz))),
+        {i: 0 for i in range(len(xyz))}, pool_param, pools, base, 1,
+        _OnePhoto(), textured, dico, overlays, patch)
+    return tert, pools, base, textured, overlays, asked, pool_param
+
+
+def test_a_wall_is_drawn_in_rock_of_the_photos_colour(tmp_path, monkeypatch):
+    from PIL import Image
+    (tert, pools, base, textured, overlays, asked, pool_param) = _emit(
+        tmp_path, monkeypatch, (150, 100, 70))
+    assert tert == b"terrain/cliff_rock_0.ter\0"      # one colour, one class
+    assert overlays == {1} and textured[1] and asked == [False]
+    assert pool_param[pools.geometric[base]][10:14] == (
+        CLIFF.UV_RANGE, 0, CLIFF.UV_RANGE, 0)
+    pts = numpy.frombuffer(pools.points[base], numpy.uint16).reshape(-1, 9)
+    assert (pts[:, 7] == 32768).all()
+    assert pts[:, 8].max() == 32768       # alpha 1 -> t2 = 0.5
+    ter = (tmp_path / "cliff_rock_0.ter").read_text(encoding="utf-8")
+    assert "BASE_TEX ../textures/cliff_rock_0.dds" in ter
+    assert "BORDER_TEX ../textures/_shared/cliff_blend.png" in ter
+    assert (tmp_path / "textures" / "_shared" / "cliff_blend.png").is_file()
+    with Image.open(tmp_path / "textures" / "cliff_rock_0.dds") as image:
+        drawn = numpy.asarray(image.convert("RGB")).reshape(-1, 3).mean(0)
+    assert drawn[0] > drawn[1] > drawn[2]              # brown, as the photo
+
+
+def test_a_green_wall_takes_planted_rock(tmp_path, monkeypatch):
+    assert _emit(tmp_path, monkeypatch, (70, 110, 50))[5] == [True]
+
+
+def test_a_wall_without_a_photo_is_left_alone(tmp_path, monkeypatch):
+    (tert, pools, base, *_rest) = _emit(tmp_path, monkeypatch, None)
+    assert tert == b"" and not len(pools.points[base])
+
+
+def test_airport_ground_is_never_rock(tmp_path, monkeypatch):
+    patch = numpy.ones(len(_wall_mesh()[1]), bool)
+    assert _emit(tmp_path, monkeypatch, (150, 100, 70), patch)[0] == b""
+
+
+def test_each_colour_class_shows_on_its_own_faces():
+    lab = numpy.array([(25.0, 0, 0)] * 50 + [(45.0, -10, 10)] * 50
+                      + [(65.0, 5, 12)] * 50)
+    centres = TEX.colour_classes(lab)
+    assert numpy.allclose(centres, lab[[0, 50, 100]])
+    opacity = TEX.class_opacity(lab, centres)
+    top = opacity[:, 2]
+    middle = opacity[:, 1] * (1 - top)
+    assert numpy.allclose(top, [0] * 100 + [1] * 50, atol=1e-6)
+    assert numpy.allclose(middle, [0] * 50 + [1] * 50 + [0] * 50, atol=1e-6)
+
+
+def test_a_few_lit_green_faces_keep_their_class_and_plant_the_rock():
+    lab = numpy.array([(22.0, 0, 0)] * 90 + [(36.0, -12, 12)] * 4
+                      + [(40.0, 4, 10)] * 6)
+    assert numpy.allclose(TEX.colour_classes(lab), lab[[0, 90, 94]])
+    assert TEX.is_planted(lab)
+
+
+def test_a_face_in_shadow_loses_the_skys_blue():
+    lab = TEX.face_colours(numpy.array([(150.0, 110, 80), (25, 32, 48)]))
+    assert lab[0, 2] > 5
+    assert numpy.allclose(lab[1], (TEX.DARKEST, 0, 0))
+
+
+def test_a_face_without_a_photo_takes_the_others_colour():
+    rgb = numpy.array([(120.0, 120, 120), (numpy.nan,) * 3])
+    lab = TEX.face_colours(rgb)
+    assert numpy.allclose(lab[0], lab[1])
+    assert TEX.face_colours(rgb[1:]) is None
 
 
 def test_xpface_charts_are_unstretched_per_axis():
@@ -467,14 +402,6 @@ def test_a_region_without_a_cliff_landclass_takes_the_nearest(monkeypatch):
     regions = [numpy.array([0]), numpy.array([1])]
     assert [t.dds for t in LIBRARY.region_cliff_textures(
         tile, lonlat, regions)] == ["/near_b.ter.dds", "/far.ter.dds"]
-    # ... and an airport's own ground keeps none (its cuttings and walls)
-    marked = CLIFF.patch_tris(numpy.array([8 | 64, 1]))
-    on_patch = CLIFF._on_patch(marked, 3)
-    assert on_patch.tolist() == [True, False, False]
-    assert LIBRARY.region_cliff_textures(
-        tile, lonlat, regions, on_patch)[0] is None
-    assert LIBRARY.region_cliff_textures(
-        tile, lonlat, regions, ~on_patch)[0].dds == "/near_b.ter.dds"
     monkeypatch.setattr(LIBRARY, "_cliff_texture", lambda ter: None)
     assert LIBRARY.region_cliff_textures(tile, lonlat, regions) == [None] * 2
     assert terrain_map.nearest_terrain_indices([13.0], [38.0], []) == [-1]
@@ -505,3 +432,8 @@ def test_on_rock_reads_the_rings_of_the_product():
     assert CLIFF._on_rock(tile, nodes, tris) is None
     tile._lidar_shoreline = {"rings": [shapely.box(0.05, 0.05, 0.2, 0.2)]}
     assert CLIFF._on_rock(tile, nodes, tris).tolist() == [True, False]
+
+
+def test_airport_ground_is_marked_from_the_mesh():
+    marked = CLIFF.patch_tris(numpy.array([8 | 64, 1]))
+    assert CLIFF._on_patch(marked, 3).tolist() == [True, False, False]

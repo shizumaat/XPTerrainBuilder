@@ -1,7 +1,8 @@
-"""A build's photos, small, for the cliff overlay's shadow read (#2102).
+"""A build's photos, small, for the colour of the cliff overlay's rock.
 
-``O4_Cliff_Shade`` needs the luminance of the photo under and around each
-cliff region while the DSF is built, before the photos are converted.  This
+``O4_Cliff_DSF`` needs the colour of the photo round each steep face
+(:class:`PhotoColours`) while the DSF is built, before the photos are
+converted.  This
 module gives one photo's pixels at a small size, from ONE canonical source
 whatever the tile folder holds (#2308):
 
@@ -28,10 +29,15 @@ import sys
 import numpy
 import O4_Geo_Utils as GEO
 
-__all__ = ["SAMPLE_PX", "luma_reader", "photo_lookup", "photo_reader"]
+__all__ = ["LIT_FRACTION", "PhotoColours", "SAMPLE_PX", "luma_reader",
+           "photo_lookup", "photo_pixel_coords", "photo_reader"]
 
 #: The size (pixels) photos are read at: 9.5 m a pixel at ZL16.
 SAMPLE_PX = 256
+#: The photo is not dark from this fraction of a reference luminance up.
+LIT_FRACTION = 0.6
+#: A face's colour is the photo's, averaged over about this far (m).
+COLOUR_M = 60.0
 
 
 def photo_lookup(dico_customzl, mesh_zl):
@@ -41,6 +47,55 @@ def photo_lookup(dico_customzl, mesh_zl):
         return [dico_customzl.get(GEO.wgs84_to_orthogrid(lat, lon, mesh_zl))
                 for lon, lat in lonlat]
     return photo_at
+
+
+def photo_pixel_coords(lonlat, attrs, size):
+    """(..., 2) pixel (col, row) of lon/lat points in a ``size``-pixel
+    rendering of photo ``attrs`` ``(til_x, til_y, zl, provider)``; beyond
+    its edges for points beyond."""
+    til_x, til_y, zl = attrs[0], attrs[1], attrs[2]
+    lon, lat = lonlat[..., 0], lonlat[..., 1]
+    mult = 2 ** (zl - 5)
+    s = (lon / 180 + 1) * mult - til_x // 16
+    ratio_y = numpy.log(numpy.tan((90 + lat) * numpy.pi / 360)) / numpy.pi
+    t = 1 - ((1 - ratio_y) * mult - til_y // 16)
+    return numpy.stack((s * size, (1 - t) * size), -1)
+
+
+class PhotoColours:
+    """The photo's colour round points, each photo read once."""
+
+    def __init__(self, photo_at, read_photo):
+        (self.photo_at, self.read_photo) = (photo_at, read_photo)
+
+    def _image(self, attrs):
+        from scipy.ndimage import gaussian_filter
+
+        rgb = self.read_photo(attrs)
+        if rgb is None:
+            return None
+        lat = GEO.gtile_to_wgs84(attrs[0], attrs[1], attrs[2])[0]
+        photo_m = GEO.earth_radius * 2 * numpy.pi * numpy.cos(
+            numpy.radians(lat)) / 2 ** (attrs[2] - 4)
+        reach = COLOUR_M / photo_m * rgb.shape[0]
+        return gaussian_filter(numpy.asarray(rgb, float)[..., :3],
+                               (reach, reach, 0), mode="nearest")
+
+    def at(self, lonlat):
+        """(n, 3) colour (0..255) at ``lonlat``; NaN where no photo."""
+        out = numpy.full((len(lonlat), 3), numpy.nan)
+        groups = {}
+        for i, attrs in enumerate(self.photo_at(lonlat)):
+            if attrs is not None:
+                groups.setdefault(attrs, []).append(i)
+        for (attrs, members) in groups.items():
+            image = self._image(attrs)
+            if image is None:
+                continue
+            px = photo_pixel_coords(lonlat[members], attrs, image.shape[0])
+            (c, r) = numpy.clip(px.astype(int), 0, image.shape[0] - 1).T
+            out[members] = image[r, c]
+        return out
 
 
 def _from_jpeg(path):

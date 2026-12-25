@@ -1,23 +1,21 @@
-"""The cliff overlay's texture follows the slope over the shadow (#2102).
+"""The landclass's textures follow the slope (#2102, #2358).
 
-``O4_Cliff_Shade`` carries the cliff overlay past the cliff, across the
-photo's dark band at its foot.  That band is often gentle ground, where
-X-Plane itself draws no rock (owner 2026-11-16: "we don't want to use the
-cliff textures there"), so over the carried part the overlay draws what
-the landclass draws at each slope, as three layers, bottom to top:
+A cliff's shadow on smooth ground (``O4_Cliff_Shade``) and a rock in the sea
+the photo does not show (``O4_Cliff_Rocks``) are drawn over by the cliff
+overlay, gentle parts too, where X-Plane itself draws no cliff
+rock (owner 2026-11-16: "we don't want to use the cliff textures there").  So
+it draws what the landclass draws at each slope, as three layers, bottom to
+top:
 
 * ``base``  -- the landclass's ``BASE_TEX``, at the carried opacity;
 * ``hill``  -- its ``AUTO_SLOPE_HILL`` texture, faded in over the hill
   band (e.g. 35..40 degrees);
 * ``cliff`` -- its ``AUTO_SLOPE_CLIFF`` texture, faded in over the cliff
-  band (e.g. 57..62 degrees), and as before on the cliff itself.
+  band (e.g. 57..62 degrees).
 
-Each layer's node opacity is the carried opacity times the smoothstep of
-the node's slope (its steepest land triangle) over that layer's band, so
-the texture blends from base to hill to rock with the same soft ramps as
-the overlay's own edge.  Where nothing is carried the cliff layer is the
-overlay's slope alpha alone and the other two are empty: the bytes
-without this module.  Pure numpy.
+Each layer's node opacity is the carried opacity times the smoothstep of the
+node's slope (its steepest land triangle) over that layer's band.  Pure
+numpy.
 """
 from __future__ import annotations
 

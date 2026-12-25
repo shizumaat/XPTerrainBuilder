@@ -198,7 +198,9 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         # place (``airport/authored_ground``): nothing is read or partitioned
         from ..planar.basins import read_objects as _none
         objects, report = _none(_dc.replace(airport, dsf_objects=()), law, ocache)
-        _say("  [partition] none: the pack ships its authored ground", out)
+        _say("  [partition] none: " + (
+            "the pack ships its authored ground" if airport.authored_ground.stated else
+            "its ground is read off its models"), out)
         return {"airport": airport, "ocache": ocache, "objects": objects, "report": report,
                 "partition": None, "groups": None, "clusters": (), "cache": "OFF",
                 "wall": {"total": time.perf_counter() - t}, "pool": {}}

@@ -11994,3 +11994,9 @@ RULE. The rail track joins the station to the terminals; rows of cars, walls and
 Owner (Noah), verbatim, 2026-12-25T08:19Z, on KMRY and KPHX in 1.0.642: "Shouldn't we be following the authors ground everywhere they shaped it?"
 
 RULE. Where the author shaped the ground, roads, lots and open ground take his shape; we grade by ourselves only where he shaped nothing. Airside pavement is still solved first within the grade law, and what is not connected to the complex stays on its terrain (2026-12-24c).
+
+## 2026-12-25b — OWNER: THE SKY TRAIN'S TRACK MAY TILT AGAIN, AWAY FROM THE TERMINALS (lifts 2026-12-23a and the 14:56Z addition to 2026-12-24a for such a track)
+
+Owner (Noah), verbatim, 2026-12-25T15:39Z, on KPHX in 1.0.643: "I would say try bringing in the rail adaptation code to see if we can get things back at terrain level at either end of the skytrain route. It should not change anything along the big terminals though." Earlier, 2026-12-25T02:46Z: "we already have working code for adapting rails we just need to check if it needs any updating for our newest grading models and where to call/insert it. So not something you should be writing from scratch".
+
+RULE. A long rail track that alone joins two complexes tilts between them, unbroken, so each complex sits on its own ground; the terminals keep the height they have without the track.

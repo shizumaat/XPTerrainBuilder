@@ -84,6 +84,17 @@ def test_a_road_passing_beside_a_pad_stays_on_its_ground(law):
     assert "b:" in line and "no entrance known" in line
 
 
+@pytest.mark.parametrize("cells", [[], [("building", "b", box(0, 300, 100, 400))]])
+def test_a_strip_without_road_or_lot_joins_nothing_and_says_so(law, cells):
+    """A grass strip of the default scenery: no pavement but its runway."""
+    airport, pm = _world(law, cells, {})
+    cs = generate(pm, law, airport)[0]
+    said: list[str] = []
+    CP.connected_pavement_rewrite(pm, law, airport, cs, {
+        v: pm.vertices[v].dem_z for v in airside_stage_vertices(pm, law)}, out=said.append)
+    assert said[0].startswith("connected pavement (12-12c): 0 rows")
+
+
 def test_the_road_that_enters_is_lifted_by_its_distance_alone(law):
     airport, pm = _beside(law, ENTERING)
     got, rep, target = _join(law, airport, pm, dict.fromkeys(_of(pm, "b"), HIGH))

@@ -379,7 +379,7 @@ def contact_rows(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
     pad neither in ``fixed`` nor ``free`` takes no row."""
     pieces, lots, roads = connected_pavement(planar, law)
     sheet, net = [*pieces, *lots], [*pieces, *lots, *roads]
-    rep: dict = {"meets": [], "holds": [], "touches": [], "alongside": [], "welds": []}
+    rep: dict = {"rows": 0, "meets": [], "holds": [], "touches": [], "alongside": [], "welds": []}
     if not net:
         return [], rep
     F, walls = planar.faces, _wall_tree(

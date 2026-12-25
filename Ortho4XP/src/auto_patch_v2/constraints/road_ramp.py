@@ -684,7 +684,7 @@ def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
     (``senior``).  Where a road's grade does not lead to it from another fixed level
     along the pavement (``pad_road_reach.network_windows``: two grounds that disagree,
     a pad below with no wall between), nor from one of these to the next, it is not
-    held and no row of it names the survey: the grade alone sets it (``transition``)."""
+    held and keeps the rows it had (``transition``)."""
     from ..law.tables import role_cap, standing_levels
     from ..model.structures import OBJECT_FLOOR_REF
     from ..model.wall_reach import is_wall_slope_ref
@@ -742,13 +742,8 @@ def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
     print(f"[wall-strip] roads and lots level up to a wall: {rep['pinned']} of {len(strip)} "
           f"vertices; {len(senior)} at a senior level, {len(free)} left to a road's grade "
           f"between two levels (strip_transition)")
-
-    def survey(r) -> bool:
-        return r.source.generator in (GEN, "bridge_span_release") and row_vertex(r.source) in free
-    return _dc.replace(
-        cs, pins=(*cs.pins, *(p for v, p in sorted(pins.items()) if v not in senior | free)),
-        linears=tuple(r for r in cs.linears if not survey(r)),
-        bands=tuple(r for r in cs.bands if not survey(r))), rep
+    return _dc.replace(cs, pins=(*cs.pins, *(
+        p for v, p in sorted(pins.items()) if v not in senior | free))), rep
 
 
 def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls

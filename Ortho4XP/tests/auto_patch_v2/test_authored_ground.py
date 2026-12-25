@@ -961,6 +961,8 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled, model):
 @pytest.mark.parametrize("why, walled", [
     ("a storey down", 0.0), ("a storey down, a low road", 1.0), ("half a storey down", 0.0),
     ("a storey up", 0.0), ("a storey up, a low road", 1.0), ("his own", 0.0),
+    ("a storey down from a road alone, a low road", 1.0),
+    ("a storey down from a road alone", 0.0),
     ("a road over the edge", 0.6), ("a road under the building", 1.0),
     ("he keeps no contact", 0.0), ("his own level over a street, no contact, a yard", 1.0),
     ("along a wall model", 0.45), ("a road over the edge, a wall the trench ends at", 1.0),
@@ -995,7 +997,8 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     of = {"contact": [] if "no contact" in why else [kept]}
     g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
           landings=(), bridge_ends=(),
-          roads={3} if "road" in why and "up" not in why else (), retaining=(
+          roads={3} if "road" in why and "up" not in why and not why.endswith("alone") else (),
+          retaining=(
               N(poly=shapely.box(39.75, 0.0, 40.25, 8.0)),) * ("model" in why),
           on_road=lambda _s, _e=None: "ramp" in why, of=lambda *k: of.get(k[0], []),
           between={s.key} if "between" in why else (),
@@ -1008,7 +1011,8 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
         q = shapely.box(-9.0, -9.0, 40.0, 29.0).difference(s.polygon)
         plans += [(Shape("pad", 1, 9, tuple(q.exterior.coords[:-1]), (z,) * 8), 0, q)]
     void, *_rest = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, _storey_edges(
-        ap, g, plans, (shapely.box(40.0, -10.0, 90.0, 30.0),) * 2, law, 1.0, notes,
+        ap, g, plans, (shapely.Polygon() if "alone" in why else shapely.box(
+            40.0, -10.0, 90.0, 30.0), shapely.box(40.0, -10.0, 90.0, 30.0)), law, 1.0, notes,
         lambda *p: p))
     face = shapely.LineString([(40.0, 0.0), (40.0, 20.0)])
     assert void.intersection(face).length == pytest.approx(20.0 * walled, abs=0.3)

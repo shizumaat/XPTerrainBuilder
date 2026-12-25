@@ -318,9 +318,14 @@ def _out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: floa
                            *bounds.buildings, *bounds.fences])
     pavement = unary_union([*slabs, taxi]).buffer(weld)
     room = _Room(pavement.difference(divided), taxi, r, 0.0)
-    sides = polygon_parts(valid_area(pavement.difference(divided)))
+    sides = polygon_parts(pavement.difference(divided))
     tree = STRtree(sides)
-    grown = [valid_area(room.pieces[j].buffer(2.0 * r)).intersection(sides[int(k)])
+    # (only a ring that crosses itself is mended: ``valid_area`` also takes the grid off,
+    # and an apron's reach moved with it.  MEASURED KUAO one ring; KPHX 33.4232,-112.0190
+    # none, and a 0.5 m ridge when all were mended)
+    around = {j: room.pieces[j].buffer(2.0 * r) for j in room.reach}
+    around = {j: a if a.is_valid else valid_area(a) for j, a in around.items()}
+    grown = [around[j].intersection(sides[int(k)])
              for j in sorted(room.reach)
              for k in tree.query(room.pieces[j], predicate="intersects")]
     cars = STRtree(parked)

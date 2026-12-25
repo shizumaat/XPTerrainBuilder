@@ -22,6 +22,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon
 
+from .fixed_overlay import canonical_union
 from .exact import hypot_array
 from .parts import polygon_parts_with_area
 from .rotated_rect import rectangle_axes
@@ -244,7 +245,7 @@ class Shape:
                    for w in (g, h)]
             ring = [e[:, :2], *cut] if n == 1 else [cut[0], g[:, :2], h[:, :2], cut[1]]
             out.append(shapely.polygons(np.stack(ring, axis=1)))
-        return shapely.union_all(np.concatenate(out), grid_size=_GRID_M).intersection(self.polygon)
+        return canonical_union(np.concatenate(out), _GRID_M).intersection(self.polygon)
 
     def triangles(self, polygon=None, second: bool = False) -> np.ndarray:
         """``(n, 3, 3)`` corners of the triangles over ``polygon`` (its own:
@@ -290,8 +291,8 @@ def _grade_of(pieces: _t.Sequence[Shape]) -> float:
     if pieces[0].tool != "ribbon":
         return float(np.hypot(*_plane(pieces)))
     slope, area = _slopes(pieces)
-    axis = np.array(rectangle_axes(shapely.union_all(
-        [s.polygon for s in pieces], grid_size=_GRID_M))[0])
+    axis = np.array(rectangle_axes(canonical_union(
+        [s.polygon for s in pieces], _GRID_M))[0])
     out = 0.0
     for d in (axis, np.array([-axis[1], axis[0]])):
         g = np.abs(slope @ d)
@@ -496,7 +497,7 @@ class Ground:
             if pieces[0].model:
                 out[k] = ("model floor", grade)
                 continue
-            plan = shapely.union_all([s.polygon for s in pieces], grid_size=_GRID_M)
+            plan = canonical_union([s.polygon for s in pieces], _GRID_M)
             _axis, long, wide = rectangle_axes(plan)
             on = max((lines.geometries[i].intersection(plan).length
                       for i in lines.query(plan, predicate="intersects")), default=0.0)
@@ -519,7 +520,7 @@ class Ground:
         drawn as one in the file or too steep to lie at the bank slope inside
         the width he blends it over (his 1 m is a kerb or a wall, his 5 to
         900 m a bank)."""
-        plan = shapely.union_all([s.polygon for s in pieces], grid_size=_GRID_M)
+        plan = canonical_union([s.polygon for s in pieces], _GRID_M)
         xy, out = [], []
         for p in shapely.get_parts(plan):
             for ring in (p.exterior, *p.interiors):

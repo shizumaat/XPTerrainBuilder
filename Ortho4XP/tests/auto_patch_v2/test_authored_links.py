@@ -2,13 +2,14 @@
 2026-12-22b to 22f): made-up models on two made-up islands of his ground."""
 from __future__ import annotations
 
+import dataclasses
 import types
 
 import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport import authored_links as AL
-from auto_patch_v2.airport.authored_ground import row_seats, seat_rows
+from auto_patch_v2.airport.authored_ground import at_standing_objects, row_seats, seat_rows
 from auto_patch_v2.geom.authored_ground import DsfRows, Ground, Shape
 from auto_patch_v2.law import Law
 from test_underside_grid import model
@@ -42,9 +43,10 @@ def pad(n, x, z):
 
 def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None, dem=None,
           ends=lambda *_model: (), roads=lambda *_model: (),
-          to_xy=lambda lon, lat: (lon, lat), **models):
+          to_xy=lambda lon, lat: (lon, lat), cut=False, **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
-    where not ``fixed``; an island 40 m square per ``(n, east, height)``."""
+    where not ``fixed``; an island 40 m square per ``(n, east, height)``, ``cut``
+    to the models as the build does."""
     for name, slabs in models.items():
         model(tmp_path / f"{name}.obj", *slabs)
     names = list(models)
@@ -54,8 +56,16 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
     msl = [i for i, r in enumerate(rows) if r[4]]
     ground = Ground("", "f", "", tuple(pad(*i) for i in isles), {NAME: DsfRows(
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
-    got, lines = AL._grouped(ground, drawn or ground, str(tmp_path), {NAME: text},
-                            to_xy, dem or Dem(), LAW, ends=ends, roads=roads, workers=1)
+    pack = AL._Pack(ground, str(tmp_path), {NAME: text}, to_xy, LAW, 1)
+    fixed = np.flatnonzero(pack.fixed).tolist()
+    ground = dataclasses.replace(ground, outlines=tuple(AL._plan(pack, k) for k in fixed),
+                                 outline_rows=tuple((NAME, tuple(pack.rows[k][1])) for k in fixed))
+    stand = AL._standing(pack, ground, np.full(len(fixed), np.inf), LAW)
+    drawn = drawn or ground
+    if cut:
+        ground, _line = at_standing_objects(ground, 5.0, 2.0, stand.aside)
+    got, lines = AL._grouped(ground, drawn, pack, stand, dem or Dem(), LAW, ends=ends,
+                             roads=roads, workers=1)
     return got, lines, text
 
 
@@ -119,25 +129,62 @@ def groups(g):
     return [p.group for p in sorted(g.placed, key=lambda p: p.rows)]
 
 
-def test_what_lies_near_is_one_complex_and_what_lies_far_is_not(tmp_path):
-    """RULINGS 2026-12-24a: two islands 15 m apart move as one, one 30 m off by
-    itself, and each fixed model goes with the ground nearest to it."""
-    for gap, one in ((15.0, True), (30.0, False)):
+def test_models_near_are_one_complex_and_models_far_are_not(tmp_path):
+    """RULINGS 2026-12-24a: two halls 20 m apart move as one, two farther
+    apart do not."""
+    for gap, one in ((19.5, True), (20.5, False)):
         got, lines, _t = world(tmp_path, [("hall", 10, 10, 100.0, True),
-                                          ("hall", 50 + gap, 10, 104.0, True)],
-                               isles=((0, 0.0, 100.0), (1, 40.0 + gap, 104.0)), hall=HALL)
-        west, east = (s.structure for s in got.ground())
-        assert (west == east) is one and groups(got) == [west, east]
-        assert f"{1 if one else 2} complex(es) with ground of his" in lines[0]
+                                          ("hall", 30 + gap, 10, 104.0, True)],
+                               isles=((0, 0.0, 100.0), (1, 40.0, 104.0)), hall=HALL, cut=True)
+        assert (len(set(groups(got))) == 1) is one
+        assert {s.structure for s in got.ground()} == set(groups(got))
         d = got.objects[NAME]
         assert sorted(d.fixed.values()) == ([((0, 1),)] if one else [((0, 0),), ((1, 1),)])
+        assert f"{1 if one else 2} complex(es) with ground of his and 0 without" in lines[0]
+
+
+#: a line of parked cars, and a wall 1.5 m high
+CARS = [(x, 0, x + 2, 5, 1.4, "walls") for x in range(0, 24, 3)]
+WALL = [(0, 0, 18, 0.3, 1.5, "walls")]
+
+
+def test_a_sheet_of_his_ground_joins_nothing(tmp_path):
+    """KPHX's 24th Street station, 33.4352,-112.0324: car rows, lot walls and the
+    buildings to the north hung on the train alone through one sheet of the
+    author's 0.5 km2 large, and rose with it.  The sheet joins none of them: it is
+    his ground 5 m round a building, that building's, and nowhere else (owner
+    RULINGS 2026-12-24c)."""
+    got, _l, _t = world(tmp_path, [
+        ("hall", 0, 30, 100.0, True), ("hall", 80, 30, 100.0, True),
+        ("cars", 44, 8, 100.0, True), ("cars", 44, 20, 100.0, True),
+        ("wall", 50, 38, 100.0, True), ("wall", 18, 30.35, 100.0, True)],
+        isles=((0, 0.0, 100.0), (1, 40.0, 100.0), (2, 80.0, 100.0)),
+        hall=HALL, cars=CARS, wall=WALL, cut=True)
+    west, east, *cars, wall, touching = groups(got)
+    assert len({west, east, *cars, wall}) == 5 and touching == west
+    assert {s.structure for s in got.ground()} == {west, east}
+    held = shapely.union_all([s.polygon for s in got.ground()])
+    assert not held.intersects(shapely.box(42, 0, 74, 40))
+    assert held.intersects(shapely.Point(33.0, 34.0))       # (round the wall that touches it)
+
+
+def test_his_ramp_goes_with_the_ground_it_meets_and_cars_with_their_garage(tmp_path):
+    """A ramp of his down from the ground a hall stands on is of that hall, and so
+    is what is parked in the hall; a sheet no model stands on is one by itself."""
+    got, _l, _t = world(tmp_path, [("hall", 10, 10, 100.0, True), ("cars", 12, 8, 105.0, True),
+                                   ("hall", 200, 10, 100.0, True)],
+                        isles=((0, 0.0, 100.0), (1, 40.0, 98.0), (2, 120.0, 98.0)),
+                        hall=HALL, cars=CARS)
+    a, cars, far = groups(got)
+    on = {s.n: s.structure for s in got.ground()}
+    assert a == cars == on[0] == on[1] and len({a, far, on[2]}) == 3
 
 
 @pytest.mark.parametrize("slabs,one", [(SPAN, True), (FENCE, False)])
 def test_a_long_model_over_the_ground_joins_two_and_a_fence_none(tmp_path, slabs, one):
     """KPHX's Sky Train joins the terminals and 24th Street, and nothing bends
     (owner 2026-12-24T14:56Z); a fence joins nothing (docs/SEATING-CONTRACT.md)."""
-    got, _l, _t = world(tmp_path, [("hall", 10, 10, 100.0, True), ("hall", 110, 10, 100.0, True),
+    got, _l, _t = world(tmp_path, [("hall", 10, 10, 100.0, True), ("hall", 100, 10, 100.0, True),
                                    ("link", 35, 20, 0.0, False)], hall=HALL, link=slabs,
                         isles=((0, 0.0, 100.0), (1, 100.0, 100.0)))
     assert len({s.structure for s in got.ground()}) == (1 if one else 2)
@@ -146,11 +193,11 @@ def test_a_long_model_over_the_ground_joins_two_and_a_fence_none(tmp_path, slabs
 
 
 def test_a_fixed_model_far_from_all_else_is_alone(tmp_path):
-    """Each lamp across the airport follows the ground at its own place; one in
-    reach goes with the complex, whatever it stands on."""
+    """Each lamp across the airport follows the ground at its own place; one on the
+    ground a complex holds goes with it."""
     lamp = [(0, 0, 1, 1, 6.0, "walls")]
     got, lines, _t = world(tmp_path, [
-        ("hall", 10, 10, 100.0, True), ("lamp", 50, 10, 97.0, True), ("lamp", 300, 10, 97.0, True),
+        ("hall", 10, 10, 100.0, True), ("lamp", 35, 10, 97.0, True), ("lamp", 300, 10, 97.0, True),
         ("lamp", 330, 10, 97.0, True), ("lamp", 330, 10, 103.0, True)],
         isles=((0, 0.0, 100.0),), hall=HALL, lamp=lamp)
     hall, near, a, b, on_b = groups(got)
@@ -158,22 +205,9 @@ def test_a_fixed_model_far_from_all_else_is_alone(tmp_path):
     assert "3 fixed one(s) alone" in lines[0]
 
 
-def test_an_outline_of_the_file_joins_and_carries_its_model(tmp_path):
-    """The file alone says where a fixed model stands: the origin of this one is
-    300 m off, its outline 15 m from his ground on one side and the next on the other."""
-    model(tmp_path / "hall.obj", *HALL)
-    text = "OBJECT_DEF hall.obj\nOBJECT_MSL 0 400 10 100.0 0"
-    ground = Ground("", "f", "", (pad(0, 0.0, 100.0), pad(1, 140.0, 100.0)), {NAME: DsfRows(
-        "s", 1, 1, {0: ((0, 0),)})}, outlines=(shapely.box(55, 0, 125, 40),),
-        outline_rows=((NAME, (0,)),))
-    got, _l = AL._grouped(ground, ground, str(tmp_path), {NAME: text}, lambda a, b: (a, b), Dem(),
-                         LAW, workers=1)
-    assert [s.structure for s in got.ground()] == [0, 0] and groups(got) == [0]
-
-
 def test_every_row_of_a_complex_takes_one_height_change(tmp_path):
     got, _l, text = world(tmp_path, [
-        ("hall", 10, 10, 100.0, True), ("hall", 50, 10, 103.0, True), ("hall", 15, 12, 0.0, False)],
+        ("hall", 10, 10, 100.0, True), ("hall", 35, 10, 103.0, True), ("hall", 15, 12, 0.0, False)],
         isles=((0, 0.0, 100.0),), hall=HALL)
     entry = seat_rows(got, {0: -6.8})["dsfs"][NAME]
     assert {q.index: q.elevation for q in row_seats(entry, NAME, text)} == {
@@ -190,6 +224,18 @@ def test_a_model_that_meets_no_other_over_his_ground_is_of_it(tmp_path):
 
 
 # ── a kerb follows the ground (owner RULINGS 2026-12-04d, 22e) ──────────
+
+def test_a_narrow_corridor_is_of_the_pier_it_touches(tmp_path):
+    """KPHX's corridors at Terminal 4, 33.43633,-111.99613: 78 m long and under 2 m
+    wide, placed over the ground against the piers, they move with them."""
+    hall = [("hall", 10, 30, 100.0, True)]
+    for gap, on in ((0.0, [0, 0]), (3.0, [0])):
+        got, _l, _t = world(tmp_path, [*hall, ("fence", 31 + gap, 26, 0.0, False)],
+                            isles=((0, 0.0, 100.0),), hall=HALL, fence=[
+                                (-1, 5, 20, 6.8, h, *w) for h, *w in (
+                                    (3.0, "walls"), (0.1,), (2.9,))], cut=True)
+        assert groups(got) == on
+
 
 def test_a_panel_placed_over_the_ground_stays_on_ours(tmp_path):
     """A row of 3 m panels from the hall's wall out over our ground: small

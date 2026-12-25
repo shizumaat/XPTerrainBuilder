@@ -2025,7 +2025,7 @@ def test_pavement_furniture_is_no_standing_object(tmp_path):
                outline_rows=(("a.dsf", (0,)), ("a.dsf", (1,))))
     rises = AG.outline_rises(g, AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y)))
     assert rises == pytest.approx([0.2, 4.0])
-    held, line = AG.at_standing_objects(g, 5.0, 2.0, 1.0, rises)
+    held, line = AG.at_standing_objects(g, 5.0, 2.0, {0})
     assert held.outlines == (hut,) and held.outline_rows == (("a.dsf", (1,)),)
     assert "1 outline(s) of pavement furniture" in line
     assert AG.at_standing_objects(g, 5.0, 2.0)[0].outlines == (kerb, hut)
@@ -2053,7 +2053,7 @@ def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan
     assert got.outlines[1].area < 5.0                              # (its thickness, not its reach)
     rises = AG.outline_rises(got, models)
     assert rises == pytest.approx([6.0, 6.0])
-    held, _line = AG.at_standing_objects(got, 5.0, 2.0, 1.0, rises)
+    held, _line = AG.at_standing_objects(got, 5.0, 2.0)
     assert any(s.polygon.covers(shapely.Point(23.0, 28.9)) and set(s.z) == {100.0}
                for s in held.ground())
     plain = dataclasses.replace(g, outlines=None, outline_rows=())

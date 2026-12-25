@@ -55,6 +55,28 @@ great now, implement this in the app so it works everywhere".
   rising once it saves none.
 - Not run with text mesh files; the even mesh is then used as before.
 
+## Sharp ground: 1 m data only where it shows
+
+`O4_Sharp_Ground` picks, `O4_Elevation_Level` fetches, `O4_Selected_Ground`
+fits. Owner, 2026-12-24: "identify which areas are most likely to benefit from
+lidar from the rough data and only download what we need"; 2026-12-25: "table
+rock should get it around those cliff edges".
+
+- The 90 m base only says which 0.1 degree cells hold any steep ground (5 ha
+  over 20 degrees); it flattens a cliff too much to say more. Those cells are
+  read at 10 m, the approach rings' own files.
+- Blocks of 250 m with 1,000 m2 over 50 degrees in the 10 m data, less their
+  knife edges (the ridge rule above), are fetched at 1 m with 100 m around
+  them, the sharpest first, at most 250 a tile. The log says how many were
+  left out.
+- The 1 m cells are the coastline band's own files, holding only the area
+  asked for. A source is used only if it can read a part of a cell.
+- Laid into the working raster over the rings, and fitted inside the area like
+  an airport's lidar, 4,500 points a km2 at most. Not inside an airport's own
+  lidar.
+- Off with `approach_rings` off, a custom elevation file or a finer level for
+  the whole tile.
+
 ## Rock on near-vertical walls
 
 `O4_Cliff_DSF`, `O4_Cliff_Texture`. Owner, 2026-12-24: "the single image

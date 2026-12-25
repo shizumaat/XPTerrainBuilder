@@ -434,8 +434,8 @@ def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
 
 
 def test_no_mapped_road_or_rail_lies_in_a_trench(tmp_path):
-    """Each way ends at the trench and goes on past it as a road of its own; a bridge, a bore and what is no
-    road or railway stay as they are."""
+    """Each way ends at the trench and goes on past it as a road of its own; a bridge, a bore
+    and what is no road or railway stay as they are."""
     across = ((0.0, -80.0), (0.0, 80.0))
     g, ways, _line = _trench(tmp_path, ways=[
         ALONG, (across, {"railway": "rail"}), (across, {"highway": "service", "bridge": "yes"}),

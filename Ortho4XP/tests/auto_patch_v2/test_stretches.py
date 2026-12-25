@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -288,7 +289,7 @@ def test_a_pack_with_its_own_ground_mints_no_apron_preference(site, law):
     the aprons follow the survey, so the 1 % preference (2026-10-09k) is not
     minted; the hard 1.5 % rows are the same rows."""
     airport, pm = site
-    own = dataclasses.replace(airport, authored_ground=object())
+    own = dataclasses.replace(airport, authored_ground=types.SimpleNamespace(stated=True))
 
     def rows(a):
         return [*apron.apron_within_shape(pm, law, a),

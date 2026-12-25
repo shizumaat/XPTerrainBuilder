@@ -927,7 +927,7 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     — all read stage 1's solved airside levels as constants.  The report
     carries the seed's keys and the between-levels report under
     ``between_levels``."""
-    from .authored_ground import restand
+    from .agp_level import REPORT_KEY, datum_rewrite, restand
     cs, stood = restand(planar, cs, levels)
     cs, rep = _reach_seed(planar, law, cs, levels)
     rep["restood"] = stood
@@ -960,7 +960,6 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     cs, rep["shelf_release"] = shelf_release(planar, law, cs, levels)
     # #2090 A4, LAST: the AGP groups' datum read on stage 1's levels; every
     # row a group's geometry minted moves by its delta (``constraints/agp_level``)
-    from .agp_level import REPORT_KEY, datum_rewrite
     cs, rep[REPORT_KEY] = datum_rewrite(planar, law, cs, levels)
     # #2062 R5: a deck's road run out over the airside lies on the airside
     # once it meets it (``constraints/deck_runout``)

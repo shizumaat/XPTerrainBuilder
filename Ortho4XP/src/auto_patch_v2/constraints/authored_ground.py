@@ -39,18 +39,12 @@ from ..geom.exact import hypot_array
 from ..law import Law
 from ..law.tables import ground_fit_figures, road_family_roles, rolled_on_roles, storey_m
 from ..model.airport import Airport
-from ..model.constraints import ConstraintSet, Diff
+from ..model.constraints import Diff
 from ..model.planar import PlanarMap
-from ..model.structures import (
-    AUTHORED_CONTACT,
-    AUTHORED_MARK,
-    OBJECT_FLOOR_REF,
-    structure_said,
-    with_structures_moved,
-)
+from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF
 
-__all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "restand", "restood",
-           "record", "said", "lines"]
+__all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "restood", "record",
+           "said", "lines"]
 
 #: the contacts and the runway points a contact is paired with (the nearest by
 #: route): a farther one is bounded through these
@@ -679,26 +673,9 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
                        walled_cuts=tuple(cut(c) for c in pm.walled_cuts))
 
 
-def restand(pm: PlanarMap, cs: ConstraintSet, levels: _t.Mapping[int, float]
-            ) -> tuple[ConstraintSet, dict[int, float]]:
-    """A BUILDING MEETS THE AIRSIDE AS SOLVED (between the stages): each structure of a
-    pack that ships no ground moved by what the locked airside (``levels``) keeps off
-    its contacts, the median over them, with every level it states."""
-    if (g := getattr(pm, "authored_ground", None)) is None or g.stated:
-        return cs, {}
-    off: dict[int, list[float]] = {}
-    for r in cs.bands:
-        if r.source.ruling == AUTHORED_CONTACT and r.v in levels:
-            z = float(levels[r.v])
-            off.setdefault(structure_said(r), []).append(z - min(max(
-                z, -math.inf if r.lo is None else r.lo), math.inf if r.hi is None else r.hi))
-    by = {k: round(m, 3) for k, v in off.items() if abs(m := float(np.median(v))) > STEP_M}
-    return _dc.replace(cs, pins=with_structures_moved(cs.pins, by),
-                       bands=with_structures_moved(cs.bands, by)) if by else cs, by
-
-
 def restood(pm: PlanarMap, by: "_t.Mapping[int, float] | None") -> PlanarMap:
-    """``pm`` with the structures of :func:`restand` where they stand now."""
+    """``pm`` with the structures ``constraints/agp_level.restand`` moved where they
+    stand now."""
     if not by:
         return pm
     of = {k: d + by.get(k, 0.0) for k, d in pm.authored_shift.items()}

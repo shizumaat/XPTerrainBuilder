@@ -178,3 +178,12 @@ def _roads(to_xy, south):
 
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def old_path(law):
+    """``law`` with a pack that ships no ground on the path of before
+    (``[placement] ground_from_models`` off)."""
+    t = law.tables
+    return dc.replace(law, tables=dc.replace(
+        t, structures=dc.replace(t.structures, placement=dc.replace(
+            t.structures.placement, ground_from_models=False))))

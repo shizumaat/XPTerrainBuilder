@@ -61,7 +61,14 @@ from ..model.airport import Airport
 from ..model.constraints import Band, Pin, Row, Source
 from ..model.planar import PlanarMap, plateau_block_of, stood
 from ..model.platform import datum_vertices, stage_air_vertices
-from ..model.structures import AUTHORED, AUTHORED_CONTACT, AUTHORED_LEVEL, AUTHORED_MARK, UNDER_ROAD
+from ..model.structures import (
+    AUTHORED,
+    AUTHORED_CONTACT,
+    AUTHORED_LEVEL,
+    AUTHORED_MARK,
+    MODELS_CONTACT,
+    UNDER_ROAD,
+)
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
 from .unrouted_pavement import JUNCTION_ROLE, _face_poly
@@ -283,7 +290,8 @@ def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
             down_to = min(give, float(s.at([vx.xy])[0] - s.at([vx.xy], second=True)[0])
                           ) if s.z2 else 0.0
             held.append(Band(v, z - down_to, None if road else z,
-                             Source(GEN, AUTHORED_CONTACT, (fid, fl.object_id))))
+                             Source(GEN, AUTHORED_CONTACT if g.stated else MODELS_CONTACT,
+                                    (fid, fl.object_id))))
     return kept | off | on_ours, held
 
 

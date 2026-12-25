@@ -24,7 +24,7 @@ import scipy.sparse as sp
 
 from auto_patch_v2.law import tables as T
 from auto_patch_v2.model.constraints import Source
-from auto_patch_v2.model.structures import AUTHORED_CONTACT
+from auto_patch_v2.model.structures import MODELS_CONTACT
 from auto_patch_v2.solve import feasibility as F
 
 CEIL = "rulesets.common.pavement_max_grade ceiling"
@@ -214,11 +214,11 @@ def test_the_pad_holds_and_the_road_between_two_welds_takes_the_grade(law):
     assert not {4, 5} & {int(k) for k in demote}
 
 
-def test_a_pads_contact_yields_before_a_centreline(law):
+def test_a_native_buildings_contact_yields_before_a_centreline(law):
     """"Airside is king" (KBIL 45.806008,-108.538228: a taxiway broke by 1.65 m over 43 m
     to meet a hangar at its survey height): with 40 contacts 3 m above what a centreline
     allows, the contacts give, not the centreline's 0.2 m."""
-    contact, line = AUTHORED_CONTACT.split(" (")[0], "rulesets.taxi.longitudinal centreline"
+    contact, line = MODELS_CONTACT, "rulesets.taxi.longitudinal centreline"
     n = 40
     roles = {0: ("runway",), 1: ("apron",), **{v: ("apron",) for v in range(2, 2 + n)}}
     rows = [(APRON, {0: 1.0}, 0.0), (APRON, {0: -1.0}, 0.0), (line, {1: 1.0, 0: -1.0}, 0.2)]

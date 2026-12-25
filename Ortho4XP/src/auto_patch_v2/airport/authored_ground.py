@@ -199,6 +199,10 @@ def read(pack_root: str | None, to_xy: _t.Callable[[float, float], tuple[float, 
     return ground
 
 
+def _sha256(path: "str | None") -> str:
+    return sha256_file(path) if path and os.path.isfile(path) else "missing"
+
+
 def modelled(pack_root: str, texts: _t.Mapping[str, str],
              to_xy: _t.Callable[[float, float], tuple[float, float]]) -> tuple[Ground, list[str]]:
     """``(ground, warnings)`` of a pack that ships none: the rows of its pristine DSF
@@ -218,10 +222,11 @@ def modelled(pack_root: str, texts: _t.Mapping[str, str],
                     (name, i, float(t[3]), float(t[2]), hdg))
         path = pristine_dsf_path(os.path.join(pack_root, *name.split("/")))
         # (a row at a height of the author's stays at it)
-        objects[name] = DsfRows(sha256_file(path), len(rows),
+        objects[name] = DsfRows(_sha256(path), len(rows),
                                 sum(t[0] == KIND_MSL for _i, _l, t in rows), {})
     path, raw, doc = _listed_in(pack_root)
-    said = hashlib.sha256(raw + "".join(d.sha256 for d in objects.values()).encode())
+    said = hashlib.sha256(raw + "".join(
+        [d.sha256 for d in objects.values()] + [t for _n, t in sorted(texts.items())]).encode())
     shapes, listed, warn = (), {}, []
     for s in doc["structures"] if doc else ():
         got = [r for f in s["objects"] for r in at.get(f, ()) if max(
@@ -1060,8 +1065,7 @@ def check_dsfs(ground: Ground, pack_root: str) -> None:
     backup where the live file carries our rows), byte for byte; else the
     airport stops (spec §4)."""
     for name, d in sorted(ground.objects.items()):
-        path = pristine_dsf_path(os.path.join(pack_root, *name.split("/")))
-        have = sha256_file(path) if path and os.path.isfile(path) else "missing"
+        have = _sha256(pristine_dsf_path(os.path.join(pack_root, *name.split("/"))))
         if have != d.sha256:
             raise AuthoredGroundError(other_file(
                 name, f"sha256 {have[:12]}, the file names {d.sha256[:12]}"))

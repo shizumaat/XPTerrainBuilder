@@ -32,7 +32,7 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "AUTHOR_WITNESS", "is_generated", "is_carved",
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
            "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_ROAD",
-           "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BRIDGE_GEN",
+           "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BRIDGE_GEN", "MODELS_CONTACT",
            "authored_floor_of", "on_pack_ground"]
 
 #: §45 (8) EMISSION: the channel's floor faces carry ``tunnel_trench``
@@ -191,6 +191,10 @@ AUTHORED_MARK = "ag"
 #: (``[design] hard_conflict_ranks``), so the law conflicts §5a names relax it
 #: and nothing else does (msfs-terrain-schema2 §3)
 AUTHORED_CONTACT = "authored_ground.contact meets the pavement (msfs-terrain-schema2 §3)"
+#: ... and of a building of a pack that ships no ground (``Ground.stated``): it
+#: yields before every airside law, and the building follows
+#: (``constraints/agp_level.restand``)
+MODELS_CONTACT = "authored_ground.contact of a building read from its model"
 #: the kinds of its floors (``ObjectFloor.kind``): one pad or floor of it
 #: (``planar/object_floor_cells.authored_ground_cells``)
 AUTHORED = "authored"

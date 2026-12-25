@@ -104,7 +104,7 @@ def test_both_tile_builds_read_every_tile_origin_first(tmp_path):
             == airport_tiles(str(root), ICAO, *EAST) == [ORIGIN, EAST])
     dumps = {ORIGIN: _dump(tmp_path / "+37+023.dsf.t.text", 23.9962),
              EAST: _dump(tmp_path / "+37+024.dsf.t.text", 24.0012)}
-    law = Law.for_airport(ICAO)
+    law = AW.old_path(Law.for_airport(ICAO))
     a1, r1 = load_with_report(ICAO, _inputs(root, dumps), law)
     a2, r2 = load_with_report(ICAO, _inputs(root, dict(reversed(dumps.items()))), law)
     ids = [o.id for o in a1.dsf_objects]
@@ -120,7 +120,7 @@ def test_both_tile_builds_read_every_tile_origin_first(tmp_path):
 def test_a_single_tile_airport_keeps_its_bare_ids(tmp_path):
     root = _root(tmp_path)
     one = _dump(tmp_path / "+37+023.dsf.t.text", 23.9962)
-    a, rep = load_with_report(ICAO, _inputs(root, one), Law.for_airport(ICAO))
+    a, rep = load_with_report(ICAO, _inputs(root, one), AW.old_path(Law.for_airport(ICAO)))
     assert [o.id for o in a.dsf_objects] == ["dsf:obj0", "dsf:obj1"]
     assert rep.dsf_dump_paths == ((ORIGIN, one),)
 
@@ -189,7 +189,8 @@ LIGHT: dict[str, "frozenset[str] | None"] = {
         *(f"pipeline/{m}.py" for m in ("front_cache", "stage_code", "xplat")))),
     # (the file, never the models)
     "airport/authored_ground.py": frozenset((
-        "_document", "_is_schema", "_one_height_per_place", "_shape", "buildings", "check_dsfs",
+        "_document", "_is_schema", "_one_height_per_place", "_sha256", "_shape", "buildings",
+        "check_dsfs",
         "log_line", "path_in", "paved", "read", "refused")),
     "airport/authored_links.py": frozenset(("reads", "_objects")),
     "airport/file_readings.py": frozenset(("file_shas", "_file_sha")),

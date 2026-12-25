@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import shapely
-from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, pack, sha
+from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, old_path, pack, sha
 from auto_patch.dsf_reader import _dsftool_path
 from auto_patch_v2.airport import authored_ground as AG
 
@@ -2598,11 +2598,7 @@ def test_a_pack_with_nothing_to_stand_builds_and_the_switch_gives_the_old_path(
     g = bare.airport.authored_ground
     assert not g.stated and g.shapes == g.stood == () and np.isfinite(
         _graded(bare)[0].popitem()[1]).all()
-    law = Law.for_airport(ICAO)
-    t = law.tables
-    law = dataclasses.replace(law, tables=dataclasses.replace(t, structures=dataclasses.replace(
-        t.structures, placement=dataclasses.replace(
-            t.structures.placement, ground_from_models=False))))
+    law = old_path(Law.for_airport(ICAO))
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(Law, "for_airport", classmethod(lambda cls, *a, **k: law))
         w = build(tmp_path, patch, doc=None)
@@ -2658,19 +2654,20 @@ def test_a_native_building_meets_the_airside_as_solved():
     """KBIL 45.8034,-108.5323: the airside stood 1.2 m under a building's survey height
     (its grades outrank it): the building goes down to it with every level it states,
     another one on its own contacts stays, and so does a structure of a stated file."""
-    import auto_patch_v2.constraints.authored_ground as CG
+    from auto_patch_v2.constraints.agp_level import restand
+    from auto_patch_v2.constraints.authored_ground import restood
     from auto_patch_v2.model.constraints import Band, ConstraintSet, Pin, Source
-    from auto_patch_v2.model.structures import AUTHORED_CONTACT
+    from auto_patch_v2.model.structures import MODELS_CONTACT
 
     def said(k, ruling="p"):
         return Source("object_floor", ruling, (f"object_floor:ag{k}.1", f"structure {k}"))
     cs = ConstraintSet(
         pins=(Pin(9, 50.0, said(4)), Pin(8, 50.0, said(5))),
-        bands=tuple(Band(v, 50.0, 50.0, said(k, AUTHORED_CONTACT))
+        bands=tuple(Band(v, 50.0, 50.0, said(k, MODELS_CONTACT))
                     for v, k in ((1, 4), (2, 4), (3, 4), (6, 5))))
     pm = SimpleNamespace(authored_ground=SimpleNamespace(stated=False))
-    got, by = CG.restand(pm, cs, {1: 48.8, 2: 48.7, 3: 49.9, 6: 50.03})
+    got, by = restand(pm, cs, {1: 48.8, 2: 48.7, 3: 49.9, 6: 50.03})
     assert by == {4: pytest.approx(-1.2)} and [p.z for p in got.pins] == [48.8, 50.0]
     assert [b.lo for b in got.bands] == [48.8, 48.8, 48.8, 50.0]
     pm.authored_ground.stated = True
-    assert CG.restand(pm, cs, {1: 48.8}) == (cs, {}) and CG.restood(pm, {}) is pm
+    assert restand(pm, cs, {1: 48.8}) == (cs, {}) and restood(pm, {}) is pm

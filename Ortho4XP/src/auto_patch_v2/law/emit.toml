@@ -983,6 +983,7 @@ hard_rulings = [
   "authored_ground.road under a drawn road",             # SEATING-CONTRACT (owner RULINGS 2026-12-23h): a road the pack draws is the ceiling of the ground under it (constraints/object_floor)
   "roads.no step along a way",                          # SEATING-CONTRACT C9 (owner 2026-12-11, 12-12, 12-23): no step along any mapped road or track (constraints/pad_road_reach.way_rows)
   "structures.walled_plate under-plate cap",            # owner RULINGS 2026-10-27t/u (#1201): the ground under a runway-end walled plate never rises through its top (constraints/walled_plate)
+  "authored_ground.contact of a building read from its model",  # owner 2026-12-25: the same of a pack that ships no ground; yields before all of them (hard_conflict_yield_first)
   "authored_ground.contact meets the pavement",           # msfs-terrain-schema2 §3 (master 2026-12-20): pavement meets the pack's authored contact; ranked under the apron cap
   "rulesets.runway.first_hold",                          # owner RULINGS 2026-11-02a (4) (#1742): each runway column within runway_first_slack_m of its stage-0 value (solve/runway_first) - the LAST conflict tier, so it yields to every airside hard law
 ]
@@ -1033,6 +1034,7 @@ hard_conflict_ranks = [
    "authored_ground.road under a drawn road",                          # 12-23h: his road is never buried, whatever grade the road under it takes
    "roads.no step along a way",                                       # C9: before every groundside row beside it
    "structures.walled_plate under-plate cap",                         # #1201 (27t/u): the plate's ground outranks the groundside rows under it
+   "authored_ground.contact of a building read from its model",
    "authored_ground.contact meets the pavement"],                     # msfs-terrain-schema2 §3 (master 2026-12-20): the file's contact yields to every airside law
   ["road_cross_section", "roads.groundside_road ramp ceiling", "tunnel.mouth_depth_m",
    "structures.wing_cut floor",                                       # #2099 R2: with the mouth depth
@@ -1081,7 +1083,8 @@ level_ranks = [
   ["structures", "channels"],                                          # a mapped tunnel, a channel
   ["basin.floor = deepest_solid", "basin.ramp = deck"],                # a pit's floor, under a tunnel's (05d/e)
   ["authored_ground.pad of ours", "authored_ground.level yields along a way",
-   "authored_ground.contact meets the pavement", "shell_datum"],
+   "authored_ground.contact meets the pavement",
+   "authored_ground.contact of a building read from its model", "shell_datum"],
   ["road_ramp", "roads.coverage_edge join", "authored_ground.level yields to the locked airside along a way"],
   ["tunnel.crest = dem", "tunnel.object.plate_datum = ground", "cutout.door rim = ground",
    "cutout.wall_corridor rim = ground", "cutout.sunken_road rim = ground",
@@ -1111,10 +1114,12 @@ hard_conflict_tier_ratio = 1000.0
 # THE CONNECTED PAVEMENT YIELDS BEFORE A ROAD (owner RULINGS 2026-12-12c/f,
 # "the roads rise"): where two fixed holders leave no surface within grade,
 # the cut falls in the piece and at its contact, never in a road.
-# A PAD'S CONTACT YIELDS BEFORE A CENTRELINE ("airside is king"; the ranks above:
-# "the file's contact yields to every airside law"): half a tier under the rest here.
+# A BUILDING OF A PACK THAT SHIPS NO GROUND YIELDS BEFORE A CENTRELINE ("airside is
+# king"; nobody states its height, and between the stages it goes to the airside:
+# constraints/agp_level.restand): far enough under the rest that its many
+# contacts together cost less than one centreline.
 hard_conflict_yield_first = [
-  "authored_ground.contact meets the pavement",
+  "authored_ground.contact of a building read from its model",
   "rulesets.taxi.longitudinal centreline",
   "gap_piece follows its standing neighbour across the stand-off",
   "connected pavement meets across the stand-off",

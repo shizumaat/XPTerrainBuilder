@@ -1241,6 +1241,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.shell_seat",
         "auto_patch_v2.airport.terrain_fill",
         "auto_patch_v2.geom.memo_scope",
+        "auto_patch_v2.geom.ramp_grade",
         "auto_patch_v2.geom.water_level",
         "auto_patch_v2.airport.tilt_float",
         "auto_patch_v2.airport.topology_cache",
@@ -4696,7 +4697,7 @@ for _stages, _names in (
         ("classify shapes constraints.assembly verify",
          "airport.road_descent geom.item_memo"),
         ("classify",
-         "geom.pad_base_slope geom.ramp_grade"),
+         "geom.pad_base_slope"),
         ("classify shapes constraints.assembly emit verify",
          "geom.pad_front geom.proportions"),
 ):
@@ -4844,7 +4845,8 @@ CODE_MODULES["authored_ground"] = _mods("""
     geom.dsf_cell geom.exact geom.foot_planes geom.grid_pickle geom.line_walk
     geom.lowest_face geom.memo_scope geom.outline_pads geom.pad_evidence geom.parts
     geom.place_matrix geom.plane_groups geom.plate_bands geom.plate_cells
-    geom.point_triangle geom.rotated_rect geom.shape_class geom.sunk_cluster
+    geom.point_triangle
+    geom.fixed_overlay geom.ramp_grade geom.rotated_rect geom.shape_class geom.sunk_cluster
     geom.terrain_deck geom.trend geom.union_find geom.valid_area geom.vector
     geom.water_level law law.agp_schema law.airports_schema law.base_profile_schema
     law.basin_schema law.cockpit_schema law.cutout_schema law.deck_gen_schema

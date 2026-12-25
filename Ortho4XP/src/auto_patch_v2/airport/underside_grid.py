@@ -13,6 +13,7 @@ Nothing here names an airport, a pack or a resource.
 from __future__ import annotations
 
 import dataclasses as _dc
+import math
 import os
 import typing as _t
 from concurrent.futures import ThreadPoolExecutor
@@ -24,14 +25,17 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import Ground, Shape
+from ..geom.fixed_overlay import canonical_union
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
+from ..law.tables import storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import placement_rows
 from .obj8 import parse_obj8, stand_in
 from .pool import map_files
+from .road_ways import low_roads, off_ground
 
-__all__ = ["Area", "undersides_of", "with_pads"]
+__all__ = ["Area", "among", "on_roads", "undersides_of", "ways_off", "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0
@@ -622,3 +626,218 @@ def _plan(mask: np.ndarray, corner):
     x, y = corner[0] + CELL_M * i, corner[1]
     q = shapely.union_all(shapely.box(x, y + CELL_M * a, x + CELL_M, y + CELL_M * b))
     return shapely.make_valid(shapely.simplify(q, 0.75 * CELL_M))
+
+
+def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
+    """``ground`` with its pads of ours on a road level named (``Ground.roads``): one of
+    the mapped low roads runs on them and the survey at their edge is a storey up, or
+    they are within ``shell_rim_ground_m`` of such a pad of their structure: one floor
+    (KPHX: his walls cut Terminal 4's road level into some thirty pads, a road on ten;
+    the road under pier B1 is at the apron's level).  So is what stands a storey
+    under the ends of the bridge it moves with: the way it spans."""
+    storey = storey_m(law)
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    ours = [s for s in ground.ground() if s.n in ground.added]
+    tree = shapely.STRtree([ln for ln, _half in low_roads(osm_ways, law)])
+    down = [s for s in ours if len(tree.query(s.polygon, predicate="intersects")) and (
+        dem.z_many(*(xy := shapely.get_coordinates(s.polygon.exterior.segmentize(
+            2.0 * SMALL_M))).T) - s.at(xy)).max() >= storey]
+    return _dc.replace(ground, roads=frozenset([
+        *(s.n for s in ours for q in down if q.structure == s.structure and abs(
+            np.mean(q.z) - np.mean(s.z)) <= level),
+        *(s.n for s in ours for e in ground.bridge_ends if e.structure == s.structure and
+          np.mean(e.z) - np.mean(s.z) >= storey)]))
+
+
+def _floors(ground: Ground, dem, law) -> list[tuple[float, dict[int, Shape]]]:
+    """What may be the floor of a trench: ``(level, the shapes on it by number)``, each
+    the flat shapes of one structure on one level, his or ours, no farther apart than a
+    line of sight (:func:`_far`), somewhere as wide as a road, with ground a storey
+    or more over it in sight.  A cut of his is room for a
+    model, no level: it stays as he drew it (MEASURED KMRY 36.582331,-121.832847: two
+    under the terraces of a hillside, 25 m down)."""
+    far = _far(law)
+    flat = [s for s in ground.ground() if s.cls != "cut" and max(s.z) - min(s.z) <= ON_LEVEL_M]
+    tree = shapely.STRtree([s.polygon for s in flat])
+    a, b = tree.query(tree.geometries, predicate="dwithin", distance=far)
+    z, of = (np.array(q) for q in zip(*((np.mean(s.z), s.structure) for s in flat),
+                                      strict=True)) if flat else (np.zeros(0),) * 2
+    one = (of[a] == of[b]) & (np.abs(z[a] - z[b]) <= ON_LEVEL_M)
+    _n, group = connected_components(sparse.coo_matrix(
+        (np.ones(one.sum()), (a[one], b[one])), (len(flat),) * 2), directed=False)
+
+    tunnel = law.tables.structures.tunnel
+    out, wide = [], float(tunnel.lane_width_m) * float(tunnel.default_lanes)
+    for g in range(_n):
+        on = [flat[k] for k in np.flatnonzero(group == g)]
+        level = float(np.average([np.mean(s.z) for s in on], weights=[s.polygon.area for s in on]))
+        plan = canonical_union([s.polygon for s in on])
+        x0, y0, x1, y1 = plan.buffer(far).bounds
+        near = np.stack([q.ravel() for q in np.meshgrid(
+            np.arange(x0, x1, wide), np.arange(y0, y1, wide))])
+        near = near[:, shapely.dwithin(plan, shapely.points(*near), far)]
+        if not plan.buffer(-0.5 * wide).is_empty and np.nanmax(
+                dem.z_many(*near)) - level >= storey_m(law):
+            out.append((level, {s.n: s for s in on}))
+    return sorted(out, key=lambda q: -sum(s.polygon.area for s in q[1].values()))
+
+
+def _under(plan, z: float, dem) -> np.ndarray:
+    """How far the level ``z`` lies under the survey along the outer edge of ``plan``."""
+    edge = np.concatenate([shapely.get_coordinates(q.exterior.segmentize(2.0 * SMALL_M))
+                           for q in shapely.get_parts(plan.buffer(0.5 * CELL_M))])
+    return dem.z_many(*edge.T) - z
+
+
+def _far(law) -> float:
+    """The longest line of sight between two pieces of one level: two roads of his wide."""
+    return 2.0 * float(law.tables.structures.building_pad.author_road_max_width_m)
+
+
+def ways_off(ground: Ground, osm_ways) -> tuple:
+    """INSIDE A COMPLEX THE OBJECTS ALONE GIVE THE LEVELS (owner RULINGS 2026-12-24b): the
+    ``osm_ways`` ended (``road_ways.off_ground``) at the levels a complex gives
+    (``Ground.levels``), his ramps, roads and cuts that touch one, and his ramps
+    between walls (``Ground.between``).  Away from those the street beside, and the
+    one over his ground at the survey, keeps the ground (``planar/author_pads``).
+    MEASURED KPHX: a kilometre of flat floor between the terminals' walls, seven
+    mapped roads in it from 1.5 m under to 4.7 m over it."""
+    here = ground.ground()
+    floors = shapely.union_all([s.polygon for s in here if s.n in ground.levels])
+    shapely.prepare(floors)
+    return off_ground(osm_ways, shapely.union_all([floors, *(
+        s.polygon for s in here if s.key in ground.between or s.n not in ground.added
+        and ground.on_road(s) and floors.dwithin(s.polygon, 0.5 * CELL_M))]), ground.shut)
+
+
+def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
+    """``(ground, its log line)``: the ground AMONG the objects of a complex in a trench
+    (:func:`_floors`), between two pieces of its floor and between it and the walls
+    that stand on it, is that floor, flat to the foot of each wall (owner RULINGS
+    2026-12-24b; :func:`_in_sight`): road levels of the same structure and height.  A
+    trench is a storey or more under the survey along most of the edge that gives it
+    (MEASURED KPHX: the terminals', a kilometre long, 4.2 m).  Nearer the survey, and
+    over it, the ground between his objects is graded to them as any other (KMRY:
+    every level of its terminal, 1.3 m at most; KPHX: the piers on the apron's own
+    level, and the station at 24th Street 8 m up: owner RULINGS 2026-12-24c)."""
+    if not (floors := _floors(ground, dem, law)):
+        return ground, ""
+    n, shut = max(s.n for s in ground.shapes), []
+    models.read((p.dsf, p.rows) for p in ground.placed)
+    walls = models.walls(((p.dsf, r, p.z) for p in ground.placed for r in p.rows), ON_LEVEL_M)
+    taken = canonical_union([s.polygon for s in ground.ground()])
+    new: list[Shape] = []
+    levels: list[tuple[float, dict[int, Shape]]] = []
+    for z, level in floors:
+        of = next(iter(level.values())).structure
+        more, barred = _in_sight(ground, level, z, walls, law)
+        if np.nanmedian(_under(canonical_union([more, *(
+                s.polygon for s in level.values())]), z, dem)) < storey_m(law):
+            continue
+        levels.append((z, level))
+        for p in hole_free_parts(shapely.difference(more, taken), _SPECK_M2):
+            pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
+            new.append(Shape("pad", of, n + len(new) + 1, pts, (round(z, 3),) * len(pts)))
+        taken = canonical_union([taken, more])
+        shut.append(barred)
+    if not levels:
+        return ground, ""
+    mine = frozenset(s.n for s in new)
+    return _dc.replace(ground, shapes=(*ground.shapes, *new), added=ground.added | mine,
+                       roads=ground.roads | mine, levels=mine.union(*(q for _z, q in levels)),
+                       shut=shapely.union_all(shut)), (
+        f"{sum(s.polygon.area for s in new):.0f} m2 among the objects of a complex are at "
+        f"their level, in {len(new)} pad(s), at {len(levels)} level(s) a storey under the survey "
+        f"({', '.join(f'{z:.2f}' for z, _q in levels)})")
+
+
+def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np.ndarray, law):
+    """``(plan, the walls it ends at)``: what lies BETWEEN the floor at ``z``,
+    the shapes ``level`` by number, and the walls that stand on it: on a straight
+    line no longer than :func:`_far` from
+    the floor to a wall or to more floor, over no wall and no ground of another
+    level; and the holes of that.  A wall stands on it where the upright faces
+    ``walls`` (``Models.walls``), or one stated in the file, come down to it and go up
+    ``wall_min_h_m`` (:func:`_stands`), ``wall_min_len_m`` long: a column hides nothing.  A
+    floor narrower than three cells is a wall's own foot and sees nothing: the
+    ground behind a retaining wall is the upper level's (MEASURED KPHX
+    33.434733,-112.007094: the apron at the end of a garage's bridge)."""
+    far = _far(law)
+    og = law.tables.structures.outline_groups
+    least, plan = float(og.wall_min_len_m), canonical_union([s.polygon for s in level.values()])
+    lo = np.array(plan.bounds[:2]) - far - 2.0 * CELL_M
+    size = tuple(np.ceil((np.array(plan.bounds[2:]) + far + 2.0 * CELL_M - lo)
+                         / CELL_M).astype(int))
+    x, y = (lo[k] + CELL_M * (np.arange(size[k]) + 0.5) for k in (0, 1))
+    floor, shut = (shapely.contains_xy(q, *np.meshgrid(x, y, indexing="ij")) for q in (
+        plan, canonical_union([s.polygon for s in ground.ground() if s.n not in level])))
+    q = np.concatenate([walls, *(np.c_[p[:-1], p[1:], np.minimum(lo_[:-1], lo_[1:]),
+                                       np.maximum(hi[:-1], hi[1:])] for p, lo_, hi in (
+        (np.array(s.pts, float), np.array(s.z2, float), np.array(s.z, float))
+        for s in ground.of("wall")))])
+    wall = _stands(q, z, float(og.wall_min_h_m), lo, size)
+    lab, n = ndimage.label(wall, np.ones((3, 3)))
+    side = np.array([False, *(max(s.stop - s.start for s in b) * CELL_M >= least
+                              for b in ndimage.find_objects(lab))])
+    wall = side[lab]
+    thick = ndimage.binary_dilation(wall)       # (a line aslant slips through one cell)
+    whole = floor | _sight(floor, thick, shut, far)
+    holes, n = ndimage.label(ndimage.binary_fill_holes(whole | wall) & ~whole)
+    # (not the hollow of a wall drawn as two faces, narrower than a floor that sees:
+    # MEASURED KPHX 33.434740,-112.006600, two walls of a garage, 73 m of trench in
+    # each; nor a court round other ground)
+    beside = np.unique(holes[ndimage.binary_dilation(whole, iterations=2)
+                             & ndimage.binary_opening(holes > 0, np.ones((3, 3)))])
+    whole |= np.isin(holes, np.setdiff1d(beside, np.r_[0, np.unique(holes[shut])]))
+    # (as far as the wall itself: its thickness holds the step)
+    whole |= thick & ~shut & ndimage.binary_dilation(whole)
+    return tuple(_plan(m & ndimage.binary_dilation(whole), lo) for m in (whole | wall, thick))
+
+
+def _stands(q: np.ndarray, z: float, tall: float, corner, size) -> np.ndarray:
+    """The cells where the upright faces ``q`` make a wall ``tall`` or more over the level
+    ``z``: from a foot less than that over it (a gap no higher than the least wall is
+    no opening: the foot of a retaining wall stands on its own verge) up without a gap,
+    one wall being often drawn as a base and what stands on it."""
+    lines = shapely.segmentize(shapely.linestrings(q[:, :4].reshape(-1, 2, 2)), 0.5 * CELL_M)
+    xy, of = shapely.get_coordinates(lines, return_index=True)
+    at = np.floor((xy - corner) / CELL_M).astype(int)
+    inside = ((at >= 0) & (at < size)).all(axis=1)
+    cell, (lo, hi) = np.ravel_multi_index(at[inside].T, size), q[of[inside], 4:].T
+    top = np.full(size[0] * size[1], -np.inf)
+    on = np.zeros(len(cell), bool)
+    while (more := ~on & ((lo < z + tall) | (lo <= top[cell] + ON_LEVEL_M))).any():
+        np.maximum.at(top, cell[more], hi[more])
+        on |= more
+    return top.reshape(size) >= z + tall
+
+
+def _sight(floor: np.ndarray, thick: np.ndarray, shut: np.ndarray, far: float) -> np.ndarray:
+    """The cells on a straight line of at most ``far`` metres (along the grid or its
+    diagonals) from ``floor`` to one of ``thick``, the walls, or to more floor, across
+    no wall and nothing of ``shut`` (:func:`_in_sight`)."""
+    open_ = floor & ~thick
+    seen = ndimage.binary_propagation(ndimage.binary_opening(open_, np.ones((3, 3))), mask=open_)
+    between = np.zeros(floor.shape, bool)
+    for turn in range(4):
+        a, b, c, d = (np.rot90(m, turn) for m in (
+            seen, thick | shut | floor & ~seen, floor | thick, shut))
+        for aside in (0, 1):
+            step = CELL_M * math.hypot(1.0, aside)
+            way = _since(a, b, aside, step) + _since(
+                c[::-1, ::-1], d[::-1, ::-1], aside, step)[::-1, ::-1]
+            between |= np.rot90(way <= far, -turn)
+    return between & ~shut
+
+
+def _since(source: np.ndarray, block: np.ndarray, aside: int, step: float) -> np.ndarray:
+    """How far each cell lies from the last of ``source`` before it along the first
+    axis, ``aside`` cells over per row, ``step`` long each; inf: none, or a ``block``
+    between."""
+    out = np.full(source.shape, np.inf)
+    last = np.full(source.shape[1], np.inf)
+    for i, (at, no) in enumerate(zip(source, block, strict=True)):
+        if aside:
+            last = np.r_[np.inf, last[:-1]]
+        last = out[i] = np.where(at, 0.0, np.where(no, np.inf, last + step))
+    return out

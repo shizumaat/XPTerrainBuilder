@@ -619,6 +619,7 @@ class BuildingPad:
     author_furniture_m: float
     author_road_max_width_m: float
     author_road_min_share: float
+    author_walled_min_share: float
     author_road_min_aspect: float
     author_apron_reach_m: float
     min_area_m2: float

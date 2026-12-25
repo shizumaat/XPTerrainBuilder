@@ -38,6 +38,7 @@ from . import old_dem_fill as _old_dem_fill
 from . import runway_end_witness as _end_witness
 from . import runway_peers as _runway_peers
 from . import runway_refs as _refs
+from . import underside_grid as _undersides
 from . import dem as _dem
 from . import dsf as _dsf
 from .backup_state import pristine_dsf_path
@@ -846,12 +847,18 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         ways = _netpages.taxi_lines(taxi_nodes, taxi_edges)
 
         def derive(law_: _t.Any, dem_: _t.Any) -> tuple:
-            return _links.derived(icao, ground, sel.root, texts, to_xy, dem_, osm_ways, ways, law_)
+            got, lines = _links.derived(
+                icao, ground, sel.root, texts, to_xy, dem_, osm_ways, ways, law_)
+            got, line_ = _undersides.among(
+                _undersides.on_roads(got, osm_ways, dem_, law_),
+                _authored.Models(got, sel.root, texts, to_xy), dem_, law_)
+            return got, (*lines, *filter(None, (line_,)))
         ground, said = derive(law, dem) if kept is None else kept(
             "authored_ground", sel, dem, lambda: _links.reads(
                 ground, sel.root, texts, frame, osm_ways, ways), derive)
         for line in said:
             print(f"[authored-ground] {icao}: {line}")
+        osm_ways = _undersides.ways_off(ground, osm_ways)
         buildings = _authored.buildings(ground, buildings)
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     if any(e.size_source == "global" or e.kind == "taxiway" for e in apt.taxi_edges):

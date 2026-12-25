@@ -54,7 +54,7 @@ from .road_ways import road_ways
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
-           "bent_splits", "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
+           "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
            "named", "at_standing_objects", "walled", "Models", "outlined", "stood_on",
            "outline_rises", "shapes_line", "bridged", "taxi_size_sources"]
 
@@ -333,12 +333,13 @@ def _nearest_z(pieces: _t.Sequence[Shape], xy: np.ndarray) -> np.ndarray:
     return z
 
 
-def _joined(ground: Ground, zone, roads: _t.Iterable, reach: float) -> tuple[set, _t.Any]:
+def _joined(ground: Ground, zone, roads: _t.Iterable, reach: float,
+            walled: _t.Container[int] = ()) -> tuple[set, _t.Any]:
     """``(keys, joints)``: his ramps, roads, banks and cuts that stand in
-    ``zone``, meet a pad or a lot of his any of which does, or meet another one
-    that is kept; and where they meet his pads and lots.  Two of his pieces
-    less than twice ``reach`` apart that one of the mapped ``roads`` runs on
-    between meet along it: the road there is one road."""
+    ``zone`` or between walls (``walled``, their keys), meet a pad or a lot of his
+    any of which does, or meet another one that is kept; and where they meet his pads and
+    lots.  Two of his pieces less than twice ``reach`` apart that one of the mapped
+    ``roads`` runs on between meet along it: the road there is one road."""
     whole, level = {}, {}
     for k, pieces in ground.drawn().items():
         (whole if pieces[0].cls in _WHOLE else level)[k] = shapely.union_all(
@@ -347,7 +348,8 @@ def _joined(ground: Ground, zone, roads: _t.Iterable, reach: float) -> tuple[set
             del level[k]
     ids = [*whole, *level]
     plans = np.array([*whole.values(), *level.values()], object)
-    kept = shapely.area(shapely.intersection(plans, zone)) > _SPECK_M2
+    kept = (shapely.area(shapely.intersection(plans, zone)) > _SPECK_M2) | np.array(
+        [k in walled for k in ids], bool)
     tree, lines = shapely.STRtree(plans), shapely.union_all(list(roads))
     a, b = tree.query(plans[:len(whole)], "dwithin", distance=NEAR_M)
     far = [(i, j) for i, j in tree.query(plans[:len(whole)], "dwithin", distance=2.0 * reach).T
@@ -376,7 +378,8 @@ def at_standing_objects(ground: Ground, reach: float, step: float,
     the outlines of his standing objects and ``reach`` round them; beyond, the
     ground is ours -- but for his ramps, roads, banks and cuts (:func:`named`)
     that meet a kept pad, or one another there, edge to edge or along a mapped
-    road (``ways``): those stay whole, and so does a
+    road (``ways``), or lie between his models' walls (``Ground.between``:
+    :func:`_lies_between_walls`): those stay whole, and so does a
     pad's end they meet (owner RULINGS 2026-12-22b, 22e; :func:`_joined`).  A
     model the converter took ground from (most of a terrace-model floor within
     its outline) is that ground, no standing object, and what of it is
@@ -401,7 +404,8 @@ def at_standing_objects(ground: Ground, reach: float, step: float,
     standing = tuple(ground.outlines[k] for k in keep)
     zone = shapely.union_all(standing).buffer(reach, quad_segs=4)
     shapely.prepare(zone)
-    whole, joint = _joined(ground, zone, [ln for _w, ln in road_ways(ways)], reach)
+    whole, joint = _joined(ground, zone, [ln for _w, ln in road_ways(ways)], reach,
+                           ground.between)
     wide = zone.union(joint.buffer(reach, quad_segs=4))
     shapely.prepare(wide)
     n = max((s.n for s in ground.shapes), default=-1)
@@ -521,7 +525,9 @@ def stood_on(ground: Ground, models: "Models", survey, ways: _t.Iterable, law
     is read at his level: by the middle of their differences where a taxi line of
     ``ways`` runs on his ground; with no such place nothing is cut.
     MEASURED KPHX (33.43520,-112.03460): one flat sheet 8 m over the survey, under
-    a train on columns that crosses a street there."""
+    a train on columns that crosses a street there.  With them, which of his ramps
+    lie between his models' walls (:func:`_lies_between_walls`)."""
+    ground = _dc.replace(ground, between=_lies_between_walls(ground, models, law))
     build = law.tables.structures.building_pad
     storey = float(build.low_level_min_step_m)
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
@@ -641,6 +647,7 @@ class Models:
         self._tree = shapely.STRtree([s.polygon for s in self._own])
         self._dumps: dict[str, tuple] = {}
         self._files: dict[str, "tuple | None"] = {}
+        self._upright: dict[str, np.ndarray] = {}
         self._plans: dict[str, _t.Any] = {}         # (of a file's solid faces)
 
     def his(self, xy: np.ndarray) -> np.ndarray:
@@ -722,6 +729,25 @@ class Models:
             return list(pool.map(lambda at: shapely.union_all([shapely.transform(
                 plans[obj], lambda q, xy=xy, h=heading: np.c_[place(xy, h, q[:, 0], q[:, 1])])
                 for obj, xy, heading, _t0 in at]), placed))
+
+    def walls(self, of: _t.Iterable[tuple[str, int, float]], tall: float) -> np.ndarray:
+        """``(n, 6)``: the upright solid faces, ``tall`` or more, of the rows ``of``
+        (its DSF, its number, the height of its model's zero): the two ends of
+        each in plan, its lowest and its highest point."""
+        out = [np.zeros((0, 6))]
+        for dsf, row, zero in of:
+            got = self._at(dsf, row)
+            if got is None:
+                continue
+            obj, xy, heading, _t0 = got
+            if obj not in self._upright:
+                self._upright[obj] = _upright(*self._files[obj][:2])
+            q = self._upright[obj]
+            q = q[q[:, 5] - q[:, 4] >= tall]
+            if len(q):
+                (a, b), (c, d) = (place(xy, heading, q[:, k], q[:, k + 1]) for k in (0, 2))
+                out.append(np.c_[a, b, c, d, zero + q[:, 4:]])
+        return np.concatenate(out)
 
     def driven(self, dsf: str, rows: _t.Sequence[int]) -> np.ndarray:
         """``(n, 3, 3)``: the faces of the model placed by ``rows`` its author
@@ -934,6 +960,48 @@ def _solid(_state, path: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | No
     over = ~g.under_terrain if len(g.under_terrain) else np.ones(len(g.solid), bool)
     f = g.solid[over]
     return (g.vertices, f, g.solid[over & (g.hardness > 0)]) if len(f) else None
+
+
+def _upright(v: np.ndarray, f: np.ndarray) -> np.ndarray:
+    """:meth:`Models.walls` of one model's own corners and triangles."""
+    t = v[f]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    t = t[np.abs(n[:, 1]) < math.sqrt(1.0 - _FLAT ** 2) * np.linalg.norm(n, axis=1)]
+    side = np.hypot(*(t - np.roll(t, 1, axis=1))[:, :, [0, 2]].transpose(2, 0, 1))
+    k, a = side.argmax(axis=1), np.arange(len(t))
+    return np.c_[t[a, k][:, [0, 2]], t[a, k - 1][:, [0, 2]], t[:, :, 1].min(1), t[:, :, 1].max(1)]
+
+
+def _lies_between_walls(ground: Ground, models: "Models", law) -> frozenset[int]:
+    """His ramps, roads, banks and cuts (:attr:`Shape.key`) that lie BETWEEN THE WALLS of
+    his models, a wall ``wall_min_h_m`` high on most of their edge, at most half a wall's
+    thickness off it: the models ride on the ground, so the file outlines none, and it
+    is his ramp that they stand to (owner RULINGS 2026-12-24b, 22b.  MEASURED KPHX
+    33.434554,-112.006729: a ramp between a garage's walls was dropped and the apron
+    lay flat over it; five stand so, 0.58 to 0.96 of their edge walled.  What has a wall
+    on one side or some way off has 0.33 at most: a pit under KMRY's terraces)."""
+    pad = law.tables.structures.building_pad
+    ob, share = law.tables.structures.tunnel.object, float(pad.author_walled_min_share)
+    reach = 0.5 * float(ob.wall_face_max_thickness_m)
+    whole = {k: shapely.union_all([s.polygon for s in v]).boundary
+             for k, v in ground.drawn().items() if v[0].cls in _WHOLE}
+    if not whole:
+        return frozenset()
+    near = shapely.union_all(list(whole.values())).buffer(reach)
+    shapely.prepare(near)
+    models.read((name, tuple(models.rows(name))) for name in ground.objects)
+    q = models.walls(((name, r, 0.0) for name in sorted(ground.objects)
+                      for r in models.rows(name)),
+                     float(law.tables.structures.outline_groups.wall_min_h_m))
+    lines = shapely.linestrings(q[:, :4].reshape(-1, 2, 2))
+    tree = shapely.STRtree(lines[shapely.intersects(near, lines)])
+    out = []
+    for k, edge in whole.items():
+        at = shapely.points(shapely.get_coordinates(shapely.segmentize(edge, reach)))
+        by = np.unique(tree.query(at, "dwithin", distance=reach)[0])
+        if len(by) > share * len(at):
+            out.append(k)
+    return frozenset(out)
 
 
 def _one_height_per_place(ground: Ground, features) -> None:

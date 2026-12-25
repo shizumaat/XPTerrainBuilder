@@ -337,6 +337,11 @@ class _Pack:
         its triangles."""
         shared = SharedArrays({"tri": self.tri, "cut": self.cut})
         with shared, WorkPool(attach, (shared.spec,), workers=workers) as self._pool:
+            of = [k for k, p in enumerate(self.parts) if len(p)]
+            #: per model the box of each part over its zero (:func:`_boxes`)
+            self.boxes = dict(zip(of, self.each(
+                _boxes, [(self.at[k], self.parts[k]) for k in of],
+                [(self.parts[k],) for k in of], "authored ground: boxes"), strict=True))
             yield self
 
     def each(self, fn: _t.Callable, tasks: _t.Sequence, parts: _t.Sequence, what: str,
@@ -380,6 +385,15 @@ def _placed(g: _t.Mapping[str, np.ndarray], at: np.ndarray, parts: np.ndarray, z
     return np.stack([at[0] + at[2] * x + at[3] * w, at[1] + at[4] * x + at[5] * w, y + z], -1)
 
 
+def _boxes(g, task) -> np.ndarray:
+    """The box of each part of a model over its zero: ``task`` where it stands and
+    its parts."""
+    at, p = task
+    t = _placed(g, at, p, 0.0)
+    first = np.r_[0, np.cumsum(g["cut"][p + 1] - g["cut"][p])[:-1]]
+    return np.c_[np.minimum.reduceat(t.min(1), first), np.maximum.reduceat(t.max(1), first)]
+
+
 def _votes_task(g, task):
     (a, pa, za), (b, pb, zb) = task
     return _joint_votes(_placed(g, a, pa, za), _placed(g, b, pb, zb))
@@ -397,15 +411,8 @@ class _Parts:
         rules, floor = _on._rules(law), float(law.tables.emit.terrace.pad_terrace_floor_m)
         self.owner = np.repeat(of, [len(pack.parts[k]) for k in of])
         self.part = np.concatenate([pack.parts[k] for k in of] + [np.zeros(0, int)])
-        def boxes(**how) -> np.ndarray:
-            box = [np.zeros((0, 6))]
-            for k in of:
-                t, p = pack.tris(k, pack.parts[k], z[k], **how), pack.parts[k]
-                first = np.r_[0, np.cumsum(pack.cut[p + 1] - pack.cut[p])[:-1]]
-                box.append(np.c_[np.minimum.reduceat(t.min(1), first),
-                                 np.maximum.reduceat(t.max(1), first)])
-            return np.concatenate(box)
-        self.box = b = boxes()
+        self.box = b = np.concatenate([np.zeros((0, 6))] + [pack.boxes[k] for k in of])
+        b[:, [2, 5]] += z[self.owner][:, None]
         # the ground a part stands on: his at its middle and corners, else the
         # level its model stands on
         q = np.concatenate([0.5 * (b[:, :2] + b[:, 3:5]), b[:, :2], b[:, [3, 1]], b[:, [0, 4]],
@@ -1022,25 +1029,27 @@ def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> tuple[WallComp
     """The models of ``placed`` that are one straight
     standing wall (``outline_walls.is_wall``, its thickness the whole model's)."""
     at = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
-    out = []
-    for p in placed:
-        k = at[(p.dsf, p.rows)]
-        if not len(pack.parts[k]) or p.size < float(og.wall_min_len_m):
-            continue
-        t = pack.tris(k, pack.parts[k])
-        box = rotated_rectangle(shapely.multipoints(t.reshape(-1, 3)[:, :2]))
-        if box.geom_type != "Polygon":          # (a sheet: no thickness)
-            box = box.buffer(NEAR_M, cap_style="flat")
-        q = shapely.get_coordinates(box)[:4]
-        if np.hypot(*(q[1] - q[0])) > np.hypot(*(q[2] - q[1])):
-            q = np.roll(q, 1, axis=0)
-        thick = float(np.hypot(*(q[1] - q[0])))
-        if is_wall(t[:, :, :2].reshape(-1, 6), float(t[:, :, 2].min()), float(t[:, :, 2].max()),
-                   og, np.inf, thick):
-            lo, hi = float(t[:, :, 2].min()), float(t[:, :, 2].max())
-            out.append(WallComponent((shapely.Polygon(q),), hi - lo, p.name, 0, top_y=hi,
-                                     seat_z=p.z))
-    return tuple(out)
+    of = [(p, at[(p.dsf, p.rows)]) for p in placed if p.size >= float(og.wall_min_len_m)]
+    of = [(p, k) for p, k in of if len(pack.parts[k])]
+    got = pack.each(_as_wall, [(pack.at[k], pack.parts[k], og) for _p, k in of],
+                    [(pack.parts[k],) for _p, k in of], "authored ground: walls")
+    return tuple(WallComponent((shapely.Polygon(q),), hi - lo, p.name, 0, top_y=hi, seat_z=p.z)
+                 for (p, _k), w in zip(of, got, strict=True) if w is not None for q, lo, hi in [w])
+
+
+def _as_wall(g, task) -> "tuple[np.ndarray, float, float] | None":
+    """``(its rectangle, foot, top)`` of a model that is one straight wall."""
+    at, parts, og = task
+    t = _placed(g, at, parts, 0.0)
+    box = rotated_rectangle(shapely.multipoints(t.reshape(-1, 3)[:, :2]))
+    if box.geom_type != "Polygon":          # (a sheet: no thickness)
+        box = box.buffer(NEAR_M, cap_style="flat")
+    q = shapely.get_coordinates(box)[:4]
+    if np.hypot(*(q[1] - q[0])) > np.hypot(*(q[2] - q[1])):
+        q = np.roll(q, 1, axis=0)
+    lo, hi = float(t[:, :, 2].min()), float(t[:, :, 2].max())
+    return (q, lo, hi) if is_wall(t[:, :, :2].reshape(-1, 6), lo, hi, og, np.inf, float(
+        np.hypot(*(q[1] - q[0])))) else None
 
 
 def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:
@@ -1121,6 +1130,8 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
             ground = at_his(stand.aside)
             # models near together move as one, with the ground they hold (2026-12-24a, 24c)
             laps.section("what is one complex")
+            # (what may be a bridge is asked for its deck: those files at once)
+            models.read(pack.rows[k][:2] for k in stand.plans if not pack.fixed[k])
             ground, linked = _grouped(ground, drawn, pack, stand, dem, law,
                                      ends=_authored.deck_ends(models, ways, law), roads=roads)
         said += linked

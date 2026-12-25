@@ -2416,3 +2416,23 @@ def test_a_road_bridge_s_end_lands_level_and_keeps_off_the_aircraft_pavement():
     whole = shapely.union_all([s.polygon for s in land])
     assert whole.bounds == pytest.approx((0.0, 0.0, 12.0, 3.0), abs=0.05)
     assert whole.distance(shapely.box(-5, 2.0, 6, 9)) > 0.5
+
+
+def test_a_landing_does_not_move_the_ground_it_is_laid_at():
+    """KPHX's east bridge, all of it, stood 0.35 m lower: the landing hid the edges of his
+    pads that said how far the survey lies off them."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape, ground_fit
+
+    def pad(n, x0, x1):
+        return Shape("pad", 1, n, ((x0, 0.0), (x1, 0.0), (x1, 9.0), (x0, 9.0)), (10.0,) * 4)
+    his = (pad(0, 0.0, 10.0), pad(1, 40.0, 50.0))
+    dem = NS(z_many=lambda x, y: 10.0 + np.where((np.asarray(x) > 9) & (np.asarray(x) < 41), 3, 1))
+    laid = pad(2, 10.0, 40.0)
+    alone = Ground("", "", "", his, {}, outlines=())
+    figures = {"step": 0.5, "pad_floor": 1.0, "cap": 0.03}
+    want = ground_fit(alone, dem, **figures)
+    got = dataclasses.replace(alone, shapes=(*his, laid), added=frozenset({2}))
+    assert ground_fit(got, dem, **figures) != want
+    assert ground_fit(dataclasses.replace(got, landings=frozenset({2})), dem, **figures) == want

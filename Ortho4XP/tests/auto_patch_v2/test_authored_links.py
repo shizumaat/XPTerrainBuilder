@@ -182,6 +182,22 @@ def test_a_plain_many_stand_on_is_no_ground_of_one_of_them(tmp_path):
         assert max(area.values()) < 900.0 or whose == 0 and list(area.values()) == [90.0 * 50.0]
 
 
+def test_the_ground_a_bridge_alone_holds_ends_beside_it(tmp_path):
+    """KPHX 33.4313,-112.0372: the level ramps he drew at both ends of a public
+    freeway's bridge stood at the terminals' height, a step in the road at each."""
+    rows = [("deck", 0, 0, 100.0, True)]
+    ramp = Shape("pad", 0, 0, ((40, -20), (200, -20), (200, 5), (40, 5)), (100.0,) * 4,
+                 author_shape=0, cls="pad")
+    on = Shape("pad", 0, 1, ((203, -20), (260, -20), (260, 5), (203, 5)), (100.0,) * 4,
+               author_shape=1, cls="pad")
+
+    def east(spans):
+        got, _l, _t = world(tmp_path, rows, isles=(), whole=(ramp, on), spans=spans, deck=SPAN)
+        return max(x for s in got.ground() if s.structure == 0 for x, _y in s.pts)
+    assert east([shapely.LineString([(-20, -7.5), (80, -7.5)])]) < 70.0
+    assert east(()) == 260.0
+
+
 #: a line of parked cars, and a wall 1.5 m high
 CARS = [(x, 0, x + 2, 5, 1.4, "walls") for x in range(0, 24, 3)]
 WALL = [(0, 0, 18, 0.3, 1.5, "walls")]

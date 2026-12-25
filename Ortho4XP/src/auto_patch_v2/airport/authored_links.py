@@ -739,17 +739,25 @@ def _met_ends(pack: _Pack, k: int, his: _t.Callable, survey: _t.Callable,
 
 # ── the complexes ────────────────────────────────────────────────────────
 
+def _bridges(plans: _t.Sequence, spans: _t.Sequence) -> set[int]:
+    """The ``plans`` that carry one of ``spans`` (the mapped road and rail bridges),
+    most of it or of that."""
+    if not len(plans) or not len(spans):
+        return set()
+    return {k for n, k in shapely.STRtree(plans).query(
+        np.array(spans, object), "intersects").T.tolist()
+        if 2.0 * spans[n].intersection(plans[k]).length >= min(
+            spans[n].length, 0.5 * rotated_rectangle(plans[k]).length)}
+
+
 def _complexes(plans: _t.Sequence, apart: float, spans: _t.Sequence = ()) -> np.ndarray:
     """Per plan the number of its complex: no plan of it is farther than
-    ``apart`` (m) from the next.  A model that carries one of ``spans`` (the mapped
-    road and rail bridges), most of it or of that, joins what it lands on, never a
-    building beside it (owner RULINGS 2026-12-24c; MEASURED KPHX 33.43076,-112.03660
+    ``apart`` (m) from the next.  A bridge (:func:`_bridges`) joins what it lands on,
+    never a building beside it (owner RULINGS 2026-12-24c; MEASURED KPHX 33.43076,-112.03660
     and 33.43184,-112.03655: 19.9 m off a freeway bridge and 2.8 m off the track, 5
     and 7 m up with the terminals); a wall beside it is its own."""
     one, tree = list(range(len(plans))), shapely.STRtree(plans)
-    decks = {k for n, k in tree.query(np.array(spans, object), "intersects").T.tolist()
-             if 2.0 * spans[n].intersection(plans[k]).length >= min(
-                 spans[n].length, 0.5 * rotated_rectangle(plans[k]).length)}
+    decks = _bridges(plans, spans)
     wide = 2.0 * shapely.area(plans) >= _LOOSE_M * shapely.length(plans)
     for i, j in tree.query(plans, "dwithin", distance=apart).T.tolist():
         if (i in decks) != (j in decks) and wide[j if i in decks else i] and (
@@ -886,16 +894,18 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     stands = np.zeros(len(pack.rows), bool)
     stands[parts.owner[parts.joins & found[parts.owner]]] = True
     pad = law.tables.structures.building_pad
-    group, piece, alone = _numbered(ground, pack, stand, stands, pad, spans)
+    group, piece, alone, crossed = _numbered(ground, pack, stand, stands, pad, spans)
     ours = [s.polygon.area for s in ground.ground() if piece[s.n] < 0]
-    # (what is nobody's holds round his standing objects alone, each part theirs)
-    whole, nobodys, decks = ground, {n for n, k in piece.items() if k < 0}, ""
+    # (what is nobody's holds round his standing objects alone, each part theirs, and so
+    # does what a bridge alone holds: the road on either side of it is the public's)
+    whole, nobodys, decks = ground, crossed.union(
+        n for n, k in piece.items() if k < 0), ""
     if nobodys:
         ground, decks = stood_on(ground)
         ground = _authored.cut_to_objects(ground, nobodys, float(pad.author_object_pad_m),
                                           float(law.tables.structures.tunnel.object.wall_sample_m))
     if ground is not whole:
-        group, piece, alone = _numbered(ground, pack, stand, stands, pad, spans)
+        group, piece, alone, _c = _numbered(ground, pack, stand, stands, pad, spans)
     ground = _moving(ground, pack, group, piece, z, how, his, dem)
     ground = _dc.replace(ground, stood=_stood_walls(
         pack, ground.placed, law.tables.structures.outline_groups))
@@ -905,9 +915,9 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
 
 
 def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pad,
-              spans: _t.Sequence = ()) -> tuple[np.ndarray, dict[int, int], int]:
+              spans: _t.Sequence = ()) -> tuple[np.ndarray, dict[int, int], int, set[int]]:
     """``(per model its complex, -1: none; per piece of his ground its; how many
-    fixed models stand alone)``, the complex with the most of his ground first.
+    fixed models stand alone; the pieces a bridge alone holds)``, the complex with the most of his ground first.
     THE MODELS OF ONE COMPLEX stand no farther apart than ``pad.
     complex_apart_m``, each from the next.  Of a chain that reaches no
     model at a height of the file's only what touches is one.
@@ -931,8 +941,9 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
         group[k] = group[m] if pack.fixed[k] or stands[k] else -1
     pieces = ground.ground()
     count = int(max(group.max(initial=-1), of.max(initial=-1))) + 1
-    land, laid = _pieces_of(ground, pack, group, pieces, {
+    land, laid, crossed = _pieces_of(ground, pack, group, pieces, {
         k: q for k, q in zip(ids, plans, strict=True) if not pack.fixed[k]}, stand.flat,
+        {ids[k] for k in _bridges(plans, spans)},
         float(pad.author_object_pad_m), float(pad.complex_apart_m))
     for k, g in laid.items():
         group[k] = g
@@ -957,14 +968,16 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
         -(area[g] if g < len(area) else 0.0), -(models[g] if g < len(models) else 0), g))
     new = {g: n for n, g in enumerate(order)} | {-1: -1}
     return (np.array([new[g] for g in group.tolist()], int),
-            {s.n: new[g] for s, g in zip(pieces, land.tolist(), strict=True)}, len(lone))
+            {s.n: new[g] for s, g in zip(pieces, land.tolist(), strict=True)}, len(lone),
+            {s.n for s, c in zip(pieces, crossed.tolist(), strict=True) if c})
 
 
 def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequence,
-               over: _t.Mapping[int, _t.Any], flat: _t.Mapping[int, _t.Any], reach: float,
-               apart: float) -> tuple[np.ndarray, dict[int, int]]:
-    """``(per piece of his ground its complex, per model of furniture its)``
-    (:func:`_numbered`).  A piece is of the complex of the models
+               over: _t.Mapping[int, _t.Any], flat: _t.Mapping[int, _t.Any],
+               bridges: _t.Container[int], reach: float, apart: float
+               ) -> tuple[np.ndarray, dict[int, int], np.ndarray]:
+    """``(per piece of his ground its complex, per model of furniture its, per piece
+    whether ``bridges`` alone hold it)`` (:func:`_numbered`).  A piece is of the complex of the models
     that hold more of it than all others do, by the file's outlines and by the plans
     of those ``over`` the ground; one several hold and none so is nobody's (owner
     RULINGS 2026-12-24c; KPHX 33.4327,-112.0340: a plain of 50 ha 7 m up, the station
@@ -974,30 +987,34 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
     taxiway verges with it, and sank 1.3 m).  Furniture (``flat``) goes with the complex
     whose ground most of it lies on, and takes the pieces with it that none holds and
     none is near (KMRY's car park, 36.5859,-121.8475: 1.4 ha with no building, the
-    kerbs of the terminal's front run on over it); -1: nobody's, or near none."""
+    kerbs of the terminal's front run on over it).  No piece is with one for the
+    ground a bridge alone holds (MEASURED KPHX 33.4313,-112.0372: a freeway's ramps, held
+    level to the terminals' height, a step at each); -1: nobody's, or near none."""
     land = np.full(len(pieces), -1)
     if not pieces:
-        return land, {}
+        return land, {}, land >= 0
     his = np.array([s.polygon for s in pieces], object)
-    stated = [(q, int(group[k])) for q, k in zip(
+    stated = [(q, k) for q, k in zip(
         ground.outlines or (), _models_of(pack, ground), strict=False) if k >= 0 <= group[k]]
-    held = stated + [(q, int(group[k])) for k, q in over.items() if group[k] >= 0]
-    geoms = np.array([q for q, _g in held], object)
+    held = stated + [(q, k) for k, q in over.items() if group[k] >= 0]
+    geoms = np.array([q for q, _k in held], object)
     i, j = shapely.STRtree(geoms).query(his, "dwithin", distance=reach)
     at = shapely.area(shapely.intersection(his[i], shapely.buffer(geoms[j], reach)))
-    of = np.array([g for _q, g in held], int)
+    of = np.array([int(group[k]) for _q, k in held], int)
     by = np.zeros((len(pieces), int(of.max(initial=-1)) + 1))
     np.add.at(by, (i, of[j]), at)
     most, every = by.max(axis=1, initial=0.0), by.sum(axis=1)
+    crossed = (every > 0.0) & (np.bincount(i, at * np.array(
+        [k not in bridges for _q, k in held], float)[j], minlength=len(pieces)) <= 0.0)
     land = np.where(2.0 * most > every, by.argmax(axis=1) if by.shape[1] else -1, -1)
     # (the nearest, the largest first)
     i, j = shapely.STRtree(his).query(his, "dwithin", distance=apart)
     by = np.lexsort((shapely.area(his[j]), -shapely.distance(his[i], his[j])))
     i, j = i[by], j[by]
-    stood = np.array(sorted({k for _q, k in stated}), int)
+    stood = np.array(sorted({int(group[k]) for _q, k in stated}), int)
 
     def nearest() -> None:
-        while (new := (land[i] < 0) & (every[i] <= 0.0) & np.isin(land[j], stood)).any():
+        while (new := (land[i] < 0) & (every[i] <= 0.0) & ~crossed[j] & np.isin(land[j], stood)).any():
             land[i[new]] = land[j[new]]
     nearest()
     laid, on = {}, np.zeros((len(pieces), int(land.max(initial=-1)) + 1))
@@ -1010,7 +1027,7 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
     if free.any():
         land[free] = on[free].argmax(axis=1)
         nearest()
-    return land, laid
+    return land, laid, crossed
 
 
 def _moving(ground: Ground, pack: _Pack, group: np.ndarray, piece: _t.Mapping[int, int], z, how,

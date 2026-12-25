@@ -49,6 +49,8 @@ WAY_RULING = "roads.no step along a way (SEATING-CONTRACT C9)"
 WAY_YIELD = "authored_ground.level yields along a way"
 #: ... to the locked airside it meets, as far as the way's grade needs
 WAY_LOCK = "authored_ground.level yields to the locked airside along a way"
+#: his ground is followed to this (m): a level of the author's gives a way no more
+_FOLLOWS_M = 0.1
 
 __all__ = ["pad_road_reach", "pad_grade_release", "RELEASE_SLACK", "Adjacency", "Window",
            "network_windows", "pavement_windows", "way_rows", "wide_place_reach"]
@@ -549,7 +551,9 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     ramp of his 1.1-2.1 m over the apron it runs beside, 45 m.
     So does a ramp of his with no way on it (:func:`_his_ramps`; MEASURED KMRY, its
     foot 1.55 m over the apron).
-    Elsewhere the author's levels never do (the underside map; they stay relative to
+    Elsewhere the author's levels give no more than :data:`_FOLLOWS_M` (MEASURED KPHX
+    33.422686,-112.015170: two pads of his 0.53 m apart that he blends into each
+    other, a road 0.06 m too steep over their edge; more, and they stay relative to
     each other): where levels that stay leave no grade between them the mapped line is
     not on both, and takes no row there, nor on a model's deck
     (``geom/ramp_grade.on_a_deck``: another floor, no ground of the way).
@@ -615,8 +619,9 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
                 apart[q] = [not mine.keys() & {v for v, c in zip(*x, strict=True) if c}
                             for x in zip(t[q].tolist(), u[q].tolist(), strict=True)]
             else:
-                apart[q] = far | (r[q] == 0)
-                mine = here & rank.keys() if not far else set()
+                near = np.abs(off).max() <= _FOLLOWS_M and here & held.keys() <= ref.keys()
+                apart[q] = far | (r[q] == 0) & ~near
+                mine = here & (ref if near else rank).keys() if not far else set()
                 give |= mine
             k = int(np.abs(off).argmax())
             out.append({"kind": kind, "way": str(w.id), "off_m": round(float(off[k]), 3),

@@ -706,3 +706,13 @@ def test_a_rim_vertex_the_walls_line_does_not_carry_is_not_dropped():
              4: ("rim", line, 30.0), 5: ("rim", line, 40.0)}
     w._drop([("ring", 0)], place, {})
     assert 2 in w.seqs["ring", 0]
+
+
+def test_a_corner_the_jogs_dropped_is_no_rim_corner():
+    """KPHX: a corner :meth:`_insert` gave the rim and ``wall_jogs`` took out again has
+    no carrier left; the emit stopped on it."""
+    import types
+
+    from auto_patch_v2.emit.wall_weld import _Weld
+    weld = types.SimpleNamespace(bare=set(), extra={(1, 2): [9]}, carriers={}, seqs={})
+    _Weld._level_rim(weld, set(), ())

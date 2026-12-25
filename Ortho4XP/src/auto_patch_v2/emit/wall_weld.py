@@ -385,7 +385,8 @@ class _Weld(RingJogs, RimOffFloor):
         # (a corner left at its edge's old height stands 2 m under its neighbours:
         # a toothed bank, KPHX 33.436166,-111.993900)
         bare = self.bare | {i for new in self.extra.values() for i in new
-                            if all(k in own and k[0] == "break" for k in self.carriers[i])}
+                            if i in self.carriers and all(
+                                k in own and k[0] == "break" for k in self.carriers[i])}
         rings = [(a, b) for k in self.seqs if k[0] != "break" and k not in own
                  for a, b in self.closed_edges(k)]
         tree = STRtree(self.edge_lines(rings)) if highs else None

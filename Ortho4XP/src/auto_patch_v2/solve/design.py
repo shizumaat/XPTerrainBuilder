@@ -219,8 +219,8 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     retarget: dict = {}
     # one QP-budget memo for every stage-1 pass (``project_runway``, #994)
     budget_memo: dict = {}
-    # one first-QP seed per stage (``solve/warm_seed``, RULINGS 2026-10-19am (a))
-    seed1, seed2 = WarmSeed(), WarmSeed()
+    # stage 1's first-QP seed (``solve/warm_seed``, RULINGS 2026-10-19am (a))
+    seed1 = WarmSeed()
     # #2206 step 4: one §5a LP memo for every stage-1 pass (a retarget moves
     # trend targets, never a hard row; ``feasibility.LpMemo``)
     lp_memo1 = LpMemo()
@@ -367,7 +367,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         planar2, cs, law, {p.v for p in cs.pins} - set(s1_read) if yield_heads else set(),
         lambda cs_x: _solve_stage(planar2, cs_x, law, options, size_out=size_out,
                                   method=method, low_rank=low_rank, fixed=fixed2,
-                                  seed=seed2, label="stage2", follow=follow2))
+                                  label="stage2", follow=follow2))
     for r in yielded:
         r["stage"] = 2
     if follow_rewrite is not None and sol2.z:

@@ -22,9 +22,9 @@ The stage cache (#843, ``pipeline/front_cache.py``) reads them through
 :func:`runtime_digests`.  ``channels`` is the build's TARGET CHANNELS
 (``pipeline/prefix.py`` between the road profile and the shape stage: the
 runway chord, the taxi and apron trends, the EAT reach, the road ramps and
-the coverage join).  They are not cached — they run on every build — but
-the shape stage's record is keyed on what they are handed, so their code
-is part of the shape record's key.
+the coverage join) and the shifts of a pack's authored ground they start
+from.  The channels run inside the shape stage's record, whose key carries
+their code; the record named ``channels`` holds the shifts.
 
 THE BACK HALF (spec §4b.1, §4b.2; #843 step 9): one entry per constraint
 generator, ``constraints.<generator>``, entered at the generator's own

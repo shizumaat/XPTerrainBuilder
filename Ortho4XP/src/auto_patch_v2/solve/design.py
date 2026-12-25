@@ -313,10 +313,15 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     locked.update(levels)
     if stage1 is not None:
         # ... and one the full map alone carries lies on stage 1's surface or on
-        # its edge; the count of what is left to stage 2 is reported
+        # its edge; the count of what is left to stage 2 is reported.  (Not on the
+        # fill where the full map has a deck: the road's levels under it are on its
+        # ring.  MEASURED KPHX: an apron corner beside it locked 2.95 m down)
         from ..geom.triangulate import stage_surface
+        from ..model.deck_withheld import FILL_MARK
         new = sorted(air - locked.keys())
-        on = stage_surface(stage1, [planar.vertices[v].xy for v in new], airside_stage_roles(law),
+        paved = airside_stage_roles(law)
+        on = stage_surface(stage1, [planar.vertices[v].xy for v in new],
+                           lambda f: f.role in paved and FILL_MARK not in f.ref,
                            float(law.tables.emit.identity.weld_spacing_m))
         locked.update((v, float(z)) for v, z in zip(new, on, strict=True) if z == z)
         stage1.report["airside_unlocked"] = len(air - locked.keys())

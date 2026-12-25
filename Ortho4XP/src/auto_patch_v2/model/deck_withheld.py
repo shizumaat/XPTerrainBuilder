@@ -10,7 +10,11 @@ from __future__ import annotations
 import contextlib
 import typing as _t
 
-__all__ = ["withheld", "no_bridge_arm"]
+__all__ = ["FILL_MARK", "withheld", "no_bridge_arm"]
+
+#: the evidence mark of the cell stage 1's map fills a withheld deck's ring with
+#: (``planar/deck_airside``; and of every cell the ring cut)
+FILL_MARK = "deck_fill"
 
 #: THE NO-BRIDGE MEASUREMENT ARM (``tools/v2_solve_replay.py --no-bridge``,
 #: never a build): the full map withholds its generated decks too, so the

@@ -612,10 +612,11 @@ def _strip_levels(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float], ou
     that same level hides no wall."""
     import shapely
 
+    from ..law.tables import airside_stage_roles
     from .unrouted_pavement import _face_poly
     vx, faces = planar.vertices, planar.faces
     own = {k for k, f in faces.items() if ours(f)}
-    roles = law.tables.precedence.roles
+    air = airside_stage_roles(law)
     step = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     # (a line along an edge lies in the face, by the map's grid)
     grid = float(law.tables.emit.identity.min_distinct_spacing_m) / 10.0
@@ -637,8 +638,7 @@ def _strip_levels(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float], ou
     at = np.array([v for v, q in vx.items() if v not in fixed and own.intersection(
         q.incident_faces) and beside.issuperset(q.incident_faces)], int)
     ends, edges = _edges_of(planar, {v: vx[v].xy for v in fixed},
-                            lambda f: f.role == "object_pad" or roles[f.role].value
-                            and roles[f.role].side == "airside")
+                            lambda f: f.role == "object_pad" or f.role in air)
     if not len(at) or not len(walls) or not ends:
         return {}
     over = shapely.union_all([_face_poly(planar, k) for k in sorted(own)]).buffer(grid)
@@ -680,14 +680,15 @@ def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
                     levels: _t.Mapping[int, float]) -> tuple[ConstraintSet, dict[str, _t.Any]]:
     """:func:`_strip_levels` as LEVELS, a pad of ours' (``[design] level_ranks``):
     where a senior level (the author's, a deck's) says otherwise it stands
-    (``senior``).  Where a road's grade does not lead from one to the level next to
-    it (two grounds that disagree, or a level with no wall between) neither end is
-    held, and none of its rows names the survey: the grade alone sets it
-    (``transition``, a counted warning)."""
+    (``senior``).  Where a road's grade does not lead to it from another fixed level
+    along the pavement (``pad_road_reach.network_windows``: two grounds that disagree,
+    a pad below with no wall between), nor from one of these to the next, it is not
+    held and no row of it names the survey: the grade alone sets it (``transition``)."""
     from ..law.tables import role_cap, standing_levels
     from ..model.structures import OBJECT_FLOOR_REF
     from ..model.wall_reach import is_wall_slope_ref
     from .groundside import groundside_face_roles
+    from .pad_road_reach import network_windows
     vx = planar.vertices
     paved = frozenset(groundside_face_roles(law))
     decks = {d.ref for tn in getattr(planar, "structures", ()) or () for d in tn.decks}
@@ -706,14 +707,24 @@ def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
     senior = {v for v, z in strip.items() if held[v] != z}
     cap = role_cap(law, "service_road").longitudinal
     tol = float(law.tables.emit.cockpit.visual_m) / 10.0
-    known, free = {**fixed, **{v: z for v, z in strip.items() if v not in senior}}, set()
-    for a, b in _edges_of(planar, {v: vx[v].xy for v in known}, ours)[0]:
-        if abs(known[a] - known[b]) > max(tol, cap * exact.dist(vx[a].xy, vx[b].xy)):
-            free |= {a, b} & strip.keys()
+    runs: dict[int, list[tuple[int, float, float]]] = {}
+    free: set[int] = set()
+    for a, b in _edges_of(planar, {v: q.xy for v, q in vx.items()}, ours)[0]:
+        d = exact.dist(vx[a].xy, vx[b].xy)
+        runs.setdefault(a, []).append((b, d, cap))
+        runs.setdefault(b, []).append((a, d, cap))
+        if a in strip and b in strip and abs(strip[a] - strip[b]) > max(tol, cap * d):
+            free |= {a, b}
+    free |= {v for v, w in network_windows(runs, fixed).items()
+             if v in strip and not w.lo - tol <= strip[v] <= w.hi + tol}
+    free -= senior
     rep = {"recognised": len(strip), "senior": len(senior), "transition": len(free),
            "pinned": len(strip.keys() - senior - free)}
     if not strip:
         return cs, rep
+    print(f"[wall-strip] roads and lots level up to a wall: {rep['pinned']} of {len(strip)} "
+          f"vertices; {len(senior)} at a senior level, {len(free)} left to a road's grade "
+          f"between two levels (strip_transition)")
 
     def survey(r) -> bool:
         return r.source.generator in (GEN, "bridge_span_release") and row_vertex(r.source) in free

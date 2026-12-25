@@ -190,22 +190,24 @@ def test_airside_the_full_map_alone_carries_takes_stage_ones_edge():
         faces={0: types.SimpleNamespace(ring=(0, 1, 2, 3), holes=(), role="apron"),
                1: types.SimpleNamespace(ring=(1, 4, 5, 2), holes=(), role="service_road")},
         ring_vertices=lambda ring: ring)
+    apron = lambda f: f.role == "apron"  # noqa: E731
     stage1 = types.SimpleNamespace(pm=pm, cs=ConstraintSet(),
                                    solved={0: 100.0, 1: 101.0, 2: 101.0, 3: 100.0})
     pts = [(5.0, 5.0), (2.5, -0.4), (2.5, -3.0), (19.5, 5.0)]
-    got = stage_surface(stage1, pts, {"apron"}, 1.0)
+    got = stage_surface(stage1, pts, apron, 1.0)
     assert list(got[:2]) == [pytest.approx(100.5), pytest.approx(100.25)]
     assert got[2] != got[2] and got[3] != got[3]
     assert stage_surface(stage1, pts)[1] != stage_surface(stage1, pts)[1]    # its faces alone
-    # KPHX 33.436166, -111.992604: a road face with a low pad's pins fills in no
-    # airside vertex -- beside the apron it takes the apron's edge, further it is unsaid
+    # KPHX 33.436166, -111.992604: a face with a low pad's pins (the fill a deck
+    # stands in for) fills in no airside vertex -- beside the apron it takes the
+    # apron's edge, further it is unsaid
     stage1.cs = ConstraintSet(pins=(Pin(4, 95.0, Source("t", "low")), Pin(5, 95.0, Source("t", "low"))))
-    beside, out = stage_surface(stage1, [(10.8, 5.0), (15.0, 5.0)], {"apron"}, 1.0)
+    beside, out = stage_surface(stage1, [(10.8, 5.0), (15.0, 5.0)], apron, 1.0)
     assert beside == pytest.approx(101.0) and out != out
     assert stage_surface(stage1, [(15.0, 5.0)])[0] == pytest.approx(98.0)
     stage1.cs = ConstraintSet()
     stage1.solved = {}
-    assert all(h != h for h in stage_surface(stage1, pts, {"apron"}, 1.0))
+    assert all(h != h for h in stage_surface(stage1, pts, apron, 1.0))
 
 
 def test_the_deck_axis_runs_along_its_route_whatever_its_seats_say():

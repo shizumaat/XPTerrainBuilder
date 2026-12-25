@@ -26,12 +26,10 @@ import typing as _t
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
-from ..model.deck_withheld import no_bridge_arm, withheld
+from ..model.deck_withheld import FILL_MARK, no_bridge_arm, withheld
 
 __all__ = ["withheld", "fill_rings", "drop_bores", "FILL_MARK", "no_bridge_arm"]
 
-#: the evidence mark of a ring's fill cell (and of every cell the ring cut)
-FILL_MARK = "deck_fill"
 
 def _carried(cells, polys, ring: Polygon, air: _t.AbstractSet[str]):
     """The airside cell the ring carries most of (its overlap with the ring

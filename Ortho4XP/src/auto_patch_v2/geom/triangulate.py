@@ -23,6 +23,7 @@ exactly.
 """
 from __future__ import annotations
 
+import types as _types
 import typing as _t
 
 import numpy as np
@@ -85,33 +86,32 @@ def face_triangles(xy: _t.Mapping[int, XY], ring: _t.Sequence[int],
     return out
 
 
-def stage_surface(stage1, pts, airside: _t.Collection[str] = (),
+def stage_surface(stage1, pts, says: _t.Callable[[_t.Any], bool] | None = None,
                   weld_m: float = 0.0) -> np.ndarray:
     """Stage 1's solved surface (:func:`surface_at`; its pins, then its answer)
     at frame points ``pts``: the level of an airside vertex the full map alone
     carries.  ``stage1``: ``pipeline/stage_one_map.StageOne``, duck-typed.
-    With ``airside`` roles a face of any other role says nothing (its pins are
-    groundside's: KPHX, an apron corner filled in 2.95 m down on a low pad), and a
-    point off the levelled faces but within ``weld_m`` of an airside face's edge
-    IS on that edge (each map snaps the points it nodes
-    an edge at to the lattice, so one map's fall just outside the other's) and
-    takes the edge's level at its foot."""
-    z = np.full(len(stage1.pm.vertices), np.nan)
+    Of its faces those ``says`` takes alone say anything (all, with none), and a
+    point off them but within ``weld_m`` of the edge of one IS on that edge (each
+    map snaps the points it nodes an edge at to the lattice, so one map's fall just
+    outside the other's) and takes the edge's level at its foot."""
+    pm = stage1.pm
+    z = np.full(len(pm.vertices), np.nan)
     for v, h in (*((p.v, p.z) for p in stage1.cs.pins), *stage1.solved.items()):
         z[v] = h
+    if says is not None:
+        pm = _types.SimpleNamespace(vertices=pm.vertices, ring_vertices=pm.ring_vertices, faces={
+            k: f for k, f in pm.faces.items() if says(f)})
     xy = np.reshape(list(pts), (-1, 2))
-    out, role = surface_at(stage1.pm, z, *xy.T)
-    if airside:
-        out[~np.isin(role.astype(str), list(airside))] = np.nan
+    out = surface_at(pm, z, *xy.T)[0]
     off = np.flatnonzero(np.isnan(out))
-    if len(off) and airside:
+    if len(off) and says is not None:
         import shapely
-        rings = [list(stage1.pm.ring_vertices(r)) for f in stage1.pm.faces.values()
-                 if f.role in airside for r in (f.ring, *f.holes)]
+        rings = [list(pm.ring_vertices(r)) for f in pm.faces.values() for r in (f.ring, *f.holes)]
         ends = np.array([e for r in rings for e in zip(r, r[1:] + r[:1], strict=True)
                          if not np.isnan(z[list(e)]).any()], int).reshape(-1, 2)
         lines = shapely.linestrings(np.reshape(
-            [[stage1.pm.vertices[v].xy for v in e] for e in ends.tolist()], (-1, 2, 2)))
+            [[pm.vertices[v].xy for v in e] for e in ends.tolist()], (-1, 2, 2)))
         at = shapely.points(xy[off])
         i, k = shapely.STRtree(lines).query_nearest(at, max_distance=weld_m, all_matches=False)
         t = shapely.line_locate_point(lines[k], at[i], normalized=True)

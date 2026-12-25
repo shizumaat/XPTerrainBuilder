@@ -1,27 +1,16 @@
-"""The cliff overlay drawn with X-Plane's own terrain (#2096, ``xplane`` arm).
+"""X-Plane's own rock for the cliff overlay (#2096).
 
-The ``synth`` arm (``O4_Cliff_DSF``) gives each cliff region a texture made
-from the tile's photos.  This arm instead draws the cliff overlay with the
-terrain X-Plane's DEFAULT mesh puts at that spot: the landclass ``.ter`` of
-the default Global Scenery DSF (``O4_Default_Terrain_Map``), referenced by
-its library path, so the simulator picks the regional variant and its own
-slope textures.  Those terrains are ``PROJECTED`` (top-down, like the photo)
-but carry ``AUTO_SLOPE_HILL`` / ``AUTO_SLOPE_CLIFF`` directives: past
-~57-62 degrees X-Plane swaps in a rock-cliff texture aligned with the slope
-heading (``AUTO_SLOPE_HEADING``), W x H projected metres (e.g. 2160 x
-1080 m) of a face-on rock photo, so X-Plane itself stretches it down the
-fall line by ``H / (W cos a)``; the ``xpface`` arm lays it W x H on the
-face instead (:class:`_CliffTexture`).
-
-The overlay is X-Plane's own overlay form: a flag-2 patch whose points have
-7 planes ``(lon, lat, elev, nx, ny, s, t)``, ``(s, t)`` reading the
-terrain's ``BORDER_TEX`` (a ramp along ``s``: 0 transparent, 1 opaque), so
-``s`` is the node's alpha and the cliff fades into the photo.  No texture is
-made or shipped; the terrain lives in the simulator's library.
+* :func:`rock_picture` -- a picture of steep rock, planted or bare, that the
+  overlay draws on the tile's steep faces in the photo's colours;
+* the landclass textures the rocks in the sea are drawn in
+  (``O4_Cliff_Rocks``): the ``.ter`` X-Plane's DEFAULT mesh puts at that spot
+  (the default Global Scenery DSF, ``O4_Default_Terrain_Map``) names a
+  texture for flat, hilly (``AUTO_SLOPE_HILL``) and cliff
+  (``AUTO_SLOPE_CLIFF``) ground.  X-Plane projects them from above; the
+  overlay lays them W x H metres on the face (:class:`_CliffTexture`).
 """
 from __future__ import annotations
 
-import array
 import os
 import struct
 from collections import Counter
@@ -31,13 +20,8 @@ import numpy
 import O4_Default_Terrain_Map as DEFTER
 import O4_UI_Utils as UI
 
-__all__ = ["MATERIAL_KEYS", "PLANES", "emit_library_overlays",
-           "install_texture", "region_cliff_textures", "region_slope_bands",
-           "scenery_dir"]
-
-#: Plane count of an overlay point on a projected terrain with a border.
-PLANES = 7
-
+__all__ = ["MATERIAL_KEYS", "install_texture", "region_cliff_textures",
+           "region_slope_bands", "rock_picture", "scenery_dir"]
 
 def scenery_dir():
     """The Custom Scenery folder set in the app (``custom_scenery_dir``):
@@ -66,59 +50,7 @@ def _triangle_terrains(terrain_map, lonlat):
     return [p or fallback for p in out]
 
 
-def emit_library_overlays(tile, layout, tri_idx, lonlat, node_icoords,
-                          idx_node_to_idx_pool, point_pools, band_base,
-                          textured_tris, dico_terrains, overlay_terrains):
-    """Draw ``layout``'s triangles as overlay patches of the default
-    landclass terrain; return the ``bTERT`` bytes of the terrains added
-    (empty when the default Global Scenery DSF cannot be read)."""
-    terrain_map = DEFTER.DefaultTerrainMap.from_tile(tile.lat, tile.lon,
-                                                     scenery_dir())
-    if terrain_map is None:
-        UI.lvprint(1, "WARNING: cliff_textures=xplane needs the default "
-                      "Global Scenery DSF of this tile; no cliff overlay.")
-        return b""
-    terrains = _triangle_terrains(terrain_map, lonlat[layout.tris])
-    if not any(terrains):
-        return b""
-    UI.vprint(1, "-> Cliff faces (X-Plane terrain): %d terrain(s): %s"
-              % (len(set(terrains)), ", ".join(
-                  "%s x%d" % (p.rsplit("/", 1)[-1], n)
-                  for p, n in Counter(terrains).most_common(4))))
-    bTERT = b""
-    slots = {}
-    alpha = numpy.clip(layout.alpha, 0.0, 1.0)
-    for t, path in zip(layout.tris.tolist(), terrains, strict=True):
-        if not path:
-            continue
-        key = ("cliff-xp", path)
-        if key not in dico_terrains:
-            dico_terrains[key] = len(dico_terrains)
-            overlay_terrains.add(dico_terrains[key])
-            textured_tris[dico_terrains[key]] = {}
-            bTERT += bytes(path + "\0", "ascii")
-        terrain = textured_tris[dico_terrains[key]]
-        tri_p = array.array("H")
-        for n in (tri_idx[t, 0], tri_idx[t, 2], tri_idx[t, 1]):
-            n = int(n)
-            if n not in slots:
-                pool, pos = point_pools.slot(idx_node_to_idx_pool[n]
-                                             + band_base)
-                point_pools.points[pool].extend(
-                    node_icoords[5 * n: 5 * n + 5])
-                point_pools.points[pool].extend(
-                    (int(round(float(alpha[n]) * 65535)), 0))
-                slots[n] = (pool, pos)
-            tri_p.extend(slots[n])
-        if tri_p[0] == tri_p[2] == tri_p[4]:
-            terrain.setdefault(tri_p[0], array.array("H")).extend(
-                (tri_p[1], tri_p[3], tri_p[5]))
-        else:
-            terrain.setdefault("cross-pool", array.array("H")).extend(tri_p)
-    return bTERT
-
-
-# ── the ``xpface`` arm: X-Plane's cliff texture, laid in face charts ────
+# ── X-Plane's textures ─────────────────────────────────────────────────
 
 #: The scenery pack whose library.txt carries the landclass terrains.
 _WORLD_TERRAIN = os.path.join("Resources", "default scenery",
@@ -150,6 +82,24 @@ def _world_library(xplane_root):
                 out.setdefault(f[1], os.path.normpath(
                     os.path.join(root, f[2])))
     return out
+
+
+#: Pictures of steep rock with plants on it, and bare.
+_ROCKS = {True: "rock_tmp_wet_steep_d.dds", False: "rock_cld_dry_steep_d.dds"}
+
+
+def rock_picture(tile, planted):
+    """X-Plane's picture of steep rock as (h, w, 3) uint8 RGB; an OSError
+    when the X-Plane install or the file cannot be found."""
+    import O4_Overlay_Utils as OVL
+    from PIL import Image
+    root = DEFTER.xplane_root_of(OVL.source_dsf(tile.lat, tile.lon,
+                                                scenery_dir()))
+    if not root:
+        raise FileNotFoundError("no X-Plane install")
+    with Image.open(os.path.join(root, _WORLD_TERRAIN, "textures10", "soil",
+                                 _ROCKS[planted])) as image:
+        return numpy.asarray(image.convert("RGB"))
 
 
 #: ``.ter`` lines of the landclass that are carried into the cliff terrain:
@@ -279,14 +229,13 @@ def _dds_size(path):
     return (columns, rows) if rows and columns else None
 
 
-def _region_landclasses(tile, lonlat, region_tris, warn, on_patch=None):
+def _region_landclasses(tile, lonlat, region_tris, warn):
     """Per region, the physical ``.ter`` of the landclass the default DSF
     has under most of its triangles, or, when that one has no cliff
     texture (water, a flat class), of the nearest landclass of the tile
-    that has one (None when none has; never for a region with a triangle
-    of ``on_patch`` (m,) bool, airport ground); an empty list
-    when the default DSF or the X-Plane install cannot be read (``warn``
-    then names the arm that needed it)."""
+    that has one (None when none has); an empty list when the default
+    DSF or the X-Plane install cannot be read (``warn`` then names what
+    needed it)."""
     terrain_map = DEFTER.DefaultTerrainMap.from_tile(tile.lat, tile.lon,
                                                      scenery_dir())
     root = getattr(terrain_map, "_xplane_root", None)
@@ -302,8 +251,7 @@ def _region_landclasses(tile, lonlat, region_tris, warn, on_patch=None):
         path = Counter(paths).most_common(1)[0][0] if paths else ""
         out.append(library.get(path))
     bare = [r for r, texture in enumerate(_per_landclass(out, _cliff_texture))
-            if texture is None and not (
-                on_patch is not None and on_patch[region_tris[r]].any())]
+            if texture is None]
     for r, ter in zip(bare, _nearest_cliff_landclasses(
             terrain_map, library, [lonlat[region_tris[r]] for r in bare]),
             strict=True):
@@ -336,22 +284,21 @@ def _per_landclass(ters, read):
     return [seen[ter] for ter in ters]
 
 
-def region_cliff_textures(tile, lonlat, region_tris, on_patch=None):
+def region_cliff_textures(tile, lonlat, region_tris):
     """Per region, the cliff texture of its landclass
     (:func:`_region_landclasses`; None when it has none); ``lonlat`` is
     every mesh triangle's (3, 2) lon, lat.  An empty list when the default
     DSF or the X-Plane install cannot be read."""
     return _per_landclass(_region_landclasses(
-        tile, lonlat, region_tris, "cliff_textures=xpface", on_patch),
+        tile, lonlat, region_tris, "cliff_textures=xpface"),
         _cliff_texture)
 
 
-def region_slope_bands(tile, lonlat, region_tris, on_patch=None):
+def region_slope_bands(tile, lonlat, region_tris):
     """Per region, the :class:`_SlopeBands` of the same landclass as
     :func:`region_cliff_textures` (None when it has none)."""
     return _per_landclass(_region_landclasses(
-        tile, lonlat, region_tris, "the cliff overlay's slope bands",
-        on_patch),
+        tile, lonlat, region_tris, "the cliff overlay's slope bands"),
         _slope_bands)
 
 

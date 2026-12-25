@@ -1216,14 +1216,12 @@ def _build_dsf_body(tile, download_queue):
         # 5-plane physical default-terrain band (see banding note above).
         dsf_pool_plane[3 * pool_nbr : 4 * pool_nbr] = 5
     # Cliff faces (#2096, option ``cliff_textures``, default ``xpface``,
-    # full_ortho only): one more band after the others (9 planes ``synth``
-    # / ``xpface``, 7 ``xplane``); none where the arm cannot run.
-    cliff_arm = CLIFF.tile_arm(tile, texture_mode)
-    cliff_on = cliff_arm is not None
-    tile.cliff_plan = None
+    # full_ortho only): one more band of 9 planes after the others; none
+    # where X-Plane's textures cannot be read.
+    cliff_on = CLIFF.tile_arm(tile, texture_mode) is not None
     if cliff_on:
         dsf_pool_plane, cliff_band = CLIFF.add_cliff_band(
-            dsf_pool_plane, pool_nbr, cliff_arm)
+            dsf_pool_plane, pool_nbr)
         dsf_pool_nbr = len(dsf_pool_plane)
     # Every new point takes its slot through ``point_pools.slot``, which rolls
     # a full band pool (65,536 points: a 16-bit index) over to an overflow
@@ -2032,15 +2030,14 @@ def _build_dsf_body(tile, download_queue):
         deferred_water_painted.clear()
 
     if cliff_on:
-        (cliff_tert, tile.cliff_plan) = CLIFF.emit_cliff_overlays(
+        bTERT += CLIFF.emit_cliff_overlays(
             tile,
             numpy.asarray(node_coords, dtype=float).reshape(-1, 5)[:nbr_nodes],
             numpy.asarray(tri_idx).reshape(-1, 3)[:nbr_tris],
             numpy.asarray(tri_types)[:nbr_tris],
             node_icoords, idx_node_to_idx_pool, pool_param, point_pools,
             cliff_band, pool_nbr, dico_customzl, textured_tris,
-            dico_terrains, overlay_terrains, cliff_arm, patch_tris)
-        bTERT += cliff_tert
+            dico_terrains, overlay_terrains, patch_tris)
 
     # Cold/warm telemetry for the tile time model (read by the engine
     # session when it records this build's step timings).

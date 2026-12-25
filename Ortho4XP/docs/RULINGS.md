@@ -11988,3 +11988,9 @@ RULE. Inside a complex the objects alone give the levels: the ground between its
 Owner (Noah), verbatim, 2026-12-24T17:36Z, on KPHX 24th Street as one piece (picture `handoff_1224/onepiece/st24_tile.jpg`): "I was only expecting the train station to be lifted, not rows of cars or the buildings to the north that are not connected, can we tell those apart and let them sit on their terrain and just grade the lot gently up to the train station?"
 
 RULE. The rail track joins the station to the terminals; rows of cars, walls and buildings that are not connected to it are no part of that complex and stand on their own terrain, and the ground round the station grades gently up to it.
+
+## 2026-12-25a — OWNER: OUR GROUND FOLLOWS THE AUTHOR'S EVERYWHERE HE SHAPED IT (restates 2026-12-23g and 2026-12-24a for roads, lots and banks)
+
+Owner (Noah), verbatim, 2026-12-25T08:19Z, on KMRY and KPHX in 1.0.642: "Shouldn't we be following the authors ground everywhere they shaped it?"
+
+RULE. Where the author shaped the ground, roads, lots and open ground take his shape; we grade by ourselves only where he shaped nothing. Airside pavement is still solved first within the grade law, and what is not connected to the complex stays on its terrain (2026-12-24c).

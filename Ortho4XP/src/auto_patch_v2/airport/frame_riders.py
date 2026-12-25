@@ -51,14 +51,15 @@ from __future__ import annotations
 import dataclasses as _dc
 import math
 import os
+import re
 import typing as _t
 
 import numpy as np
 
-from ..geom.place_matrix import ll_authored
+from ..geom.place_matrix import authored_ll, ll_authored
 
 __all__ = ["frame_rider_seats", "FRAME_RIDER", "MOVE_MIN_M", "DECK_RIDER",
-           "frame_moves", "rider_seats", "over_objects"]
+           "frame_moves", "rider_seats", "over_objects", "PATH_RIDER", "path_seats"]
 
 #: the ``MslSeat.why`` the lifted half writes
 FRAME_RIDER = "frame_rider"
@@ -342,6 +343,158 @@ def rider_seats(rows: _t.Sequence[_t.Any], candidates: _t.Iterable[int],
     if counts is not None:
         counts["deck_riders_moved"] = counts.get("deck_riders_moved", 0) + len(out)
         counts["deck_rider_frames"] = len(frames)
+    return tuple(out)
+
+
+# ── the moving half: a model that drives a path on what the complex holds ──
+
+#: the ``MslSeat.why`` of a row set down on the track its path runs on
+PATH_RIDER = "path_rider"
+#: the converter's copy of a moving model with its path on X-Plane's terrain
+_ON_TERRAIN = re.compile(r"_rt_[0-9a-f]{10}(?=\.obj$)")
+#: places read along a path, and across it (half a car's width each side)
+_PATH_PLACES, _PATH_ACROSS_M = 200, (-1.5, -0.75, 0.0, 0.75, 1.5)
+#: only where a path runs level does its height over a track say nothing of how
+#: well the two agree in plan (MEASURED KPHX: two of the four trains run 14 m
+#: behind the track's own ramps in the author's file, 1 m off it there)
+_PATH_LEVEL = 0.005
+#: a path whose level stretches differ by less than this is over every level
+#: floor at one height, and names none
+_PATH_RELIEF_M = 1.0
+#: how evenly a track lies under a path, and over how much of its level length
+_PATH_OFF_M, _PATH_SHARE = 0.15, 0.6
+
+
+def _track_deck(_state: _t.Any, path: str) -> "_Deck | None":
+    return _Deck.read(path, components=False)
+
+
+def _moving_part(path: str) -> "tuple | None":
+    """``(low, high, keys)`` of a moving model: the box it is drawn in at rest
+    and the translations of its longest path; ``None``: it is drawn nowhere, or
+    goes nowhere."""
+    from .obj8 import parse_obj8
+    tables: list[list] = [[]]
+    try:
+        with open(path, "rb") as fh:
+            for ln in map(bytes.lstrip, fh):
+                if ln.startswith(b"ANIM_trans_begin"):
+                    tables.append([])
+                elif ln.startswith(b"ANIM_trans_key"):
+                    tables[-1].append([float(v) for v in ln.split()[2:5]])
+        g = parse_obj8(path, at_rest=True)
+    except (OSError, ValueError):
+        return None
+    keys = np.array(max(tables, key=len), float).reshape(-1, 3)
+    if not len(g.solid) or len(keys) < 2:
+        return None
+    v = g.vertices[g.solid].reshape(-1, 3)
+    return v.min(0), v.max(0), keys
+
+
+def _path_places(parts: _t.Sequence[tuple]) -> "np.ndarray | None":
+    """``(n, across, 3)``, the authored ``(x, y, z)`` under a model of ``parts``
+    at the places its path runs level; ``None``: it goes no further than its
+    own length.  It is read under the lowest part nearest the point the path
+    carries (a car: a train at rest on a bend has the middle of its box beside
+    the track)."""
+    lo = np.min([p[0] for p in parts], axis=0)
+    hi = np.max([p[1] for p in parts], axis=0)
+    keys = max((p[2] for p in parts), key=len)
+    if np.hypot(*np.ptp(keys, axis=0)[[0, 2]]) <= np.hypot(*(hi - lo)[[0, 2]]):
+        return None
+    mid = min(((p[0] + p[1]) / 2.0 for p in parts if p[0][1] <= lo[1] + _PATH_OFF_M),
+              key=lambda c: np.hypot(c[0], c[2]))
+    along = np.r_[0.0, np.cumsum(np.hypot(*np.diff(keys, axis=0)[:, [0, 2]].T))]
+    at = np.linspace(0.0, along[-1], _PATH_PLACES)
+    path = np.c_[tuple(np.interp(at, along, keys[:, k]) for k in range(3))]
+    run = np.gradient(path, at, axis=0)
+    level = np.abs(run[:, 1]) <= _PATH_LEVEL
+    side = np.c_[-run[:, 2], np.zeros(len(run)), run[:, 0]]
+    out = (path + (mid[0], lo[1], mid[2]))[:, None, :] \
+        + side[:, None, :] * np.array(_PATH_ACROSS_M)[None, :, None]
+    return out[level]
+
+
+def _over_track(places: np.ndarray, m: _t.Any, decks: _t.Sequence[tuple]) -> "float | None":
+    """How far the path ``places`` of the row ``m`` runs over the highest top
+    of ``decks`` (``(row, _Deck)``) that lies evenly under it, or ``None``.
+    The decks are rigid, so it is one height; a track that is bent says one
+    per place."""
+    n, across = places.shape[:2]
+    at = places.reshape(-1, 3)
+    if not n or np.ptp(at[:, 1]) < _PATH_RELIEF_M:
+        return None
+    lat, lon = authored_ll(m.lat, m.lon, m.heading_deg, at[:, 0], at[:, 2])
+    of, over = [], []
+    for d, deck in decks:
+        x, z = ll_authored(d.lat, d.lon, d.heading_deg, lat, lon)
+        for k in np.flatnonzero(x * x + z * z <= deck.reach ** 2):
+            ys = deck.heights(float(x[k]), float(z[k]))[0]
+            of.append(np.full(len(ys), k // across))
+            over.append(m.elevation + at[k, 1] - d.elevation - ys)
+    if not of:
+        return None
+    k, gap = np.concatenate(of), np.concatenate(over)
+    for g in np.unique(np.round(gap, 2)):           # (the highest top first)
+        if len(np.unique(k[np.abs(gap - g) <= _PATH_OFF_M])) >= _PATH_SHARE * n:
+            # (the beam under a running surface is as even as the surface; of a
+            # surface and the guide rail along it the wheels are on the surface)
+            near = np.round(gap[(gap >= g - _PATH_OFF_M) & (gap <= g + 3.0 * _PATH_OFF_M)], 2)
+            each, of_each = np.unique(near, return_counts=True)
+            return float(each[2 * of_each >= of_each.max()].max())
+    return None
+
+
+def path_seats(seats: _t.Sequence[_t.Any], root: str,
+               others: _t.Callable[[], _t.Sequence[_t.Any]] = tuple,
+               counts: "dict | None" = None) -> tuple:
+    """``seats`` (the rows a complex moves, one DSF's) with each moving model
+    drawn as its author drew its path, and set down on the track it runs on.
+    ``others``: the complex's rows of the pack's other DSFs, asked for only
+    where a path of this one needs its track (a track crosses a tile's edge)."""
+    from .pool import map_files
+
+    def full(res: str) -> str:
+        return os.path.join(root, *res.replace("\\", "/").split("/"))
+    out, lost = list(seats), 0
+    for i, m in enumerate(out):
+        his = _ON_TERRAIN.sub("", m.resource)
+        if his != m.resource:
+            if os.path.isfile(full(his)):
+                out[i] = _dc.replace(m, new_resource=his)
+            else:
+                lost += 1
+    drawn = sum(bool(m.new_resource) for m in out)
+    riders: dict[tuple, list[int]] = {}
+    for i, m in enumerate(out):
+        riders.setdefault((m.lat, m.lon, m.heading_deg, m.elevation), []).append(i)
+    paths = {}
+    for at, rows in riders.items():
+        parts = [p for i in rows if out[i].new_resource
+                 for p in [_moving_part(full(out[i].new_resource))] if p is not None]
+        got = _path_places(parts) if parts else None
+        if got is not None:
+            paths[at] = got
+    set_down = 0
+    if paths:
+        still = [m for m in (*out, *others())
+                 if (m.lat, m.lon, m.heading_deg, m.elevation) not in paths]
+        files = sorted({m.resource for m in still if m.resource.lower().endswith(".obj")})
+        read = dict(zip(files, map_files(_track_deck, [full(f) for f in files],
+                                         what="tracks under moving models"), strict=True))
+        decks = [(m, d) for m in still for d in [read.get(m.resource)] if d is not None]
+        for at, got in paths.items():
+            m = out[riders[at][0]]
+            over = _over_track(got, m, decks)
+            if over is not None:
+                set_down += 1
+                for i in riders[at]:
+                    out[i] = _dc.replace(out[i], why=PATH_RIDER, elevation=round(
+                        out[i].elevation - over, 4))
+    if counts is not None:
+        counts.update(path_rows_as_authored=drawn, path_riders=len(paths),
+                      path_riders_on_track=set_down, path_rows_without_author=lost)
     return tuple(out)
 
 

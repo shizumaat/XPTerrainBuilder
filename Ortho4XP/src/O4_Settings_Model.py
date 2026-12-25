@@ -373,7 +373,7 @@ _LAYOUT: list = [
         ("use_decal_on_terrain", "Add fine ground detail up close?", "tile", False,
          "Noticeable at very low altitude."),
         ("cliff_textures", "What should cover steep cliff faces?", "tile", False,
-         "X-Plane's own rock by default, instead of the photo stretched down the face."),
+         "X-Plane's own rock in the photo's colors by default, on near-vertical faces only."),
         ("normal_map_strength", "Normal map strength", "tile", True, ""),
         ("ovl_exclude_pol", "Exclude overlay polygon types", "app", True, ""),
         ("ovl_exclude_net", "Exclude overlay road types", "app", True, ""),

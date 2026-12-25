@@ -55,6 +55,9 @@ of the rebake plan (a bridge plate with its sidecar ``deck_anchors``, a cut
 bridge, a free or a kept deck), read by T3 on the object's row AS WRITTEN --
 or, the row left as authored, as X-Plane drapes it -- with the way's bar the
 contract's 0.05 m on a road too (ground where no way meets the end: 0.5 m).
+A pack that ships its own ground has no unit in the plan: every end of its bridges
+and every level laid at a road bridge's end is read off the sidecar
+(:func:`landing_rows`), the mesh on a grid before the end against the deck's height.
 
 ROADS (G4): :func:`road_decks` gives the gate's road layer each judged
 plate's ring: a road sample inside is not read (the mesh there is the cut
@@ -77,7 +80,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 __all__ = ["T1_BAR_M", "T2_SLACK_M", "THROUGH_M", "GRID_M", "Plate", "DeckTrench", "Reading",
            "deck_trenches", "claimed_decks", "trench_row", "road_decks",
-           "bridge_end_rows", "print_row"]
+           "bridge_end_rows", "landing_rows", "print_row"]
 
 M_PER_DEG = 111320.0
 #: T1 / T5: a member or rider off its deck's displacement by more than this
@@ -88,6 +91,8 @@ T2_SLACK_M = 0.3
 THROUGH_M = 0.05
 #: T2: the grid under every plate
 GRID_M = 2.0
+#: the ground at a bridge's end is read this often (m)
+LANDING_GRID_M = 1.0
 #: a residual under this is reported, never failed (``drawn_check``)
 _MATERIALITY_M = 0.01
 #: a plate top is read this far inside its ring
@@ -1143,7 +1148,45 @@ def bridge_end_rows(sidecar: dict, rebake: dict, rd: Reading, zero) -> list:
                     "fails": [f"C4 {f[3:]}" for f in fails] if read
                     else [],
                     "verdict": "FAIL" if fails else "PASS" if read else "NOT MEASURED"})
-    return list(rows.values())
+    return [*rows.values(), *landing_rows(sidecar, rd.sample)]
+
+
+def landing_rows(sidecar: dict, sample) -> list:
+    """One BRIDGE END row per ``authored_ground.landings`` record of ``sidecar``
+    (``constraints/authored_ground.record``): ``sample(lat, lon)``, the ground,
+    every :data:`LANDING_GRID_M` over the record's plan, off its edge, against the
+    height it should have, on the contract's one bar; a plan ``sample`` has nothing
+    of is the neighbour tile's."""
+    import shapely
+    from drawn_site import PAVEMENT_BAR_M
+    rows = []
+    for rec in (sidecar.get("authored_ground") or {}).get("landings", ()):
+        to_m, to_ll = _local(*rec["ring_ll"][0])
+        plan = shapely.Polygon([to_m(*q) for q in rec["ring_ll"]]).buffer(0)
+        inner = plan.buffer(-0.5 * LANDING_GRID_M)
+        x0, y0, x1, y1 = plan.bounds
+        at = [(float(x), float(y)) for x in numpy.arange(x0, x1, LANDING_GRID_M)
+              for y in numpy.arange(y0, y1, LANDING_GRID_M) if inner.covers(shapely.Point(x, y))]
+        at = at or [inner.representative_point().coords[0]] if not inner.is_empty else []
+        got = [(*to_ll(*q), sample(*to_ll(*q))) for q in at]
+        off = [(round(la, 6), round(lo, 6), round(rec["z"] - z, 3)) for la, lo, z in got
+               if z is not None and math.isfinite(z)]
+        if not off:
+            continue
+        bad = [q for q in off if abs(q[2]) > PAVEMENT_BAR_M]
+        worst = max(off, key=lambda q: abs(q[2]))
+        mid = to_ll(*plan.representative_point().coords[0])
+        rows.append({
+            "site": f"bridge_{rec['kind']} structure {rec['structure']}", "role": "BRIDGE_END",
+            "lat": round(mid[0], 6), "lon": round(mid[1], 6), "resource": "", "deck": None,
+            "written": None, "delta": worst[2],
+            "median": round(float(numpy.median([q[2] for q in off])), 3),
+            "stations": [(*q, "level") for q in off], "beside": [], "off": bad[:12], "slope": None,
+            "objects": [], "relief": None, "lowest_any": None,
+            "fails": [f"C4 {len(bad)} of {len(off)} points over {PAVEMENT_BAR_M} m, the worst "
+                      f"{worst[2]:+.3f} @{worst[0]},{worst[1]}"] if bad else [],
+            "verdict": "FAIL" if bad else "PASS"})
+    return rows
 
 
 def print_row(r) -> None:

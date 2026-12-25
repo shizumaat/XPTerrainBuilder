@@ -17,6 +17,7 @@ import dataclasses as _dc
 import functools as _ft
 import math
 import typing as _t
+from collections import Counter
 
 import numpy as np
 import shapely
@@ -412,6 +413,9 @@ class Ground:
     bridge_ends: tuple[Shape, ...] = ()
     #: ... and the decks between them
     decks: tuple[Deck, ...] = ()
+    #: the ground of ours at the ends of a road's bridges, at the deck's or his level
+    #: (``planar/author_pads``), by number
+    landings: frozenset = frozenset()
     #: where the package records bare soil or a decal and no pavement (``None``:
     #: a file that lists no records)
     bare: _t.Any = None
@@ -669,6 +673,11 @@ class Ground:
                                         for q, p in ((e, np.array(e.pts)), (s, xy)))))
         return out
 
+    def alone(self) -> frozenset[int]:
+        """The complexes of one model alone, at a height of the file's."""
+        n = Counter(p.group for p in self.placed)
+        return frozenset(p.group for p in self.placed if p.fixed and n[p.group] == 1)
+
     def unstated(self) -> dict[int, float]:
         """The structures with no height of his at all: no ground of the file,
         and only models whose height was found (:attr:`Placed.how`); per one how
@@ -709,12 +718,14 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     else: a cut lies under the terrain on purpose (master 2026-12-20).  One of
     models alone: where they stand, his ground there or their lowest point.
     What meets the airside is read there alone: the touch points set the height.
-    A bridge: where its ends meet the survey (:func:`_ends_terrain`).
+    A bridge: where its ends meet the survey (:func:`_ends_terrain`).  Never a
+    landing of ours: it takes his height, and would hide the edge it is laid at
+    (MEASURED KPHX: the whole east bridge 0.35 m lower).
     The spread is infinite where nothing could be read.  The figures are the law's
     (``law.tables.ground_fit_figures``)."""
     by: dict[int, list] = {}
     for s in g.shapes:
-        if s.z and not s.derived:
+        if s.z and not s.derived and s.n not in g.landings:
             by.setdefault(s.structure, []).append(s)
     out = {}
 
@@ -732,9 +743,18 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
             [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")]))
             ).boundary.buffer(0.1)
         walls = shapely.union_all([s.line for s in shapes if s.kind == "wall"]).buffer(NEAR_M)
-        lines = [(s, s.polygon.boundary.intersection(rim).difference(walls))
-                 for s in shapes if (s.kind == "pad" or s.cls and s.kind == "floor")
-                 and s.cls != "cut"]
+        lines = [(s, ln.difference(walls), ln) for s in shapes if (
+            s.kind == "pad" or s.cls and s.kind == "floor") and s.cls != "cut"
+            for ln in [s.polygon.boundary.intersection(rim)]]
+        # (behind walls most of the way, and most of its ground: what lies above it
+        # beside says nothing of it.  MEASURED KPHX 33.430726,-112.036644: a building's
+        # yard 2.4 m under four strips of the plain round it, 2.5 m into the ground)
+        shut = [q for q in lines if 2.0 * q[1].length < q[2].length]
+        free = [min(s.z) for s, ln, edge in lines if 0.0 < edge.length <= 2.0 * ln.length]
+        if shut and free and max(max(s.z) for s, *_ln in shut) < min(free) and 2.0 * sum(
+                s.polygon.area for s, *_ln in shut) > sum(s.polygon.area for s, *_ln in lines):
+            lines = [(s, edge, edge) for s, _ln, edge in shut]
+        lines = [(s, ln) for s, ln, _edge in lines]
         met = [(s, s.line) for s in shapes if s.kind == "contact" and s.meets in ("airside", "pad")]
         if met:
             out[k] = read(met)

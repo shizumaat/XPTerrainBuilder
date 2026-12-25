@@ -59,13 +59,13 @@ def test_dark_rock_is_only_clearly_dark():
     # owner 2026-12-08 (EGPB): a sun-facing face at 0.98 x the median is a
     # steep face dimmed by the vertical photo, not rock; under the shade
     # pass's lit line (LIT_FRACTION of the median) it is rock
-    import O4_Cliff_Shade as SHADE
+    import O4_Cliff_Photos as PHOTOS
     tri_idx = numpy.array([[0, 1, 2]])
     normals = numpy.array([[0.9, 0.0, 0.44]])
     regions = [numpy.array([0])]
     east = numpy.array((1.0, 0.0))
     median = 71.0
-    lit = SHADE.LIT_FRACTION * median
+    lit = PHOTOS.LIT_FRACTION * median
 
     def rock(value):
         return SUN.dark_rock_regions(regions, tri_idx, numpy.full(3, value),

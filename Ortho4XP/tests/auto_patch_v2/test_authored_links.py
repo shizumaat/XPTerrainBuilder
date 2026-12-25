@@ -42,7 +42,7 @@ def pad(n, x, z):
 
 def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None, dem=None,
           ends=lambda *_model: (), roads=lambda *_model: (),
-          to_xy=lambda lon, lat: (lon, lat), cut=False, **models):
+          to_xy=lambda lon, lat: (lon, lat), cut=False, spans=(), whole=(), **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
     where not ``fixed``; an island 40 m square per ``(n, east, height)``, ``cut``
     to the models as the build does."""
@@ -53,7 +53,7 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
         f"OBJECT_{'MSL' if fixed else 'AGL'} {names.index(n)} {e} {no} {h} 0"
         for n, e, no, h, fixed in rows])
     msl = [i for i, r in enumerate(rows) if r[4]]
-    ground = Ground("", "f", "", tuple(pad(*i) for i in isles), {NAME: DsfRows(
+    ground = Ground("", "f", "", (*whole, *(pad(*i) for i in isles)), {NAME: DsfRows(
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
     pack = AL._Pack(ground, str(tmp_path), {NAME: text}, to_xy, LAW, 1)
     fixed = np.flatnonzero(pack.fixed).tolist()
@@ -66,7 +66,7 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
         if cut:
             ground, _line = at_standing_objects(ground, 5.0, 2.0, stand.aside)
         got, lines = AL._grouped(ground, drawn, pack, stand, dem or Dem(), LAW, ends=ends,
-                                 roads=roads)
+                                 roads=roads, spans=spans)
     return got, lines, text
 
 
@@ -142,6 +142,49 @@ def test_models_near_are_one_complex_and_models_far_are_not(tmp_path):
         d = got.objects[NAME]
         assert sorted(d.fixed.values()) == ([((0, 1),)] if one else [((0, 0),), ((1, 1),)])
         assert f"{1 if one else 2} complex(es) with ground of his and 0 without" in lines[0]
+
+
+def test_a_bridge_joins_what_it_lands_on_and_no_building_beside_it(tmp_path):
+    """KPHX 33.43076,-112.03660 and 33.43184,-112.03655: a works 19.9 m off a freeway
+    bridge and a brick building 2.8 m off the track rose 5 and 7 m with the
+    terminals.  The hall at the deck's end is one with it, and so is a wall."""
+    rows = [("deck", 0, 0, 100.0, True), ("hall", 61.4, 0, 100.0, True),
+            ("hall", 20, 18, 100.0, True), ("wall", 0, -23, 100.0, True)]
+    line = [shapely.LineString([(-20, -7.5), (80, -7.5)])]
+
+    def told(spans):
+        got, _l, _t = world(tmp_path, rows, isles=(), spans=spans, deck=SPAN, hall=HALL,
+                            wall=[(-1, 0, 61, 3, 3.0, "walls")])
+        return groups(got)
+    deck, end, beside, wall = told(line)
+    assert deck == end == wall != beside
+    assert len(set(told(()))) == 1
+    assert len(set(told([shapely.LineString([(50, -40), (50, 60)])]))) == 1     # a road under it
+
+
+def test_a_plain_many_stand_on_is_no_ground_of_one_of_them(tmp_path):
+    """KPHX 33.4327,-112.0340: he drew one plain of 50 ha 7 m up under the 24th
+    Street station and a dozen works; whole, it rose with the station.  It is
+    nobody's; the one the station has most of is its own."""
+    rows = [("hall", 5, 38, 100.0, True), ("hall", 100, 38, 100.0, True),
+            ("hall", 200, 38, 100.0, True), ("room", 300, 38, 100.0, True)]
+
+    def plain(east):
+        q = shapely.box(0, 0, east, 50)
+        return Shape("pad", 0, 0, tuple(q.exterior.coords[:-1]), (100.0,) * 4, author_shape=0,
+                     cls="pad")
+    for east, whose in ((230.0, None), (90.0, 0)):
+        got, _l, _t = world(tmp_path, rows, isles=(), whole=(plain(east),), hall=HALL, room=ROOM)
+        assert len(set(groups(got))) == 4
+        assert [s.structure for s in got.ground()] == ([] if whose is None else [groups(got)[0]])
+    # (cut to what stands on it, each has its own; a strip of it beside a hall, on which
+    # nothing stands, is nobody's: KPHX 33.430907,-112.035932, 2.4 m over a yard)
+    cut = tuple(dataclasses.replace(plain(230.0), n=n, pts=tuple(
+        shapely.box(x, 0, east, 50).exterior.coords[:-1])) for n, (x, east) in enumerate(
+            ((0, 42), (95, 142), (142.5, 146), (195, 242))))
+    got, _l, _t = world(tmp_path, rows, isles=(), whole=cut, hall=HALL, room=ROOM)
+    assert {s.n: s.structure for s in got.ground()} == dict(zip(
+        (0, 1, 3), groups(got)[:3], strict=True))
 
 
 #: a line of parked cars, and a wall 1.5 m high

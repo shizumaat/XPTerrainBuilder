@@ -30,6 +30,62 @@ levelling). Mesh step only; step 1 and its products are unchanged.
 - A box takes at most 4,500 points per km2 (76,500 at least); past that its
   tolerance grows. The density is the one X-Plane was timed at.
 
+## The rest of the tile
+
+Owner, 2026-12-23: "a step that analyzes the whole tile like this and considers
+targeted spots to increase detail"; 2026-12-24, on the Na Pali tile: "looks
+great now, implement this in the app so it works everywhere".
+
+- The whole tile is cut into 6 x 6 overlapping boxes, each on a lattice at the
+  spacing its elevation data honestly has. Points go where the surface misses
+  the working raster by more than 0.75 m within 1 km of an airport boundary,
+  rising to 3.4 m at 5 km (scaled by `curvature_tol` / 2).
+- Never more points than the even mesh had: the first Triangle4XP run uses the
+  even weights, and the fit takes at most what that run added, raising the
+  allowance until it fits. So `coast_curv_tol` sets how many points there are,
+  not where they go.
+- Airport boundaries and inset boxes are closed to it, and an airport's own
+  weight cells keep their weight: finished airport ground is not touched.
+- Knife-edge ridges are rounded (11 m) where the ground falls away 20 to 32
+  degrees or more on both sides, only where the data is 12 m or finer, fading
+  out over 45 m beside roads, held lines and closed ground. The lidar is right
+  there, but a photo and plants cannot carry an edge that sharp (Na Pali).
+- A flat tile's even mesh has few vertices: the start points are then set
+  farther apart, at most half of the tile's points, and the tolerance stops
+  rising once it saves none.
+- Not run with text mesh files; the even mesh is then used as before.
+
+## Rock on near-vertical walls
+
+`O4_Cliff_DSF`, `O4_Cliff_Texture`. Owner, 2026-12-24: "the single image
+source, plus a higher quality, color matched cliff texture used more sparingly
+for the steepest, near vertical walls".
+
+- Faces of 70 to 78 degrees and up, 4,000 m2 at least, never airport ground.
+- X-Plane's picture of steep rock, 150 m a repeat, in at most three colours
+  taken from the tile's own photo round those faces, blended on each face.
+  Planted rock where a fifth of the faces are green, bare rock elsewhere.
+  A face in shadow is drawn grey, without the sky's blue.
+- Rocks in the sea the photo does not show (#2358) are drawn as before.
+
+## Photo shadow beside a cliff
+
+`O4_Cliff_Shade`, `O4_Cliff_Sun`. Owner, 2026-12-24, on Na Pali and Palermo
+(#2102): "find a rule that distinguishes the two cases".
+
+- The shape of the ground under the shadow decides, per cliff. In 400 m
+  squares, slopes that all point one way are smooth ground; slopes that cancel
+  out are ribs and gullies. At most 8 % cancelled counts as smooth.
+- The gentle ground in shadow must be a sixth to three times the cliff's steep
+  area: less is no shadow to speak of, more is a mountain's shadow.
+- Smooth: the shadow only hides the ground. The cliff is drawn in the
+  landclass's textures by slope from 58 to 68 degrees and carried across the
+  shadow until the photo is lit again.
+- Ribbed: the shadow draws the ribs ("they obscure the deep shadows", owner,
+  2026-12-23), so the photo stays and only near-vertical walls get rock.
+- Cancelled share, half of the carried ground below it: Palermo 0.04,
+  Billings 0.21, Monterey 0.25, Na Pali 0.40.
+
 ## Not covered
 
 Runs that refine (`iterate`) or use text exchange files mesh as before.

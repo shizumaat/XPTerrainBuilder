@@ -412,6 +412,9 @@ class Ground:
     bridge_ends: tuple[Shape, ...] = ()
     #: ... and the decks between them
     decks: tuple[Deck, ...] = ()
+    #: the ground of ours at the ends of a road's bridges, at the deck's or his level
+    #: (``planar/author_pads``), by number
+    landings: frozenset = frozenset()
     #: where the package records bare soil or a decal and no pavement (``None``:
     #: a file that lists no records)
     bare: _t.Any = None
@@ -709,12 +712,14 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     else: a cut lies under the terrain on purpose (master 2026-12-20).  One of
     models alone: where they stand, his ground there or their lowest point.
     What meets the airside is read there alone: the touch points set the height.
-    A bridge: where its ends meet the survey (:func:`_ends_terrain`).
+    A bridge: where its ends meet the survey (:func:`_ends_terrain`).  Never a
+    landing of ours: it takes his height, and would hide the edge it is laid at
+    (MEASURED KPHX: the whole east bridge 0.35 m lower).
     The spread is infinite where nothing could be read.  The figures are the law's
     (``law.tables.ground_fit_figures``)."""
     by: dict[int, list] = {}
     for s in g.shapes:
-        if s.z and not s.derived:
+        if s.z and not s.derived and s.n not in g.landings:
             by.setdefault(s.structure, []).append(s)
     out = {}
 

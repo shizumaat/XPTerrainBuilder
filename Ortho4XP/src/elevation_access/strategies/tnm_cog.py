@@ -734,8 +734,12 @@ class TnmCloudOptimizedGeoTiffStrategy:
                 record = self._fetch_listed(
                     definition, newest, warp_input_for, bounding_box_wgs84,
                     target_resolution_m, destination_path, scratch_paths)
-                if record is not None and _holds_all_needed(destination_path):
-                    return record
+                if record is not None:
+                    if _holds_all_needed(destination_path):
+                        return record
+                    # Not an answer yet: were the older editions to fail, a
+                    # raster with holes would be left standing as one.
+                    os.remove(destination_path)
             return self._fetch_listed(
                 definition, sources, warp_input_for, bounding_box_wgs84,
                 target_resolution_m, destination_path, scratch_paths)

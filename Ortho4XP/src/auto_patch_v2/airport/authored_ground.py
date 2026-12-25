@@ -695,7 +695,9 @@ class Models:
     def points(self, dsf: str, row: int) -> np.ndarray:
         """The corners ``(east, north, up)`` of a row's solid faces."""
         v, f = self.faces(dsf, row)
-        return v[np.unique(f)]
+        used = np.zeros(len(v), bool)
+        used[f] = True
+        return v[used]
 
     def faces(self, dsf: str, row: int, zero: "float | None" = None
               ) -> tuple[np.ndarray, np.ndarray]:

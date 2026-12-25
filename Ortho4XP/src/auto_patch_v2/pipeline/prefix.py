@@ -513,7 +513,7 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
     # THE TARGET CHANNELS AND THE SHAPE STAGE (owner RULINGS 2026-09-08k;
     # ``pipeline/shapes.py``: the route bands, the withdraw set, the joint
     # filter, the yield transform), ONE record: the shape stage's map IS the
-    # channels', so a hit computes neither and says both's lines
+    # channels', so a hit computes neither and says the lines of both
     t = time.perf_counter()
     tick("the shapes")
     wall["channels"] = 0.0

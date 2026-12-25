@@ -130,8 +130,9 @@ def test_on_ground_what_he_stood_on_the_ground_has_its_feet_there():
             row("hung", 40, 30, 103.0), row("none", 10, 30, 100.0)]
     s = scene([quad(0, 0, 60, 60, 100.0), quad(60, 0, 90, 60, 105.0)], rows,
               {**dict.fromkeys(("up", "on", "edge", "hung"), wall), "none": np.zeros((0, 3, 3))},
-              placements=[said("up", 10, 10, 0.0), said("on", 30, 10, 0.0), said("edge", 60.2, 10, 0.0),
-                          said("hung", 40, 30, 3.0), said("none", 10, 30, 0.0)])
+              placements=[said("up", 10, 10, 0.0), said("on", 30, 10, 0.0),
+                          said("edge", 60.2, 10, 0.0), said("hung", 40, 30, 3.0),
+                          said("none", 10, 30, 0.0)])
     rep = DA.on_ground(s)
     assert rep["verdict"] == "FAIL" and rep["measured"] == 3
     assert [(q["model"], q["off_m"]) for q in rep["sites"]] == [("up", 2.3)]

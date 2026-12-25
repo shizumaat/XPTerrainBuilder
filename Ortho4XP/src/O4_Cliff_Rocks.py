@@ -9,7 +9,7 @@ the photo at the texture's own zoom (never a coarser placeholder):
 * it is no brighter than the sea: the 90th percentile of the luma inside
   the ring is at or below the sea's, within the shoreline's reach of it;
 * it has no lit and dark parts of its own: its 10th percentile is above
-  ``O4_Cliff_Shade.LIT_FRACTION`` of its 90th.  Surf makes the sea round a
+  :data:`LIT_FRACTION` of its 90th.  Surf makes the sea round a
   rock bright, so a dark rock the photo shows well can pass the first.
 
 A rock whose photo is not held or unreadable keeps the photo and is named
@@ -22,7 +22,7 @@ from __future__ import annotations
 import functools
 
 import numpy
-import O4_Cliff_Shade as SHADE
+import O4_Cliff_Photos as PHOTOS
 import O4_Coast_Rocks as COAST
 import O4_Geo_Utils as GEO
 import O4_Lidar_Shoreline as LIDAR_SHORE
@@ -32,6 +32,10 @@ __all__ = ["inside_ring", "photoless_rocks", "rock_alpha"]
 
 #: The photo inside a ring and round it is compared by these percentiles.
 DARK_PERCENTILE, BRIGHT_PERCENTILE = 10.0, 90.0
+
+
+#: A photo part under this share of the brightest is dark.
+LIT_FRACTION = 0.6
 
 
 def inside_ring(ring, xy):
@@ -51,7 +55,7 @@ def _shows_only_water(rock, sea):
     (dark, bright) = numpy.percentile(
         rock, (DARK_PERCENTILE, BRIGHT_PERCENTILE))
     return bool(bright <= numpy.percentile(sea, BRIGHT_PERCENTILE)
-                and dark > SHADE.LIT_FRACTION * bright)
+                and dark > LIT_FRACTION * bright)
 
 
 class _Window:
@@ -118,7 +122,7 @@ class _Window:
             if image is None:
                 continue
             here = (square == til).all(1)
-            (col, row) = numpy.clip(SHADE.photo_pixel_coords(
+            (col, row) = numpy.clip(PHOTOS.photo_pixel_coords(
                 lonlat[here], attrs, image.shape[0]).astype(int),
                 0, image.shape[0] - 1).T
             out[here] = image[row, col]

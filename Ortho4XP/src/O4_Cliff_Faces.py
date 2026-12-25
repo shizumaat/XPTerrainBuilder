@@ -244,7 +244,7 @@ def find_cliff_layout(xyz, tri_idx, land, params=None, extra_alpha=None,
     (m, 3) node ids, ``land`` (m,) bool, ``params`` a :class:`CliffParams`
     (its defaults when None).  An empty layout when nothing is steep
     enough.  ``extra_alpha`` (n,) raises node alpha (by maximum) where the
-    overlay is carried past the slope ramp (``O4_Cliff_Shade``); it adds no
+    overlay is carried past the slope ramp (``O4_Cliff_Rocks``); it adds no
     steep area of its own.  ``on_rock`` (m,) bool marks the triangles on a
     rock in the sea: a region with at least half of its steep area on them
     is kept from ``rock_min_area_m2`` on; ``whole`` (m,) bool marks the

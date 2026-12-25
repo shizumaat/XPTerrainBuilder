@@ -510,11 +510,6 @@
   "reason": "integration test-558: why the World job's spawn window waits (RULINGS 2026-11-17v); wait()'s default why=, the twins read it directly"
  },
  {
-  "path": "Ortho4XP/src/O4_Cliff_Sun.py",
-  "name": "region_aspects",
-  "reason": "the per-region facing step of dark_rock_regions, read by it and listed in __all__ as the unit the LPPD bluff twin pins (2026-11-18d, test-559)"
- },
- {
   "path": "Ortho4XP/src/O4_Machine_Slots.py",
   "name": "memory_admits",
   "reason": "the slot memory gate as a public check; parallel.py runs its locked twin, tests/test_machine_slots.py pins the verdict (test-559)"

@@ -128,15 +128,3 @@ def test_full_ortho_rollover_builds(tmp_path, monkeypatch, stub_elevation):
     land = [p for p in dump.patches if p.terrain_path.startswith("terrain/")]
     assert {p.plane_count for p in land} == {7}
     assert sum(p.triangle_count for p in land) == len(tris)
-
-
-def test_cliff_shade_unique_edges_is_unique_rows():
-    import O4_Cliff_Shade as SHADE
-    rng = numpy.random.default_rng(2096)
-    for dtype in (numpy.int32, numpy.int64):
-        edges = rng.integers(0, 3000, (20000, 2)).astype(dtype)
-        edges.sort(axis=1)
-        got = SHADE._unique_edges(edges, 3000)
-        want = numpy.unique(edges, axis=0)
-        assert got.dtype == want.dtype
-        assert numpy.array_equal(got, want)

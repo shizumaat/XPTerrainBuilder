@@ -1,7 +1,7 @@
-"""The cliff overlay's texture follows the slope over the shadow (#2102).
+"""A sea rock's texture follows its slope (#2102, #2358).
 
 Synthetic ramp: columns of cells at 5, 48 and 75 degrees.  Over the
-carried (shadow) opacity the overlay must read base -> hill -> cliff, the
+rock's opacity the overlay must read base -> hill -> cliff, the
 way X-Plane's landclass does, and never put rock on the gentle ground."""
 import array
 import os
@@ -118,21 +118,14 @@ def test_dsf_draws_base_and_hill_under_the_cliff(tmp_path, monkeypatch):
                                 tex("base.dds", 2992, 2992), (35, 40),
                                 (57, 62))
     monkeypatch.setattr(LIBRARY, "region_cliff_textures",
-                        lambda t, ll, regions, _p: [tex("rock.dds", 2832, 708)]
+                        lambda t, ll, regions: [tex("rock.dds", 2832, 708)]
                         * len(regions))
     monkeypatch.setattr(LIBRARY, "region_slope_bands",
-                        lambda t, ll, regions, _p: [bands] * len(regions))
+                        lambda t, ll, regions: [bands] * len(regions))
     monkeypatch.setattr(LIBRARY, "install_texture", lambda tile, t: (
         "_shared/" + os.path.basename(t.dds), "link"))
 
-    def over_shadow(tile, layout, xyz, nodes, tri_idx, land, params, dico,
-                    on_rock=None):
-        extra = numpy.ones(len(xyz))
-        return FACES.find_cliff_layout(xyz, tri_idx, land, params,
-                                       extra_alpha=extra), extra
-    monkeypatch.setattr(CLIFF, "_over_shadow", over_shadow)
-    planes, base = CLIFF.add_cliff_band(7 * numpy.ones(3, "int"), 1,
-                                        "xpface")
+    planes, base = CLIFF.add_cliff_band(7 * numpy.ones(3, "int"), 1)
     pools = POOLS.DsfPointPools(1, planes)
     pool_param = {0: (1, 13, 1, 38, 771, 0, 2, -1, 2, -1, 1, 0, 1, 0,
                       1, 0, 1, 0)}
@@ -141,11 +134,15 @@ def test_dsf_draws_base_and_hill_under_the_cliff(tmp_path, monkeypatch):
                              "build_dir": str(tmp_path),
                              "terrain_staging": str(tmp_path)})
     dico, textured, overlays = {"terrain_Water": 0}, {0: {}}, set()
-    tert, _plan = CLIFF.emit_cliff_overlays(
+    whole = numpy.ones(len(tris), bool)
+    monkeypatch.setattr(CLIFF, "_on_rock", lambda *a: whole)
+    monkeypatch.setattr(CLIFF, "_over_rocks", lambda *a: (
+        numpy.ones(len(xyz)), whole))
+    tert = CLIFF.emit_cliff_overlays(
         tile, nodes, tris, numpy.zeros(len(tris), int),
         array.array("H", [0] * (5 * len(nodes))),
         {i: 0 for i in range(len(nodes))}, pool_param, pools, base, 1,
-        None, textured, dico, overlays, "xpface")
+        None, textured, dico, overlays)
     names = tert.decode().strip("\0").split("\0")
     assert names == ["terrain/cliff_base_base.ter",
                      "terrain/cliff_hill_hill.ter",

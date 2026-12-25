@@ -94,7 +94,7 @@ from drawn_observer import zero_of  # noqa: E402
 LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9",
          "G10", "G11")
 HARD = frozenset(LINES) - {"G6", "G11"}
-#: how far a link of his may open, and a foot stand off our ground (m)
+#: how far a model may stand off the one height change of its complex, and a foot off our ground (m)
 LINK_M, FOOT_M = 0.01, 0.3
 _STEP_RE = re.compile(r"\[groups\] g(\d+) root pid (\d+): steps (.*)$")
 _NODE_RE = re.compile(r"(\w+) (\d+) (\S+) ([+-][\d.]+)")

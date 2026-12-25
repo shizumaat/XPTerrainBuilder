@@ -864,8 +864,9 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     ends of a model's decks that a taxiway crosses (``airport/
     authored_ground.deck_ends``); ``roads``: that a road does (``road_ends``), a
     witness of its height alone; ``spans``: the mapped road and rail bridges
-    (:func:`_complexes`); ``rails``: the mapped railways (:func:`_tracks`); ``stood_on``: the ground with its outlines cut to where a
-    deck on columns stands on it, for what is nobody's."""
+    (:func:`_complexes`); ``rails``: the mapped railways (:func:`_tracks`);
+    ``stood_on``: the ground with its outlines cut to where a deck on columns stands
+    on it, for what is nobody's."""
     t1 = time.perf_counter()
     his = ground.height
     at_his = his(pack.xy)
@@ -960,8 +961,9 @@ def _ends(ground: Ground, pack: _Pack, stand: _Stand,
           piece: _t.Mapping[int, int], dem, law) -> dict[int, tuple[tuple[float, float, int], ...]]:
     """WHAT HOLDS EACH OF ``track`` (:func:`_tracks`), from one end to the other, ``(east,
     north, complex)``: the first and the last of it on the ground that is its own (a
-    station is drawn in the track's model; not a cut, it runs through), and the complex of what it touches.  Where two
-    tracks with ground of their own meet, the one whose ground is nearer holds the other.
+    station is drawn in the track's model; not a cut, it runs through), and the complex
+    of what it touches.  Where two tracks with ground of their own meet, the one whose
+    ground is nearer holds the other.
     One that has ground and is held by nothing else is a complex as any (KPHX's 24th
     Street, in the middle of 1.2 km of track).  Left out: one held by one complex alone,
     or by two less than a storey apart over the survey (``dem``): it joins them."""

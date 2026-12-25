@@ -957,8 +957,8 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
         plan_.icao, pack_name, target_root, dsf_path, dsf_path + _pl.BACKUP_SUFFIX,
         _pl.Provenance("", _engine_version(), digest, {"msl_seats": len(seats)}),
         msl_seats=seats, splits=splits, rows_only=True)
-    return _PlanHalf(plan_, plan, (*files, *trains), dict(plan.counts()), [], [], None, target_root, cache,
-                     digest, pack_name, {})
+    return _PlanHalf(plan_, plan, (*files, *trains), dict(plan.counts()), [], [], None, target_root,
+                     cache, digest, pack_name, {})
 
 
 def _object_defs_line(plan: _t.Any, icao: str) -> None:

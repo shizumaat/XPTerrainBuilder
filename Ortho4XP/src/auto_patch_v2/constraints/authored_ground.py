@@ -26,6 +26,7 @@ nothing else is tilted or split.
 from __future__ import annotations
 
 import dataclasses as _dc
+import itertools
 import math
 import time
 import typing as _t
@@ -157,7 +158,7 @@ def _within_grade(g: Ground, of: _t.Mapping[int, float], alone: _t.Collection[in
     its ground takes the rest: ``(structure, metres given, x, y)``.  Of two that both meet
     it neither gives; the log states the grade."""
     of, given, firm = dict(of), [], set(of) - set(alone)
-    spans = [(b.structure, p, q) for b in g.tracks for p, q in zip(b.ends, b.ends[1:])
+    spans = [(b.structure, p, q) for b in g.tracks for p, q in itertools.pairwise(b.ends)
              if p[2] != q[2]]
     while spans:
         own, p, q = spans.pop(next((n for n, (_s, p, q) in enumerate(spans)

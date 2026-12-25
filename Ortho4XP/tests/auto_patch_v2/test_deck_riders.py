@@ -338,7 +338,8 @@ def test_a_train_goes_with_a_track_that_tilts_along_its_whole_path(tmp_path):
     xs = np.arange(-60, 660, 2)
     up = np.round(1000.0 * (1.0 - 3.0 * np.clip(xs / 600.0, 0.0, 1.0))).astype(int)
     grid = {"corner": [-60.0, -10.0], "cell_m": 2.0, "axes": [0.0, 0.0, 1.0, 0.0, 0.0, -1.0],
-            "cells": [[(int(x) + 60) // 2, j, int(u)] for x, u in zip(xs, up) for j in range(10)]}
+            "cells": [[(int(x) + 60) // 2, j, int(u)] for x, u in zip(xs, up, strict=True)
+                      for j in range(10)]}
     out, (f,) = DR.bent_paths(seats, str(tmp_path), [(track, grid)], lambda m: by[m.index])
     assert out[0].new_resource == f.resource != seats[0].new_resource and out[1] == track
 

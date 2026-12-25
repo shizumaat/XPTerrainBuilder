@@ -512,6 +512,7 @@ def test_what_a_rail_track_may_not_take_is_left_to_the_end_no_aircraft_reaches(t
     long = abs(far[-1][0] - far[0][0])
     of, given = _within_grade(got, {west: 1.0, east: -11.0}, {east}, 0.0125)
     assert of == {west: 1.0, east: pytest.approx(1.0 - 0.0125 * long)}
-    assert [(k, m) for k, m, *_xy in given] == [(east, pytest.approx(12.0 - 0.0125 * long, abs=1e-3))]
+    (k, m, *_xy), = given
+    assert k == east and m == pytest.approx(12.0 - 0.0125 * long, abs=1e-3)
     of, given = _within_grade(got, {west: 1.0, east: -11.0}, set(), 0.0125)
     assert of == {west: 1.0, east: -11.0} and given == []

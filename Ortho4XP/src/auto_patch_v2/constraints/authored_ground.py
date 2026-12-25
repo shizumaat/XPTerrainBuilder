@@ -36,7 +36,7 @@ import numpy as np
 import shapely
 
 from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, ground_fit, outward
-from ..geom.exact import hypot_array
+from ..geom.exact import dist, hypot_array
 from ..law import Law
 from ..law.tables import ground_fit_figures, road_family_roles, rolled_on_roles, storey_m
 from ..model.airport import Airport
@@ -122,7 +122,8 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
         of = {k: round(float(terrain[k]), 3) for k in g.moving()}
         return Shifts(of, terrain, tuple(of), {}, (), {
             "points": 0, "pairs": 0, "no_route": 0, "grade": 0.0, "slack_m": 0.0, "wrong": [],
-            "corrected": (), "as_delivered": kept, "routes_s": 0.0, "lp_s": 0.0, "inputs": []})
+            "corrected": (), "as_delivered": kept, "steep": [], "routes_s": 0.0, "lp_s": 0.0,
+            "inputs": []})
     aside = {k for k, *_more in kept} | g.bridges
     t0 = time.perf_counter()
     ref = with_runway_chord(pm, law, airport)
@@ -174,7 +175,7 @@ def _within_grade(g: Ground, of: _t.Mapping[int, float], alone: _t.Collection[in
                                     if (p[2] in firm) != (q[2] in firm)), 0))
         if q[2] in firm or q[2] == own and p[2] not in firm:
             p, q = q, p                                     # (``q`` gives)
-        most, up = cap * math.dist(p[:2], q[:2]), of[q[2]] - of[p[2]]
+        most, up = cap * dist(p[:2], q[:2]), of[q[2]] - of[p[2]]
         both, firm = firm >= {p[2], q[2]}, firm | {p[2], q[2]}
         if abs(up) > most and not both:
             of[q[2]] = of[p[2]] + math.copysign(most, up)

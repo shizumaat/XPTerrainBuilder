@@ -22,6 +22,7 @@ Geometry only: no name, no airport (RULINGS 05e).
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses as _dc
 import os
 import time
@@ -330,6 +331,28 @@ class _Pack:
     def tris(self, k: int, parts: np.ndarray, z: float = 0.0) -> np.ndarray:
         return _placed({"tri": self.tri, "cut": self.cut}, self.at[k], parts, z)
 
+    @contextlib.contextmanager
+    def at_work(self, workers: "int | None" = None) -> _t.Iterator["_Pack"]:
+        """The pack with its workers up (:meth:`each`), all of them on one copy of
+        its triangles."""
+        shared = SharedArrays({"tri": self.tri, "cut": self.cut})
+        with shared, WorkPool(attach, (shared.spec,), workers=workers) as self._pool:
+            of = [k for k, p in enumerate(self.parts) if len(p)]
+            #: per model the box of each part over its zero (:func:`_boxes`)
+            self.boxes = dict(zip(of, self.each(
+                _boxes, [(self.at[k], self.parts[k]) for k in of],
+                [(self.parts[k],) for k in of], "authored ground: boxes"), strict=True))
+            yield self
+
+    def each(self, fn: _t.Callable, tasks: _t.Sequence, parts: _t.Sequence, what: str,
+             unit: str = "models") -> list:
+        """``fn(the pack's arrays, task)`` of every task, the most triangles (of its
+        ``parts``) first."""
+        size = np.diff(self.cut)
+        return self._pool.map(fn, tasks, {"tri": self.tri, "cut": self.cut}, what=what, unit=unit,
+                              weights=[float(sum(size[p].sum() for p in ps)) for ps in parts],
+                              chunk=max(1, len(tasks) // 2000))
+
 
 def _largest(lo: np.ndarray, hi: np.ndarray) -> tuple[float, float]:
     """``(across, high)`` of the largest thing among a model's parts (their
@@ -362,6 +385,15 @@ def _placed(g: _t.Mapping[str, np.ndarray], at: np.ndarray, parts: np.ndarray, z
     return np.stack([at[0] + at[2] * x + at[3] * w, at[1] + at[4] * x + at[5] * w, y + z], -1)
 
 
+def _boxes(g, task) -> np.ndarray:
+    """The box of each part of a model over its zero: ``task`` where it stands and
+    its parts."""
+    at, p = task
+    t = _placed(g, at, p, 0.0)
+    first = np.r_[0, np.cumsum(g["cut"][p + 1] - g["cut"][p])[:-1]]
+    return np.c_[np.minimum.reduceat(t.min(1), first), np.maximum.reduceat(t.max(1), first)]
+
+
 def _votes_task(g, task):
     (a, pa, za), (b, pb, zb) = task
     return _joint_votes(_placed(g, a, pa, za), _placed(g, b, pb, zb))
@@ -379,15 +411,8 @@ class _Parts:
         rules, floor = _on._rules(law), float(law.tables.emit.terrace.pad_terrace_floor_m)
         self.owner = np.repeat(of, [len(pack.parts[k]) for k in of])
         self.part = np.concatenate([pack.parts[k] for k in of] + [np.zeros(0, int)])
-        def boxes(**how) -> np.ndarray:
-            box = [np.zeros((0, 6))]
-            for k in of:
-                t, p = pack.tris(k, pack.parts[k], z[k], **how), pack.parts[k]
-                first = np.r_[0, np.cumsum(pack.cut[p + 1] - pack.cut[p])[:-1]]
-                box.append(np.c_[np.minimum.reduceat(t.min(1), first),
-                                 np.maximum.reduceat(t.max(1), first)])
-            return np.concatenate(box)
-        self.box = b = boxes()
+        self.box = b = np.concatenate([np.zeros((0, 6))] + [pack.boxes[k] for k in of])
+        b[:, [2, 5]] += z[self.owner][:, None]
         # the ground a part stands on: his at its middle and corners, else the
         # level its model stands on
         q = np.concatenate([0.5 * (b[:, :2] + b[:, 3:5]), b[:, :2], b[:, [3, 1]], b[:, [0, 4]],
@@ -431,16 +456,13 @@ class _Parts:
 _FENCE_H_M = 6.0
 
 
-def _ask(pool: WorkPool, pack: _Pack, fn, pairs: _t.Mapping, z: np.ndarray, what: str) -> dict:
-    """``fn`` of every pair of models of ``pairs`` (their parts), at ``z``."""
-    keys = list(pairs)
-    tasks = [tuple((pack.at[k], p, float(z[k])) for k, p in zip(key, pairs[key], strict=True))
-             for key in keys]
-    size = np.diff(pack.cut)
-    got = pool.map(fn, tasks, {"tri": pack.tri, "cut": pack.cut}, what=what, unit="pairs",
-                   weights=[float(size[p].sum() + size[q].sum()) for p, q in pairs.values()],
-                   chunk=max(1, len(tasks) // 2000))
-    return {k: g for k, g in zip(keys, got, strict=True) if g is not None}
+def _votes(pack: _Pack, pairs: _t.Mapping, z: np.ndarray) -> dict:
+    """:func:`_joint_votes` of every pair of models of ``pairs`` (their parts), at
+    ``z``."""
+    tasks = [tuple((pack.at[k], p, float(z[k])) for k, p in zip(key, ps, strict=True))
+             for key, ps in pairs.items()]
+    got = pack.each(_votes_task, tasks, list(pairs.values()), "authored ground: heights", "pairs")
+    return {k: g for k, g in zip(pairs, got, strict=True) if g is not None}
 
 
 # ── his height of a model over ground he shaped no height for ────────────
@@ -727,10 +749,30 @@ def _complexes(plans: _t.Sequence, apart: float) -> np.ndarray:
     return np.unique([find_root(one, i) for i in range(len(plans))], return_inverse=True)[1].ravel()
 
 
-def _plan(pack: _Pack, k: int):
-    """The plan of the model ``k``."""
-    flat = shapely.polygons(pack.tris(k, pack.parts[k])[:, :, :2])
+#: the triangles of one plan a worker takes at once
+_AT_ONCE = 100_000
+
+
+def _plan(g, task):
+    """The plan of a model, or of a run of its triangles: ``task`` where it stands,
+    its parts, and which run."""
+    at, parts, run = task
+    flat = shapely.polygons(_placed(g, at, parts, 0.0)[run, :, :2])
     return canonical_union(flat[shapely.area(flat) > 1e-4], 0.5 * _TOUCH_M)
+
+
+def _plans(pack: _Pack, of: _t.Sequence[int]) -> list:
+    """The plan of each of the models ``of``; the runs of a large one apart, then
+    together (MEASURED KMRY: one model of 1.6 million triangles, 15 s)."""
+    size, tasks, cut = np.diff(pack.cut), [], [0]
+    for k in of:
+        n = int(size[pack.parts[k]].sum())
+        tasks += [(pack.at[k], pack.parts[k], slice(a, a + _AT_ONCE))
+                  for a in range(0, max(n, 1), _AT_ONCE)]
+        cut.append(len(tasks))
+    got = pack.each(_plan, tasks, [(p,) for _at, p, _run in tasks], "authored ground: plans")
+    return [got[a] if b == a + 1 else canonical_union(got[a:b], 0.5 * _TOUCH_M)
+            for a, b in zip(cut, cut[1:])]
 
 
 def _models_of(pack: _Pack, ground: Ground) -> list[int]:
@@ -772,8 +814,8 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
     for k, rings in mine.items():
         big = [] if pack.loose[k] else [q for q in rings if not thin(q)]
         (plans if big else small)[k] = shapely.union_all(big or rings)
-    for k in np.flatnonzero(~pack.fixed & ~pack.loose & (pack.size >= _MATCH_M)).tolist():
-        q = _plan(pack, k)
+    over = np.flatnonzero(~pack.fixed & ~pack.loose & (pack.size >= _MATCH_M)).tolist()
+    for k, q in zip(over, _plans(pack, over), strict=True):
         (small if thin(q) else plans)[k] = q
     ids = [*plans, *small]
     lead = np.array([k if k in plans else -1 for k in ids], int)
@@ -788,8 +830,7 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
 
 def _grouped(ground: Ground, drawn: Ground, pack: _Pack, stand: _Stand, dem, law, *,
              ends: _t.Callable = lambda *_model: (),
-             roads: _t.Callable = lambda *_model: (),
-             workers: "int | None" = None) -> tuple[Ground, tuple[str, ...]]:
+             roads: _t.Callable = lambda *_model: ()) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: ``ground`` (cut to his objects) with every
     shape and row numbered by its COMPLEX (module doc), its models
     (:attr:`Ground.placed`), and the rows that were placed over the ground and
@@ -809,11 +850,8 @@ def _grouped(ground: Ground, drawn: Ground, pack: _Pack, stand: _Stand, dem, law
     ask = solid & np.isfinite(here) & (known | (pack.size >= _MATCH_M))
     parts = _Parts(pack, np.flatnonzero(ask), here, his, law)
     big = parts.joins & (pack.size[parts.owner] >= _MATCH_M)
-    shared = SharedArrays({"tri": pack.tri, "cut": pack.cut})
-    with shared, WorkPool(attach, (shared.spec,), workers=workers) as pool:
-        votes = _ask(pool, pack, _votes_task, {
-            k: v for k, v in parts.near(big, np.inf).items() if not known[list(k)].all()},
-            here, "authored ground: heights")
+    votes = _votes(pack, {k: v for k, v in parts.near(big, np.inf).items()
+                          if not known[list(k)].all()}, here)
     asked = np.unique([k for q in votes for k in q]).astype(int)
     z, how, loops = _Heights(pack, drawn, dem, votes, np.where(known, z, np.nan), here, kept, ends,
                              roads, np.unique(parts.owner[big & ~known[parts.owner]])).found()
@@ -992,25 +1030,27 @@ def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> tuple[WallComp
     """The models of ``placed`` that are one straight
     standing wall (``outline_walls.is_wall``, its thickness the whole model's)."""
     at = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
-    out = []
-    for p in placed:
-        k = at[(p.dsf, p.rows)]
-        if not len(pack.parts[k]) or p.size < float(og.wall_min_len_m):
-            continue
-        t = pack.tris(k, pack.parts[k])
-        box = rotated_rectangle(shapely.multipoints(t.reshape(-1, 3)[:, :2]))
-        if box.geom_type != "Polygon":          # (a sheet: no thickness)
-            box = box.buffer(NEAR_M, cap_style="flat")
-        q = shapely.get_coordinates(box)[:4]
-        if np.hypot(*(q[1] - q[0])) > np.hypot(*(q[2] - q[1])):
-            q = np.roll(q, 1, axis=0)
-        thick = float(np.hypot(*(q[1] - q[0])))
-        if is_wall(t[:, :, :2].reshape(-1, 6), float(t[:, :, 2].min()), float(t[:, :, 2].max()),
-                   og, np.inf, thick):
-            lo, hi = float(t[:, :, 2].min()), float(t[:, :, 2].max())
-            out.append(WallComponent((shapely.Polygon(q),), hi - lo, p.name, 0, top_y=hi,
-                                     seat_z=p.z))
-    return tuple(out)
+    of = [(p, at[(p.dsf, p.rows)]) for p in placed if p.size >= float(og.wall_min_len_m)]
+    of = [(p, k) for p, k in of if len(pack.parts[k])]
+    got = pack.each(_as_wall, [(pack.at[k], pack.parts[k], og) for _p, k in of],
+                    [(pack.parts[k],) for _p, k in of], "authored ground: walls")
+    return tuple(WallComponent((shapely.Polygon(q),), hi - lo, p.name, 0, top_y=hi, seat_z=p.z)
+                 for (p, _k), w in zip(of, got, strict=True) if w is not None for q, lo, hi in [w])
+
+
+def _as_wall(g, task) -> "tuple[np.ndarray, float, float] | None":
+    """``(its rectangle, foot, top)`` of a model that is one straight wall."""
+    at, parts, og = task
+    t = _placed(g, at, parts, 0.0)
+    box = rotated_rectangle(shapely.multipoints(t.reshape(-1, 3)[:, :2]))
+    if box.geom_type != "Polygon":          # (a sheet: no thickness)
+        box = box.buffer(NEAR_M, cap_style="flat")
+    q = shapely.get_coordinates(box)[:4]
+    if np.hypot(*(q[1] - q[0])) > np.hypot(*(q[2] - q[1])):
+        q = np.roll(q, 1, axis=0)
+    lo, hi = float(t[:, :, 2].min()), float(t[:, :, 2].max())
+    return (q, lo, hi) if is_wall(t[:, :, :2].reshape(-1, 6), lo, hi, og, np.inf, float(
+        np.hypot(*(q[1] - q[0])))) else None
 
 
 def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:
@@ -1073,21 +1113,28 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     roads = _authored.road_ends(models, osm_ways, law)
     whole = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
     drawn, over = _authored.stood_on(whole, models, dem, ways, law)
-    if whole.outlines is not None:
+    said = [over]
+
+    def at_his(aside: _t.Collection[int]) -> Ground:
+        got, held = _authored.at_standing_objects(
+            drawn, float(pad.author_object_pad_m), float(ob.wall_sample_m), aside, osm_ways)
+        got = _authored.walled(got, drawn, dem, law)
+        said.extend((held, _authored.shapes_line(got)))
+        return got
+    if whole.outlines is None:
+        ground = at_his(())
+    else:
         laps.section("what stands by itself")
-        pack = _Pack(ground, root, texts, to_xy, law)
-        stand = _standing(pack, whole, _authored.outline_rises(drawn, models), law)
-        laps.section("what his shapes are")
-    ground, held = _authored.at_standing_objects(
-        drawn, float(pad.author_object_pad_m), float(ob.wall_sample_m),
-        stand.aside if whole.outlines is not None else (), osm_ways)
-    ground = _authored.walled(ground, drawn, dem, law)
-    said = [over, held, _authored.shapes_line(ground)]
-    if ground.outlines is not None:
-        # models near together move as one, with the ground they hold (2026-12-24a, 24c)
-        laps.section("what is one complex")
-        ground, linked = _grouped(ground, drawn, pack, stand, dem, law,
-                                 ends=_authored.deck_ends(models, ways, law), roads=roads)
+        with _Pack(ground, root, texts, to_xy, law).at_work() as pack:
+            stand = _standing(pack, whole, _authored.outline_rises(drawn, models), law)
+            laps.section("what his shapes are")
+            ground = at_his(stand.aside)
+            # models near together move as one, with the ground they hold (2026-12-24a, 24c)
+            laps.section("what is one complex")
+            # (what may be a bridge is asked for its deck: those files at once)
+            models.read(pack.rows[k][:2] for k in stand.plans if not pack.fixed[k])
+            ground, linked = _grouped(ground, drawn, pack, stand, dem, law,
+                                     ends=_authored.deck_ends(models, ways, law), roads=roads)
         said += linked
         laps.section("undersides")
         areas = _undersides.undersides_of(root, texts, ground, to_xy,

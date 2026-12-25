@@ -330,12 +330,18 @@ def _held_down(p: np.ndarray, i, j, size, level: np.ndarray) -> np.ndarray:
 def _seam(ground: Ground, pts: np.ndarray, reach: float) -> tuple:
     """``(height, structure)`` per point: of a face seen from above or a
     wall's foot, at the level and within ``reach`` of the author's ground, his
-    height at the nearest point of it (nan: none).  A roof or a track over his
+    height at the nearest point of it (nan: none), where it is under a standing
+    object of his or ``reach`` round it: past that he blends his ground out to the
+    land (MEASURED KPHX 33.425222,-112.012716: 3 ha of pads beside the open edge of
+    his apron stood at it, 1.6 m under the survey).  A roof or a track over his
     ground says nothing (MEASURED x1 KMRY: roof points 11.5 m up put the
     terminal 11.7 m under his apron)."""
     his = ground.ground()
     edge = shapely.STRtree([s.polygon for s in his])
     up = np.flatnonzero((pts[:, 3] != _DOWN) & (np.abs(pts[:, 2]) <= ON_LEVEL_M))
+    if ground.outlines is not None:
+        up = up[np.unique(shapely.STRtree(ground.outlines).query(shapely.points(
+            pts[up, :2]), predicate="dwithin", distance=2.0 * reach)[0])]
     q, on = edge.query(shapely.points(pts[up, :2]), predicate="dwithin", distance=reach)
     q, first = np.unique(q, return_index=True)
     on = on[first]

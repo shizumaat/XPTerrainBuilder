@@ -754,7 +754,7 @@ bank_past_edge_m       = 1.0
 weld_to_touching_pavement = true   # contact = value (09-01g)
 footprint_outside_pad_m   = 0.0    # NO footprint outside the pad — outline close retired (09-01g)
 groundside_cutback_m      = 0.6    # mixed pad: welds airside, groundside cut back and may differ (09-01i, 01e standoff)
-author_object_pad_m       = 5.0    # a pack's own ground counts only under its standing objects and this far round them; elsewhere the ground is ours (2026-12-21b, 21d)
+author_object_pad_m       = 5.0    # this near a standing object of the pack its own ground holds under aircraft pavement (2026-12-21b), and where no complex has the ground under several of them (2026-12-24c); elsewhere it holds wherever he shaped it (2026-12-25a)
 complex_apart_m           = 20.0   # two models of a pack that ships its own ground nearer than this to each other in plan are one complex: his heights, one height change; no sheet of his ground joins them, a car, a fence or a free wall only by touch, and of what the file says nothing near, only what touches is one (2026-12-24a, 24c)
 # MEASURED by the models alone: KPHX's terminals, control tower (9.3 m off), track and 24th Street station are one from 10 m up; KMRY's front road walls stand 18.9 m off
 # its terminal and rose 1.5 m over it when apart, its hangars step down a slope 31 to 37 m apart, and as one (38 m up) they leave their apron by 0.8 m

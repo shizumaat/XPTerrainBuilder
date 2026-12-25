@@ -27,11 +27,10 @@ from .fixed_overlay import canonical_union
 from .exact import hypot_array
 from .parts import polygon_parts_with_area
 from .rotated_rect import rectangle_axes
-from .union_find import find_root
 
 __all__ = ["Shape", "Deck", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
            "on_triangles", "ground_fit", "undersides",
-           "ROLE_OF", "PAD_ROLE", "BURIED"]
+           "ROLE_OF", "PAD_ROLE"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
 #: ``SLOPE``): two points this near are one place; heights this close are one
@@ -49,9 +48,6 @@ ROLE_OF = {"cut": "tunnel_trench", "road strip": "service_road",
 PAD_ROLE = "object_pad"
 #: his surfaces no aircraft stands on (:meth:`Ground.on_road`)
 _ROAD_CLASSES = frozenset({*ROLE_OF, "bank"})
-#: the class of a model's face under his ground (:meth:`Ground.buried`): it
-#: shapes nothing, and no pass reads it (:meth:`Ground.of`)
-BURIED = "buried"
 #: the grid his pieces are joined on, and the step his outlines are read at (m)
 _GRID_M = 0.01
 _RIM_STEP_M = 2.0
@@ -447,36 +443,7 @@ class Ground:
     def of(self, *kinds: str) -> tuple[Shape, ...]:
         """The author's shapes of ``kinds``."""
         return tuple(s for s in self.shapes
-                     if s.kind in kinds and not s.derived and s.cls != BURIED)
-
-    def buried(self, survey, law) -> frozenset[int]:
-        """The model floors (:attr:`Shape.n`) UNDER HIS GROUND (owner KMRY read
-        2026-12-23: a pit at a runway's end).  The simulator draws a terrace
-        model over the ground he shaped -- his own pad or cut where one lies,
-        else the ``survey`` -- so a face below that is never seen and shapes
-        nothing.  Faces that touch are one surface: over
-        ``shell_rim_ground_share`` of it more than ``shell_rim_ground_m`` under
-        that ground, all of it is buried, and no remnant leaves a step."""
-        ob = law.tables.structures.tunnel.object
-        faces = [s for s in self.ground() if s.model]
-        if not faces:
-            return frozenset()
-        plans = [s.polygon for s in faces]
-        parent = list(range(len(faces)))
-        for i, j in shapely.STRtree(plans).query(plans, "dwithin", distance=NEAR_M).T.tolist():
-            parent[find_root(parent, i)] = find_root(parent, j)
-        tris = [s.triangles() for s in faces]
-        of = np.repeat([find_root(parent, i) for i in range(len(faces))], [len(t) for t in tris])
-        t = np.concatenate(tris)
-        mid, area = t.mean(axis=1), shapely.area(shapely.polygons(t[:, :, :2]))
-        over, _who = self._heights(mid[:, :2], {s.n for s in self.ground() if not s.model}
-                                   .__contains__)
-        bare = np.isnan(over)
-        over[bare] = survey.z_many(*mid[bare, :2].T)
-        under = np.bincount(of, area * (mid[:, 2] < over - float(ob.shell_rim_ground_m)),
-                            len(faces))
-        down = under > float(ob.shell_rim_ground_share) * np.bincount(of, area, len(faces))
-        return frozenset(s.n for i, s in enumerate(faces) if down[find_root(parent, i)])
+                     if s.kind in kinds and not s.derived)
 
     def drawn(self) -> dict[int, list[Shape]]:
         """The pieces of each shape as its author drew it (:attr:`Shape.key`)."""
@@ -489,7 +456,7 @@ class Ground:
     def classes(self, survey, roads: _t.Sequence, law) -> dict[int, tuple[str, float]]:
         """WHAT EACH SHAPE HE DREW IS, and its slope (owner RULINGS 2026-12-22b:
         "classified correctly, not everything a tunnel_trench unless it's
-        actually a cut below grade").  The first that fits: ``model floor``;
+        actually a cut below grade").  The first that fits:
         ``bank``, steeper than a ramp may be; ``cut``, his own steep edges
         standing up on opposite sides over half its outline; ``level pad``;
         ``road strip``, no wider than a road, at a road's grade, a mapped one
@@ -503,9 +470,6 @@ class Ground:
         out = {}
         for k, pieces in self.drawn().items():
             grade = _grade_of(pieces)
-            if pieces[0].model:
-                out[k] = ("model floor", grade)
-                continue
             plan = canonical_union([s.polygon for s in pieces], _GRID_M)
             _axis, long, wide = rectangle_axes(plan)
             on = max((lines.geometries[i].intersection(plan).length

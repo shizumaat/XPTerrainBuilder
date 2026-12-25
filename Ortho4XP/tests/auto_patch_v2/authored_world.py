@@ -85,6 +85,12 @@ def outlined() -> dict:
     """The sample as the converter writes it now: each shape with the one its author
     drew, and the outline of the model it stands at a height."""
     doc = document()
+    # (its second structure meets the apron: the first, a bridge with no model of the
+    # pack near, is none of his complex)
+    doc["features"].append({"type": "Feature", "properties": {
+        "kind": "contact", "structure": 2, "meets": "airside"}, "geometry": {
+            "type": "LineString", "coordinates": [[20.001121033, y, 102.0] for y in (
+                10.0001, 10.0005)]}})
     for k, f in enumerate(doc["features"]):
         f["properties"]["author_shape"] = k
     w, s, e, n = 20.0002, 10.0001, 20.0008, 10.0005

@@ -1,11 +1,11 @@
 """WHERE OUR PAVEMENT MEETS THE AUTHOR'S GROUND (owner RULINGS 2026-12-21b,
 2026-12-21d; goal card author-ground-only-20261221 rules 2 and 3).
 
-A pack's file states the ground its author shaped; the reader keeps it only
-under his standing objects and ``[building_pad] author_object_pad_m`` round
-them (``airport/authored_ground.at_standing_objects``): everywhere else the
-ground and the open pavement are ours, graded from the runways' own
-thresholds.  Where our aircraft pavement or a road comes to his edge, a
+A pack's file states the ground its author shaped, and it holds wherever a complex
+of his has it (owner RULINGS 2026-12-25a; ``airport/authored_links``): everywhere
+else the ground is ours.  THE AIRSIDE IS OURS on his ground too, but at his standing
+objects and ``[building_pad] author_object_pad_m`` round them: aircraft pavement is
+graded from the runways' own thresholds.  Where our aircraft pavement or a road comes to his edge, a
 contact at his height joins them: a road's where his surface there is one
 (``Ground.on_road``), else an ANCHOR of the airside solve; the edge of a pad of ours
 under his models is none (its level is our reading, not his: MEASURED KDFW, two

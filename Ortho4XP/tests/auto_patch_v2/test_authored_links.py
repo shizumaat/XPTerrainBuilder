@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport import authored_links as AL
-from auto_patch_v2.airport.authored_ground import at_standing_objects, row_seats, seat_rows
+from auto_patch_v2.airport.authored_ground import row_seats, seat_rows, standing
 from auto_patch_v2.geom.authored_ground import DsfRows, Ground, Shape
 from auto_patch_v2.law import Law
 from test_underside_grid import model
@@ -40,12 +40,13 @@ def pad(n, x, z):
     return Shape("pad", 0, n, tuple(q.exterior.coords[:-1]), (z,) * 4, author_shape=n, cls="pad")
 
 
-def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None, dem=None,
+def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
           ends=lambda *_model: (), roads=lambda *_model: (),
-          to_xy=lambda lon, lat: (lon, lat), cut=False, spans=(), whole=(), **models):
+          to_xy=lambda lon, lat: (lon, lat), spans=(), whole=(),
+          rises=lambda _outline: np.inf, **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
-    where not ``fixed``; an island 40 m square per ``(n, east, height)``, ``cut``
-    to the models as the build does."""
+    where not ``fixed``; an island 40 m square per ``(n, east, height)``; ``rises``: per
+    outline how far its model stands up there."""
     for name, slabs in models.items():
         model(tmp_path / f"{name}.obj", *slabs)
     names = list(models)
@@ -57,16 +58,15 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), drawn=None,
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
     pack = AL._Pack(ground, str(tmp_path), {NAME: text}, to_xy, LAW, 1)
     fixed = np.flatnonzero(pack.fixed).tolist()
-    ground = dataclasses.replace(ground, outlines=tuple(AL._plan({"tri": pack.tri, "cut": pack.cut}, (
-        pack.at[k], pack.parts[k], slice(None))) for k in fixed),
-                                 outline_rows=tuple((NAME, tuple(pack.rows[k][1])) for k in fixed))
-    drawn = drawn or ground
+    outlines = [(q, (NAME, tuple(pack.rows[k][1]))) for k in fixed for q in shapely.get_parts(
+        AL._plan({"tri": pack.tri, "cut": pack.cut}, (pack.at[k], pack.parts[k], slice(None))))]
+    ground = dataclasses.replace(ground, outlines=tuple(q for q, _r in outlines),
+                                 outline_rows=tuple(r for _q, r in outlines))
     with pack.at_work(1):
-        stand = AL._standing(pack, ground, np.full(len(fixed), np.inf), LAW)
-        if cut:
-            ground, _line = at_standing_objects(ground, 5.0, 2.0, stand.aside)
-        got, lines = AL._grouped(ground, drawn, pack, stand, dem or Dem(), LAW, ends=ends,
-                                 roads=roads, spans=spans)
+        stand = AL._standing(pack, ground, np.array([rises(q) for q, _r in outlines]), LAW)
+        ground, _line = standing(ground, (), stand.aside)
+        got, lines = AL._grouped(ground, pack, stand, dem or Dem(), LAW, ends=ends, roads=roads,
+                                 spans=spans)
     return got, lines, text
 
 
@@ -136,7 +136,7 @@ def test_models_near_are_one_complex_and_models_far_are_not(tmp_path):
     for gap, one in ((19.5, True), (20.5, False)):
         got, lines, _t = world(tmp_path, [("hall", 10, 10, 100.0, True),
                                           ("hall", 30 + gap, 10, 104.0, True)],
-                               isles=((0, 0.0, 100.0), (1, 40.0, 104.0)), hall=HALL, cut=True)
+                               isles=((0, 0.0, 100.0), (1, 40.0, 104.0)), hall=HALL)
         assert (len(set(groups(got))) == 1) is one
         assert {s.structure for s in got.ground()} == set(groups(got))
         d = got.objects[NAME]
@@ -165,7 +165,8 @@ def test_a_bridge_joins_what_it_lands_on_and_no_building_beside_it(tmp_path):
 def test_a_plain_many_stand_on_is_no_ground_of_one_of_them(tmp_path):
     """KPHX 33.4327,-112.0340: he drew one plain of 50 ha 7 m up under the 24th
     Street station and a dozen works; whole, it rose with the station.  It is
-    nobody's; the one the station has most of is its own."""
+    nobody's, and his 5 m round each building, theirs; the one the station has most of
+    is its own."""
     rows = [("hall", 5, 38, 100.0, True), ("hall", 100, 38, 100.0, True),
             ("hall", 200, 38, 100.0, True), ("room", 300, 38, 100.0, True)]
 
@@ -176,7 +177,9 @@ def test_a_plain_many_stand_on_is_no_ground_of_one_of_them(tmp_path):
     for east, whose in ((230.0, None), (90.0, 0)):
         got, _l, _t = world(tmp_path, rows, isles=(), whole=(plain(east),), hall=HALL, room=ROOM)
         assert len(set(groups(got))) == 4
-        assert [s.structure for s in got.ground()] == ([] if whose is None else [groups(got)[0]])
+        area = {s.structure: s.polygon.area for s in got.ground()}
+        assert area.keys() == set(groups(got)[:3] if whose is None else groups(got)[:1])
+        assert max(area.values()) < 900.0 or whose == 0 and list(area.values()) == [90.0 * 50.0]
     # (cut to what stands on it, each has its own; a strip of it beside a hall, on which
     # nothing stands, is nobody's: KPHX 33.430907,-112.035932, 2.4 m over a yard)
     cut = tuple(dataclasses.replace(plain(230.0), n=n, pts=tuple(
@@ -187,6 +190,22 @@ def test_a_plain_many_stand_on_is_no_ground_of_one_of_them(tmp_path):
         (0, 1, 3), groups(got)[:3], strict=True))
 
 
+def test_the_ground_a_bridge_alone_holds_ends_beside_it(tmp_path):
+    """KPHX 33.4313,-112.0372: the level ramps he drew at both ends of a public
+    freeway's bridge stood at the terminals' height, a step in the road at each."""
+    rows = [("deck", 0, 0, 100.0, True)]
+    ramp = Shape("pad", 0, 0, ((40, -20), (200, -20), (200, 5), (40, 5)), (100.0,) * 4,
+                 author_shape=0, cls="pad")
+    on = Shape("pad", 0, 1, ((203, -20), (260, -20), (260, 5), (203, 5)), (100.0,) * 4,
+               author_shape=1, cls="pad")
+
+    def east(spans):
+        got, _l, _t = world(tmp_path, rows, isles=(), whole=(ramp, on), spans=spans, deck=SPAN)
+        return max(x for s in got.ground() if s.structure == 0 for x, _y in s.pts)
+    assert east([shapely.LineString([(-20, -7.5), (80, -7.5)])]) < 70.0
+    assert east(()) == 260.0
+
+
 #: a line of parked cars, and a wall 1.5 m high
 CARS = [(x, 0, x + 2, 5, 1.4, "walls") for x in range(0, 24, 3)]
 WALL = [(0, 0, 18, 0.3, 1.5, "walls")]
@@ -195,21 +214,19 @@ WALL = [(0, 0, 18, 0.3, 1.5, "walls")]
 def test_a_sheet_of_his_ground_joins_nothing(tmp_path):
     """KPHX's 24th Street station, 33.4352,-112.0324: car rows, lot walls and the
     buildings to the north hung on the train alone through one sheet of the
-    author's 0.5 km2 large, and rose with it.  The sheet joins none of them: it is
-    his ground 5 m round a building, that building's, and nowhere else (owner
-    RULINGS 2026-12-24c)."""
+    author's 0.5 km2 large, and rose with it.  The sheet joins no two buildings
+    (owner RULINGS 2026-12-24c); a piece of it that holds none goes with the nearest
+    (2026-12-25a), and what else he placed there stands on it."""
     got, _l, _t = world(tmp_path, [
         ("hall", 0, 30, 100.0, True), ("hall", 80, 30, 100.0, True),
         ("cars", 44, 8, 100.0, True), ("cars", 44, 20, 100.0, True),
         ("wall", 50, 38, 100.0, True), ("wall", 18, 30.35, 100.0, True)],
         isles=((0, 0.0, 100.0), (1, 40.0, 100.0), (2, 80.0, 100.0)),
-        hall=HALL, cars=CARS, wall=WALL, cut=True)
+        hall=HALL, cars=CARS, wall=WALL)
     west, east, *cars, wall, touching = groups(got)
-    assert len({west, east, *cars, wall}) == 5 and touching == west
-    assert {s.structure for s in got.ground()} == {west, east}
-    held = shapely.union_all([s.polygon for s in got.ground()])
-    assert not held.intersects(shapely.box(42, 0, 74, 40))
-    assert held.intersects(shapely.Point(33.0, 34.0))       # (round the wall that touches it)
+    assert west != east and touching == west
+    (a, lot, b) = (s.structure for s in sorted(got.ground(), key=lambda s: s.pts[0]))
+    assert (a, b) == (west, east) and {lot} == {*cars, wall} < {west, east}
 
 
 def test_his_ramp_goes_with_the_ground_it_is_near_and_cars_with_their_garage(tmp_path):
@@ -265,9 +282,30 @@ def test_a_model_that_meets_no_other_over_his_ground_is_of_it(tmp_path):
     """KPHX's garage ramp, 33.436280,-111.997980: its walls, placed 0.2 m off the
     ramp and meeting no other model, had no height and no group."""
     at = {e: [(p.how, p.z, p.group) for p in world(
-        tmp_path, [("hall", e, 30, 0.0, False)], [(0, 0, 100.0)], hall=HALL)[0].placed]
+        tmp_path, [("hall", e, 30, 0.0, False), ("hall", 900, 900, 100.0, True)],
+        [(0, 0, 100.0)], hall=HALL)[0].placed if not p.fixed]
         for e in (-0.2, -19.0)}
     assert at == {-0.2: [("his level", 100.0, 0)], -19.0: []}
+
+
+def test_kerbs_with_an_island_go_with_the_ground_most_of_them_lies_on(tmp_path):
+    """KMRY 36.5859,-121.8483: the airport's kerbs are one model, a few islands of it
+    higher than furniture; it held the car park and rose with it alone.  The car
+    park, with no building and near none, goes with the kerbs' complex."""
+    kerbs = [(0, 0, 150, 2, 0.2, "walls"), (62, 30, 70, 38, 1.0, "walls")]
+    got = world(tmp_path, [("hall", 10, 30, 100.0, True), ("kerbs", 0, 5, 100.0, True)],
+                [(0, 0, 100.0), (1, 45, 100.0), (2, 110, 100.0)], hall=HALL, kerbs=kerbs,
+                rises=lambda q: 0.2 if q.length > 200.0 else 8.0)[0]
+    assert set(groups(got)) == {0} == {s.structure for s in got.ground()}
+    assert max(x for s in got.ground() for x, _y in s.pts) == 150.0
+
+
+def test_a_sign_takes_only_the_ground_it_stands_on(tmp_path):
+    """KMRY 36.589470,-121.846878: a sign placed over one of the author's verges took
+    3 ha of them along two taxiways, each near the next, and sank 1.3 m with them."""
+    got = world(tmp_path, [("hall", 10, 30, 0.0, False), ("hall", 900, 900, 100.0, True)],
+                [(0, 0, 100.0), (1, 45, 100.0), (2, 90, 100.0)], hall=HALL)[0]
+    assert [min(x for x, _y in s.pts) for s in got.ground()] == [0.0]
 
 
 # ── a kerb follows the ground (owner RULINGS 2026-12-04d, 22e) ──────────
@@ -280,7 +318,7 @@ def test_a_narrow_corridor_is_of_the_pier_it_touches(tmp_path):
         got, _l, _t = world(tmp_path, [*hall, ("fence", 31 + gap, 26, 0.0, False)],
                             isles=((0, 0.0, 100.0),), hall=HALL, fence=[
                                 (-1, 5, 20, 6.8, h, *w) for h, *w in (
-                                    (3.0, "walls"), (0.1,), (2.9,))], cut=True)
+                                    (3.0, "walls"), (0.1,), (2.9,))])
         assert groups(got) == on
 
 

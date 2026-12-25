@@ -431,7 +431,7 @@ def window(pm, faces: _t.AbstractSet[int]):
                        registries=_copy.deepcopy(pm.registries))
 
 
-def road_channels(pm, added: Added, law: Law, airport, profiles):
+def _road_channels(pm, added: Added, law: Law, airport, profiles):
     """``pm`` with the road channels (``airport/road_ramp``, the coverage
     joins of ``emit/road_join``) of the new faces; a standing vertex or face
     keeps its own.  Read on the faces the new roads' ways run through and
@@ -519,7 +519,7 @@ def late_problem(base: _t.Mapping[str, _t.Any], cut, airport, law: Law,
     for ref, x, y, area in added.report["refused"]:
         out("LAST STAGE: WARNING a piece of %s, %.1f m2 at %.6f,%.6f, fits no bare ground: "
             "left out" % (ref, area, *airport.frame.transformers()[1](x, y)))
-    pm = road_channels(pm, added, law, airport, base["road_profiles"])
+    pm = _road_channels(pm, added, law, airport, base["road_profiles"])
     validate(pm)
     shape = shape_stage(pm, law, airport, cut.cl, out=out)
     pm = shape.pm

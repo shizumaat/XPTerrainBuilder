@@ -854,10 +854,10 @@ def test_a_model_alone_stands_on_the_ground_it_stood_on():
     assert fit[2] == pytest.approx(0.2)
 
 
-def test_a_group_whose_heights_were_only_found_goes_where_the_survey_says():
-    """The survey 5 m over the height of a model: one he fixed there, with no
-    second witness, moves as the rest; one whose height was only found states
-    nothing against the survey, and stands on it."""
+def test_models_no_ground_of_his_is_with_go_where_the_survey_says():
+    """A model that stands off every complex, the survey 5 m off its height,
+    follows our ground (owner RULINGS 2026-12-24c: KPHX's car rows at 24th Street
+    hung 9 m over it, moved as the rest), he fixed it there or not."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.constraints.authored_ground import _seated
@@ -870,8 +870,7 @@ def test_a_group_whose_heights_were_only_found_goes_where_the_survey_says():
         for k, how in ((1, "fixed"), (2, "his level"))))
     dem = N(z_many=lambda x, y: 10.2 + 4.8 * (np.asarray(x) > 100.0))
     fit, kept = _seated(g, Law.for_airport(ICAO), N(dem=dem))
-    assert fit[1] == pytest.approx(0.2) and fit[2] == pytest.approx(5.0)
-    assert [k for k, *_r in kept] == [1]
+    assert fit[1] == fit[2] == pytest.approx(5.0) and not kept
 
 
 def test_a_vertex_beside_a_steep_strip_reads_the_strips_own_height():
@@ -2035,7 +2034,7 @@ def test_pavement_furniture_is_no_standing_object(tmp_path):
                outline_rows=(("a.dsf", (0,)), ("a.dsf", (1,))))
     rises = AG.outline_rises(g, AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y)))
     assert rises == pytest.approx([0.2, 4.0])
-    held, line = AG.at_standing_objects(g, 5.0, 2.0, 1.0, rises)
+    held, line = AG.at_standing_objects(g, 5.0, 2.0, {0})
     assert held.outlines == (hut,) and held.outline_rows == (("a.dsf", (1,)),)
     assert "1 outline(s) of pavement furniture" in line
     assert AG.at_standing_objects(g, 5.0, 2.0)[0].outlines == (kerb, hut)
@@ -2063,7 +2062,7 @@ def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan
     assert got.outlines[1].area < 5.0                              # (its thickness, not its reach)
     rises = AG.outline_rises(got, models)
     assert rises == pytest.approx([6.0, 6.0])
-    held, _line = AG.at_standing_objects(got, 5.0, 2.0, 1.0, rises)
+    held, _line = AG.at_standing_objects(got, 5.0, 2.0)
     assert any(s.polygon.covers(shapely.Point(23.0, 28.9)) and set(s.z) == {100.0}
                for s in held.ground())
     plain = dataclasses.replace(g, outlines=None, outline_rows=())

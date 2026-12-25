@@ -369,8 +369,8 @@ def _joined(ground: Ground, zone, roads: _t.Iterable, reach: float,
     return {ids[i] for i in np.flatnonzero(kept[:len(whole)])}, shapely.union_all(joint)
 
 
-def at_standing_objects(ground: Ground, reach: float, step: float, low: float = -math.inf,
-                        rises: _t.Sequence[float] = (), ways: _t.Iterable = ()
+def at_standing_objects(ground: Ground, reach: float, step: float,
+                        aside: _t.Container[int] = (), ways: _t.Iterable = ()
                         ) -> tuple[Ground, str]:
     """``(ground, its log line)``: THE AUTHOR'S GROUND ONLY AT HIS STANDING
     OBJECTS (owner RULINGS 2026-12-21d).  His pads and floors with a height --
@@ -383,10 +383,10 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
     pad's end they meet (owner RULINGS 2026-12-22b, 22e; :func:`_joined`).  A
     model the converter took ground from (most of a terrace-model floor within
     its outline) is that ground, no standing object, and what of it is
-    ``BURIED`` ends here; an outline its model rises
-    less than ``low`` over his ground in (``rises``, per outline:
-    :func:`outline_rises`) is pavement furniture -- kerbs, slabs -- that sits on
-    whatever ground is there, no standing object either.  Where the cut crosses
+    ``BURIED`` ends here; an outline ``aside`` is of pavement furniture
+    (:func:`outline_rises`: kerbs, slabs), of a car, a fence or a free wall
+    (``airport/authored_links``) that sits on whatever ground is there, no standing
+    object either.  Where the cut crosses
     a shape, its new points carry his own heights, ``step`` apart.  A file that
     states no outlines is as it is (``None``, the converter before them).  An
     EMPTY list says he stands no model at a height: the converter outlines the
@@ -397,10 +397,10 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
         return ground, ""
     taken = [s.polygon for s in ground.shapes if s.model]
     tree = shapely.STRtree(taken)
-    low_at = {k for k, r in enumerate(rises) if r < low}
-    keep = [k for k, o in enumerate(ground.outlines) if k not in low_at and not any(
+    keep = [k for k, o in enumerate(ground.outlines) if k not in aside and not any(
         2.0 * o.intersection(taken[int(i)]).area > taken[int(i)].area
         for i in tree.query(o, predicate="intersects"))]
+    out_of = sum(k in aside for k in range(len(ground.outlines)))
     standing = tuple(ground.outlines[k] for k in keep)
     zone = shapely.union_all(standing).buffer(reach, quad_segs=4)
     shapely.prepare(zone)
@@ -447,9 +447,9 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
         + (", ".join(f"{k} {m:.0f} m2" for k, m in sorted(more.items()) if m >= _SPECK_M2)
            or "nothing")
         + f"; {len(under)} model floor(s) under his ground ({sum(under):.0f} m2) shape nothing; "
-        f"{len(ground.outlines) - len(standing) - len(low_at)} model(s) the pack draws as "
-        f"ground and {len(low_at)} outline(s) of pavement furniture (under {low:.1f} m over "
-        f"his ground) are no standing object")
+        f"{len(ground.outlines) - len(standing) - out_of} model(s) the pack draws as "
+        f"ground and {out_of} outline(s) of pavement furniture, cars, fences and free "
+        f"walls are no standing object")
 
 
 def walled(ground: Ground, drawn: Ground, survey, law) -> Ground:

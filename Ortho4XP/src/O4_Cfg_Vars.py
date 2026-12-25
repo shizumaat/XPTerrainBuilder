@@ -808,7 +808,11 @@ cfg_tile_vars = {
     "coast_curv_tol": {
         "type": float,
         "default": 1.0,
-        "hint": "If smaller, it supersedes curvature_tol along the coastline.",
+        "hint": (
+            "If smaller, it supersedes curvature_tol along the coastline "
+            "when the number of points for the tile is worked out. The "
+            "points themselves go where the ground needs them, on the "
+            "coast or off it."),
     },
     "coast_curv_ext": {
         "type": float,
@@ -1201,12 +1205,12 @@ cfg_tile_vars = {
         },
         "hint": (
             "Draw near-vertical mesh faces (cliffs, gorge walls) with "
-            "X-Plane's own cliff texture for the landclass there, laid "
+            "X-Plane's own rock in the colors the photo has there, laid "
             "along the face and fading into the photo at the top and "
             "bottom (the default; it needs the X-Plane install, the "
             "Global Scenery folder, and a tile without it is built with "
-            "Ortho Imagery). Ortho Imagery: the photo stretched down the "
-            "face."),
+            "Ortho Imagery). Less steep ground keeps the photo. Ortho "
+            "Imagery: the photo stretched down the face."),
     },
     # Other
     "custom_dem": {

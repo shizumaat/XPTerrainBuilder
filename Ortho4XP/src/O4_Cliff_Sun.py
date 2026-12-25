@@ -77,7 +77,7 @@ def dark_rock_regions(region_tris, tri_idx, node_lum, lit, sun, normals,
                       areas, slopes, face_min=45.0):
     """(r,) bool: the region faces the sun (:data:`ROCK_FACING_MIN`) and
     its nodes' median luminance is under ``lit`` (the shade pass's lit line,
-    ``O4_Cliff_Shade.LIT_FRACTION`` of the tile's median land luminance) --
+    ``O4_Cliff_Photos.LIT_FRACTION`` of the tile's median land luminance) --
     a face the sun shines on is not clearly dark unless its material is:
     dark rock, never a shadow.  A face only a little darker than the median
     (a steep face foreshortened in a vertical photo) is not rock (owner

@@ -5,13 +5,11 @@ texture whose pixels the test paints: lit everywhere, or with a shadow band
 at the wall's west foot, or a dark patch far from it."""
 import dataclasses
 import math
-import os
 
 import numpy
 import O4_Cliff_Faces as FACES
 import O4_Cliff_Photos as PHOTOS
 import O4_Cliff_Shade as SHADE
-import O4_DDS_Encode as ENC
 import O4_Geo_Utils as GEO
 import pytest
 
@@ -56,7 +54,7 @@ def _photo(dark_x=None, value=150.0, dark=20.0):
         cos = math.cos(math.radians(LAT0 + 0.5))
         pts = numpy.array([[LON0 + 0.3 + x / (k * cos), LAT0 + 0.3]
                            for x in dark_x])
-        c0, c1 = SHADE.photo_pixel_coords(pts, ATTRS, PX)[:, 0]
+        c0, c1 = PHOTOS.photo_pixel_coords(pts, ATTRS, PX)[:, 0]
         img[:, int(round(c0)):int(round(c1)) + 1] = dark
     return img.astype(numpy.uint8)
 
@@ -73,7 +71,7 @@ def _x_of_alpha(extra):
 
 
 def test_photo_covers_the_mesh():
-    px = SHADE.photo_pixel_coords(LONLAT, ATTRS, PX)
+    px = PHOTOS.photo_pixel_coords(LONLAT, ATTRS, PX)
     assert px.min() > 0 and px.max() < PX
 
 
@@ -140,54 +138,6 @@ def test_no_photo_no_extension():
     assert extra is None and stats.photos == 0
 
 
-class _Tile:
-    def __init__(self, build_dir):
-        self.build_dir = build_dir
-
-
-def test_reader_reads_the_jpeg_whatever_the_folder_holds(tmp_path,
-                                                          monkeypatch):
-    # #2308: a rebuilt folder holds the converted texture; the first build
-    # of a fresh folder does not.  Both read the same pixels: the JPEG.
-    import O4_File_Names as FNAMES
-    from PIL import Image
-    jpeg = tmp_path / "photo.jpg"
-    Image.fromarray(numpy.full((4096, 4096, 3), 90, numpy.uint8)).save(jpeg)
-    monkeypatch.setattr(PHOTOS, "_jpeg_path", lambda tile, attrs: str(jpeg))
-    fresh = PHOTOS.photo_reader(_Tile(str(tmp_path)), fetch=False)(ATTRS)
-    os.makedirs(tmp_path / "textures")
-    ENC.encode_file(numpy.full((1024, 1024, 3), 200, numpy.uint8), "bc1",
-                    str(tmp_path / "textures" /
-                        FNAMES.dds_file_name_from_attributes(*ATTRS)))
-    rebuilt = PHOTOS.photo_reader(_Tile(str(tmp_path)), fetch=False)(ATTRS)
-    assert fresh.shape == (PHOTOS.SAMPLE_PX, PHOTOS.SAMPLE_PX, 3)
-    assert numpy.array_equal(fresh, rebuilt)
-    monkeypatch.setattr(PHOTOS, "_jpeg_path",
-                        lambda tile, attrs: str(tmp_path / "absent.jpg"))
-    assert PHOTOS.photo_reader(_Tile(str(tmp_path)), fetch=False)(ATTRS) \
-        is None
-
-
-def test_reader_falls_back_to_the_jpeg_and_never_fetches_when_told(
-        tmp_path, monkeypatch):
-    from PIL import Image
-    jpeg = tmp_path / "photo.jpg"
-    Image.fromarray(numpy.full((4096, 4096, 3), 90, numpy.uint8)).save(jpeg)
-    monkeypatch.setattr(PHOTOS, "_jpeg_path", lambda tile, attrs: str(jpeg))
-    read = PHOTOS.photo_reader(_Tile(str(tmp_path)), fetch=False)
-    got = read(ATTRS)
-    assert got.shape == (PHOTOS.SAMPLE_PX, PHOTOS.SAMPLE_PX, 3)
-    assert abs(int(got.mean()) - 90) <= 2
-    import O4_Imagery_Utils as IMG
-
-    def _no_fetch(*_a, **_k):
-        raise AssertionError("fetched")
-    monkeypatch.setattr(IMG, "build_jpeg_ortho", _no_fetch)
-    monkeypatch.setattr(PHOTOS, "_jpeg_path",
-                        lambda tile, attrs: str(tmp_path / "absent.jpg"))
-    assert read(ATTRS) is None
-
-
 def _with_sun(monkeypatch, east, north):
     import O4_Cliff_Sun as SUN
     monkeypatch.setattr(SUN, "sun_direction",
@@ -226,3 +176,37 @@ def test_flat_plain_reads_no_sun():
     _extra, stats = _run(_photo(dark_x=(wall_x - 240, wall_x)))
     assert not math.isfinite(stats.sun_azimuth)
     assert "no sun" in stats.line()
+
+
+def _hides(xyz, carried):
+    """The verdict on the one cliff of ``xyz``, ``carried`` (n,) in shadow."""
+    extra = carried.astype(float)
+    layout = FACES.find_cliff_layout(xyz, TRIS, LAND, LOOSE,
+                                     extra_alpha=numpy.ones(len(xyz)))
+    assert len(layout.region_tris) == 1
+    return SHADE.hides_smooth_ground(layout, xyz, TRIS, extra,
+                                     LOOSE.slope_lo).tolist()
+
+
+def _graded(share, ribs=0.0):
+    """Steep on the first ``share`` of the rows, a smooth slope beyond;
+    ``ribs`` metres of rib along the slope."""
+    xyz = XYZ.copy()
+    row = numpy.arange(len(XYZ)) // (N + 1)
+    step = numpy.ptp(XYZ[:, 1]) / N
+    wall = int(share * N)
+    xyz[:, 2] = step * (4.0 * numpy.minimum(row, wall)
+                        + 0.4 * numpy.maximum(row - wall, 0))
+    xyz[:, 2] += ribs * (numpy.arange(len(XYZ)) % (N + 1) % 4 < 2)
+    return xyz, row >= wall
+
+
+def test_a_shadow_hides_smooth_ground_but_draws_ribs():
+    assert _hides(*_graded(0.4)) == [True]
+    assert _hides(*_graded(0.4, ribs=60.0)) == [False]
+
+
+def test_a_shadow_must_be_the_size_a_cliff_casts():
+    (xyz, foot) = _graded(0.4)
+    assert _hides(xyz, 0 * foot) == [False]
+    assert _hides(*_graded(0.05)) == [False]

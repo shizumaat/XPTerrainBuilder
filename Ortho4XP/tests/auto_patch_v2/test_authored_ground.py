@@ -2671,3 +2671,49 @@ def test_a_native_building_meets_the_airside_as_solved():
     assert [b.lo for b in got.bands] == [48.8, 48.8, 48.8, 50.0]
     pm.authored_ground.stated = True
     assert restand(pm, cs, {1: 48.8}) == (cs, {}) and restood(pm, {}) is pm
+
+
+def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():
+    """KRDM 44.2595,-121.1466: a taxiway's strip ran 1.4 m under a building's side wall,
+    its pad at its own level and a wall band between.  It comes down until 0.3 m hangs, and
+    no lower than half its edge 0.3 m in the ground; one of two floors, one whose ground runs
+    to its own edge and one of a stated file stay.  Its level and the higher ground beside
+    it follow, the low ground stays (``pipeline/lot_follow``)."""
+    from auto_patch_v2.constraints.agp_level import hung
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
+    from auto_patch_v2.pipeline.lot_follow import lot_follow_rewrite
+    law = Law.for_airport(ICAO)
+    ring = ((0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0))
+    at = [*ring, (-9.0, -9.0), (49.0, -9.0), (49.0, -0.7), (-9.0, -0.7), (20.0, 60.0)]
+    pad = Shape("pad", 7, 1, ring, (10.0,) * 4)
+
+    def world(shapes=(pad,), stated=False, strip=(4, 5, 6, 7)):
+        faces = {0: SimpleNamespace(id=0, role="object_pad", ref="p", ring=(0, 1, 2, 3), holes=()),
+                 1: SimpleNamespace(id=1, role="graded_strip", ref="s", ring=strip, holes=()),
+                 2: SimpleNamespace(id=2, role="graded_strip", ref="n", ring=(3, 2, 8), holes=())}
+        return SimpleNamespace(
+            faces=faces, ring_vertices=list, authored_shift={7: 0.0}, road_terrace=None,
+            lot_ground=None, islands=(),
+            vertices={v: SimpleNamespace(xy=p, dem_z=10.0, incident_faces=tuple(
+                k for k, f in faces.items() if v in f.ring)) for v, p in enumerate(at)},
+            authored_ground=SimpleNamespace(
+                stated=stated, ground=lambda: shapes, added=frozenset(s.n for s in shapes)))
+    cs = ConstraintSet(pins=tuple(Pin(v, 10.0, Source("object_floor", "p", (
+        "object_floor:ag7.1", "structure 7"))) for v in range(4)))
+    z = [10.0] * 4 + [8.6] * 4 + [11.5]
+
+    def low(h):
+        return SimpleNamespace(z_many=lambda x, y: np.full(len(x), h))
+    pm = world()
+    assert hung(pm, cs, z, {}, law, low(8.6)) == {7: pytest.approx(-1.1)}
+    assert hung(pm, cs, z, {}, law, low(10.0)) == {7: pytest.approx(-0.3)}
+    assert hung(pm, cs, z, {7: -1.1}, law, low(8.6)) == {}
+    assert hung(world(stated=True), cs, z, {}, law, low(8.6)) == {}
+    assert hung(world(strip=(4, 5, 1, 0)), cs, z, {}, law, low(10.0)) == {}
+    two = dataclasses.replace(pad, n=2, z=(8.7,) * 4)
+    assert hung(world((pad, two)), cs, z, {}, law, low(8.6)) == {}
+    got, fixed, rep = lot_follow_rewrite(pm, cs, z, law, {7: -1.1})
+    assert sorted(fixed) == [4, 5, 6, 7] and rep["restood"] == {7: -1.1}
+    assert [p.z for p in got.pins] == [pytest.approx(8.9)] * 4

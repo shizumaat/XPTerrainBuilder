@@ -243,11 +243,11 @@ def test_a_floor_that_is_no_plane_keeps_its_profile():
 
 
 def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5, far=200.0,
-                road=True, met=False, down=None):
+                road=True, met=False, down=None, route=None):
     """One floor 40 x 40 m of the pack's ground at ``level`` (moved by
     ``shift``), ``far`` m from an object he outlined, its corners shared with a
     face of ``role`` (``met``: its east side a contact of his kept; ``down``: how far
-    under it the walls on it stand); the survey is at 101.
+    under it the walls on it stand; ``route``: the east of a taxi route along y 20); the survey is at 101.
     ``({vertex: (lowest, highest)}, the count)``."""
     from types import SimpleNamespace as N
 
@@ -273,7 +273,8 @@ def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5,
            faces={0: N(role="object_pad", ref=fid, ring=(0, 1, 2, 3), holes=()),
                   1: N(role=role, ref="p1", ring=(0, 1, 2, 3), holes=())})
     pins = {r.v: (r.lo, r.hi) if hasattr(r, "lo") else (r.z, r.z)
-            for r in COF.object_floor_pins(pm, LAW, None)}
+            for r in COF.object_floor_pins(pm, LAW, None if route is None else N(
+                taxi_nodes={0: N(xy=(-90.0, 20.0)), 1: N(xy=(route, 20.0))}, taxi_edges=(N(a=0, b=1),)))}
     return pins, COF.STATS["object_floor_pins"]["author_pad_apron_pins"]
 
 
@@ -322,6 +323,13 @@ def test_a_pad_a_storey_off_the_survey_takes_no_apron():
 def test_a_taxiway_never_takes_our_pads_level():
     assert _apron_pins(role="junction") == ({}, 0) == _apron_pins(role="primary_parallel")
     assert _apron_pins(role="junction", far=42.0, met=True) == ({}, 0)
+    assert _apron_pins(role="junction", route=90.0) == ({}, 0)
+
+
+def test_a_junction_no_route_runs_on_is_apron():
+    """KPHX's fire station: its yard lay 1.1 m under its walls."""
+    assert _apron_pins(role="junction", route=-20.0) == _apron_pins()
+    assert _apron_pins(role="primary_parallel", route=-20.0) == ({}, 0)
 
 
 def test_an_apron_off_his_objects_keeps_its_own_surface_on_his_ramp():

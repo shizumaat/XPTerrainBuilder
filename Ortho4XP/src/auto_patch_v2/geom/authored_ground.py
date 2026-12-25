@@ -17,6 +17,7 @@ import dataclasses as _dc
 import functools as _ft
 import math
 import typing as _t
+from collections import Counter
 
 import numpy as np
 import shapely
@@ -672,6 +673,11 @@ class Ground:
                                         for q, p in ((e, np.array(e.pts)), (s, xy)))))
         return out
 
+    def alone(self) -> frozenset[int]:
+        """The complexes of one model alone, at a height of the file's."""
+        n = Counter(p.group for p in self.placed)
+        return frozenset(p.group for p in self.placed if p.fixed and n[p.group] == 1)
+
     def unstated(self) -> dict[int, float]:
         """The structures with no height of his at all: no ground of the file,
         and only models whose height was found (:attr:`Placed.how`); per one how
@@ -737,9 +743,18 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
             [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")]))
             ).boundary.buffer(0.1)
         walls = shapely.union_all([s.line for s in shapes if s.kind == "wall"]).buffer(NEAR_M)
-        lines = [(s, s.polygon.boundary.intersection(rim).difference(walls))
-                 for s in shapes if (s.kind == "pad" or s.cls and s.kind == "floor")
-                 and s.cls != "cut"]
+        lines = [(s, ln.difference(walls), ln) for s in shapes if (
+            s.kind == "pad" or s.cls and s.kind == "floor") and s.cls != "cut"
+            for ln in [s.polygon.boundary.intersection(rim)]]
+        # (behind walls most of the way, and most of its ground: what lies above it
+        # beside says nothing of it.  MEASURED KPHX 33.430726,-112.036644: a building's
+        # yard 2.4 m under four strips of the plain round it, 2.5 m into the ground)
+        shut = [q for q in lines if 2.0 * q[1].length < q[2].length]
+        free = [min(s.z) for s, ln, edge in lines if 0.0 < edge.length <= 2.0 * ln.length]
+        if shut and free and max(max(s.z) for s, *_ln in shut) < min(free) and 2.0 * sum(
+                s.polygon.area for s, *_ln in shut) > sum(s.polygon.area for s, *_ln in lines):
+            lines = [(s, edge, edge) for s, _ln, edge in shut]
+        lines = [(s, ln) for s, ln, _edge in lines]
         met = [(s, s.line) for s in shapes if s.kind == "contact" and s.meets in ("airside", "pad")]
         if met:
             out[k] = read(met)

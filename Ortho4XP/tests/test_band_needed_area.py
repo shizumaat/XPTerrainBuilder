@@ -124,8 +124,9 @@ def test_skipped_windows_read_nodata_never_zero(dom, tmp_path, monkeypatch):
 def test_a_remote_raster_is_read_only_where_it_is_needed(tmp_path):
     """A Cloud-Optimized GeoTIFF's warp: the same pixels as the whole
     cell's in the needed windows, nodata in the others."""
+    gdal = pytest.importorskip("osgeo.gdal")
+    osr = pytest.importorskip("osgeo.osr")
     from elevation_access.warp import warp_vsicurl_sources_to_geotiff
-    from osgeo import gdal, osr
     source = str(tmp_path / "source.tif")
     raster = gdal.GetDriverByName("GTiff").Create(
         source, 900, 900, 1, gdal.GDT_Float32)

@@ -277,7 +277,7 @@ def ensure(tile, dico_airports):
     the next build asks again."""
     import shapely
 
-    if not _enabled(tile):
+    if UI.red_flag or not _enabled(tile):
         return 0
     index = _read_index(tile)
     folder = FNAMES.coastline_band_directory(tile.lat, tile.lon)

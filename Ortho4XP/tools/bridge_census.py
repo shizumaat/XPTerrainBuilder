@@ -151,7 +151,6 @@ def _frame(icao: str, origin):
 def _ways(osm_root: str, decks, to_xy) -> list:
     """Every mapped way of the tile feeds near the decks, in the frame."""
     from auto_patch_v2.airport import osm as _osm
-    from auto_patch_v2.airport.load import _osm_id
     lats = [q[0] for _u, m in decks for q in m["deck_ring"]]
     lons = [q[1] for _u, m in decks for q in m["deck_ring"]]
     c = ((min(lats) + max(lats)) / 2.0, (min(lons) + max(lons)) / 2.0)
@@ -160,7 +159,7 @@ def _ways(osm_root: str, decks, to_xy) -> list:
     for feed in ("airports", "airport_small_roads", "big_roads"):
         for w in _osm.load_feed(osm_root, feed, c[0], c[1], r).ways:
             pts = tuple(to_xy(lo, la) for la, lo in w.points)
-            out.append(types.SimpleNamespace(id=_osm_id(w.id), points=pts, tags=w.tags))
+            out.append(types.SimpleNamespace(id=_osm.way_id(w.id, feed), points=pts, tags=w.tags))
     return out
 
 

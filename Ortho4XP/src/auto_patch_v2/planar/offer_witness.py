@@ -174,7 +174,7 @@ def read_airport(icao: str, xplane_root: str, osm_root: str, law,
     for feed in FEEDS:
         doc = osm.load_feed(osm_root, feed, lat0, lon0, radius_deg, tiles=tiles, cache=cache)
         found = found or bool(doc.sources)
-        ways += [OsmWay(load._osm_id(w.id), feed,
+        ways += [OsmWay(osm.way_id(w.id, feed), feed,
                         tuple(to_xy(lo, la) for la, lo in w.points), False, w.tags)
                  for w in doc.ways]
     if not found:

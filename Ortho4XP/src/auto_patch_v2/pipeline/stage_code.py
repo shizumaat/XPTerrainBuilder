@@ -4723,12 +4723,13 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 # lane lretwall (RULINGS 2026-12-18c): ``constraints/road_ramp.wall_release``
 # bounds the rows through a structure's own wall (constraints/
 # structure_wall_step, which joins the walls to their tunnels through
-# constraints/structures)
+# constraints/structures) and levels a strip by constraints/pad_road_reach
 for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.constraints.road_ramp" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
             "constraints.structure_wall_step constraints.structures constraints.airside_floor "
-            "constraints.entrance_skirt constraints.survey_floor constraints.viaduct_floor")}))
+            "constraints.entrance_skirt constraints.survey_floor constraints.viaduct_floor "
+            "constraints.pad_road_reach constraints.gap_follow")}))
 # (found by lane lretwall: stale since the 12-18a S2 bridge rows) the
 # structure rows' reader and the records it reads; (1.0.630 landing) the
 # group identity merge the outline groups read (RULINGS 2026-12-18b (3),

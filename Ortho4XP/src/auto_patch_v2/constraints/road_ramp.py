@@ -354,7 +354,8 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet,
     # RULINGS 2026-12-18c: a structure's own wall separates levels too
     from .structure_wall_step import structure_wall_step
     cs, step = structure_wall_step(planar, law, cs)
-    cs, strip = _level_to_walls(planar, law, cs, levels) if levels else (cs, {})
+    cs, strip = _level_to_walls(planar, law, cs, levels) if levels and any(
+        f.role == "retaining_wall" for f in planar.faces.values()) else (cs, {})
     walls = (getattr(planar, "road_terrace", None) or {}).get("wall") or {}
     rep: dict[str, _t.Any] = {"walls": len(walls), "released": 0,
                               "structure_wall_step": step, "strip": strip}

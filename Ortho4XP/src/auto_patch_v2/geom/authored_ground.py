@@ -242,7 +242,12 @@ class Shape:
                    for w in (g, h)]
             ring = [e[:, :2], *cut] if n == 1 else [cut[0], g[:, :2], h[:, :2], cut[1]]
             out.append(shapely.polygons(np.stack(ring, axis=1)))
-        return canonical_union(np.concatenate(out), _GRID_M).intersection(self.polygon)
+        # (in the order of the cells, which is the same in every build, not in
+        # ``canonical_union``'s: either order may slit the plan where two cells' sides
+        # round apart, and the map is cut to these edges.  MEASURED KPHX: with the
+        # other, 146 of 2,110 roads changed, and a scrap of 12 m2 beside a trench had
+        # a face)
+        return shapely.union_all(np.concatenate(out), grid_size=_GRID_M).intersection(self.polygon)
 
     def triangles(self, polygon=None, second: bool = False) -> np.ndarray:
         """``(n, 3, 3)`` corners of the triangles over ``polygon`` (its own:

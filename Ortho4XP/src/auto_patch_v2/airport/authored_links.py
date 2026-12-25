@@ -851,7 +851,8 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
 
 def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
              ends: _t.Callable = lambda *_model: (),
-             roads: _t.Callable = lambda *_model: (), spans: _t.Sequence = ()
+             roads: _t.Callable = lambda *_model: (), spans: _t.Sequence = (),
+             stood_on: _t.Callable = lambda ground: (ground, "")
              ) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: ``ground`` with every
     shape and row numbered by its COMPLEX (module doc), its models
@@ -860,7 +861,8 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     ends of a model's decks that a taxiway crosses (``airport/
     authored_ground.deck_ends``); ``roads``: that a road does (``road_ends``), a
     witness of its height alone; ``spans``: the mapped road and rail bridges
-    (:func:`_complexes`)."""
+    (:func:`_complexes`); ``stood_on``: the ground with its outlines cut to where a
+    deck on columns stands on it, for what is nobody's."""
     t1 = time.perf_counter()
     his = ground.height
     at_his = his(pack.xy)
@@ -887,18 +889,19 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     group, piece, alone = _numbered(ground, pack, stand, stands, pad, spans)
     ours = [s.polygon.area for s in ground.ground() if piece[s.n] < 0]
     # (what is nobody's holds round his standing objects alone, each part theirs)
-    whole = ground
-    ground = _authored.cut_to_objects(ground, {n for n, k in piece.items() if k < 0},
-                                  float(pad.author_object_pad_m),
-                                  float(law.tables.structures.tunnel.object.wall_sample_m))
+    whole, nobodys, decks = ground, {n for n, k in piece.items() if k < 0}, ""
+    if nobodys:
+        ground, decks = stood_on(ground)
+        ground = _authored.cut_to_objects(ground, nobodys, float(pad.author_object_pad_m),
+                                          float(law.tables.structures.tunnel.object.wall_sample_m))
     if ground is not whole:
         group, piece, alone = _numbered(ground, pack, stand, stands, pad, spans)
     ground = _moving(ground, pack, group, piece, z, how, his, dem)
     ground = _dc.replace(ground, stood=_stood_walls(
         pack, ground.placed, law.tables.structures.outline_groups))
-    return ground, _said(ground, pack, alone, ours, loops, sorted(
+    return ground, (*((decks,) if decks else ()), *_said(ground, pack, alone, ours, loops, sorted(
         asked[np.isnan(z[asked])], key=lambda k: -pack.size[k]), law,
-        (pack.took, time.perf_counter() - t1))
+        (pack.took, time.perf_counter() - t1)))
 
 
 def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pad,
@@ -1191,7 +1194,9 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
             models.read(pack.rows[k][:2] for k in stand.plans if not pack.fixed[k])
             ground, linked = _grouped(ground, pack, stand, dem, law,
                                      ends=_authored.deck_ends(models, ways, law), roads=roads,
-                                     spans=[ln for _w, ln in bridge_lines(osm_ways)])
+                                     spans=[ln for _w, ln in bridge_lines(osm_ways)],
+                                     stood_on=lambda g: _authored.stood_on(
+                                         g, models, dem, ways, law))
             ground = _authored.walled(ground, models, dem, law)
         said += [held, _authored.shapes_line(ground), *linked]
         laps.section("undersides")

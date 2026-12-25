@@ -315,7 +315,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         # ... and one the full map alone carries lies on stage 1's surface or on
         # its edge; the count of what is left to stage 2 is reported
         from ..geom.triangulate import stage_surface
-        new = sorted(air - set(locked) - {j for v in drop if (j := to(v)) is not None})
+        new = sorted(air - locked.keys())
         on = stage_surface(stage1, [planar.vertices[v].xy for v in new], airside_stage_roles(law),
                            float(law.tables.emit.identity.weld_spacing_m))
         locked.update((v, float(z)) for v, z in zip(new, on, strict=True) if z == z)

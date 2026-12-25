@@ -109,8 +109,12 @@ def test_only_large_models_off_the_author_s_ground_are_read(tmp_path):
 
 
 def test_an_area_beside_the_author_s_ground_stands_at_it_and_moves_with_him(tmp_path):
+    """Beside an object he stood there; the open edge of his ground, which he blends
+    out to the land, says no level (KPHX 33.425222,-112.012716: 1.6 m down)."""
     his = Ground("", "", "", (Shape("pad", 7, 0, ((41, -30), (90, -30), (90, 10), (41, 10)),
-                                    (90.0,) * 4),), {}, outlines=())
+                                    (90.0,) * 4),), {}, outlines=(shapely.box(80, -30, 90, 10),))
+    assert areas(tmp_path, [("hall", 0, 0, None)], his, hall=HALL)[1][0].level is None
+    his = dataclasses.replace(his, outlines=(shapely.box(45, -30, 90, 10),))
     g, got = areas(tmp_path, [("hall", 0, 0, None)], his, hall=HALL)
     g = with_pads(g, got, Dem())
     (pad,) = [s for s in g.ground() if s.n in g.added]
@@ -123,7 +127,7 @@ def test_a_pad_under_one_model_reaches_down_to_its_walls_foot(tmp_path, other, w
     """KMRY's terminal: its walls stand 0.8 m under its level, so the apron beside it
     may lie anywhere between; under two models of a like size nothing says so."""
     apron = Ground("", "", "", (Shape("pad", 7, 0, ((41, -30), (90, -30), (90, 10), (41, 10)),
-                                      (90.0,) * 4),), {}, outlines=())
+                                      (90.0,) * 4),), {}, outlines=(shapely.box(41, -30, 90, 10),))
     rows = [("hall", 0, 0, None), *([("next", 0, 30, None)] if other else [])]
     g, got = areas(tmp_path, rows, apron, hall=[(0, 0, 40, 20, 0.0, -0.8), (0, 0, 40, 20, 8.0)],
                    next=[(0, 0, 90, 60, 0.0)] if other else [])
@@ -135,7 +139,7 @@ def test_a_pad_under_one_model_reaches_down_to_its_walls_foot(tmp_path, other, w
 def his(*pads):
     """The author's ground: pads ``(corners, heights)`` of structure 7."""
     return Ground("", "", "", tuple(Shape("pad", 7, k, pts, z) for k, (pts, z) in enumerate(pads)),
-                  {}, outlines=())
+                  {}, outlines=tuple(shapely.Polygon(pts) for pts, _z in pads))
 
 
 def _box(x0, y0, x1, y1, z0, z1=None):

@@ -1,18 +1,19 @@
-"""A sea rock's texture follows its slope (#2102, #2358).
+"""The landclass's textures follow the slope (#2102, #2358).
 
-A rock in the sea the photo does not show (``O4_Cliff_Rocks``) is drawn whole
-by the cliff overlay, gentle parts too, where X-Plane itself draws no cliff
+A cliff's shadow on smooth ground (``O4_Cliff_Shade``) and a rock in the sea
+the photo does not show (``O4_Cliff_Rocks``) are drawn over by the cliff
+overlay, gentle parts too, where X-Plane itself draws no cliff
 rock (owner 2026-11-16: "we don't want to use the cliff textures there").  So
 it draws what the landclass draws at each slope, as three layers, bottom to
 top:
 
-* ``base``  -- the landclass's ``BASE_TEX``, at the rock's opacity;
+* ``base``  -- the landclass's ``BASE_TEX``, at the carried opacity;
 * ``hill``  -- its ``AUTO_SLOPE_HILL`` texture, faded in over the hill
   band (e.g. 35..40 degrees);
 * ``cliff`` -- its ``AUTO_SLOPE_CLIFF`` texture, faded in over the cliff
   band (e.g. 57..62 degrees).
 
-Each layer's node opacity is the rock's opacity times the smoothstep of the
+Each layer's node opacity is the carried opacity times the smoothstep of the
 node's slope (its steepest land triangle) over that layer's band.  Pure
 numpy.
 """

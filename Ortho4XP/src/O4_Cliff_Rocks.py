@@ -9,7 +9,7 @@ the photo at the texture's own zoom (never a coarser placeholder):
 * it is no brighter than the sea: the 90th percentile of the luma inside
   the ring is at or below the sea's, within the shoreline's reach of it;
 * it has no lit and dark parts of its own: its 10th percentile is above
-  :data:`LIT_FRACTION` of its 90th.  Surf makes the sea round a
+  ``O4_Cliff_Photos.LIT_FRACTION`` of its 90th.  Surf makes the sea round a
   rock bright, so a dark rock the photo shows well can pass the first.
 
 A rock whose photo is not held or unreadable keeps the photo and is named
@@ -34,10 +34,6 @@ __all__ = ["inside_ring", "photoless_rocks", "rock_alpha"]
 DARK_PERCENTILE, BRIGHT_PERCENTILE = 10.0, 90.0
 
 
-#: A photo part under this share of the brightest is dark.
-LIT_FRACTION = 0.6
-
-
 def inside_ring(ring, xy):
     """(n,) bool: the tile-relative points ``xy`` inside ``ring``."""
     import shapely
@@ -55,7 +51,7 @@ def _shows_only_water(rock, sea):
     (dark, bright) = numpy.percentile(
         rock, (DARK_PERCENTILE, BRIGHT_PERCENTILE))
     return bool(bright <= numpy.percentile(sea, BRIGHT_PERCENTILE)
-                and dark > LIT_FRACTION * bright)
+                and dark > PHOTOS.LIT_FRACTION * bright)
 
 
 class _Window:

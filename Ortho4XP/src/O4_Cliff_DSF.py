@@ -10,9 +10,12 @@ whose texture is unstretched on the face and fades into the photo:
   ``cliff_rock_<class>``, blended on each face;
 * only near-vertical faces (:data:`SLOPES`), and never airport ground: the
   photo keeps every slope it still shows (owner 2026-12-24);
+* a cliff whose photo shadow lies on smooth ground is drawn in the
+  landclass's own textures by slope, carried across the shadow
+  (``O4_Cliff_Shade``; LICJ, #2102); on ribbed ground the shadow stays;
 * a rock in the sea whose photo shows only water (``O4_Cliff_Rocks``) is
-  drawn whole, in the landclass's own textures by slope
-  (``O4_Cliff_Bands``, ``O4_Cliff_Library``);
+  drawn whole, in the same textures (``O4_Cliff_Bands``,
+  ``O4_Cliff_Library``);
 * the points live in their own 9-plane band of the point pools --
   ``(lon, lat, elev, nx, ny, s, t, s2, t2)``: ``(s, t)`` are face-space
   coordinates in repeats of a WRAPPING texture (``BASE_TEX``, so the band's
@@ -38,6 +41,7 @@ import O4_Cliff_Faces as FACES
 import O4_Cliff_Library as LIBRARY
 import O4_Cliff_Photos as PHOTOS
 import O4_Cliff_Rocks as ROCKS
+import O4_Cliff_Shade as SHADE
 import O4_Cliff_Texture as TEXTURE
 import O4_DDS_Encode as ENC
 import O4_DDS_File as DDS
@@ -56,9 +60,9 @@ __all__ = ["BLEND_TEXTURE", "UV_RANGE", "add_cliff_band",
 SLOPES = (70.0, 78.0)
 MIN_AREA_M2 = 4000.0
 REPEAT_M = 150.0
-#: The ramp of a rock in the sea: where X-Plane's landclasses switch to their
-#: cliff texture (``AUTO_SLOPE_CLIFF .. 57 62``).
-SEA_ROCK_SLOPES = (58.0, 68.0)
+#: The ramp of a landclass's own textures: where X-Plane's landclasses switch
+#: to their cliff texture (``AUTO_SLOPE_CLIFF .. 57 62``).
+LANDCLASS_SLOPES = (58.0, 68.0)
 #: Face coordinates are stored in 0 .. UV_RANGE repeats (65,535 steps: a
 #: 480 m repeat is quantised to 0.47 m).
 UV_RANGE = 64.0
@@ -169,8 +173,12 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
         (sea_rocks, whole) = (None, None) if on_rock is None else _over_rocks(
             tile, nodes, tri_idx, land, dico_customzl)
         open_land = land if on_patch is None else land & ~on_patch
+        if whole is not None:
+            open_land = open_land & ~whole
+        (shaded, shade) = _over_shadow(tile, xyz, nodes, tri_idx, open_land,
+                                       dico_customzl)
         layout: FACES.CliffLayout = FACES.find_cliff_layout(
-            xyz, tri_idx, open_land if whole is None else open_land & ~whole,
+            xyz, tri_idx, open_land & ~shaded,
             FACES.CliffParams(max_regions=10 ** 9, slope_lo=SLOPES[0],
                               slope_hi=SLOPES[1], min_area_m2=MIN_AREA_M2),
             on_rock=on_rock)
@@ -182,7 +190,7 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
                  "%d chart(s); %d small region(s) left to the photo."
               % (len(layout.region_area), len(layout.tris),
                  len(layout.chart_axes), layout.dropped_regions))
-    if not len(layout.tris) and sea_rocks is None:
+    if not len(layout.tris) and sea_rocks is None and not shaded.any():
         return b""
     _cliff_pool_params(point_pools, pool_param, band_base, pool_nbr)
     _write_blend(tile)
@@ -192,10 +200,51 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
     if len(layout.tris):
         bTERT += _emit_rock(tile, layout, mesh, nodes, dico_customzl,
                             terrains)
+    if shaded.any():
+        bTERT += _emit_landclass(tile, mesh, nodes, shaded, shade, terrains)
     if sea_rocks is not None:
-        bTERT += _emit_sea_rocks(tile, mesh, nodes, land & whole, sea_rocks,
-                                 on_rock, whole, terrains)
+        bTERT += _emit_landclass(tile, mesh, nodes, land & whole, sea_rocks,
+                                 terrains, on_rock, whole)
     return bTERT
+
+
+def _landclass_params():
+    return FACES.CliffParams(max_regions=10 ** 9,
+                             slope_lo=LANDCLASS_SLOPES[0],
+                             slope_hi=LANDCLASS_SLOPES[1])
+
+
+def _over_shadow(tile, xyz, nodes, tri_idx, land, dico_customzl):
+    """``((m,) bool, (n,))``: the triangles of the cliffs whose photo shadow
+    hides smooth ground, shadow included, and the opacity they are drawn at
+    there (``O4_Cliff_Shade``); none when the photos cannot be read."""
+    shaded = numpy.zeros(len(tri_idx), dtype=bool)
+    params = _landclass_params()
+    layout = FACES.find_cliff_layout(xyz, tri_idx, land, params)
+    if not len(layout.tris):
+        return shaded, None
+    try:
+        extra, stats = SHADE.shadow_alpha(
+            layout, xyz, nodes[:, :2], tri_idx, land,
+            PHOTOS.photo_lookup(dico_customzl, tile.mesh_zl),
+            PHOTOS.photo_reader(tile), PHOTOS.photo_reader(tile, fetch=False))
+    except Exception as error:
+        UI.vprint(1, "-> Cliff faces over shadow: not read (%s)." % (error,))
+        return shaded, None
+    if extra is None:
+        return shaded, None
+    rest = numpy.array(land, dtype=bool)
+    for r in stats.rock_regions:        # dark rock in sunlight, not shadow
+        rest[layout.region_tris[r]] = False
+    layout = FACES.find_cliff_layout(xyz, tri_idx, rest, params,
+                                     extra_alpha=extra)
+    smooth = SHADE.hides_smooth_ground(layout, xyz, tri_idx, extra,
+                                       params.slope_lo)
+    for r in numpy.flatnonzero(smooth):
+        shaded[layout.region_tris[r]] = True
+    UI.vprint(1, "-> Cliff faces over shadow: %d cliff(s) whose shadow hides"
+                 " smooth ground; %s" % (smooth.sum(), stats.line()))
+    return shaded, extra
 
 
 def _emit_rock(tile, layout, mesh, nodes, dico_customzl, terrains):
@@ -235,13 +284,14 @@ def _emit_rock(tile, layout, mesh, nodes, dico_customzl, terrains):
     return bTERT
 
 
-def _emit_sea_rocks(tile, mesh, nodes, land, alpha, on_rock, whole, terrains):
-    """The rocks in the sea the photo does not show (``land``, node opacity
-    ``alpha``), whole, in the landclass's textures by slope."""
+def _emit_landclass(tile, mesh, nodes, land, alpha, terrains, on_rock=None,
+                    whole=None):
+    """The faces of ``land`` in the landclass's textures by slope, carried
+    over all of it at the node opacity ``alpha``: the cliffs over smooth
+    shadow, and the rocks in the sea the photo does not show (kept
+    ``whole``)."""
     (xyz, tri_idx) = mesh[:2]
-    params = FACES.CliffParams(max_regions=10 ** 9,
-                               slope_lo=SEA_ROCK_SLOPES[0],
-                               slope_hi=SEA_ROCK_SLOPES[1])
+    params = _landclass_params()
     layout = FACES.find_cliff_layout(xyz, tri_idx, land, params,
                                      extra_alpha=alpha, on_rock=on_rock,
                                      whole=whole)
@@ -324,7 +374,7 @@ def _xplane_face_terrains(tile, layout, lonlat_all, dico_terrains,
         placed[t.dds][0], t.width_m, t.height_m,
         " + " + "; ".join(t.material) if t.material else "")
         for t in textures if t)
-    UI.vprint(1, "-> Rocks in the sea (X-Plane cliff textures): %s; %d region(s)"
+    UI.vprint(1, "-> Cliffs in the landclass's own textures: %s; %d region(s)"
                  " without one (left to the photo); placed as %s." % (
                      dict(used), sum(t is None for t in textures),
                      sorted({how for _t, how in placed.values()})))
@@ -405,7 +455,8 @@ def _report_bands(layout, tri_idx, extra, alphas, bands):
     top = numpy.bincount(BANDS.dominant_layers(tri_idx, carried, alphas),
                          minlength=3)
     no_rock = int((alphas["cliff"][tri_idx[carried]].max(1) <= 0).sum())
-    UI.vprint(1, "-> Rocks in the sea, slope bands: %d carried triangle(s) of %d;"
+    UI.vprint(1, "-> Cliffs in the landclass's own textures, by slope:"
+                 " %d carried triangle(s) of %d;"
                  " shown as base %d, hill %d, cliff %d; %d with no cliff "
                  "texture at all; %d of %d region(s) with landclass bands."
               % (len(carried), len(layout.tris), *top.tolist(), no_rock,

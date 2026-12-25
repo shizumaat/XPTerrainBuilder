@@ -151,7 +151,7 @@ def _emit(tmp_path, monkeypatch, colour, patch=None):
     monkeypatch.setattr(LIBRARY, "rock_picture", lambda tile, planted:
                         asked.append(planted) or rock)
     monkeypatch.setattr(CLIFF.LIDAR_SHORE, "_load_product", lambda tile: None)
-    monkeypatch.setattr(PHOTOS, "photo_reader", lambda tile: (
+    monkeypatch.setattr(PHOTOS, "photo_reader", lambda tile, fetch=True: (
         lambda attrs: None if colour is None
         else numpy.full((256, 256, 3), colour, numpy.uint8)))
     dico, textured, overlays = {"terrain_Water": 0}, {0: {}}, set()
@@ -207,6 +207,20 @@ def test_each_colour_class_shows_on_its_own_faces():
     middle = opacity[:, 1] * (1 - top)
     assert numpy.allclose(top, [0] * 100 + [1] * 50, atol=1e-6)
     assert numpy.allclose(middle, [0] * 50 + [1] * 50 + [0] * 50, atol=1e-6)
+
+
+def test_a_few_lit_green_faces_keep_their_class_and_plant_the_rock():
+    lab = numpy.array([(22.0, 0, 0)] * 90 + [(36.0, -12, 12)] * 4
+                      + [(40.0, 4, 10)] * 6)
+    assert numpy.allclose(TEX.colour_classes(lab), lab[[0, 90, 94]])
+    assert TEX.is_planted(lab)
+
+
+def test_a_face_in_shadow_takes_the_lit_faces_hue():
+    rgb = numpy.array([(150.0, 110, 80), (25, 32, 48)])
+    lab = TEX.face_colours(rgb)
+    assert lab[1, 0] == TEX.DARKEST and lab[1, 2] > 0
+    assert TEX.face_colours(rgb[1:])[0, 2] < 0          # nothing lit to ask
 
 
 def test_a_face_without_a_photo_takes_the_others_colour():

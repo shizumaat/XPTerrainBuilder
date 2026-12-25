@@ -62,10 +62,26 @@ for the steepest, near vertical walls".
 - X-Plane's picture of steep rock, 150 m a repeat, in at most three colours
   taken from the tile's own photo round those faces, blended on each face.
   Planted rock where a fifth of the faces are green, bare rock elsewhere.
-- Nothing is drawn over the photo's shadow any more (#2102): the photo's own
-  shadow shows a rugged cliff better than a texture over it does (owner,
-  2026-12-23: "they obscure the deep shadows").
+  A face in shadow takes the lit faces' hue, not the sky's blue.
 - Rocks in the sea the photo does not show (#2358) are drawn as before.
+
+## Photo shadow beside a cliff
+
+`O4_Cliff_Shade`, `O4_Cliff_Sun`. Owner, 2026-12-24, on Na Pali and Palermo
+(#2102): "find a rule that distinguishes the two cases".
+
+- The shape of the ground under the shadow decides, per cliff. In 400 m
+  squares, slopes that all point one way are smooth ground; slopes that cancel
+  out are ribs and gullies. At most 8 % cancelled counts as smooth.
+- The gentle ground in shadow must be a sixth to three times the cliff's steep
+  area: less is no shadow to speak of, more is a mountain's shadow.
+- Smooth: the shadow only hides the ground. The cliff is drawn in the
+  landclass's textures by slope from 58 to 68 degrees and carried across the
+  shadow until the photo is lit again.
+- Ribbed: the shadow draws the ribs ("they obscure the deep shadows", owner,
+  2026-12-23), so the photo stays and only near-vertical walls get rock.
+- Cancelled share, half of the carried ground below it: Palermo 0.04,
+  Billings 0.21, Monterey 0.25, Na Pali 0.40.
 
 ## Not covered
 

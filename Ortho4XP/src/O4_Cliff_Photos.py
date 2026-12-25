@@ -29,11 +29,13 @@ import sys
 import numpy
 import O4_Geo_Utils as GEO
 
-__all__ = ["PhotoColours", "SAMPLE_PX", "luma_reader", "photo_lookup",
-           "photo_pixel_coords", "photo_reader"]
+__all__ = ["LIT_FRACTION", "PhotoColours", "SAMPLE_PX", "luma_reader",
+           "photo_lookup", "photo_pixel_coords", "photo_reader"]
 
 #: The size (pixels) photos are read at: 9.5 m a pixel at ZL16.
 SAMPLE_PX = 256
+#: The photo is not dark from this fraction of a reference luminance up.
+LIT_FRACTION = 0.6
 #: A face's colour is the photo's, averaged over about this far (m).
 COLOUR_M = 60.0
 

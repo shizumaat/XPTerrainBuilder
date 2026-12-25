@@ -27,6 +27,9 @@ CLASSES = 3
 #: whole photo no stronger than this (a*, b*).
 DARKEST = 20.0
 STRONGEST = 14.0
+#: Below this L* a face is in shadow, whose cast is the sky's, not the rock's:
+#: from here to :data:`DARKEST` it takes the lit faces' (a*, b*).
+SHADED = 32.0
 #: Two colours this far apart (Lab) share little of a face, and a class with
 #: less than the least share is not drawn there.
 BLEND_LAB = 6.0
@@ -96,17 +99,31 @@ def face_colours(rgb):
     lab[known] = _srgb_to_lab(numpy.clip(rgb[known], 0, 255))
     lab[known, 0] = numpy.maximum(lab[known, 0], DARKEST)
     lab[known, 1:] = numpy.clip(lab[known, 1:], -STRONGEST, STRONGEST)
+    lit = known & (lab[:, 0] >= SHADED)
+    if lit.any():
+        shade = numpy.clip((SHADED - lab[known, :1]) / (SHADED - DARKEST), 0, 1)
+        lab[known, 1:] += shade * (lab[lit, 1:].mean(axis=0) - lab[known, 1:])
     lab[~known] = lab[known].mean(axis=0)
     return lab
 
 
 def colour_classes(lab):
     """(k, 3) mean Lab colours of at most :data:`CLASSES` classes of the
-    colours ``lab``, darkest first (k-means from fixed quantiles, so the
-    same faces always give the same classes)."""
+    colours ``lab``, darkest first: one of the faces in shadow, the others of
+    the lit ones, however few those are."""
+    shaded = lab[:, 0] < SHADED
+    if shaded.all() or not shaded.any():
+        return _means(lab, CLASSES)
+    return numpy.vstack((lab[shaded].mean(axis=0),
+                         _means(lab[~shaded], CLASSES - 1)))
+
+
+def _means(lab, count):
+    """At most ``count`` k-means centres of ``lab``, darkest first, from
+    fixed quantiles, so the same faces always give the same classes."""
     sample = lab[:: max(1, len(lab) // 30000)]
     order = numpy.argsort(sample[:, 0], kind="stable")
-    first = ((2 * numpy.arange(CLASSES) + 1) * len(order)) // (2 * CLASSES)
+    first = ((2 * numpy.arange(count) + 1) * len(order)) // (2 * count)
     centres = numpy.unique(sample[order[first]], axis=0)
     for _round in range(20):
         nearest = ((sample[:, None] - centres) ** 2).sum(axis=2).argmin(axis=1)
@@ -128,8 +145,11 @@ def class_opacity(lab, centres):
 
 
 def is_planted(lab):
-    """Are enough of the faces of colour ``lab`` green?"""
-    return bool((lab[:, 1] < GREEN_A).mean() >= PLANTED_SHARE)
+    """Are enough of the lit faces of colour ``lab`` green?  (All of them
+    when none is lit.)"""
+    lit = lab[:, 0] >= SHADED
+    faces = lab[lit] if lit.any() else lab
+    return bool((faces[:, 1] < GREEN_A).mean() >= PLANTED_SHARE)
 
 
 def tinted(rock, centre):

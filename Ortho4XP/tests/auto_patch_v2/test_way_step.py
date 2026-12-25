@@ -185,6 +185,21 @@ def test_levels_a_road_joins_within_its_grade_stay():
     assert rec == [] and [p for p in got.pins] == [p for p in cs.pins]
 
 
+def test_a_road_between_two_levels_of_his_climbs_straight():
+    """KMRY 36.592494,-121.856909: a road over two pads of the author's 2.3 m apart in
+    height, 12 m apart in plan, took none of its climb from us and 0.9 m in the first
+    0.7 m.  The ground between is steeper than a road's grade as he built it, and even."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, on = _two_levels(law, 30.0)
+    y = {v: pm.vertices[v].xy[1] for v in on}
+    cs = dataclasses.replace(cs, pins=tuple(
+        p for p in cs.pins if p.v not in on or y[p.v] in (300.0, 500.0)))
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, {})
+    rows = [r for r in got.linears if r.source.ruling.startswith(R.WAY_RULING)]
+    assert rec == [] and rows and got.pins == cs.pins
+
+
 def test_the_airside_never_gives_way_to_a_road():
     from auto_patch_v2.constraints import pad_road_reach as R
     law = Law.for_airport("ZZZZ")
@@ -272,6 +287,23 @@ def test_his_levels_never_give_way_to_a_mapped_line():
                 and not r.lo - 1e-6 <= sum(c * z[v] for v, c in r.terms) <= r.hi + 1e-6]
 
 
+@pytest.mark.parametrize("off,gives", [(0.06, True), (0.2, False)])
+def test_two_levels_of_his_almost_within_a_roads_grade_give_it_the_rest(off, gives):
+    """KPHX 33.422686,-112.015170: two of his pads 0.53 m apart, their edge 0.06 m
+    too steep for the road over it; his ground is followed to 0.1 m."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    law = Law.for_airport("ZZZZ")
+
+    def told(top):
+        airport, pm, cs, _on = _two_levels(law, top)
+        got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, {})
+        return got, rec, max(abs(q["off_m"]) for q in rec)
+    got, rec, most = told(30.0 - 2.0 * (told(30.0)[2] - off))
+    assert most == pytest.approx(off, abs=0.01)
+    assert any(q["vertices"] for q in rec) is gives
+    assert any(p.source.ruling == R.WAY_YIELD for p in got.pins) is gives
+
+
 def test_his_ramp_from_the_apron_to_the_road_stays_with_its_grade():
     """A ramp of his (8.7 %) between the locked apron at its head and the road at
     its foot: smooth, so nothing gives way and the way keeps its rows.  A bridge's
@@ -297,3 +329,17 @@ def test_the_end_of_a_way_on_its_bridge_is_the_bridges():
     law = Law.for_airport("ZZZZ")
     (_k, w, _xy, on, _may), = graded_ways(NS(osm_ways=(road, over, road)), law)
     assert w.id == 1 and on[:-1].all() and not on[-1]
+
+
+def test_a_way_is_on_the_model_of_its_bridge_out_to_the_abutment():
+    """KPHX 33.43172,-112.03736: a freeway's model bridge is longer than the bridge on
+    the map; the bank under its deck is no ground of the road.  A model beside is none."""
+    from shapely.geometry import box
+    ways = (NS(id=1, tags={"highway": "motorway"}, points=((0.0, 0.0), (100.0, 0.0))),
+            NS(id=2, tags={"highway": "motorway", "bridge": "yes"},
+               points=((100.0, 0.0), (120.0, 0.0))))
+    law = Law.for_airport("ZZZZ")
+    for plan, first in ((box(80, -8, 140, 8), 80.0), (box(80, 9, 140, 25), 100.0)):
+        (_k, _w, xy, on, _may), = graded_ways(NS(osm_ways=ways), law, NS(
+            outlines=(plan,), limits=list, ground=list, added=frozenset()))
+        assert abs(xy[~on][:, 0].min() - first) <= 1.0

@@ -49,6 +49,8 @@ WAY_RULING = "roads.no step along a way (SEATING-CONTRACT C9)"
 WAY_YIELD = "authored_ground.level yields along a way"
 #: ... to the locked airside it meets, as far as the way's grade needs
 WAY_LOCK = "authored_ground.level yields to the locked airside along a way"
+#: his ground is followed to this (m): a level of the author's gives a way no more
+_FOLLOWS_M = 0.1
 
 __all__ = ["pad_road_reach", "pad_grade_release", "RELEASE_SLACK", "Adjacency", "Window",
            "network_windows", "pavement_windows", "way_rows", "wide_place_reach"]
@@ -417,14 +419,16 @@ def _least_off(s, h, rank, cap: float):
 def _holds(t, u, on, held, rank, his):
     """``(heights, ranks, on his ground)`` per station of a way: the height the
     held vertices of its triangle ``t`` (weights ``u``) ask, where they carry most
-    of it (nan: none), the rank of the first of them to give, and whether every
+    of it, of his levels all (nan: none), the rank of the first of them to give, and whether every
     one is at a level of the author's (``his``)."""
     import numpy as np
     h, r, on_his = np.full(len(t), np.nan), np.zeros(len(t), int), np.zeros(len(t), bool)
     for k in np.flatnonzero(on).tolist():
         vs = [(v, c) for v, c in zip(t[k].tolist(), u[k].tolist(), strict=True) if c]
         by = [(v, c) for v, c in vs if v in held]
-        if (share := sum(c for _v, c in by)) > 0.5:
+        # (partly on his ground is on the ground between: it climbs from his edge)
+        off = len(by) < len(vs) and all(v in his for v, _c in by)
+        if (share := sum(c for _v, c in by)) > 0.5 and not off:
             h[k] = sum(c * held[v] for v, c in by) / share
             r[k] = max(rank.get(v, 0) for v, _c in by)
             on_his[k] = all(v in his for v, _c in vs)
@@ -547,7 +551,9 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     ramp of his 1.1-2.1 m over the apron it runs beside, 45 m.
     So does a ramp of his with no way on it (:func:`_his_ramps`; MEASURED KMRY, its
     foot 1.55 m over the apron).
-    Elsewhere the author's levels never do (the underside map; they stay relative to
+    Elsewhere the author's levels give no more than :data:`_FOLLOWS_M` (MEASURED KPHX
+    33.422686,-112.015170: two pads of his 0.53 m apart that he blends into each
+    other, a road 0.06 m too steep over their edge; more, and they stay relative to
     each other): where levels that stay leave no grade between them the mapped line is
     not on both, and takes no row there, nor on a model's deck
     (``geom/ramp_grade.on_a_deck``: another floor, no ground of the way).
@@ -590,6 +596,13 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
         # (the slope the author built is no conflict: the way follows his ground)
         top = np.maximum(caps[kind], np.where(on_his[:-1] & on_his[1:], np.minimum(
             np.abs(np.diff(h)) / d, caps["road"]), 0.0))
+        # (nor is the slope between two pieces of his ground: straight from one to the
+        # other.  MEASURED KMRY 36.592494,-121.856909: a road level between two pads
+        # 2.3 m apart in height, 12 m apart, climbed 0.9 m in its first)
+        far = np.flatnonzero(on & ~np.isnan(h))
+        for a, b in zip(far[:-1].tolist(), far[1:].tolist(), strict=True):
+            if b > a + 1 and on_his[a] and on_his[b] and on[a:b].all():
+                top[a:b] = np.maximum(top[a:b], abs(h[b] - h[a]) / d[a:b].sum())
         s = np.concatenate([[0.0], np.cumsum(d * top / caps[kind])])
         apart = np.zeros(len(xy), bool)
         piece = np.cumsum(~on)
@@ -606,8 +619,9 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
                 apart[q] = [not mine.keys() & {v for v, c in zip(*x, strict=True) if c}
                             for x in zip(t[q].tolist(), u[q].tolist(), strict=True)]
             else:
-                apart[q] = far | (r[q] == 0)
-                mine = here & rank.keys() if not far else set()
+                near = np.abs(off).max() <= _FOLLOWS_M and here & held.keys() <= ref.keys()
+                apart[q] = far | (r[q] == 0) & ~near
+                mine = here & (ref if near else rank).keys() if not far else set()
                 give |= mine
             k = int(np.abs(off).argmax())
             out.append({"kind": kind, "way": str(w.id), "off_m": round(float(off[k]), 3),

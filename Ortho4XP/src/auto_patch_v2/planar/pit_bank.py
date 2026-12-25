@@ -123,12 +123,17 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
             # (the ground may lie under the author's edge as well as over it)
             rise = np.nanmax(abs(g[r] - crest[r]) if f.kind == AUTHORED else g[r] - crest[r]) \
                 if np.isfinite(g[r]).any() else 0.0
-            # (as wide as its author says, no wider than a toe is sought)
-            w = max(bank_width(max(0.0, float(rise)), law), min(
-                f.bank_m, float(law.tables.zones.adjacent_ground.fall_skirt_max_run_m)))
+            # (as wide as its author says (owner RULINGS 2026-12-25a), a bank's
+            # least width at least and no wider than a toe is sought)
+            asks = w = bank_width(max(0.0, float(rise)), law)
+            if f.bank_m:
+                w = min(max(f.bank_m, bank_width(0.0, law)),
+                        float(law.tables.zones.adjacent_ground.fall_skirt_max_run_m))
             # ... and an aircraft strip or a road beside it, on its own
-            # height, stands half the bank's width off it at least
-            least = 0.5 * w if f.kind in (AUTHORED, UNDER_ROAD) else 0.0
+            # height, stands half the bank's width off it at least: the width its
+            # rise asks, where he blends it wider (MEASURED KMRY 36.5863,-121.8478: 17 m
+            # from his car park's edge to an apron, 20 m of blend, and no bank)
+            least = 0.5 * min(w, asks) if f.kind in (AUTHORED, UNDER_ROAD) else 0.0
             axis = LineString(T[r, :2]) if len(r) > 1 else Point(T[r[0], :2])
             kinds.append(f.kind)
             plan.append((f"{PIT_BANK_PREFIX}{f.id}:{k}", axis, w, float(rise), least))
@@ -185,7 +190,7 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
                 notes.append(f"pit_bank_clipped: {base} {gap:.1f} m wide against {w:.1f} m "
                              f"(rise {rise:.2f} m, grade {rise / max(gap, 0.1):.2f})")
         if least:
-            his.append((base, least, bank))
+            his.append((base, 0.5 * w, bank))
             high.append(rise >= storey_m(law))
             continue
         claimed = claimed.union(bank)

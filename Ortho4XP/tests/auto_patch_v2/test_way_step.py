@@ -329,3 +329,17 @@ def test_the_end_of_a_way_on_its_bridge_is_the_bridges():
     law = Law.for_airport("ZZZZ")
     (_k, w, _xy, on, _may), = graded_ways(NS(osm_ways=(road, over, road)), law)
     assert w.id == 1 and on[:-1].all() and not on[-1]
+
+
+def test_a_way_is_on_the_model_of_its_bridge_out_to_the_abutment():
+    """KPHX 33.43172,-112.03736: a freeway's model bridge is longer than the bridge on
+    the map; the bank under its deck is no ground of the road.  A model beside is none."""
+    from shapely.geometry import box
+    ways = (NS(id=1, tags={"highway": "motorway"}, points=((0.0, 0.0), (100.0, 0.0))),
+            NS(id=2, tags={"highway": "motorway", "bridge": "yes"},
+               points=((100.0, 0.0), (120.0, 0.0))))
+    law = Law.for_airport("ZZZZ")
+    for plan, first in ((box(80, -8, 140, 8), 80.0), (box(80, 9, 140, 25), 100.0)):
+        (_k, _w, xy, on, _may), = graded_ways(NS(osm_ways=ways), law, NS(
+            outlines=(plan,), limits=list, ground=list, added=frozenset()))
+        assert abs(xy[~on][:, 0].min() - first) <= 1.0

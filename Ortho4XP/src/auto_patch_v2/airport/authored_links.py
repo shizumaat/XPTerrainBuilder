@@ -43,7 +43,7 @@ from . import authored_ground as _authored
 from . import outline_nodes as _on
 from . import underside_grid as _undersides
 from .contact import _point_tri_dist2_rows
-from .deck_signature import bridge_lines
+from .deck_signature import bridge_lines, bridge_plans
 from .dsf_rows import placement_rows
 from .file_readings import file_shas
 from .line_object import is_line_shaped
@@ -739,25 +739,14 @@ def _met_ends(pack: _Pack, k: int, his: _t.Callable, survey: _t.Callable,
 
 # ── the complexes ────────────────────────────────────────────────────────
 
-def _bridges(plans: _t.Sequence, spans: _t.Sequence) -> set[int]:
-    """The ``plans`` that carry one of ``spans`` (the mapped road and rail bridges),
-    most of it or of that."""
-    if not len(plans) or not len(spans):
-        return set()
-    return {k for n, k in shapely.STRtree(plans).query(
-        np.array(spans, object), "intersects").T.tolist()
-        if 2.0 * spans[n].intersection(plans[k]).length >= min(
-            spans[n].length, 0.5 * rotated_rectangle(plans[k]).length)}
-
-
 def _complexes(plans: _t.Sequence, apart: float, spans: _t.Sequence = ()) -> np.ndarray:
     """Per plan the number of its complex: no plan of it is farther than
-    ``apart`` (m) from the next.  A bridge (:func:`_bridges`) joins what it lands on,
+    ``apart`` (m) from the next.  A bridge (``deck_signature.bridge_plans``) joins what it lands on,
     never a building beside it (owner RULINGS 2026-12-24c; MEASURED KPHX 33.43076,-112.03660
     and 33.43184,-112.03655: 19.9 m off a freeway bridge and 2.8 m off the track, 5
     and 7 m up with the terminals); a wall beside it is its own."""
     one, tree = list(range(len(plans))), shapely.STRtree(plans)
-    decks = _bridges(plans, spans)
+    decks = bridge_plans(plans, spans)
     wide = 2.0 * shapely.area(plans) >= _LOOSE_M * shapely.length(plans)
     for i, j in tree.query(plans, "dwithin", distance=apart).T.tolist():
         if (i in decks) != (j in decks) and wide[j if i in decks else i] and (
@@ -943,7 +932,7 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
     count = int(max(group.max(initial=-1), of.max(initial=-1))) + 1
     land, laid, crossed = _pieces_of(ground, pack, group, pieces, {
         k: q for k, q in zip(ids, plans, strict=True) if not pack.fixed[k]}, stand.flat,
-        {ids[k] for k in _bridges(plans, spans)},
+        {ids[k] for k in bridge_plans(plans, spans)},
         float(pad.author_object_pad_m), float(pad.complex_apart_m))
     for k, g in laid.items():
         group[k] = g

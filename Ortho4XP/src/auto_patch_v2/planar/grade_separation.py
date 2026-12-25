@@ -41,7 +41,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import linemerge
 from shapely.strtree import STRtree
 
-from ..airport.deck_signature import is_bridge_way
+from ..airport.deck_signature import bridge_lines, bridge_plans, is_bridge_way
 from ..airport.road_ways import mapped_level, mapped_width_m, road_ways
 from ..classify.pad_cut_corridor import is_covered
 from ..classify.rules import load_rules
@@ -70,8 +70,10 @@ def graded_ways(airport, law: Law, ground=None) -> list[tuple]:
     the ground, every ``WAY_STEP_M`` along: no bridge, no bore, none under a
     building; ``on it`` False where the way is on a bridge, whose ends
     are C4's: at the node it shares with a bridge way, and, for that way or one
-    mapped over the ground, on the road the pack draws there (``ground``) out to
-    its abutment; the last: mapped over the ground, or for a track, whose
+    mapped over the ground, on the road the pack draws there (``ground``) or on the
+    model of the bridge out to its abutment (MEASURED KPHX 33.43172,-112.03736: a
+    freeway mapped as a bridge over the road under it alone, 0.2 m "steps" in the bank
+    under the model's deck); the last: mapped over the ground, or for a track, whose
     level the map seldom says, a pad of ours under a model
     (``geom/ramp_grade.on_a_deck``).  The one list the rows
     (``constraints/pad_road_reach.way_rows``) and the check
@@ -82,6 +84,9 @@ def graded_ways(airport, law: Law, ground=None) -> list[tuple]:
     rules = load_rules().osm_roads
     drawn = shapely.union_all([s.polygon for s in ground.limits()] if ground else []).buffer(
         law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    plans = list(getattr(ground, "outlines", None) or ())
+    drawn = shapely.union_all([drawn, *(plans[k] for k in bridge_plans(
+        plans, [ln for _w, ln in bridge_lines(airport.osm_ways)]))])
     ours = shapely.union_all([s.polygon for s in ground.ground() if s.n in ground.added]
                              if ground else [])
     shapely.prepare([drawn, ours])

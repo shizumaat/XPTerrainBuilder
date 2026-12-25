@@ -770,9 +770,12 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
                             datum=(z, a.structure))
             if (up := _ends_ground(airport, law, db.seats_a, db.seats_b)) is not None:
                 db = _dc.replace(db, deck_z=0.5 * (up[0] + up[1]))
-            # (a pad of his most of which lies under it is the fill it stands in)
-            under = [s.polygon.difference(piece) for s in g.ground()
-                     if 2.0 * s.polygon.intersection(piece).area > s.polygon.area]
+            # (a pad of his most of which lies under it is the fill it stands in; one of
+            # ours is under the models that stand there.  MEASURED KPHX
+            # 33.43472,-112.00595: its strip beside the deck went to the bank, and the
+            # terminal's lower road climbed it)
+            under = [s.polygon.difference(piece) for s in g.ground() if s.n not in g.added
+                     and 2.0 * s.polygon.intersection(piece).area > s.polygon.area]
             roads = roads_under([db], airport, law)
             depth = _depth_m(law, roads) if low is None else z - low
             main = max(roads, key=lambda r: r.line.length, default=None)

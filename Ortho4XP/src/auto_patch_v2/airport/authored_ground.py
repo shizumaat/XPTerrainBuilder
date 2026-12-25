@@ -28,6 +28,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import shapely
 from scipy import ndimage
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from ..geom.fixed_overlay import canonical_union
@@ -44,13 +46,15 @@ from ..geom.authored_ground import (
 from ..geom.deck_end_edge import end_edge
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
+from ..geom.rotated_rect import rectangle_axes
+from ..law.tables import storey_m
 from ..model.airport import Building
 from ..model.placement import KIND_MSL, KIND_ON_GROUND, MslSeat
 from .backup_state import pristine_dsf_path
 from .deck_signature import bridge_lines, is_bridge_way
 from .file_hash import sha256_file
 from .pool import map_files
-from .road_ways import road_ways
+from .road_ways import low_roads, road_ways
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
@@ -263,6 +267,10 @@ _SPECK_M2 = 1.0
 #: what of his ground runs on from one of his pads to the next (owner RULINGS
 #: 2026-12-22b): his ramps, roads, banks and cuts
 _WHOLE = ("ramp", "road strip", "bank", "cut")
+#: a drawn ramp (:func:`on_ramps`): the least upward part of its faces, and over what
+#: they are level; its least plan (m2); how near two heights are one edge (m); and the
+#: share of a plan a surface covers that is drawn over it, its kerbs aside
+_RAMP, _EVEN, _RAMP_M2, _EDGE_M, _COVER = 0.97, 0.9998, 100.0, 0.15, 0.9
 
 
 def named(ground: Ground, survey, ways: _t.Iterable, law) -> Ground:
@@ -951,6 +959,162 @@ def between_walls(ground: Ground, models: "Models", law) -> frozenset[int]:
         if len(by) > share * len(at):
             out.append(k)
     return frozenset(out)
+
+
+def on_ramps(ground: Ground, models: "Models", osm_ways, law) -> tuple[Ground, str]:
+    """``(ground, its log line)``: OUR GROUND UNDER A DOUBLE RAMP THE PACK DRAWS TO A
+    GARAGE is that surface, ``STEP_M`` under it (the owner on KPHX, 2026-12-23 and 24:
+    "crest at the garage's ground level, ramps down both ways", "should be graded to
+    the bridge deck of the garage"): two ramps of one model that come down to the ground,
+    walls of his models along more than ``author_walled_min_share`` of their edge, and
+    the landing they share, the plan between their top edges.  It is a floor of its own
+    over the pads of ours there, which lay 1 to 5.6 m under it (MEASURED KPHX: Terminal 3
+    on both sides, no other; none at KMRY and KDFW).
+
+    Never where a way passes below: a mapped road across it on no bridge, or a floor he
+    drew a storey under its landing.  A ramp up to a storey over a road has no such
+    landing and stays a limit (:meth:`Ground.limits`)."""
+    models.read((p.dsf, p.rows) for p in ground.placed)
+    doubles: list[tuple] = []
+    good = _ramp_test(ground, models, law)
+    band = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    roads = [ln for ln, _w in low_roads(osm_ways, law)]
+    for p in ground.placed:
+        got = [v[f] for v, f in (models.faces(p.dsf, r, p.z) for r in p.rows) if len(f)]
+        t = np.concatenate(got) if got else np.zeros((0, 3, 3))
+        n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        up = np.abs(n[:, 2]) / np.maximum(np.linalg.norm(n, axis=1), 1e-9)
+        t, tilted = t[up > _RAMP], (up < _EVEN)[up > _RAMP]
+        ramps = [q for q in _joined(t[tilted]) if good(q)]
+        doubles += [(p.group, *q) for a, b in itertools.combinations(ramps, 2)
+                    if (q := _double(a, b, t[~tilted], roads, law))]
+    new, whole, n = [], [], max((s.n for s in ground.shapes), default=0)
+    for of, plan, faces in sorted(doubles, key=lambda q: -q[1].area):
+        # (of his lanes side by side with one landing the widest is the ramp)
+        if any(plan.intersects(q) for q in whole):
+            continue
+        whole.append(plan)
+        for q in hole_free_parts(plan, 1.0):
+            for floor in hole_free_parts(_off_low_ground(q, faces, ground.ground(), band), 1.0):
+                n += 1
+                new.append(_on_faces(Shape("floor", of, n, (), cls="ramp"), floor, faces))
+    if not new:
+        return ground, ""
+    over = shapely.union_all(whole).buffer(STEP_M)
+    shapes = []
+    for s in ground.shapes:
+        if not (s.kind == "deck" and s.derived and s.polygon.intersects(over)):
+            shapes.append(s)
+            continue
+        # (its surface is our ground there, no limit any more)
+        for q in hole_free_parts(shapely.difference(s.polygon, over), 1.0):
+            n += 1
+            pts = tuple(map(tuple, shapely.get_coordinates(q.exterior)[:-1].tolist()))
+            shapes.append(_dc.replace(s, n=n, pts=pts, z=s.z[:1] * len(pts),
+                                      z2=s.z2[:1] * len(pts)))
+    return _dc.replace(ground, shapes=(*new, *shapes),
+                       between=ground.between | {s.key for s in new}), (
+        f"{sum(s.polygon.area for s in new):.0f} m2 of our ground are at the {len(whole)} double "
+        "ramp(s) with their landing the pack draws to its garages")
+
+
+def _ramp_test(ground: Ground, models: "Models", law) -> _t.Callable:
+    """Whether the joined faces of one surface are a ramp of :func:`on_ramps`: a storey
+    high, its foot on the ground, walls of his models along it."""
+    ob, tall = law.tables.structures.tunnel.object, float(
+        law.tables.structures.outline_groups.wall_min_h_m)
+    reach, level = 0.5 * float(ob.wall_face_max_thickness_m), float(ob.shell_rim_ground_m)
+    share = float(law.tables.structures.building_pad.author_walled_min_share)
+    here = ground.ground()
+    tree = shapely.STRtree([s.polygon for s in here])
+    walls = models.walls(((p.dsf, r, p.z) for p in ground.placed for r in p.rows), tall)
+    lines = shapely.STRtree(shapely.linestrings(walls[:, :4].reshape(-1, 2, 2)))
+
+    def good(q: np.ndarray) -> bool:
+        p = q.reshape(-1, 3)
+        low = p[p[:, 2] < p[:, 2].min() + _EDGE_M]
+        if np.ptp(p[:, 2]) < storey_m(law) or _plan_of(q).area < _RAMP_M2:
+            return False
+        i, j = tree.query(shapely.points(low[:, :2]), "dwithin", distance=2.0 * reach)
+        if not any(abs(low[a, 2] - here[b].at(low[a, :2])[0]) <= level
+                   for a, b in zip(i, j, strict=True)):
+            return False
+        at = shapely.get_coordinates(shapely.segmentize(_plan_of(q).boundary, reach))
+        z = p[cKDTree(p[:, :2]).query(at)[1], 2] - level
+        i, j = lines.query(shapely.points(at), "dwithin", distance=reach)
+        return len(np.unique(i[(walls[j, 5] >= z[i]) & (walls[j, 4] <= z[i])])) > share * len(at)
+    return good
+
+
+def _double(a: np.ndarray, b: np.ndarray, flat: np.ndarray, roads, law) -> "tuple | None":
+    """``(plan, faces)`` of the ramps ``a`` and ``b`` with the landing they share, of the
+    level faces ``flat`` of their model (``None``: they share none, or a way passes
+    below)."""
+    top = a[..., 2].max()
+    if abs(top - b[..., 2].max()) > _EDGE_M:
+        return None
+    land = shapely.MultiPoint(np.concatenate([
+        q[q[:, 2] > top - _EDGE_M, :2]
+        for q in (a.reshape(-1, 3), b.reshape(-1, 3))])).convex_hull
+    deck = flat[(np.abs(flat[:, :, 2] - top) <= _EDGE_M).all(axis=1)]
+    deck = deck[shapely.intersects(land, shapely.polygons(deck[:, :, :2]))]
+    below = flat[flat[:, :, 2].max(axis=1) < top - storey_m(law)]
+    if not land.area or _plan_of(deck).intersection(land).area < _COVER * land.area or \
+            _plan_of(below).intersection(land).area > (1.0 - _COVER) * land.area:
+        return None
+    plan = shapely.union_all([land, _plan_of(a), _plan_of(b)]).buffer(STEP_M).buffer(-STEP_M)
+    along, _long, wide = rectangle_axes(plan)
+    for ln in roads:
+        for q in shapely.get_parts(shapely.intersection(ln, plan)):
+            c = shapely.get_coordinates(q)
+            if len(c) and abs((c[-1] - c[0]) @ (-along[1], along[0])) > 0.5 * wide:
+                return None
+    return plan, np.concatenate([a, b, deck])
+
+
+def _off_low_ground(plan, faces: np.ndarray, here, band: float):
+    """``plan`` less ``band`` along ground (the shapes ``here``) that lies lower than its
+    surface ``faces``: a step between two levels is cut into the lower one, so it
+    stands under the drawn ramp there and not in front of its wall."""
+    xy = shapely.get_coordinates(shapely.segmentize(
+        shapely.geometry.polygon.orient(plan).exterior, 1.0))
+    mid, d = 0.5 * (xy[1:] + xy[:-1]), np.diff(xy, axis=0)
+    past = mid + 0.5 * band * np.c_[d[:, 1], -d[:, 0]] / np.hypot(*d.T)[:, None]
+    at, on = shapely.STRtree([s.polygon for s in here]).query(shapely.points(past), "within")
+    z, beside = on_triangles(faces, mid), np.full(len(mid), np.inf)
+    for k in np.unique(on)[::-1]:               # (the first of them is the ground there)
+        i = at[on == k]
+        beside[i] = here[k].at(past[i])
+    low = beside < z - _EDGE_M
+    return shapely.difference(plan, shapely.union_all(shapely.buffer(shapely.linestrings(
+        np.stack([xy[:-1], xy[1:]], axis=1)[low]), band, cap_style="square", join_style="mitre")))
+
+
+def _joined(t: np.ndarray) -> list[np.ndarray]:
+    """The faces ``t`` by what hangs together at its corners."""
+    if not len(t):
+        return []
+    k = np.unique(np.round(t.reshape(-1, 3) / (2.0 * STEP_M)), axis=0,
+                  return_inverse=True)[1].reshape(-1, 3)
+    of = connected_components(coo_matrix((np.ones(2 * len(k)), (
+        k[:, [0, 1]].T.ravel(), k[:, [1, 2]].T.ravel())), shape=(k.max() + 1,) * 2),
+        False)[1][k[:, 0]]
+    order = np.argsort(of, kind="stable")
+    return np.split(t[order], np.flatnonzero(np.diff(of[order])) + 1)
+
+
+def _plan_of(t: np.ndarray):
+    """The plan of the faces ``t``, their seams closed."""
+    return shapely.union_all(shapely.buffer(shapely.polygons(t[:, :, :2]), STEP_M,
+                                            join_style="mitre"))
+
+
+def _on_faces(s: Shape, plan, faces: np.ndarray) -> Shape:
+    """The floor ``s`` with the outline ``plan``, a height every two metres:
+    ``STEP_M`` under ``faces``."""
+    xy = shapely.get_coordinates(shapely.segmentize(plan.exterior, 2.0))[:-1]
+    return _dc.replace(s, pts=tuple(map(tuple, xy.tolist())),
+                       z=tuple((on_triangles(faces, xy) - STEP_M).round(3).tolist()))
 
 
 def _one_height_per_place(ground: Ground, features) -> None:

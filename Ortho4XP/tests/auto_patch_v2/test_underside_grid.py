@@ -12,12 +12,16 @@ from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
 from auto_patch_v2.airport.underside_grid import (
     among,
     on_roads,
+    seat_discs,
     under_tracks,
     undersides_of,
     ways_off,
     with_pads,
 )
 from auto_patch_v2.geom.authored_ground import Bend, Ground, Placed, Shape
+from auto_patch_v2.law.model import Law
+
+LAW = Law.for_airport("")
 
 
 def model(path, *slabs, lod=None):
@@ -273,6 +277,35 @@ def test_an_origin_off_its_plan_has_a_disc_never_in_another_pad(tmp_path):
     assert sorted((p["outside"], p["in_other"]) for p in flat.pads) == [(0, 1), (1, 0)]
     hall = min(flat.of("pad"), key=lambda s: shapely.Polygon(s.pts).centroid.x)
     assert not shapely.Polygon(hall.pts).buffer(-0.01).contains(shapely.Point(80.0, -10.0))
+
+
+@pytest.mark.parametrize("fence, page, survey, held", [
+    ((900, 900, 990, 990), None, 100.0, True),          # the origin outside the airport
+    ((-50, -50, 90, 90), None, 100.0, False),           # inside it
+    ((900, 900, 990, 990), (-9, -9, 9, 9), 100.0, False),    # on a page of pavement
+    ((900, 900, 990, 990), None, 100.4, False)])        # the area's height is not its own
+def test_an_origin_outside_the_airport_holds_the_ground_its_model_stands_on(
+        tmp_path, fence, page, survey, held):
+    """A ramp drawn 40 m east of its origin, our ground kept under it at the survey: the
+    disc at the origin is at that height too, where the mesh alone would seat it."""
+    g, got = areas(tmp_path, [("ramp", 0, 0, None)],
+                   ramp=[(40, 0, 80, 20, 0.0), (80, 0, 120, 20, 5.0)])
+    flat = with_pads(g, got, Dem())
+    lone = [s for s in flat.of("pad") if s.polygon.area < 8.0]
+    assert len(lone) == 1 and not lone[0].z and lone[0].n not in flat.added
+
+    def pages(*boxes):
+        return [SimpleNamespace(outer=shapely.box(*b).exterior.coords[:-1], holes=())
+                for b in boxes if b]
+    laid, line = seat_discs(flat, pages(fence), pages(page), SimpleNamespace(
+        z_many=lambda x, y: survey + 0.0 * np.asarray(x)), LAW)
+    disc = next(s for s in laid.shapes if s.n == lone[0].n)
+    assert (disc.z, disc.n in laid.added) == (
+        ((100.0,) * len(disc.pts), True) if held else ((), False))
+    assert line.startswith(f"{int(held)} origin(s)")
+    assert disc.structure not in {s.structure for s in laid.limits()} or not held
+    ours = [b for b in buildings(laid, []) if b.source == FREE_PAD]
+    assert len(ours) == len([s for s in flat.of("pad") if not s.z]) - held
 
 
 def test_a_model_with_a_height_of_its_own_asks_no_disc_at_its_origin(tmp_path):

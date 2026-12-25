@@ -35,7 +35,7 @@ from .obj8 import parse_obj8, stand_in
 from .pool import map_files
 from .road_ways import low_roads, off_ground
 
-__all__ = ["Area", "among", "floor_pads", "floors_of", "on_roads", "under_tracks",
+__all__ = ["Area", "among", "floor_pads", "floors_of", "on_roads", "seat_discs", "under_tracks",
            "undersides_of", "ways_off",
            "with_pads"]
 
@@ -62,6 +62,9 @@ _SEAM_POINTS = 12
 _SAME_M = 0.1
 #: a slice of the map smaller than this holds no ground down (m2)
 _SPECK_M2 = 4.0
+#: the disc of a model's origin: its radius (m), and its plan at 0,0
+_DISC_M = 1.5 * CELL_M
+_DISC = shapely.Point(0.0, 0.0).buffer(_DISC_M)
 #: an underside this far over the survey (m) asks nothing of ground that is
 #: never over the survey there
 _FAR_M = 1.0
@@ -579,6 +582,39 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                        added=ground.added.union(s.n for s in new if s.kind == "pad" and s.z))
 
 
+def seat_discs(ground: Ground, boundaries, pavements, dem, law) -> tuple[Ground, str]:
+    """``(ground, what was laid)``: the discs of :func:`with_pads` at origins outside the
+    airport's ``boundaries`` hold the ground at the height our ground under the model is
+    kept below.  The simulator stands the model on the mesh there, and a disc alone is
+    under the least pad of the map (``[building_pad] min_area_m2``): it was dropped, and
+    the mesh lay as far off as its triangles are long (MEASURED KPDX 45.576659,-122.561270:
+    a road's ramp 0.29 m low, our ground through its foot).  None on pavement, and none
+    where the survey is further off that height than a model may hang (an area of many
+    origins has one height)."""
+    level = {n: p["survey"] for p in ground.pads for n in p["n"]}
+    size, most = _DISC.area, float(law.tables.structures.building_pad.native_hang_m)
+    paved = [shapely.make_valid(shapely.Polygon(p.outer, p.holes))
+             for p in (*boundaries, *pavements) if len(p.outer) > 2]
+    discs = [s for s in ground.of("pad") if boundaries and not s.z and s.n in level and
+             math.isclose(s.polygon.area, size, rel_tol=0.01)]
+    if not discs:
+        return ground, ""
+    plans = np.array([s.polygon for s in discs], object)
+    on = set(shapely.STRtree(paved).query(plans, "intersects")[0].tolist())
+    off = np.array([level[s.n] for s in discs]) - np.asarray(
+        dem.z_many(*shapely.get_coordinates(shapely.centroid(plans)).T), float)
+    # (a structure of their own: a height in :data:`_NONE` would say how far every
+    # ceiling over our ground moves)
+    own = 1 + max((*(s.structure for s in ground.shapes), *(p.group for p in ground.placed)))
+    laid = {s.n: _dc.replace(s, structure=own, z=(level[s.n],) * len(s.pts))
+            for i, s in enumerate(discs) if i not in on and abs(off[i]) <= most}
+    far = sum(i not in on and not abs(m) <= most for i, m in enumerate(off.tolist()))
+    return _dc.replace(ground, shapes=tuple(laid.get(s.n, s) for s in ground.shapes),
+                       added=ground.added.union(laid)), (
+        f"{len(laid)} origin(s) outside the airport held at the survey by a disc of ours; "
+        f"{far} left, the survey over {most:g} m off the height of their area")
+
+
 def _held(ground: Ground, a: Area) -> int:
     """The structure the ground of ``a`` moves with: under a track that tilts
     (:attr:`Ground.tracks`) the one that holds it nearest (MEASURED KPHX
@@ -610,7 +646,7 @@ def _discs(a: Area, k: int, keep: list, plans, laid) -> tuple:
     ``laid`` before (the larger plan's first) -- where it is given none
     (MEASURED x1 KPHX: three rows at one origin, three discs, 5.2 m apart)."""
     off = a.origins[~a.hung & ~shapely.contains_xy(a.stands, *a.origins.T)]
-    disc = np.asarray(shapely.buffer(shapely.points(off), 1.5 * CELL_M), object)
+    disc = np.asarray(shapely.buffer(shapely.points(off), _DISC_M), object)
     _hit, near = plans.query(disc, predicate="intersects")
     other = np.asarray(plans.geometries)[near[np.asarray(keep)[near] != k]]
     them = shapely.union_all([*other, laid])

@@ -434,19 +434,19 @@ def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
 
 
 def test_no_mapped_road_or_rail_lies_in_a_trench(tmp_path):
-    """Each way ends at the trench and goes on past it; a bridge, a bore and what is no
-    road or railway stay as they are."""
+    """Each way ends at the trench and goes on past it as a road of its own; a bridge, a bore
+    and what is no road or railway stay as they are."""
     across = ((0.0, -80.0), (0.0, 80.0))
     g, ways, _line = _trench(tmp_path, ways=[
         ALONG, (across, {"railway": "rail"}), (across, {"highway": "service", "bridge": "yes"}),
         (across, {"railway": "rail", "tunnel": "yes"}), (across, {"barrier": "fence"})])
     floor = shapely.union_all([s.polygon for s in g.ground()])
-    by = {}
-    for w in ways:
-        by.setdefault(w.id, []).append(shapely.LineString(w.points))
-    assert [len(by[-k]) for k in range(1, 6)] == [2, 2, 1, 1, 1]
-    assert all(ln.intersection(floor).length < 1.2 for k in (1, 2) for ln in by[-k])
-    assert all(by[-k][0].length == pytest.approx(160.0) for k in (3, 4, 5))
+    lines = [shapely.LineString(w.points) for w in ways]
+    assert [w.tags for w in ways[:4:2]] == [w.tags for w in ways[1:4:2]] and len(ways) == 7
+    assert [w.id for w in ways if w.id in range(-5, 0)] == [-1, -2, -3, -4, -5]
+    assert len({w.id for w in ways}) == 7           # each piece under its own number
+    assert all(ln.intersection(floor).length < 1.2 for ln in lines[:4])
+    assert all(ln.length == pytest.approx(160.0) for ln in lines[4:])
 
 
 def test_a_mapped_road_over_the_wall_of_a_trench_takes_nothing_from_it(tmp_path):
@@ -455,10 +455,8 @@ def test_a_mapped_road_over_the_wall_of_a_trench_takes_nothing_from_it(tmp_path)
     g, ways, _line = _trench(tmp_path, ways=[
         ALONG, (((0.0, -80.0), (0.0, 80.0)), {"highway": "service"})])
     floor = shapely.union_all([s.polygon for s in g.ground()])
-    inside = {}
-    for w in ways:
-        inside.setdefault(w.id, []).append(shapely.LineString(w.points).intersection(floor).length)
-    assert inside[-1] == pytest.approx([1.0, 1.0], abs=0.2) and max(inside[-2]) < 0.2
+    inside = [shapely.LineString(w.points).intersection(floor).length for w in ways]
+    assert inside[:2] == pytest.approx([1.0, 1.0], abs=0.2) and max(inside[2:]) < 0.2
 
 
 @pytest.mark.parametrize("walled", [True, False])

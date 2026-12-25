@@ -176,7 +176,8 @@ def test_his_ramp_goes_with_the_ground_it_is_near_and_cars_with_their_garage(tmp
     (KMRY 36.58474,-121.84763: a ramp 73 m from the next stood 1.7 m over the survey)."""
     got, lines, _t = world(tmp_path, [("hall", 10, 10, 100.0, True), ("cars", 12, 8, 105.0, True),
                                       ("hall", 300, 10, 100.0, True)],
-                           isles=((0, 0.0, 100.0), (1, 40.0, 98.0), (2, 94.0, 98.0), (3, 180.0, 98.0)),
+                           isles=((0, 0.0, 100.0), (1, 40.0, 98.0), (2, 94.0, 98.0),
+                                  (3, 180.0, 98.0)),
                            hall=HALL, cars=CARS)
     a, cars, far = groups(got)
     assert {s.n: s.structure for s in got.ground()} == {0: a, 1: a, 2: a} and a == cars != far

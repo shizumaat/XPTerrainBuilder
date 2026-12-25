@@ -1,0 +1,370 @@
+"""Which spots of a tile are sharp enough to be worth 1 m elevation data.
+
+Spec ``docs/specs/selected-ground-spec.md`` (owner 2026-12-24: "identify
+which areas are most likely to benefit from lidar from the rough data and
+only download what we need and enhance those areas").
+
+The base elevation (90 m) says which 0.1 degree cells hold steep ground at
+all; those are read at 10 m, and the blocks of about 250 m whose 10 m ground
+is steep become the areas to fetch at 1 m, at most :data:`MOST_BLOCKS` a
+tile: first near an airport, where it is seen from low down, and there first
+where the steep ground starts at gentle ground (a mesa's rim, a gully), then
+plain steep mountainsides.  Knife-edge ridges count against a block: finer
+data makes them look worse, not better (owner 2026-12-24, Na Pali).
+
+This module only PICKS.  The cells are the coastline band's and the approach
+rings' own (:mod:`O4_Elevation_Level`): same files, same fetch, same record
+of what a source does not hold.  ``O4_Selected_Ground`` fits the areas.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy
+import O4_DEM_Utils as DEM
+import O4_Elevation_Level as LEVEL
+import O4_File_Names as FNAMES
+import O4_Geo_Utils as GEO
+import O4_UI_Utils as UI
+from elevation_access.downloads import _write_refused_by_armed_guard
+
+__all__ = ["bake", "ensure", "ridges", "score_blocks", "sharp_layer"]
+
+#: A cell of the base elevation is read at 10 m when this much of it (m2)
+#: is steeper than this (degrees).  Low on purpose: 90 m data flattens a
+#: cliff (the rims at Billings read 10 ha over 20 degrees, none over 25).
+ROUGH_DEG = 20.0
+ROUGH_M2 = 50_000.0
+#: Steep ground in the 10 m data, and how much of it (m2) a block needs.
+STEEP_DEG = 50.0
+STEEP_M2 = 1000.0
+#: Steep ground this near (m) gentle ground (degrees) is an edge that shows,
+#: and comes first: 1,066 steep blocks of the Medford tile, mountainsides
+#: nearly all, left out Upper Table Rock (2026-12-25).
+GENTLE_DEG = 15.0
+EDGE_M = 30.0
+#: Blocks of one 0.1 degree cell a side; the most a tile takes.
+BLOCKS = 40
+MOST_BLOCKS = 250
+#: The fetched area reaches this far past its blocks.
+MARGIN_M = 100.0
+#: The classes asked for: 10 m to look, 1 m to build, never coarser than
+#: this for it.
+LOOK = LEVEL.ApproachRung(float("inf"), round(LEVEL.grid_posting_metres(3), 2),
+                          "look")
+FINE = LEVEL.ApproachRung(float("inf"), 1.0, "sharp")
+COARSEST_FINE_M = 2.0
+#: A knife-edge ridge: the ground falls away on both sides, at each of these
+#: distances, by an angle (degrees) in this ramp.
+RIDGE_REACH_M = (30.0, 60.0)
+RIDGE_FALL = (20.0, 32.0)
+#: The access strategies that read only the needed part of a cell.
+READS_A_PART = frozenset((
+    "arcgis_export_image", "direct_cog", "geojson_tile_index", "stac",
+    "static_stac", "tnm_cog", "wcs_kvp"))
+_WORKERS = 4
+
+
+def _index_path(tile):
+    return os.path.join(FNAMES.coastline_band_directory(tile.lat, tile.lon),
+                        "sharp_ground.json")
+
+
+def _near_airports(tile, dico_airports):
+    """The 0.1 degree cells the approach rings read at their finest class:
+    within 10 km of an airport."""
+    plan = LEVEL.resolve_approach_ring_plan(tile, dico_airports)
+    finest = LEVEL.approach_rung_ladder()[0].label
+    return sorted({(cell["column"], cell["row"]) for cell in plan["cells"]
+                   if cell["reach_ring"] == finest}) if plan else []
+
+
+def _rule(tile, near):
+    """What the pick depends on: another rule picks again."""
+    return repr((ROUGH_DEG, ROUGH_M2, STEEP_DEG, STEEP_M2, GENTLE_DEG, EDGE_M,
+                 BLOCKS, MOST_BLOCKS, MARGIN_M, COARSEST_FINE_M, near,
+                 getattr(tile, "airport_elevation_providers", "auto")))
+
+
+def _enabled(tile):
+    """The approaches' finer elevation is on, no elevation of the user's own
+    and no finer level for the whole tile."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    return (LEVEL.approach_rings_enabled(tile)
+            and not getattr(tile, "custom_dem", "")
+            and LEVEL.parse_elevation_level(
+                getattr(tile, "elevation_level", "auto")) is None
+            and INSETS.insets_enabled_for_tile(tile))
+
+
+def _steep_area(z, step, degrees):
+    """The ground (m2) of every cell of ``z`` steeper than ``degrees``."""
+    (south, east) = numpy.gradient(z, *step)
+    rise = numpy.hypot(south, east)
+    return numpy.where(rise >= numpy.tan(numpy.radians(degrees)),
+                       step[0] * step[1] * numpy.sqrt(1.0 + rise ** 2), 0.0)
+
+
+def _falls_both_sides(z, reach):
+    """Degrees the ground falls away by, ``reach`` cells off on the side it
+    falls least, in the direction where that is most (negative: it rises)."""
+    worst = numpy.full(z.shape, -numpy.inf)
+    padded = numpy.pad(z, reach, mode="edge")
+    (rows, cols) = z.shape
+
+    def at(down, right):
+        return padded[reach + down:reach + down + rows,
+                      reach + right:reach + right + cols]
+
+    for angle in numpy.arange(6) * numpy.pi / 6:
+        down = int(round(reach * numpy.sin(angle)))
+        right = int(round(reach * numpy.cos(angle)))
+        numpy.maximum(worst, z - numpy.maximum(at(down, right),
+                                               at(-down, -right)), out=worst)
+    return worst
+
+
+def ridges(z, lattice):
+    """How much of a knife edge (0 to 1) every point of ``z`` stands on, its
+    posting ``lattice`` metres."""
+    from scipy.ndimage import gaussian_filter
+
+    smooth = gaussian_filter(z, 8.0 / lattice)
+    ridge = numpy.zeros(z.shape)
+    for reach_m in RIDGE_REACH_M:
+        reach = max(1, int(round(reach_m / lattice)))
+        fall = numpy.degrees(numpy.arctan(
+            _falls_both_sides(smooth, reach) / (reach * lattice)))
+        numpy.maximum(ridge, numpy.interp(fall, RIDGE_FALL, (0.0, 1.0)),
+                      out=ridge)
+    return ridge
+
+
+def _per_block(values, blocks):
+    (rows, cols) = (values.shape[0] // blocks, values.shape[1] // blocks)
+    return values.reshape(blocks, rows, blocks, cols).sum(axis=(1, 3))
+
+
+def score_blocks(z, step, blocks=BLOCKS):
+    """``(edges, steep)``: steep ground (m2) of each of ``blocks`` by
+    ``blocks`` parts of ``z`` (posting ``step``: north-south, east-west
+    metres), less its knife edges: within :data:`EDGE_M` of gentle ground,
+    and all of it."""
+    from scipy.ndimage import distance_transform_edt, gaussian_filter
+
+    ridge = ridges(z, step[0]) > 0
+    steep = _steep_area(z, step, STEEP_DEG) - ridge * (step[0] * step[1])
+    # a patch of gentle ground, not a single flat posting
+    gentle = gaussian_filter(
+        (_steep_area(z, step, GENTLE_DEG) == 0).astype(float),
+        0.5 * EDGE_M / step[0]) > 0.5
+    near = (distance_transform_edt(~gentle, sampling=step) <= EDGE_M
+            if gentle.any() else gentle)
+    return _per_block(steep * near, blocks), _per_block(steep, blocks)
+
+
+def _rough_cells(dem, scale):
+    """``[(column, row)]`` of the 0.1 degree cells whose base heights ``dem``
+    are rough, the steepest first."""
+    (across, down) = (round((n - 1) / (high - low)) for (n, low, high) in (
+        (dem.nxdem, dem.x0, dem.x1), (dem.nydem, dem.y0, dem.y1)))
+    # the raster reaches past the tile
+    base = dem.alt_dem[round((dem.y1 - 1.0) * down):, round(-dem.x0 * across):]
+    side = min(across, down) // 10 * 10
+    step = (scale[1] / side, scale[0] / side)
+    area = _per_block(_steep_area(base[:side, :side], step, ROUGH_DEG), 10)
+    order = numpy.argsort(-area, axis=None)
+    order = order[area.ravel()[order] >= ROUGH_M2]
+    return [(int(k % 10), int(9 - k // 10)) for k in order]
+
+
+def _walk(tile, column, row, rung, level_m, cell_path, outcomes, failed,
+          area=None):
+    """The raster of one cell from the first source of the ladder that holds
+    it (:func:`O4_Elevation_Level._band_cell_answered`), or ``None``; a
+    source that failed without an answer is named in ``failed``."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    def discard(path, stem):
+        if os.path.isfile(path):
+            os.remove(path)
+        outcomes[stem] = INSETS.NO_COVERAGE
+
+    cell = {"column": column, "row": row, "needed_area": area}
+    for source in LEVEL._band_cell_sources(
+            tile.lat, tile.lon, column, row, rung, level_m,
+            getattr(tile, "airport_elevation_providers", "auto"),
+            cell_path=cell_path, needed_area=area):
+        if UI.red_flag:
+            return None
+        if LEVEL._stands_in(source["code"]):
+            continue
+        if area is not None and (
+                source["resolution_m"] > COARSEST_FINE_M
+                or source["source_rung"].definition.get("access_strategy")
+                not in READS_A_PART):
+            continue
+        if LEVEL._band_cell_answered(source, cell, tile.lat, tile.lon,
+                                     outcomes, discard, label="Sharp ground"):
+            return source["path"]
+        if source["stem"] not in outcomes:
+            failed.append(source["stem"])
+    return None
+
+
+def _look(tile, column, row, scale, outcomes, failed):
+    """The blocks' scores of one rough cell from its 10 m data."""
+    import O4_Rock_Mesh as ROCK_MESH
+
+    path = _walk(tile, column, row, LOOK, None, FNAMES.approach_ring_cell_dem,
+                 outcomes, failed)
+    if path is None:
+        return None
+    shape = tuple(BLOCKS * max(1, round(
+        length / 10.0 / BLOCKS / LOOK.resolution_m)) for length in scale[::-1])
+    (west, _south, _east, north) = LEVEL.approach_ring_cell_box(
+        tile.lat, tile.lon, column, row)
+    degrees = (0.1 / shape[1], 0.1 / shape[0])
+    z = ROCK_MESH._lidar_heights(
+        [path], west + 0.5 * degrees[0], north - 0.5 * degrees[1], degrees,
+        shape)
+    if not numpy.isfinite(z).any():
+        return None
+    z = numpy.where(numpy.isfinite(z), z, numpy.nanmin(z))
+    return score_blocks(z, (scale[1] / 10.0 / shape[0],
+                            scale[0] / 10.0 / shape[1]))
+
+
+def _areas(tile, picked, scale):
+    """The picked blocks (``(column, row, block row, block column)``) with
+    their margin as one EPSG:4326 geometry, off the airports' own lidar."""
+    import O4_Airport_Elevation_Insets as INSETS
+    import shapely
+
+    side = 0.1 / BLOCKS
+    boxes = []
+    for (column, row, down, right) in picked:
+        west = tile.lon + column * 0.1 + right * side
+        north = tile.lat + (row + 1) * 0.1 - down * side
+        (east_m, north_m) = (MARGIN_M / scale[0], MARGIN_M / scale[1])
+        boxes.append(shapely.box(west - east_m, north - side - north_m,
+                                 west + side + east_m, north + north_m))
+    held = [shapely.box(*box) for (box, resolution_m, _path)
+            in INSETS.baked_inset_boxes(tile)
+            if resolution_m <= COARSEST_FINE_M]
+    inside = shapely.box(tile.lon + 1e-3, tile.lat + 1e-3,
+                         tile.lon + 1 - 1e-3, tile.lat + 1 - 1e-3)
+    return shapely.union_all(boxes).intersection(inside).difference(
+        shapely.union_all(held))
+
+
+def _read_index(tile):
+    try:
+        with open(_index_path(tile), encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {}
+
+
+def ensure(tile, dico_airports):
+    """Pick the tile's sharp ground and fetch what is not held of it, once
+    per rule; returns the number of 1 m cells held.  After a source's failure
+    the next build asks again."""
+    import shapely
+
+    if UI.red_flag or not _enabled(tile):
+        return 0
+    index = _read_index(tile)
+    folder = FNAMES.coastline_band_directory(tile.lat, tile.lon)
+    near = _near_airports(tile, dico_airports)
+    if index.get("rule") == _rule(tile, near) and all(
+            os.path.isfile(os.path.join(folder, name))
+            for name in index["cells"]):
+        return len(index["cells"])
+    if _write_refused_by_armed_guard(_index_path(tile)):
+        UI.vprint(1, "   Sharp ground: not picked yet, and this harness build"
+                     " may not fetch it (--refresh-data dem,rings).")
+        return 0
+    scale = (GEO.lon_to_m(tile.lat + 0.5), GEO.lat_to_m)
+    base = DEM.DEM(tile.lat, tile.lon, "", "to zero", info_only=False,
+                   elevation_level=getattr(tile, "elevation_level", "auto"))
+    rough = _rough_cells(base, scale)
+    os.makedirs(folder, exist_ok=True)
+    stamp_path = FNAMES.coastline_band_index(tile.lat, tile.lon)
+    stamp = LEVEL._read_coastline_band_stamp(stamp_path)
+    outcomes = dict(stamp.get("cells", {}))
+    failed = []
+    with ThreadPoolExecutor(_WORKERS) as pool:
+        looks = list(pool.map(
+            lambda cell: _look(tile, *cell, scale, outcomes, failed), rough))
+        found = sorted((
+            (cell not in near, -look[0][at], -look[1][at], *cell, *at)
+            for (cell, look) in zip(rough, looks, strict=True)
+            if look is not None
+            for at in zip(*numpy.nonzero(look[1] >= STEEP_M2), strict=True)))
+        picked = [entry[3:] for entry in found[:MOST_BLOCKS]]
+        area = _areas(tile, picked, scale)
+        wanted = [(column, row, part) for column in range(10)
+                  for row in range(10)
+                  if not (part := area.intersection(shapely.box(
+                      *LEVEL.approach_ring_cell_box(
+                          tile.lat, tile.lon, column, row)))).is_empty]
+        paths = list(pool.map(
+            lambda cell: _walk(tile, cell[0], cell[1], FINE, 1.0, None,
+                               outcomes, failed, area=cell[2]), wanted))
+    held = [path for path in paths if path]
+    UI.vprint(
+        1, "   Sharp ground: %d rough cell(s) looked at, %d of"
+        " %d sharp block(s) taken, 1 m data in %d of %d cell(s)." % (
+            len(rough), len(picked), len(found), len(held),
+            len(wanted)))
+    if UI.red_flag:
+        return len(held)
+    LEVEL._write_coastline_band_stamp(stamp_path,
+                                      dict(stamp, cells=outcomes))
+    if failed:
+        UI.vprint(1, "   WARNING: %d elevation source(s) of the sharp ground"
+                     " did not answer; the next build asks again."
+                  % len(failed))
+    with open(_index_path(tile), "w", encoding="utf-8", newline="\n") as out:
+        json.dump({
+            "rule": None if failed else _rule(tile, near), "area": area.wkt,
+            "cells": [os.path.basename(path) for path in held],
+            "blocks": len(picked), "blocks_left_out": len(found) - len(picked),
+            "checked": datetime.date.today().isoformat()}, out, indent=2)
+    return len(held)
+
+
+def sharp_layer(tile):
+    """``(raster, area)`` of the tile's sharp ground on disk: a mosaic of its
+    1 m cells and the EPSG:4326 geometry they were fetched for; ``None``
+    when there is none."""
+    import shapely
+
+    if not _enabled(tile):
+        return None
+    index = _read_index(tile)
+    folder = FNAMES.coastline_band_directory(tile.lat, tile.lon)
+    paths = [path for name in index.get("cells", ())
+             if os.path.isfile(path := os.path.join(folder, name))]
+    if not paths:
+        return None
+    raster = LEVEL._approach_ring_layer_vrt(
+        tile, {"ring": FINE.label, "class_m": FINE.resolution_m}, paths)
+    return raster and (raster, shapely.from_wkt(index["area"]))
+
+
+def bake(tile):
+    """Lay the sharp ground into the working raster, over the rings."""
+    layer = sharp_layer(tile)
+    if layer is None or tile.dem is None or tile.dem.alt_dem is None:
+        return False
+    return LEVEL.bake_overlay_layer_into_alt_dem(
+        tile, layer[0], region=layer[1], label="sharp ground",
+        feather_m=float(getattr(tile, "airport_elevation_inset_feather_m",
+                                60.0)))["blended"]

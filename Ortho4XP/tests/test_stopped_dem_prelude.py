@@ -26,6 +26,7 @@ import O4_DEM_Utils as DEM
 import O4_Elevation_Level as ELEVATION_LEVEL
 import O4_Lidar_Shoreline as LIDAR_SHORE
 import O4_OSM_Utils as OSM
+import O4_Sharp_Ground as SHARP
 import O4_UI_Utils as UI
 import O4_Vector_Map as VMAP
 import pytest
@@ -88,6 +89,7 @@ def _stub_prelude(monkeypatch, insets, compose):
         monkeypatch.setattr(ELEVATION_LEVEL, name, lambda *a: None)
     monkeypatch.setattr(LIDAR_SHORE, "ensure_lidar_shoreline",
                         lambda *a: None)
+    monkeypatch.setattr(SHARP, "ensure", lambda *a: 0)
     monkeypatch.setattr(VMAP, "compose_tile_dem_from_disk", compose)
 
 

@@ -5,19 +5,21 @@ the requested box at the target resolution; the helpers beside it say
 which sources contributed and whether the result holds any data.
 """
 
-import numpy
 import os
+from concurrent.futures import ThreadPoolExecutor
 
+import numpy
 import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 
 from elevation_access.base import ProviderUnavailable, TransientFetchError
 from elevation_access.failures import (
-    warp_failures_are_transient,
     error_message_indicates_grid_configuration_failure,
     error_message_indicates_transient_network_failure,
+    warp_failures_are_transient,
 )
 from elevation_access.gdal_support import gdal, has_gdal
+from elevation_access.needed_area import box_needed
 from elevation_access.vertical_units import (
     VERTICAL_UNIT_STAMP_APPLIED,
     VERTICAL_UNIT_STAMP_DECLARED,
@@ -94,6 +96,68 @@ def _vsicurl_allowed_extensions(warp_inputs):
     return ",".join(sorted(extensions))
 
 
+#: The needed part of a box is warped in windows of this many pixels, this
+#: many at a time.
+_WINDOW_PX = 512
+_WINDOW_WORKERS = 6
+
+
+def _needed_windows(corner, step, columns, rows):
+    """``[(column, row, width, height)]`` of the grid from ``corner``
+    (west, north) the fetch needs (:mod:`elevation_access.needed_area`);
+    ``None``: all."""
+    ((west, north), (x_step, y_step)) = (corner, step)
+    windows = []
+    whole = True
+    for row in range(0, rows, _WINDOW_PX):
+        height = min(_WINDOW_PX, rows - row)
+        for column in range(0, columns, _WINDOW_PX):
+            width = min(_WINDOW_PX, columns - column)
+            if box_needed((west + column * x_step,
+                           north - (row + height) * y_step,
+                           west + (column + width) * x_step,
+                           north - row * y_step)):
+                windows.append((column, row, width, height))
+            else:
+                whole = False
+    return None if whole else windows
+
+
+def _warp_windows(warp, windows, corner, step, columns, rows,
+                  destination_path, creation_options):
+    """The raster from ``corner`` with only ``windows`` read from the sources
+    (``warp(destination, **grid)``); nodata everywhere else."""
+    from osgeo import osr
+
+    ((west, north), (x_step, y_step)) = (corner, step)
+
+    def read(window):
+        (column, row, width, height) = window
+        part = warp("", format="MEM", width=width, height=height,
+                    outputBounds=(west + column * x_step,
+                                  north - (row + height) * y_step,
+                                  west + (column + width) * x_step,
+                                  north - row * y_step))
+        return None if part is None else part.ReadAsArray()
+
+    dataset = gdal.GetDriverByName("GTiff").Create(
+        destination_path, columns, rows, 1, gdal.GDT_Float32,
+        options=[*creation_options, "SPARSE_OK=TRUE"])
+    dataset.SetGeoTransform((west, x_step, 0.0, north, 0.0, -y_step))
+    reference = osr.SpatialReference()
+    reference.ImportFromEPSG(4326)
+    dataset.SetProjection(reference.ExportToWkt())
+    band = dataset.GetRasterBand(1)
+    band.SetNoDataValue(-32768.0)
+    with ThreadPoolExecutor(_WINDOW_WORKERS) as pool:
+        for (window, values) in zip(windows, pool.map(read, windows),
+                                    strict=True):
+            if values is None:
+                return None
+            band.WriteArray(values, window[0], window[1])
+    return dataset
+
+
 def warp_vsicurl_sources_to_geotiff(
     vsicurl_inputs,
     bounding_box_wgs84,
@@ -152,6 +216,9 @@ def warp_vsicurl_sources_to_geotiff(
     LISTED products can record the warp failure as ``unavailable`` with
     its reason instead of a no-coverage answer (#157).
 
+    Under a needed area (:mod:`elevation_access.needed_area`) only the
+    windows that meet it are read; the rest of the raster is nodata.
+
     ``output_size`` (``(columns, rows)``, optional) fixes the output GRID
     instead of deriving it from ``target_resolution_m``: a whole base
     tile must land on exactly the posts its readers expect (#561), which
@@ -174,9 +241,12 @@ def warp_vsicurl_sources_to_geotiff(
         # negative is recorded for a user-cancelled fetch).
         return 0 if UI.red_flag else 1
 
-    warp_options = gdal.WarpOptions(
+    # TILED so the grid decision's windowed probe reads decode a few
+    # 256x256 blocks instead of whole DEFLATE strips of a
+    # native-resolution inset.
+    creation_options = ["COMPRESS=DEFLATE", "PREDICTOR=3", "TILED=YES"]
+    common_options = dict(
         callback=_abort_when_red_flagged,
-        format="GTiff",
         outputType=gdal.GDT_Float32,
         # Some sources (plain XYZ grids) carry no CRS of their own.
         srcSRS=source_srs,
@@ -190,18 +260,17 @@ def warp_vsicurl_sources_to_geotiff(
         # (EPSG:5845, SWEREF99 TM + RH2000 height) came out 23-36 m
         # too high that way, ellipsoidal instead of orthometric.
         options=["-novshift"],
-        outputBounds=(west, south, east, north),
-        xRes=None if output_size else x_resolution_deg,
-        yRes=None if output_size else y_resolution_deg,
-        width=output_size[0] if output_size else 0,
-        height=output_size[1] if output_size else 0,
         resampleAlg="bilinear",
         dstNodata=-32768.0,
-        # TILED so the grid decision's windowed probe reads decode a few
-        # 256x256 blocks instead of whole DEFLATE strips of a
-        # native-resolution inset.
-        creationOptions=["COMPRESS=DEFLATE", "PREDICTOR=3", "TILED=YES"],
     )
+    (columns, rows) = output_size or (
+        max(1, int((east - west) / x_resolution_deg + 0.5)),
+        max(1, int((north - south) / y_resolution_deg + 0.5)))
+    if output_size:
+        (x_resolution_deg, y_resolution_deg) = (
+            (east - west) / columns, (north - south) / rows)
+    grid = ((west, north), (x_resolution_deg, y_resolution_deg), columns, rows)
+    windows = _needed_windows(*grid)
     configuration_options = dict(gdal_configuration_options or {})
     allowed_extensions = _vsicurl_allowed_extensions(vsicurl_inputs)
     if (
@@ -234,18 +303,25 @@ def warp_vsicurl_sources_to_geotiff(
                 resolve_warp_vertical_unit(
                     vsicurl_inputs, vertical_unit, source_srs,
                     provider_code))
+    def _warp(destination, **target):
+        with gdal.config_options(configuration_options):
+            return gdal.Warp(destination, list(vsicurl_inputs),
+                             options=gdal.WarpOptions(**common_options,
+                                                      **target))
+
     try:
-        if configuration_options:
-            with gdal.config_options(configuration_options):
-                dataset = gdal.Warp(
-                    destination_path,
-                    list(vsicurl_inputs),
-                    options=warp_options,
-                )
+        if windows is not None:
+            dataset = _warp_windows(_warp, windows, *grid, destination_path,
+                                    creation_options)
         else:
-            dataset = gdal.Warp(
-                destination_path, list(vsicurl_inputs), options=warp_options
-            )
+            dataset = _warp(
+                destination_path, format="GTiff",
+                outputBounds=(west, south, east, north),
+                xRes=None if output_size else x_resolution_deg,
+                yRes=None if output_size else y_resolution_deg,
+                width=output_size[0] if output_size else 0,
+                height=output_size[1] if output_size else 0,
+                creationOptions=creation_options)
     except Exception as error:
         if UI.red_flag:
             raise TransientFetchError(

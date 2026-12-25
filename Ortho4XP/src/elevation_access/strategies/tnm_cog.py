@@ -35,6 +35,7 @@ from elevation_access.fetch_slots import (
 from elevation_access.gdal_support import gdal, has_gdal
 from elevation_access.image_catalog import catalog_sources
 from elevation_access.las_tiles import _las_airport_label, _las_size_text
+from elevation_access.needed_area import needed_points
 from elevation_access.provider_outage import (
     ProviderOutage,
     asking_provider,
@@ -48,6 +49,7 @@ from elevation_access.warp import (
     _source_contribution_entry,
     _source_holds_data_over_bbox,
     inset_valid_fraction,
+    valid_samples,
     warp_vsicurl_sources_to_geotiff,
 )
 
@@ -296,6 +298,37 @@ def _metre_scaled_vrt(warp_input, z_to_m, vrt_path):
                                   % warp_input)
     dataset = None
     return vrt_path
+
+
+def _newest_editions(sources):
+    """``sources`` (newest first) less every one that is an older edition of
+    a product before it: the seamless layers keep each block's editions side
+    by side in one folder (``.../13/TIFF/historical/n43w123/``, the latest
+    also under ``current``), 8 to 14 of them on 2026-12-25."""
+    seen = set()
+    newest = []
+    for source in sources:
+        box = source.get("bounding_box")
+        folder = str(source.get("download_url") or "").rpartition("/")[0]
+        try:
+            key = (folder.replace("/current/", "/historical/"), *(
+                round(float(box[side]), 4)
+                for side in ("minX", "minY", "maxX", "maxY")))
+        except (KeyError, TypeError, ValueError):
+            key = None                  # no footprint: nothing says it repeats
+        if key is None or key not in seen:
+            newest.append(source)
+            seen.add(key)
+    return newest
+
+
+def _holds_all_needed(path):
+    """Has the raster data at every point the fetch needs?"""
+    dataset = gdal.Open(path)
+    size = (dataset.RasterXSize, dataset.RasterYSize)
+    dataset = None
+    (longitudes, latitudes, valid) = valid_samples(path, *size)
+    return bool(valid[needed_points(longitudes, latitudes)].all())
 
 
 def _source_probe_box(source, bounding_box_wgs84):
@@ -694,6 +727,19 @@ class TnmCloudOptimizedGeoTiffStrategy:
                 return (staged.get(source.get("download_url"))
                         or self._warp_input_for(source))
 
+            # A block's older editions cover what its newest one covers:
+            # they are read only where that leaves a hole.
+            newest = _newest_editions(sources)
+            if len(newest) < len(sources):
+                record = self._fetch_listed(
+                    definition, newest, warp_input_for, bounding_box_wgs84,
+                    target_resolution_m, destination_path, scratch_paths)
+                if record is not None:
+                    if _holds_all_needed(destination_path):
+                        return record
+                    # Not an answer yet: were the older editions to fail, a
+                    # raster with holes would be left standing as one.
+                    os.remove(destination_path)
             return self._fetch_listed(
                 definition, sources, warp_input_for, bounding_box_wgs84,
                 target_resolution_m, destination_path, scratch_paths)

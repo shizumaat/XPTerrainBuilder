@@ -1506,6 +1506,21 @@ def test_a_bridge_has_a_face_only_where_it_meets_the_ground():
         6.0, 8.0)[1].symmetric_difference(s.polygon).area < 0.1
 
 
+def test_the_part_of_a_road_that_meets_the_ground_is_one_piece():
+    """KPHX 33.435169,-111.991959: the union of its cells in another order cut a
+    road in two, and a scrap of it beside a trench 5 m down had a face of its own."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Shape
+    c, s = np.cos(np.radians(39.0)), np.sin(np.radians(39.0))
+    ring = tuple((round(x * c - y * s, 3), round(x * s + y * c, 3))
+                 for x, y in ((0.0, 0.0), (200.0, 0.0), (200.0, 8.0), (0.0, 8.0)))
+    z = (6.0, 18.0, 18.0, 6.0)
+    got = Shape("deck", 1, 0, ring, z, z, derived=True).into_ground(
+        N(z_many=lambda x, _y: np.full(np.shape(x), 10.0)))
+    assert got.geom_type == "Polygon" and got.area == pytest.approx(540.0, abs=0.1)
+
+
 def test_a_ramp_out_of_a_cut_to_nothing_ends_at_the_ground():
     """KPHX 33.43140,-112.03660: his ramp out of the cut under the freeway climbs to
     a plain he drew 7.6 m over the ground, and the road went over the hump.  A ramp

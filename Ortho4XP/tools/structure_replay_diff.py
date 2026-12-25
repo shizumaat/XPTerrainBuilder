@@ -27,6 +27,14 @@ every compared key.
 Promoted 2026-09-15 from lane ``v2channel``'s scratchpad copy, which ran
 in rounds 3, 4, 5 and 6 (tool discipline, RULINGS ``7e90032``: the
 second use is the signal).
+
+THE SAME GROUND (2026-12-25): where both directories hold a capture
+``<ICAO>.pkl`` (``v2_solve_replay.py --capture``) the two are compared whole:
+the author's ground as loaded, the classification, and every part of the planar
+map.  A change that only makes the load faster has to leave all of it alone.
+A digest of the loaded ground alone is no such proof: KPHX's stayed the same to
+the bit while a union the PLANAR stage asks of it (``Shape.into_ground``) moved
+121 vertices of the map and stood a road scrap up beside a trench.
 """
 from __future__ import annotations
 
@@ -42,8 +50,10 @@ import O4_Console_Encoding as _o4console                             # noqa: E40
 _o4console.configure_console_streams()
 
 import argparse
+import dataclasses
 import json
 import pathlib
+import pickle
 import sys
 
 DEFAULT_KEYS = ("tunnels", "basins")
@@ -54,6 +64,39 @@ REFUSAL_KEYS = ("corridor_refused", "basin_refused", "sunken_refused",
 def load(d: pathlib.Path) -> dict | None:
     f = d / "structures.json"
     return json.loads(f.read_text()) if f.is_file() else None
+
+
+def load_capture(f: pathlib.Path) -> dict[str, tuple[str, int]] | None:
+    """``{part: (its digest, how many)}`` of a capture's ground, classification and
+    map (``None``: no capture there)."""
+    if not f.is_file():
+        return None
+    import auto_patch_v2.airport.load  # noqa: F401 (the classes the pickle names)
+    with f.open("rb") as fh:
+        cap = pickle.load(fh)
+    ground = cap["airport"].authored_ground
+    # (where the file lies says nothing about the ground)
+    ground = ground and dataclasses.replace(ground, path="")
+    pm = cap["pm"]
+    return map_parts({"loaded ground": ground, "mapped ways": cap["airport"].osm_ways,
+                      "cells": cap["cl"].cells, **{
+                          f.name: getattr(pm, f.name) for f in dataclasses.fields(pm)
+                          if f.name not in ("authored_ground", "registries")}})
+
+
+def map_parts(parts: dict) -> dict[str, tuple[str, int]]:
+    from auto_patch_v2.airport.stage_cache import value_digest
+    return {k: (value_digest(v), len(v) if hasattr(v, "__len__") else int(v is not None))
+            for k, v in parts.items()}
+
+
+def compare_captures(base: dict, branch: dict) -> dict:
+    """:func:`compare` of two :func:`load_capture`."""
+    none = ("", 0)
+    keys = {k: {"base": base.get(k, none)[1], "branch": branch.get(k, none)[1],
+                "identical": base.get(k) == branch.get(k)} for k in {**base, **branch}
+            if base.get(k, none)[1] or branch.get(k, none)[1]}
+    return {"identical": all(r["identical"] for r in keys.values()), "keys": keys, "refusals": {}}
 
 
 def canon(rec: dict, key: str) -> str:
@@ -103,12 +146,15 @@ def main(argv: list[str] | None = None) -> int:
         ad = (pathlib.Path(args.branch) / f"br_{icao}") if args.prefix else \
             pathlib.Path(args.branch) / icao
         b, a = load(bd), load(ad)
+        maps = b is None and a is None
+        if maps:
+            b, a = (load_capture(d.with_name(d.name + ".pkl")) for d in (bd, ad))
         if b is None or a is None:
             print(f"{icao:5}  MISSING  base={b is not None} branch={a is not None}")
             rows[icao] = {"identical": False, "missing": True}
             ok = False
             continue
-        v = compare(b, a, args.keys, args.own_marks)
+        v = compare_captures(b, a) if maps else compare(b, a, args.keys, args.own_marks)
         rows[icao] = v
         ok &= v["identical"]
         cells = [f"{icao:5}"]

@@ -180,6 +180,14 @@ def test_a_plain_many_stand_on_is_no_ground_of_one_of_them(tmp_path):
         area = {s.structure: s.polygon.area for s in got.ground()}
         assert area.keys() == set(groups(got)[:3] if whose is None else groups(got)[:1])
         assert max(area.values()) < 900.0 or whose == 0 and list(area.values()) == [90.0 * 50.0]
+    # (cut to what stands on it, each has its own; a strip of it beside a hall, on which
+    # nothing stands, is nobody's: KPHX 33.430907,-112.035932, 2.4 m over a yard)
+    cut = tuple(dataclasses.replace(plain(230.0), n=n, pts=tuple(
+        shapely.box(x, 0, east, 50).exterior.coords[:-1])) for n, (x, east) in enumerate(
+            ((0, 42), (95, 142), (142.5, 146), (195, 242))))
+    got, _l, _t = world(tmp_path, rows, isles=(), whole=cut, hall=HALL, room=ROOM)
+    assert {s.n: s.structure for s in got.ground()} == dict(zip(
+        (0, 1, 3), groups(got)[:3], strict=True))
 
 
 def test_the_ground_a_bridge_alone_holds_ends_beside_it(tmp_path):

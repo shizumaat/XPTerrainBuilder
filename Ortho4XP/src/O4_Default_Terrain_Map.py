@@ -159,7 +159,7 @@ class DefaultTerrainMap:
         self._triangle_terrain_index = triangle_terrain_index
         self._dsf_path = dsf_path
         self._xplane_root = (
-            _derive_xplane_root(dsf_path) if dsf_path else None)
+            xplane_root_of(dsf_path) if dsf_path else None)
         self._pack_root = _pack_root_for_dsf(dsf_path) if dsf_path else None
         # Cache of resolved-and-inspected .ter projection state per index.
         self._projected_cache: dict[int, bool | None] = {}
@@ -536,7 +536,7 @@ def _pack_root_for_dsf(dsf_path: str | None) -> str | None:
         return None
 
 
-def _derive_xplane_root(dsf_path: str | None) -> str | None:
+def xplane_root_of(dsf_path: str | None) -> str | None:
     """Best-effort X-Plane install root for a default-scenery DSF path.
 
     Default Global Scenery lives at

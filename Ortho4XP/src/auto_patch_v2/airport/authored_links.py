@@ -906,7 +906,8 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
 def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pad,
               spans: _t.Sequence = ()) -> tuple[np.ndarray, dict[int, int], int, set[int]]:
     """``(per model its complex, -1: none; per piece of his ground its; how many
-    fixed models stand alone; the pieces a bridge alone holds)``, the complex with the most of his ground first.
+    fixed models stand alone; the pieces a bridge alone holds)``, the complex with the
+    most of his ground first.
     THE MODELS OF ONE COMPLEX stand no farther apart than ``pad.
     complex_apart_m``, each from the next.  Of a chain that reaches no
     model at a height of the file's only what touches is one.
@@ -932,7 +933,7 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
     count = int(max(group.max(initial=-1), of.max(initial=-1))) + 1
     land, laid, crossed = _pieces_of(ground, pack, group, pieces, {
         k: q for k, q in zip(ids, plans, strict=True) if not pack.fixed[k]}, stand.flat,
-        {ids[k] for k in bridge_plans(plans, spans)},
+        {ids[k] for k in bridge_plans(plans, spans)}, plans,
         float(pad.author_object_pad_m), float(pad.complex_apart_m))
     for k, g in laid.items():
         group[k] = g
@@ -963,22 +964,22 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
 
 def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequence,
                over: _t.Mapping[int, _t.Any], flat: _t.Mapping[int, _t.Any],
-               bridges: _t.Container[int], reach: float, apart: float
-               ) -> tuple[np.ndarray, dict[int, int], np.ndarray]:
-    """``(per piece of his ground its complex, per model of furniture its, per piece
-    whether ``bridges`` alone hold it)`` (:func:`_numbered`).  A piece is of the complex of the models
-    that hold more of it than all others do, by the file's outlines and by the plans
-    of those ``over`` the ground; one several hold and none so is nobody's (owner
-    RULINGS 2026-12-24c; KPHX 33.4327,-112.0340: a plain of 50 ha 7 m up, the station
-    and its track on less than half of what is built on it); one none holds that of the
-    nearest piece within ``apart``, itself or by others, of a complex with an outline
-    (MEASURED KMRY 36.589470,-121.846878: a sign placed over the ground took 3 ha of
-    taxiway verges with it, and sank 1.3 m).  Furniture (``flat``) goes with the complex
-    whose ground most of it lies on, and takes the pieces with it that none holds and
-    none is near (KMRY's car park, 36.5859,-121.8475: 1.4 ha with no building, the
-    kerbs of the terminal's front run on over it).  No piece is with one for the
-    ground a bridge alone holds (MEASURED KPHX 33.4313,-112.0372: a freeway's ramps, held
-    level to the terminals' height, a step at each); -1: nobody's, or near none."""
+               bridges: _t.Container[int], plans: np.ndarray, reach: float,
+               apart: float) -> tuple[np.ndarray, dict[int, int], np.ndarray]:
+    """``(per piece of his ground its complex, per model of furniture its, per piece whether
+    ``bridges`` alone hold it)`` (:func:`_numbered`). A piece is of the complex of the
+    models that hold more of it than all others do, by the file's outlines and by the plans
+    of those ``over`` the ground (``plans``: of all that stand); one several hold and none
+    so is nobody's (owner RULINGS 2026-12-24c; KPHX 33.4327,-112.0340: a plain of 50 ha 7 m
+    up, the station and its track on less than half of what is built on it); one none holds
+    that of the nearest piece within ``apart``, itself or by others, of a complex with an
+    outline (MEASURED KMRY 36.589470,-121.846878: a sign placed over the ground took 3 ha of
+    taxiway verges with it, and sank 1.3 m). Furniture (``flat``) goes with the complex
+    whose ground most of it lies on, and takes the pieces with it that none holds and none
+    is near (KMRY's car park, 36.5859,-121.8475: 1.4 ha with no building, the kerbs of the
+    terminal's front run on over it). No piece is with one for the ground a bridge alone
+    holds (MEASURED KPHX 33.4313,-112.0372: a freeway's ramps, held level to the terminals'
+    height, a step at each); -1: nobody's, or near none."""
     land = np.full(len(pieces), -1)
     if not pieces:
         return land, {}, land >= 0
@@ -996,6 +997,16 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
     crossed = (every > 0.0) & (np.bincount(i, at * np.array(
         [k not in bridges for _q, k in held], float)[j], minlength=len(pieces)) <= 0.0)
     land = np.where(2.0 * most > every, by.argmax(axis=1) if by.shape[1] else -1, -1)
+    # (of a shape he drew that is nobody's, only what a model stands on: MEASURED KPHX
+    # 33.430907,-112.035932, strips of that plain beside a building 2.4 m under it)
+    _k, whole = np.unique([s.key for s in pieces], return_inverse=True)
+    drawn = np.zeros((len(_k), by.shape[1]))
+    np.add.at(drawn, whole, by)
+    a, b = shapely.STRtree(plans).query(his, "intersects")
+    on = np.bincount(a, shapely.area(shapely.intersection(his[a], plans[b])), len(his))
+    bare = (2.0 * drawn.max(axis=1, initial=0.0) <= drawn.sum(axis=1))[whole] & (
+        drawn.sum(axis=1) > 0.0)[whole] & (on < reach ** 2)
+    land[bare] = -1
     # (the nearest, the largest first)
     i, j = shapely.STRtree(his).query(his, "dwithin", distance=apart)
     by = np.lexsort((shapely.area(his[j]), -shapely.distance(his[i], his[j])))
@@ -1003,7 +1014,8 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
     stood = np.array(sorted({int(group[k]) for _q, k in stated}), int)
 
     def nearest() -> None:
-        while (new := (land[i] < 0) & (every[i] <= 0.0) & ~crossed[j] & np.isin(land[j], stood)).any():
+        while (new := (land[i] < 0) & (every[i] <= 0.0) & ~bare[i] & ~crossed[j]
+                      & np.isin(land[j], stood)).any():
             land[i[new]] = land[j[new]]
     nearest()
     laid, on = {}, np.zeros((len(pieces), int(land.max(initial=-1)) + 1))
@@ -1012,7 +1024,7 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
         if group[k] < 0 and at[land >= 0].any():
             laid[k] = int(np.bincount(land[land >= 0], at[land >= 0], minlength=on.shape[1]).argmax())
             on[:, laid[k]] += at
-    free = (land < 0) & (every <= 0.0) & (on.sum(axis=1) > 0.0)
+    free = (land < 0) & ~bare & (every <= 0.0) & (on.sum(axis=1) > 0.0)
     if free.any():
         land[free] = on[free].argmax(axis=1)
         nearest()

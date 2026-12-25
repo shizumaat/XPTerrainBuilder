@@ -425,3 +425,17 @@ def test_a_bodys_zero_is_read_off_the_file_it_was_written_to(tmp_path):
         {"new_resource": "a.obj", "authored_offset": [0.0, 1.283, 0.0]},
         {"new_resource": "gone.obj", "authored_offset": [0.0, 2.0, 0.0]}]}]}
     assert DC.body_offsets_y([plan]) == {"a.obj": 5.749, "gone.obj": 2.0}
+
+
+def test_c4_reads_the_ground_at_every_landing_of_a_pack_that_ships_its_own():
+    """KPHX's east road bridge: no unit in the plan, so no row said that the ground at its
+    south end stood 0.9 m over his pads."""
+    ring = [list(_ll(x, z)) for x, z in ((0, 0), (12, 0), (12, 6), (0, 6))]
+    side = {"authored_ground": {"landings": [
+        {"kind": "landing", "structure": 7, "z": 100.0, "ring_ll": ring}]}}
+    flush, = DT.landing_rows(side, lambda la, lo: 100.04)
+    assert flush["verdict"] == "PASS" and len(flush["stations"]) > 40
+    hump, = DT.landing_rows(side, lambda la, lo: 100.9 if lo > _ll(6, 0)[1] else 100.0)
+    assert hump["verdict"] == "FAIL" and hump["delta"] == pytest.approx(-0.9)
+    DT.print_row(hump)
+    assert DT.landing_rows(side, lambda la, lo: None) == []      # the neighbour tile's

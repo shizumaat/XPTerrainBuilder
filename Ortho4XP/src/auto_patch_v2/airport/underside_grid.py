@@ -16,7 +16,6 @@ import dataclasses as _dc
 import math
 import os
 import typing as _t
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -106,10 +105,10 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     own = ground.plan
     shapely.prepare(own)
     free = {k for k, apart in ground.unstated().items() if apart <= ON_LEVEL_M}
-    members = Counter(p.group for p in ground.placed)
+    alone = ground.alone()
     pts, origins, of, held = _placed(pack_root, texts, own, to_xy, {
         (p.dsf, r): (p.z, p.group) for p in ground.placed
-        if not p.fixed or members[p.group] == 1 for r in p.rows})
+        if not p.fixed or p.group in alone for r in p.rows})
     if not len(pts):
         return ()
     hung = np.isfinite(held[:, 0])

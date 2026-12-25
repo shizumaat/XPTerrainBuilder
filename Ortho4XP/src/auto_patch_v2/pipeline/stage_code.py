@@ -4217,6 +4217,11 @@ for _stage in ("planar", "solve", "late_cut", "late_solve"):
 for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("airport.lidar_breaks")}))
 
+# lbridgeend (2026-12-25): what counts as level ground at the end of his bridge
+for _stage in ("planar", "solve", "late_cut", "late_solve"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "airport.dsf_rows airport.underside_grid")}))
+
 # lcross20 (2026-11-20, one decision per crossing): the deck frame moved
 # into geom, the road decks' spans read by the planar cut, the pack bridge
 # census reader; emit reads the road decks' published top (coons patch)
@@ -4866,3 +4871,8 @@ for _stage in ("late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "airport.band_run airport.bridge_span airport.lot_level airport.public_road "
         "airport.riser_wall airport.road_joint airport.road_ramp emit.road_join")}))
+
+# lfloat (2026-12-25): a pad's pins read which junction a taxi route runs on
+# (``constraints/unrouted_pavement``): what the taxi chain reads
+CODE_MODULES["constraints.object_floor"] = tuple(sorted({
+    *CODE_MODULES["constraints.object_floor"], *CODE_MODULES["constraints.taxi_chain"]}))

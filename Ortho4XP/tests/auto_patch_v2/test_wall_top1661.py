@@ -419,13 +419,14 @@ def test_no_wall_behind_or_one_that_parts_no_level_leaves_the_road_its_own():
 
 def test_two_grounds_that_disagree_leave_the_road_between_them_its_grade():
     """Fixed ground 1 m apart across 8 m of road is the grade's to join: neither end
-    is held, and no row of theirs names the survey."""
+    is held, and their rows stay (MEASURED KPHX 33.435991, -112.007105: without them
+    nothing held a road, 2.5 m of step in 1.5 m)."""
     from auto_patch_v2.model.constraints import Linear, Source
     two = {**STRIP, "apron": (0.0, 45.0, "apron", lambda p: 6.0 + 0.4 * p[1])}
     row = lambda p: lambda at: Linear(((at[p], 1.0),), 1.0, 1.0, Source(  # noqa: E731
         RR.GEN, RR.RULING, (f"vertex:{at[p]}",)))
     got, rep, cs = _strip(two, linears=[row((53.0, 0.0)), row((45.0, 0.0))])
-    assert got == {} and rep["transition"] == 4 and len(cs.linears) == 1
+    assert got == {} and rep["transition"] == 4 and len(cs.linears) == 2
 
 
 def test_a_road_under_one_the_author_draws_keeps_its_room():

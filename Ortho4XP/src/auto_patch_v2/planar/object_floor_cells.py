@@ -676,7 +676,9 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     his between walls (``Ground.between``); and of a level of
     his that a road or a lot runs beside a storey down (:func:`lies_over`;
     MEASURED KPHX 33.43500,-112.03300: a station's slab 6.4 m over the street
-    pulled five roads up to it).  With no
+    pulled five roads up to it), and of a pad of ours that has one a storey UP beside
+    it (MEASURED KPHX 33.436189,-112.002083: a road 5 m down on the corner of a pad
+    that runs on under the wall).  With no
     wall model a storey is a wall only where a road runs on its low side (owner
     2026-12-23; ``Ground.roads``, :func:`low_roads`): a pier's pad has the apron
     come down to it (MEASURED KPHX: 428 m of wall round pier B2).  The heights
@@ -758,10 +760,13 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         # 33.436271,-111.998247, a wall across the top of a ramp that meets its road;
         # a storey off where he meets the airside is another floor, no way he will move)
         lies = kept.get(s.structure, 0.0)
-        edge, rise = facing(s, p, paved, lies if s.structure not in met or
-                            s.n not in g.added and abs(lies) < storey_m(law) else 0.0)
-        street_edge, over = ((shapely.LineString(), rise) if low or s.n in g.added
-                             else facing(s, p, foot(s, p), kept[s.structure]))
+        if s.structure in met and (s.n in g.added or abs(lies) >= storey_m(law)):
+            lies = 0.0
+        edge, rise = facing(s, p, paved, lies)
+        street_edge, over = (shapely.LineString(), rise) if low else facing(s, p, *(
+            (street, lies) if s.n in g.added else (foot(s, p), kept[s.structure])))
+        if s.n in g.added:              # (a lot's is the pavement's, above)
+            street_edge = fixed_difference(street_edge, edge.buffer(_SAME_M))
         # (behind a wall model: any ground, and no storey asked)
         # (to the next piece of his ground or ours the step is :func:`_steps`')
         on = unary_union([plans[j][2].buffer(_SAME_M) for j in faces.query(
@@ -782,7 +787,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
                 s.n in g.added and (off == rim_m or (s.n in g.roads if dz > 0 else len(down.query(
                     q.buffer(past_m).difference(p), predicate="intersects"))))]
         runs += [(q, dz) for ln in _lines(street_edge.difference(open_))
-                 for q, dz in _higher_runs(ln, over, storey_m(law), 2.0 * band) if dz < 0]
+                 for q, dz in _higher_runs(ln, over, storey_m(law), 2.0 * band)
+                 if (dz > 0 and s.n in g.roads if s.n in g.added else dz < 0)]
         if low and s.key in g.between:      # (its sides, as far as they are in the ground)
             runs += [(q, dz) for ln in _lines(
                          fixed_difference(p.boundary, unary_union([on, open_])))

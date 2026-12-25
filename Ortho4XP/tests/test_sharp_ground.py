@@ -22,7 +22,7 @@ def _ground(profile, blocks=4, cells=24):
 
 def test_a_cliff_scores_and_a_knife_edge_or_a_hill_does_not():
     def score(profile):
-        return SHARP.score_blocks(_ground(profile), (POSTING, POSTING), 4)
+        return SHARP.score_blocks(_ground(profile), (POSTING, POSTING), 4)[1]
 
     cliff = score(lambda x: 100.0 * (x > 0))
     assert (cliff[:, 1:3].sum(axis=1) > SHARP.STEEP_M2).all()
@@ -31,6 +31,18 @@ def test_a_cliff_scores_and_a_knife_edge_or_a_hill_does_not():
     # 63 degrees on both sides of the crest, over a base 60 m wide
     ridge = score(lambda x: 2.0 * numpy.maximum(30.0 - abs(x), 0.0))
     assert ridge.max() < cliff.max() / 2
+
+
+def test_a_mesas_rim_comes_before_a_mountainside():
+    """Both as steep and as high; the rim starts at gentle ground."""
+    def edges(profile):
+        (near, steep) = SHARP.score_blocks(
+            _ground(profile), (POSTING, POSTING), 4)
+        assert steep.max() > SHARP.STEEP_M2
+        return near.max()
+
+    assert edges(lambda x: numpy.clip(1.5 * x, 0.0, 60.0)) > SHARP.STEEP_M2
+    assert edges(lambda x: 1.5 * x) == 0.0
 
 
 def test_a_rough_cell_is_named_by_its_place_in_the_tile():
@@ -56,7 +68,7 @@ def tile(monkeypatch, tmp_path):
     score = numpy.zeros((SHARP.BLOCKS, SHARP.BLOCKS))
     score[0, 0] = 5000.0            # the north-west corner of the cell
     score[20, 20:23] = (3000.0, 2000.0, 10.0)
-    monkeypatch.setattr(SHARP, "_look", lambda *a: score)
+    monkeypatch.setattr(SHARP, "_look", lambda *a: (score, score))
     asked = []
 
     def walk(tile, column, row, _rung, _level, _path, outcomes, failed,

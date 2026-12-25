@@ -67,8 +67,12 @@ rock should get it around those cliff edges".
   read at 10 m, the approach rings' own files.
 - Blocks of 250 m with 1,000 m2 over 50 degrees in the 10 m data, less their
   knife edges (the ridge rule above), are fetched at 1 m with 100 m around
-  them, the sharpest first, at most 250 a tile. The log says how many were
-  left out.
+  them, at most 250 a tile. The log says how many were left out.
+- First come the blocks with the most steep ground within 30 m of gentle
+  ground (under 15 degrees): a mesa's rim, a gully's lip. The Medford tile has
+  1,316 steep blocks, nearly all mountainsides; by steepness alone Table Rocks
+  got 4 of their 25, by this 22. It orders and does not refuse: as a refusal
+  it would drop 15 of the 26 blocks of the Billings rims by the airport.
 - The 1 m cells are the coastline band's own files, holding only the area
   asked for. A source is used only if it can read a part of a cell.
 - Laid into the working raster over the rings, and fitted inside the area like

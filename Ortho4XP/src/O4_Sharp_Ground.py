@@ -6,8 +6,9 @@ only download what we need and enhance those areas").
 
 The base elevation (90 m) says which 0.1 degree cells hold steep ground at
 all; those are read at 10 m, and the blocks of about 250 m whose 10 m ground
-is steep become the areas to fetch at 1 m, the sharpest first, at most
-:data:`MOST_BLOCKS` a tile.  Knife-edge ridges count against a block: finer
+is steep become the areas to fetch at 1 m, at most :data:`MOST_BLOCKS` a
+tile: first where the steep ground starts at gentle ground (a mesa's rim, a
+gully), then plain steep mountainsides.  Knife-edge ridges count against a block: finer
 data makes them look worse, not better (owner 2026-12-24, Na Pali).
 
 This module only PICKS.  The cells are the coastline band's and the approach
@@ -40,6 +41,11 @@ ROUGH_M2 = 50_000.0
 #: Steep ground in the 10 m data, and how much of it (m2) a block needs.
 STEEP_DEG = 50.0
 STEEP_M2 = 1000.0
+#: Steep ground this near (m) gentle ground (degrees) is an edge that shows,
+#: and comes first: 1,066 steep blocks of the Medford tile, mountainsides
+#: nearly all, left out Upper Table Rock (2026-12-25).
+GENTLE_DEG = 15.0
+EDGE_M = 30.0
 #: Blocks of one 0.1 degree cell a side; the most a tile takes.
 BLOCKS = 40
 MOST_BLOCKS = 250
@@ -69,7 +75,7 @@ def _index_path(tile):
 
 def _rule(tile):
     """What the pick depends on: another rule picks again."""
-    return repr((ROUGH_DEG, ROUGH_M2, STEEP_DEG, STEEP_M2,
+    return repr((ROUGH_DEG, ROUGH_M2, STEEP_DEG, STEEP_M2, GENTLE_DEG, EDGE_M,
                  BLOCKS, MOST_BLOCKS, MARGIN_M, COARSEST_FINE_M,
                  getattr(tile, "airport_elevation_providers", "auto")))
 
@@ -135,11 +141,21 @@ def _per_block(values, blocks):
 
 
 def score_blocks(z, step, blocks=BLOCKS):
-    """Steep ground (m2) of each of ``blocks`` by ``blocks`` parts of ``z``
-    (posting ``step``: north-south, east-west metres), less its knife edges."""
+    """``(edges, steep)``: steep ground (m2) of each of ``blocks`` by
+    ``blocks`` parts of ``z`` (posting ``step``: north-south, east-west
+    metres), less its knife edges: within :data:`EDGE_M` of gentle ground,
+    and all of it."""
+    from scipy.ndimage import distance_transform_edt, gaussian_filter
+
     ridge = ridges(z, step[0]) > 0
-    return _per_block(_steep_area(z, step, STEEP_DEG)
-                      - ridge * (step[0] * step[1]), blocks)
+    steep = _steep_area(z, step, STEEP_DEG) - ridge * (step[0] * step[1])
+    # a patch of gentle ground, not a single flat posting
+    gentle = gaussian_filter(
+        (_steep_area(z, step, GENTLE_DEG) == 0).astype(float),
+        0.5 * EDGE_M / step[0]) > 0.5
+    near = (distance_transform_edt(~gentle, sampling=step) <= EDGE_M
+            if gentle.any() else gentle)
+    return _per_block(steep * near, blocks), _per_block(steep, blocks)
 
 
 def _rough_cells(dem, scale):
@@ -276,11 +292,11 @@ def ensure(tile):
         looks = list(pool.map(
             lambda cell: _look(tile, *cell, scale, outcomes, failed), rough))
         found = sorted((
-            (-score[at], *cell, *at)
-            for (cell, score) in zip(rough, looks, strict=True)
-            if score is not None
-            for at in zip(*numpy.nonzero(score >= STEEP_M2), strict=True)))
-        picked = [entry[1:] for entry in found[:MOST_BLOCKS]]
+            (-look[0][at], -look[1][at], *cell, *at)
+            for (cell, look) in zip(rough, looks, strict=True)
+            if look is not None
+            for at in zip(*numpy.nonzero(look[1] >= STEEP_M2), strict=True)))
+        picked = [entry[2:] for entry in found[:MOST_BLOCKS]]
         area = _areas(tile, picked, scale)
         wanted = [(column, row, part) for column in range(10)
                   for row in range(10)

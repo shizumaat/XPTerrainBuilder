@@ -137,7 +137,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
                      [PlanarMap, _t.Mapping[int, float]],
                      _t.Mapping[int, float] | None] | None = None,
                  follow_rewrite: _t.Callable[
-                     [ConstraintSet, _t.Sequence[float]],
+                     [ConstraintSet, _t.Sequence[float], "_t.Mapping[int, float] | None"],
                      tuple[ConstraintSet, dict[int, float], dict] | None] | None = None,
                  hold_rewrite: _t.Callable[
                      [PlanarMap, _t.Mapping[int, float]],
@@ -176,7 +176,9 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     single solve.
 
     ``follow_rewrite`` (#359): the caller's FOLLOWER PASS after stage 2
-    (``pipeline/lot_follow``), solved once by ``solve/follow_stage``.
+    (``pipeline/lot_follow``), solved once by ``solve/follow_stage``; its third
+    argument is what ``stage2_rewrite`` moved the pack's buildings by (``restood``),
+    and what they came down by after it is added there.
 
     ``hold_rewrite`` (issue #517): the caller's ceiling of those targets
     from a LATER stage-1 solve's levels (pass 1b: the hold rows in) —
@@ -379,9 +381,13 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     if follow_rewrite is not None and sol2.z:
         from .follow_stage import solve_follow
         sol2, rep2.follow_stage = solve_follow(
-            cs2_used, sol2, follow_rewrite, lambda cs_f, fx: _solve_stage(
+            cs2_used, sol2, lambda cs_x, z: follow_rewrite(cs_x, z, seed_rep.get("restood")),
+            lambda cs_f, fx: _solve_stage(
                 planar2, cs_f, law, options, method=method, low_rank=low_rank,
                 fixed=fx, label="follow", lot_datum=True))
+        if down := rep2.follow_stage.get("kept") and rep2.follow_stage.get("restood"):
+            on = seed_rep.get("restood") or {}
+            seed_rep["restood"] = {**on, **{k: on.get(k, 0.0) + d for k, d in down.items()}}
     rep2.reach_seed = seed_rep
     # issue #143: the §37 (9) joins the rewrite released because their road
     # row is welded to a stage-1 constant (``road_ramp.welded_join_release``)
@@ -426,7 +432,9 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         "rows": [*with_structures_moved(level_rows(cs_gen, law), seed_rep.get("restood") or {}),
                  *(p for p in cs_rw.pins if p.source.generator == "deck_floor_follow"),
                  *held_as({v: h for v, h in {**fixed2, **locked}.items() if v not in free2})],
-        "gives": {**dict.fromkeys(rose, "a wall-enclosed apron meets its door (12-09n)"),
+        "gives": {**dict.fromkeys(rep2.follow_stage.get("road_keeps") or (),
+                                  "a road keeps its level beside a building that came down"),
+                  **dict.fromkeys(rose, "a wall-enclosed apron meets its door (12-09n)"),
                   **{int(r["v"]): f"gives way, named: {r.get('ruling') or 'its own rows'}"
                      for r in rep2.pin_yield}}}
     rep2.stages["stage1"]["hard_feasibility"] = publish_stages(rep1, rep2, pass1a=pass1a, law=law)

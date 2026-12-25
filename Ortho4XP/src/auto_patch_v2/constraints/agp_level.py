@@ -15,7 +15,8 @@ group — has its bounds moved by ``delta``.  Where the triangle is not all
 stage 1's, ``delta = 0`` (noted ``agp_datum_unread``).  No second solve.
 
 :func:`restand` does the same for the buildings of a pack that ships no ground:
-nobody states their height, so each goes to the airside as solved.
+nobody states their height, so each goes to the airside as solved, and after the
+stage it comes down to the ground that had to yield round it (:func:`hung`).
 
 AFTER THE SOLVE :func:`final_zero` is the only reader of a group's datum or
 a joined stack's zero (the graded surface's ``agp_groups``, the bridge
@@ -34,11 +35,15 @@ from ..model.agp_group import AgpGroup, group_of_input
 from ..model.planar import PlanarMap
 from ..model.structures import MODELS_CONTACT, structure_said, with_structures_moved
 
-__all__ = ["REPORT_KEY", "datum_rewrite", "final_zero", "pad_deltas", "published_groups",
+__all__ = ["REPORT_KEY", "datum_rewrite", "final_zero", "hung", "pad_deltas", "published_groups",
            "restand", "stack_zero"]
 
 #: a building this near the airside as solved is on it (m)
 _ON_IT_M = 0.05
+
+#: a building's edge is read every so far along, this far out: past the band of the
+#: wall that takes a step at it (m); the share of it that hangs at most
+_EDGE_M, _PAST_M, _HANGS_PCT = 1.0, 1.5, 97.0
 
 #: the stage-2 report's key (``DesignReport.reach_seed[REPORT_KEY]``)
 REPORT_KEY = "agp_level"
@@ -135,6 +140,63 @@ def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
     by = {k: round(m, 3) for k, v in off.items() if abs(m := float(np.median(v))) > _ON_IT_M}
     return _dc.replace(cs, pins=with_structures_moved(cs.pins, by),
                        bands=with_structures_moved(cs.bands, by)) if by else cs, by
+
+
+def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, float],
+         law: Law, dem) -> dict[int, float]:
+    """A BUILDING COMES DOWN TO THE GROUND THAT YIELDED (after stage 2, ``by`` what
+    :func:`restand` moved): each one-floor structure of a pack that ships no ground,
+    minus what its edge hangs over the ground as solved (``z``; ``dem`` past the map)
+    beyond ``[building_pad] native_hang_m``, half its edge never deeper than that in the
+    ground (a door on the apron stays one).  A pad's own edge is at its level and a
+    wall band takes the step, so no contact says it; where the ground runs to the
+    building's own edge it goes down with it, and nothing hangs.  One of several floors keeps its
+    height, the ground shaped to it (owner RULINGS 2026-12-24a).  MEASURED KRDM
+    44.259545,-121.146648: 1.4 m of a taxiway's strip under a side wall."""
+    if (g := getattr(pm, "authored_ground", None)) is None or g.stated:
+        return {}
+    import shapely
+
+    from ..geom.triangulate import carried_by
+    from ..model.platform import stage_air_vertices
+    air = stage_air_vertices(pm, law)
+    edge: dict[int, set[int]] = {}
+    for r in cs.pins:
+        if (k := structure_said(r)) is not None and r.v not in air:
+            edge.setdefault(k, set()).add(int(r.v))
+    d, most = law.tables.emit.design, float(law.tables.structures.building_pad.native_hang_m)
+    floors: dict[int, list] = {}
+    for s in g.ground():
+        if s.n in g.added and s.z:
+            floors.setdefault(s.structure, []).append(s)
+    out = {}
+    for k, own in sorted(floors.items()):
+        zs = [q for s in own for q in s.z]
+        if max(zs) - min(zs) > float(d.level_give_m[d.level_tiers.index("pad")]):
+            continue
+        plan = shapely.union_all([s.polygon for s in own]).buffer(_PAST_M, join_style="mitre")
+        at = np.concatenate([shapely.get_coordinates(shapely.line_interpolate_point(
+            r, np.arange(0.0, r.length, _EDGE_M))) for r in shapely.get_exterior_ring(
+                shapely.get_parts(plan))])
+        foot = np.full(len(at), np.inf)
+        for s in own:
+            near = shapely.dwithin(s.polygon, shapely.points(at), 2.0 * _PAST_M)
+            foot[near] = np.minimum(foot[near], s.at(shapely.get_coordinates(
+                shapely.shortest_line(s.polygon, shapely.points(at[near])))[::2],
+                second=bool(s.z2)))
+        ground = np.asarray(dem.z_many(*at.T), float)
+        on, tri, w, _role = carried_by(pm, *at.T)
+        if len(on):
+            ground[on] = (w * np.asarray(z, float)[tri]).sum(1)
+        gap = foot + pm.authored_shift.get(k, 0.0) + by.get(k, 0.0) - ground
+        meets = np.zeros(len(at), bool)
+        meets[on] = np.isin(tri, list(edge.get(k, ()))).any(1)
+        hangs = np.where(meets, np.minimum(gap, 0.0), gap)
+        if (gap := gap[np.isfinite(gap)]).size and (over := min(
+                float(np.nanpercentile(hangs, _HANGS_PCT)) - most,
+                float(np.median(gap)) + most)) > _ON_IT_M:
+            out[k] = -round(over, 3)
+    return out
 
 
 def pad_deltas(planar, law, levels: _t.Mapping[int, float], rep: dict) -> dict[str, float]:

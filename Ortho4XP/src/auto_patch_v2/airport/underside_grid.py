@@ -16,6 +16,7 @@ import dataclasses as _dc
 import math
 import os
 import typing as _t
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -105,8 +106,10 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     own = ground.plan
     shapely.prepare(own)
     free = {k for k, apart in ground.unstated().items() if apart <= ON_LEVEL_M}
+    members = Counter(p.group for p in ground.placed)
     pts, origins, of, held = _placed(pack_root, texts, own, to_xy, {
-        (p.dsf, r): (p.z, p.group) for p in ground.placed if not p.fixed for r in p.rows})
+        (p.dsf, r): (p.z, p.group) for p in ground.placed
+        if not p.fixed or members[p.group] == 1 for r in p.rows})
     if not len(pts):
         return ()
     hung = np.isfinite(held[:, 0])
@@ -118,6 +121,15 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     level[i[on], j[on]] = True
     stands = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(level, 2), iterations=2)
                                        )[2:-2, 2:-2]
+    # (between the columns of a model at a height of his the ground is flat to the
+    # last one, under its floors: MEASURED KPHX, the east garages' outer columns up
+    # to 1.7 m over our bank, one 4 m2 patch each; pier D2's west end the same)
+    roof = np.zeros(size, bool)
+    up = hung[of] & (pts[:, 2] > ON_LEVEL_M) & (pts[:, 3] != _FOOT)
+    roof[i[up], j[up]] = True
+    bay = int(SMALL_M / CELL_M)
+    stands |= roof & ndimage.binary_closing(np.pad(level, bay), iterations=bay)[
+        bay:-bay, bay:-bay]
     lab, n = ndimage.label(stands, np.ones((3, 3)))
     fl = on & (pts[:, 3] == _UP)
     lab, n = _one_plan(lab, n, of[fl], i[fl], j[fl])
@@ -511,18 +523,22 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
     far down their faces run (:func:`_points`);
     the origins, and each point's among them; and per origin the level its
     model moves at with a structure and which (``group``: his height of the
-    model's zero and the structure, per row; nan: none)."""
+    model's zero and the structure, per row; nan: none).  A model at a
+    height of the file's is read where nothing else moves with it (its complex holds
+    it up otherwise), at the level it stands on (:func:`_floor_of`)."""
     rows = []
     for dsf, text in texts.items():
         lines = text.splitlines()
         defs = [ln.split(None, 1)[1].strip() for ln in lines if ln.startswith("OBJECT_DEF ")]
         for _o, _i, t in placement_rows(lines):
             name = defs[int(t[1])]
-            if t[0] == KIND_MSL or not name.lower().endswith(".obj"):
+            with_ = group.get((dsf, _o))
+            if not name.lower().endswith(".obj") or t[0] == KIND_MSL and with_ is None:
                 continue
             at = anchor_at(to_xy, float(t[3]), float(t[2]))
             hdg, over = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))
-            rows.append((name, at, float(hdg), over, group.get((dsf, _o), (np.nan, _NONE))))
+            rows.append((name, at, float(hdg), None if t[0] == KIND_MSL else over,
+                         with_ or (np.nan, _NONE)))
     on_his = shapely.contains_xy(own, np.array([at for _n, at, *_row in rows], float
                                                ).reshape(-1, 2))
     rows = [row for row, his in zip(rows, on_his, strict=True) if not his]
@@ -531,9 +547,18 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
         os.path.join(pack_root, *f.split("/")) for f in files],
         what="authored ground: undersides"), strict=True))
     pts, origins, held = [], [], []
+    drawn: dict = {}
+    for name, at, _hdg, over, _with in rows:
+        if over is None and models[name] is not None:
+            drawn.setdefault(at, {})[name] = models[name]
+    floor = {at: _floor_of(np.concatenate(list(files.values()))) for at, files in drawn.items()}
     for name, at, hdg, over, (z, whose) in rows:
         m = models[name]
-        if m is None:
+        if m is not None and over is None:
+            if floor[at] is None:
+                continue
+            m, over = m[np.abs(m[:, 1] - floor[at]) <= ON_LEVEL_M], -floor[at]
+        if m is None or not len(m):
             continue
         e, n = place(at, hdg, m[:, 0], m[:, 2])
         pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3], m[:, 4] + over])
@@ -542,6 +567,21 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
     of = np.repeat(np.arange(len(pts)), [len(p) for p in pts])
     return (np.concatenate(pts) if pts else np.zeros((0, 5)),
             np.array(origins, float).reshape(-1, 2), of, np.array(held, float).reshape(-1, 2))
+
+
+def _floor_of(m: np.ndarray) -> "float | None":
+    """The height a model at a height of the file's stands at, of its points ``m`` the
+    lowest per cell: the lowest level half as wide as its widest or more (``None``:
+    less than :data:`LEAST_M2` of it).  MEASURED
+    KMRY 36.591421,-121.856698: the arrestor bed at a runway's end, its slab 0.97 m
+    under the model's zero, on no ground of his: up to 1.2 m over the pavement."""
+    cell = np.floor(m[:, [0, 2]] / CELL_M).astype(int)
+    order = np.lexsort((m[:, 1], *cell.T))
+    y = m[order[np.r_[True, (np.diff(cell[order], axis=0) != 0).any(1)]], 1]
+    levels = np.unique(np.round(y / _SLICE_M)) * _SLICE_M
+    count = np.array([(np.abs(y - q) <= ON_LEVEL_M).sum() for q in levels])
+    on = np.abs(y - levels[np.argmax(2 * count >= count.max())]) <= ON_LEVEL_M
+    return float(np.median(y[on])) if on.sum() * CELL_M ** 2 >= LEAST_M2 else None
 
 
 def _points(_state, path: str) -> "np.ndarray | None":

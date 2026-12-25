@@ -581,6 +581,7 @@ def test_our_ground_stays_under_a_track_that_came_down(tmp_path, plain, cut):
     # (our wall is behind his, 1 m, and a cell of the grid round it; a lot keeps its surface)
     assert s.polygon.symmetric_difference(shapely.box(49, -11, 251, 1)).area < 250.0
     lot = SimpleNamespace(outer=((150, -30), (300, -30), (300, -5), (150, -5)), holes=())
-    s, = (s for s in under_tracks(ground, models, Dem(), law, [lot])[0].shapes if s.n != 1)
+    short = dataclasses.replace(lot, outer=lot.outer[:2])       # apt.dat holds such rings (KMRY)
+    s, = (s for s in under_tracks(ground, models, Dem(), law, [lot, short])[0].shapes if s.n != 1)
     assert s.polygon.intersection(shapely.Polygon(lot.outer)).area < 1e-3
     assert under_tracks(dataclasses.replace(ground, tracks=()), models, Dem(), law)[1] == ""

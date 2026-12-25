@@ -882,12 +882,15 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
     to 33.435786,-112.025968: he drew the rail in a walled trench with no ground of his
     under it, on a plain 7 m over the survey; with its station down on the ground 284 m
     of rail lay up to 4.2 m in ours."""
-    fit = {k: d for k, (d, spread) in (ground_fit(ground, dem, **ground_fit_figures(law))
-                                       if ground.tracks else {}).items() if np.isfinite(spread)}
+    if not ground.tracks:
+        return ground, ""
+    fit = {k: d for k, (d, spread) in ground_fit(
+        ground, dem, **ground_fit_figures(law)).items() if np.isfinite(spread)}
     far = {k for k, d in fit.items() if abs(d) >= storey_m(law)}
     bends = {b.model: b for b in ground.tracks if all(e[2] in fit for e in b.ends)}
     taken = canonical_union([*(s.polygon for s in ground.ground()), *(
-        areal_part(shapely.make_valid(shapely.Polygon(p.outer, p.holes))) for p in paved)])
+        areal_part(shapely.make_valid(shapely.Polygon(p.outer, [h for h in p.holes if len(h) > 2])))
+        for p in paved if len(p.outer) > 2)])
     behind = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     n, new = max((s.n for s in ground.shapes), default=-1), []
     for k in sorted({*bends, *(j for b in bends.values() for *_xy, j in b.joints)}):

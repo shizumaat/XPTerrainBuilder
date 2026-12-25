@@ -318,9 +318,9 @@ def _out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: floa
                            *bounds.buildings, *bounds.fences])
     pavement = unary_union([*slabs, taxi]).buffer(weld)
     room = _Room(pavement.difference(divided), taxi, r, 0.0)
-    sides = polygon_parts(pavement.difference(divided))
+    sides = polygon_parts(valid_area(pavement.difference(divided)))
     tree = STRtree(sides)
-    grown = [room.pieces[j].buffer(2.0 * r).intersection(sides[int(k)])
+    grown = [valid_area(room.pieces[j].buffer(2.0 * r)).intersection(sides[int(k)])
              for j in sorted(room.reach)
              for k in tree.query(room.pieces[j], predicate="intersects")]
     cars = STRtree(parked)

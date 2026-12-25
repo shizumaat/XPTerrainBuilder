@@ -21,6 +21,7 @@ from collections import Counter
 
 import numpy as np
 import shapely
+from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Polygon
 
 from .fixed_overlay import canonical_union
@@ -28,7 +29,7 @@ from .exact import hypot_array
 from .parts import polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 
-__all__ = ["Shape", "Deck", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
+__all__ = ["Shape", "Deck", "DsfRows", "Ground", "Bend", "NEAR_M", "STEP_M", "SLOPE",
            "on_triangles", "ground_fit", "undersides",
            "ROLE_OF", "PAD_ROLE"]
 
@@ -371,6 +372,72 @@ class Deck(_t.NamedTuple):
 
 
 @_dc.dataclass(frozen=True)
+class Bend:
+    """A LONG RAIL TRACK THAT TILTS BETWEEN WHAT HOLDS ITS ENDS (owner RULINGS
+    2026-12-25b; found in ``airport/authored_links._tracks``): one body on a grid of
+    its plan, all of it that lies at one place moving alike, its piers with its deck."""
+
+    #: the complex it is counted with
+    structure: int
+    #: the grid's corner and cell (m), and its cells
+    corner: tuple[float, float]
+    cell_m: float
+    cells: np.ndarray
+    #: its number in :attr:`Ground.placed`, and its axes there: east and north of its
+    #: origin, then by a metre of its x and of its z
+    model: int = -1
+    axes: tuple[float, ...] = ()
+    #: what holds it, from its one end to the other, ``(east, north, structure)``
+    ends: tuple[tuple[float, float, int], ...] = ()
+    #: what stands on it alone, each by its number in :attr:`Ground.placed`
+    riders: tuple[int, ...] = ()
+    #: where it meets another model, ``(east, north, that one's number)``
+    joints: tuple[tuple[float, float, int], ...] = ()
+
+    @property
+    def at_xy(self) -> np.ndarray:
+        """The middle of each cell."""
+        return np.array(self.corner) + (self.cells + 0.5) * self.cell_m
+
+    def cell_of(self, xy: "np.ndarray | None" = None) -> np.ndarray:
+        """The cell each of ``xy`` lies in, its own ones without, each as one number."""
+        q = self.cells if xy is None else np.floor((xy - self.corner) / self.cell_m)
+        return q[:, 0] + 1j * q[:, 1]
+
+    def between(self, of: _t.Mapping[int, float]) -> tuple[np.ndarray, float]:
+        """``(moves, grade)`` of its cells, its :attr:`ends` moved by ``of``: from the
+        one to the next in proportion to how far along the way each is, past the last
+        with that; and the steepest of it."""
+        at = np.array([e[:2] for e in self.ends])
+        way = (at[-1] - at[0]) / np.hypot(*(at[-1] - at[0]))
+        t, move = (at - at[0]) @ way, np.array([of[k] for *_xy, k in self.ends])
+        by = np.argsort(t, kind="stable")
+        t, move = t[by], move[by]
+        step = np.abs(np.diff(move))
+        return (np.interp((self.at_xy - at[0]) @ way, t, move),
+                float((step[step > 0] / np.diff(t)[step > 0]).max(initial=0.0)))
+
+    def at(self, xy, moves: np.ndarray) -> np.ndarray:
+        """The move at points, linear between the middles of the cells; off
+        the plan the nearest cell's."""
+        q = (np.asarray(xy, float).reshape(-1, 2) - self.corner) / self.cell_m - 0.5
+        lo = np.floor(q)
+        u, v = (q - lo).T
+        four = (lo[:, None] + [[0, 0], [1, 0], [0, 1], [1, 1]]).reshape(-1, 2)
+        node, back = np.unique(four, axis=0, return_inverse=True)
+        m = moves[self._tree.query(node)[1]][back.ravel()].reshape(-1, 4)
+        return ((1 - u) * (1 - v) * m[:, 0] + u * (1 - v) * m[:, 1]
+                + (1 - u) * v * m[:, 2] + u * v * m[:, 3])
+
+    @_ft.cached_property
+    def _tree(self) -> cKDTree:
+        return cKDTree(self.cells)
+
+    def __getstate__(self) -> dict:
+        return _fields_of(self)
+
+
+@_dc.dataclass(frozen=True)
 class Ground:
     """A pack's authored ground (schema 2)."""
 
@@ -427,6 +494,8 @@ class Ground:
     #: cells (``airport/wall_sides.sides_on_ground``)
     stood: tuple[_t.Any, ...] = ()
     retaining: tuple[_t.Any, ...] = ()
+    #: the rail tracks that tilt between two complexes
+    tracks: tuple[Bend, ...] = ()
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`, read

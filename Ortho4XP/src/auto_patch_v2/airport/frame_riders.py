@@ -59,7 +59,8 @@ import numpy as np
 from ..geom.place_matrix import authored_ll, ll_authored
 
 __all__ = ["frame_rider_seats", "FRAME_RIDER", "MOVE_MIN_M", "DECK_RIDER",
-           "frame_moves", "rider_seats", "over_objects", "PATH_RIDER", "path_seats"]
+           "frame_moves", "rider_seats", "over_objects", "PATH_RIDER", "path_seats",
+           "bent_paths"]
 
 #: the ``MslSeat.why`` the lifted half writes
 FRAME_RIDER = "frame_rider"
@@ -419,8 +420,8 @@ def _path_places(parts: _t.Sequence[tuple]) -> "np.ndarray | None":
 def _over_track(places: np.ndarray, m: _t.Any, decks: _t.Sequence[tuple]) -> "float | None":
     """How far the path ``places`` of the row ``m`` runs over the highest top
     of ``decks`` (``(row, _Deck)``) that lies evenly under it, or ``None``.
-    The decks are rigid, so it is one height; a track that is bent says one
-    per place."""
+    The decks are as their author drew them, so it is one height; what a track
+    that tilts takes from it, place by place, is :func:`bent_paths`'."""
     n, across = places.shape[:2]
     at = places.reshape(-1, 3)
     if not n or np.ptp(at[:, 1]) < _PATH_RELIEF_M:
@@ -448,11 +449,15 @@ def _over_track(places: np.ndarray, m: _t.Any, decks: _t.Sequence[tuple]) -> "fl
 
 def path_seats(seats: _t.Sequence[_t.Any], root: str,
                others: _t.Callable[[], _t.Sequence[_t.Any]] = tuple,
-               counts: "dict | None" = None) -> tuple:
+               counts: "dict | None" = None,
+               moved: _t.Callable[[_t.Any], "float | None"] = lambda _m: None) -> tuple:
     """``seats`` (the rows a complex moves, one DSF's) with each moving model
     drawn as its author drew its path, and set down on the track it runs on.
     ``others``: the complex's rows of the pack's other DSFs, asked for only
-    where a path of this one needs its track (a track crosses a tile's edge)."""
+    where a path of this one needs its track (a track crosses a tile's edge).
+    ``moved``: how far a row stands off its author's height, ``None`` as the model
+    does (the path of a train reaches into complexes with other moves: MEASURED KPHX,
+    from the terminals to 24th Street); it is set down as its author's rows stand."""
     from .pool import map_files
 
     def full(res: str) -> str:
@@ -486,7 +491,10 @@ def path_seats(seats: _t.Sequence[_t.Any], root: str,
         decks = [(m, d) for m in still for d in [read.get(m.resource)] if d is not None]
         for at, got in paths.items():
             m = out[riders[at][0]]
-            over = _over_track(got, m, decks)
+            by = moved(m)
+            over = _over_track(got, m, decks if by is None else [
+                (_dc.replace(d, elevation=d.elevation + by - s) if s is not None else d, deck)
+                for d, deck in decks for s in [moved(d)]])
             if over is not None:
                 set_down += 1
                 for i in riders[at]:
@@ -496,6 +504,60 @@ def path_seats(seats: _t.Sequence[_t.Any], root: str,
         counts.update(path_rows_as_authored=drawn, path_riders=len(paths),
                       path_riders_on_track=set_down, path_rows_without_author=lost)
     return tuple(out)
+
+
+def bent_paths(seats: _t.Sequence[_t.Any], root: str, tracks: _t.Sequence[tuple],
+               moved: _t.Callable[[_t.Any], "float | None"]) -> tuple[tuple, tuple]:
+    """``(seats, files)``: each model that :func:`path_seats` set down on its track and
+    that drives over one that tilts (``tracks``: each ``(its row, its grid)``,
+    ``airport/authored_ground.seat_rows``' ``bends``) draws a copy of its file whose
+    path is raised at each place as the track nearest it is, less what its row moves by
+    (``moved``)."""
+    from . import obj8_warp as _warp
+    from .obj8_split import SplitFile, body_resource_name
+    if not tracks:
+        return tuple(seats), ()
+    (row, g), out, files = tracks[0], list(seats), {}
+    grid = (*g["corner"], g["cell_m"])
+    cells = np.concatenate([np.array(q["cells"]) + (*np.round(
+        np.subtract(q["corner"], g["corner"]) / g["cell_m"]).astype(int), 0) for _r, q in tracks])
+    field = _warp.Field((("grid", grid, tuple(map(tuple, cells.tolist())),
+                          tuple(g["axes"]), 0.0),))
+    for i, m in enumerate(out):
+        path = os.path.join(root, *m.new_resource.split("/"))
+        part = _moving_part(path) if m.why == PATH_RIDER and m.new_resource else None
+        if part is None:
+            continue
+        keys = part[2]
+        x, z = ll_authored(row.lat, row.lon, row.heading_deg, *authored_ll(
+            m.lat, m.lon, m.heading_deg, keys[:, 0], keys[:, 2]))
+        if not field.over(x, z).any():
+            continue
+        up = field.at(x, z) - (moved(m) or 0.0)
+        name = body_resource_name(m.new_resource, 0, (0.0, 0.0, 0.0), warp=(
+            ("path", tuple(np.round(1000.0 * up).astype(int).tolist())),))
+        files.setdefault(name, SplitFile(0, name, _raised(path, keys, up), 0, 0,
+                                         (0.0, 0.0, 0.0), (), 1))
+        out[i] = _dc.replace(m, new_resource=name)
+    return tuple(out), tuple(files.values())
+
+
+def _raised(path: str, keys: np.ndarray, up: np.ndarray) -> str:
+    """The text of the model at ``path`` with the translations ``keys`` of its path
+    (:func:`_moving_part`) raised by ``up``."""
+    with open(path, encoding="utf-8", errors="surrogateescape") as fh:
+        lines = fh.read().split("\n")
+    at: list[list[int]] = [[]]
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith("ANIM_trans_begin"):
+            at.append([])
+        elif ln.lstrip().startswith("ANIM_trans_key"):
+            at[-1].append(i)
+    for i, y in zip(max(at, key=len), keys[:, 1] + up, strict=True):
+        t = lines[i].split()
+        t[3] = f"{y:.4f}"
+        lines[i] = "\t".join(t)
+    return "\n".join(lines)
 
 
 def over_objects(sources: _t.Iterable[tuple[_t.Hashable, _t.Any, str,

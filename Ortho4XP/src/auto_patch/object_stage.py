@@ -10,6 +10,7 @@ nothing of the solve, so the mesh step's code key no longer holds it.
 from __future__ import annotations
 
 import dataclasses as _dc
+import functools
 import os
 import re
 import time
@@ -883,7 +884,7 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     """The reading half of a pack that ships its authored ground
     (``auto_patch_v2/airport/authored_ground``, owner 2026-12-20): the rows
     of this tile that move with its structures, from the pack's own DSF; no
-    mesh is read, and of its objects the links that bend alone.  They stand on the
+    mesh is read, and of its objects the rail tracks that tilt alone.  They stand on the
     shifts of the plan, which are those this tile's patch and mesh were built on:
     another build of the airport on others since (its record, ``airport/
     authored_ground.SHIFT_RECORD``) makes this tile's patch stale for its next build
@@ -895,7 +896,7 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     from auto_patch_v2.airport import dsf as _dsf2
     from auto_patch_v2.airport.dsf_write import pristine_dsf_path
     from auto_patch_v2.airport.file_hash import sha256_file
-    from auto_patch_v2.airport.frame_riders import path_seats
+    from auto_patch_v2.airport.frame_riders import bent_paths, path_seats
     from auto_patch_v2.law.tables import law_tables_digest
     from auto_patch_v2.model import placement as _pl
 
@@ -911,6 +912,13 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
         return None
     cache = _dsf2.mod_cache_dir(FNAMES.airport_mod_cache_root(), pack_name)
 
+    tilts = [(other, g) for other in sorted(dsfs) for g in dsfs[other].get("bends", ())]
+    by: dict = {}
+
+    def moved(m) -> "float | None":
+        return by.get((m.lat, m.lon, m.heading_deg, m.resource, m.index))
+
+    @functools.cache
     def rows_of(name: str) -> tuple:
         dsf, pristine = dsfs[name], pristine_dsf_path(os.path.join(target_root, *name.split("/")))
         sha = sha256_file(pristine) if os.path.isfile(pristine) else "missing"
@@ -921,10 +929,16 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
         if not dump:
             raise RuntimeError(f"no DSF text dump of {name}")
         with open(dump, encoding="utf-8", errors="surrogateescape") as fh:
-            return _authored.row_seats(dsf, name, fh.read())
+            seats = _authored.row_seats(dsf, name, fh.read())
+        by.update(((m.lat, m.lon, m.heading_deg, m.resource, m.index), s) for m in seats
+                  for a, b, s in (dsf["runs"] if tilts else ()) if a <= m.index <= b)
+        return seats
     moving: dict = {}
     seats = path_seats(rows_of(name), target_root, lambda: [
-        m for other in sorted(dsfs) if other != name for m in rows_of(other)], moving)
+        m for other in sorted(dsfs) if other != name for m in rows_of(other)], moving, moved)
+    seats, trains = bent_paths(seats, target_root, [
+        (next(m for m in rows_of(other) if m.index == g["rows"][0]), g) for other, g in tilts],
+        moved)
     if moving["path_rows_as_authored"]:
         UI.vprint(1, f"  [v2 placement] {plan_.icao}: {moving['path_rows_as_authored']} row(s) "
                      f"of moving models drawn as their author drew the path; "
@@ -934,12 +948,16 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
         UI.vprint(1, f"  [v2 placement] {plan_.icao}: WARNING {moving['path_rows_without_author']} "
                      f"row(s) of moving models keep a path on X-Plane's own terrain: the pack "
                      f"holds no file with their author's")
+    seats, splits, files, stiff = _authored.bent_splits(dsf, seats, target_root)
+    if stiff:
+        UI.vprint(0, f"  [v2 placement] {plan_.icao}: WARNING authored_track_stiff: {len(stiff)} "
+                     f"rail track(s) that tilt cannot be bent and stand as one: {stiff[:8]}")
     digest = str(law_tables_digest().get("sha256") or "")
     plan = _pl.PlacementPlan(
         plan_.icao, pack_name, target_root, dsf_path, dsf_path + _pl.BACKUP_SUFFIX,
         _pl.Provenance("", _engine_version(), digest, {"msl_seats": len(seats)}),
-        msl_seats=seats, rows_only=True)
-    return _PlanHalf(plan_, plan, (), dict(plan.counts()), [], [], None, target_root, cache,
+        msl_seats=seats, splits=splits, rows_only=True)
+    return _PlanHalf(plan_, plan, (*files, *trains), dict(plan.counts()), [], [], None, target_root, cache,
                      digest, pack_name, {})
 
 

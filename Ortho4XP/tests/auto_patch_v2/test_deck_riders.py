@@ -10,6 +10,7 @@ import os
 import struct
 import types
 
+import numpy as np
 from auto_patch_v2.airport import dsf_commands
 from auto_patch_v2.airport import frame_riders as DR
 from auto_patch_v2.airport import placement_write as PW
@@ -323,6 +324,32 @@ def test_the_track_may_be_a_row_of_the_packs_other_file(tmp_path):
     other = [_seat(0, _track(tmp_path), 100.0)]
     out, = DR.path_seats((train,), str(tmp_path), lambda: other)
     assert abs(out.elevation - 97.0) < 0.02 and out.index == 0
+
+
+def test_a_train_goes_with_a_track_that_tilts_along_its_whole_path(tmp_path):
+    """KPHX's Sky Train, 33.4352,-112.0324: the four trains drive from the terminals
+    to 24th Street; on a track that tilts between the two a path as drawn ran 7.7 m
+    over the station's rails (owner RULINGS 2026-12-25b)."""
+    train, track = _seat(0, _train(tmp_path), 104.0), _seat(1, _track(tmp_path), 98.0)
+    by = {0: 1.0, 1: -2.0}
+    # (each row stands off its author's height by its own move: the gap is still his)
+    seats = DR.path_seats((train, track), str(tmp_path), moved=lambda m: by[m.index])
+    assert abs(seats[0].elevation - 1.0 - 97.0) < 0.02
+    xs = np.arange(-60, 660, 2)
+    up = np.round(1000.0 * (1.0 - 3.0 * np.clip(xs / 600.0, 0.0, 1.0))).astype(int)
+    grid = {"corner": [-60.0, -10.0], "cell_m": 2.0, "axes": [0.0, 0.0, 1.0, 0.0, 0.0, -1.0],
+            "cells": [[(int(x) + 60) // 2, j, int(u)] for x, u in zip(xs, up) for j in range(10)]}
+    out, (f,) = DR.bent_paths(seats, str(tmp_path), [(track, grid)], lambda m: by[m.index])
+    assert out[0].new_resource == f.resource != seats[0].new_resource and out[1] == track
+
+    def keys(text):
+        return np.array([ln.split()[2:5] for ln in text.splitlines()
+                         if ln.lstrip().startswith("ANIM_trans_key")], float)
+    with open(tmp_path / "objects" / "train.obj") as fh:
+        was, now = keys(fh.read()), keys(f.text)
+    assert np.allclose(now[:, 1] - was[:, 1], -3.0 * np.clip(was[:, 0] / 600.0, 0.0, 1.0),
+                       atol=0.02)
+    assert DR.bent_paths(seats, str(tmp_path), [], lambda m: 0.0) == (seats, ())
 
 
 def test_a_moving_model_with_no_even_track_keeps_the_height_its_row_states(tmp_path):

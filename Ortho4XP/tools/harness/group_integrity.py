@@ -52,7 +52,10 @@ Lines (hard unless marked):
 * ``G10`` his complexes in one piece (contract C2, owner RULINGS 2026-12-24a) --
   a pack that ships its ground: every model (the patch sidecar's
   ``authored_ground.models``) a row of which stands more than :data:`LINK_M` off
-  his height plus the one height change of its structure.  A model's seat is the
+  his height plus the one height change of its structure; a rail track that tilts
+  between two (``authored_ground.tracks``, RULINGS 2026-12-25b), and what stands on it,
+  off what its record says of its lowest point, and every joint of it with another model
+  that stands open by more than :data:`JOINT_M`.  A model's seat is the
   row's as written (the tile's placement plan), else as the rebake plan states
   it; one the plan leaves over the ground stands on OUR SOLVED ground at its
   origin.  Runs on a replay's ``--emit`` folder.
@@ -96,6 +99,8 @@ LINES = ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9",
 HARD = frozenset(LINES) - {"G6", "G11"}
 #: how far a model may stand off the one height change of its complex, and a foot off our ground (m)
 LINK_M, FOOT_M = 0.01, 0.3
+#: how far a rail track that tilts may stand off what it meets (m)
+JOINT_M = 0.05
 _STEP_RE = re.compile(r"\[groups\] g(\d+) root pid (\d+): steps (.*)$")
 _NODE_RE = re.compile(r"(\w+) (\d+) (\S+) ([+-][\d.]+)")
 _G4_RE = re.compile(r"G4 \S+ g(\d+) at ")
@@ -371,18 +376,26 @@ def _g10_g11(pr: Products) -> tuple:
         return no, no
     if "models" not in (pr.authored or {}):
         raise SystemExit("group_integrity: the patch sidecar records no model of the author's")
-    every = _models(pr)
+    every, a = _models(pr), pr.authored
+    move = {int(k): float(v) for k, v in {**a["shifts"], **a.get("alone", {})}.items()}
+    for m in every:
+        m["move"] = move[m["structure"]]
+    tracks = a.get("tracks", ())
+    for q in tracks:
+        for k, own in zip(q["models"], q["own"], strict=True):
+            every[k]["move"] = own
     models, seats = [], []
     for m, s in zip(every, _authored_seats(pr), strict=True):
         if s:
             models.append(m)
             seats.append(s)
-    a = pr.authored
-    move = {int(k): float(v) for k, v in {**a["shifts"], **a.get("alone", {})}.items()}
-    off = [(m, max((h - m["z"] - move[m["structure"]] for h in s), key=abs))
+    off = [(m, max((h - m["z"] - m["move"] for h in s), key=abs))
            for m, s in zip(models, seats, strict=True)]
     apart = [{"gap_m": round(d, 3), "model": m["name"], "structure": m["structure"],
               "at": f"{m['lat']},{m['lon']}"} for m, d in off if abs(d) > LINK_M]
+    joints = [(d, every[q["models"][0]], lat, lon) for q in tracks for lat, lon, d in q["joints"]]
+    apart += [{"gap_m": round(d, 3), "model": m["name"], "structure": m["structure"],
+               "at": f"{lat},{lon}"} for d, m, lat, lon in joints if abs(d) > JOINT_M]
     foot = [(round(s[0] + m["foot"] - m["ours"] - m["over_his"], 2), m["name"],
              f"{m['lat']},{m['lon']}") for m, s in zip(models, seats, strict=True)
             if None not in (m["ours"], m["over_his"])]
@@ -390,6 +403,7 @@ def _g10_g11(pr: Products) -> tuple:
     return ({"n": len(apart), "measured": True, "models": len(models),
              "on_their_track": len(every) - len(models),
              "complexes": len({m["structure"] for m in models}),
+             "tilted_tracks": len(tracks), "joints": len(joints),
              "worst": sorted(apart, key=lambda w: -abs(w["gap_m"]))},
             {"n": len(out), "measured": True, "feet": len(foot),
              "not_read": len(models) - len(foot),

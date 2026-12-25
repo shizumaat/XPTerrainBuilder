@@ -1358,7 +1358,7 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
         (emit_dir / f"o4_v2_rebake_{icao}.json").write_text(json.dumps(
             {"authored_ground": seat_rows(
                 airport.authored_ground, pm.authored_shift,
-                {int(k): v for k, v in _ag.get("alone", {}).items()})}),
+                {int(k): v for k, v in _ag.get("alone", {}).items()}, _ag["tracks"])}),
             encoding="utf-8")
         print(f"    [{icao}] {_authored.said(_ag)}")
         for _w in _authored.lines(_ag):

@@ -55,10 +55,12 @@ import O4_World_Pack as WP
 __all__ = ["BLEND_TEXTURE", "UV_RANGE", "add_cliff_band",
            "tile_arm", "emit_cliff_overlays", "patch_tris"]
 
-#: The rock's alpha ramp (degrees), the steep area (m2) a face needs, and the
-#: metres of face one repeat of the picture covers.
+#: The rock's alpha ramp (degrees), the steep area (m2) a cliff needs, how
+#: near (m) steep ground belongs to the same cliff, and the metres of face one
+#: repeat of the picture covers.
 SLOPES = (70.0, 78.0)
 MIN_AREA_M2 = 4000.0
+JOIN_M = 60.0
 REPEAT_M = 150.0
 #: The ramp of a landclass's own textures: where X-Plane's landclasses switch
 #: to their cliff texture (``AUTO_SLOPE_CLIFF .. 57 62``).
@@ -180,7 +182,8 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
         layout: FACES.CliffLayout = FACES.find_cliff_layout(
             xyz, tri_idx, open_land & ~shaded,
             FACES.CliffParams(max_regions=10 ** 9, slope_lo=SLOPES[0],
-                              slope_hi=SLOPES[1], min_area_m2=MIN_AREA_M2),
+                              slope_hi=SLOPES[1], min_area_m2=MIN_AREA_M2,
+                              join_m=JOIN_M),
             on_rock=on_rock)
     except Exception as error:      # nothing added yet: the tile as off
         UI.vprint(1, "-> Cliff faces: off for this tile (0 region(s)): "

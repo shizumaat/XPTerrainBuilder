@@ -21,7 +21,9 @@ ones, so a tiling texture drawn there is not stretched:
 * **regions** -- connected overlay triangles: one texture each,
   colour-matched to the orthophoto around it (``O4_Cliff_Texture``).  A
   region whose steep area is under ``min_area_m2`` (``rock_min_area_m2``
-  for one on a rock in the sea) stays orthophoto, and at
+  for one on a rock in the sea) stays orthophoto; regions whose steep
+  ground is within ``join_m`` of each other count as one cliff there, so a
+  rim broken by gullies and ledges is judged whole.  At
   most ``max_regions`` (the largest) are kept.
 
 Pure numpy; positions are metres in a plane tangent at the tile centre.
@@ -32,6 +34,9 @@ from dataclasses import dataclass
 from math import cos, radians
 
 import numpy
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 __all__ = ["CliffParams", "CliffLayout", "find_cliff_layout",
            "local_metres", "node_steepest", "slope_ramp", "triangle_slopes"]
@@ -49,6 +54,7 @@ class CliffParams:
     repeat_m: float = 480.0      # metres of face per texture repeat
     min_area_m2: float = 2000.0  # a smaller region stays orthophoto
     rock_min_area_m2: float = 100.0  # ... on a rock in the sea
+    join_m: float = 0.0          # steep ground this near is the same cliff
     max_regions: int = 96        # textures per tile, largest regions first
 
 
@@ -224,6 +230,26 @@ def _layout_region(comp, slope, normal, area, nbrs, params, out):
     out["chart"].extend([plan] * len(rest))
 
 
+def _joined_areas(comps, areas, steep, xyz, tri_idx, join_m):
+    """Per region the steep area (m2) of its whole cliff: every region
+    reached by steps of at most about ``join_m`` over steep ground (one
+    centre per region and quarter step stands for its triangles)."""
+    region = numpy.repeat(numpy.arange(len(comps)), [len(c) for c in comps])
+    tris = numpy.concatenate(comps)
+    (region, tris) = (region[steep[tris]], tris[steep[tris]])
+    centre = xyz[tri_idx[tris]].mean(axis=1)
+    cell = numpy.floor(centre / (join_m / 4)).astype(int)
+    first = numpy.unique(numpy.column_stack((region, cell)), axis=0,
+                         return_index=True)[1]
+    region = region[first]
+    pairs = region[cKDTree(centre[first]).query_pairs(
+        join_m, output_type="ndarray")]
+    cliff = connected_components(coo_matrix(
+        (numpy.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
+        shape=(len(comps), len(comps))), directed=False)[1]
+    return numpy.bincount(cliff, areas)[cliff]
+
+
 def _region_floors(comps, areas, steep_area, on_rock, whole, params):
     """Per region the steep area (m2) it is kept from."""
     floors = [params.min_area_m2] * len(comps)
@@ -267,8 +293,11 @@ def find_cliff_layout(xyz, tri_idx, land, params=None, extra_alpha=None,
         floors = _region_floors(comps, areas, numpy.where(
             slope >= params.slope_lo, area, 0.0), on_rock, whole,
                                 params)
+        cliff = areas if not params.join_m else _joined_areas(
+            comps, areas, slope >= params.slope_lo, xyz, tri_idx,
+            params.join_m)
         kept = sorted((i for i in range(len(comps))
-                       if areas[i] >= floors[i]),
+                       if cliff[i] >= floors[i]),
                       key=lambda i: -areas[i])[: params.max_regions]
         for i in kept:
             _layout_region(comps[i], slope, normal, area, nbrs, params, out)

@@ -61,7 +61,11 @@ great now, implement this in the app so it works everywhere".
 source, plus a higher quality, color matched cliff texture used more sparingly
 for the steepest, near vertical walls".
 
-- Faces of 70 to 78 degrees and up, 4,000 m2 at least, never airport ground.
+- Faces of 70 to 78 degrees and up, never airport ground, on a cliff with
+  4,000 m2 of them at least. Pieces within 60 m of each other are one cliff:
+  gullies and ledges cut Billings' rim into 110 pieces, and only one was large
+  enough alone (owner, 2026-12-25: "we would want cliff textures because
+  there's steep cliffs"). Na Pali and Palermo gain 4 % and 0.03 %.
 - X-Plane's picture of steep rock, 150 m a repeat, in at most three colours
   taken from the tile's own photo round those faces, blended on each face.
   Planted rock where a fifth of the faces are green, bare rock elsewhere.

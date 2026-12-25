@@ -432,3 +432,12 @@ def test_a_road_under_one_the_author_draws_keeps_its_room():
     got, rep, _cs = _strip(STRIP, bands=[lambda at: Band(at[(53.0, 0.0)], None, 1.0, Source(
         "object_floor", "authored_ground.road under a drawn road"))])
     assert (53.0, 0.0) not in got and rep["senior"] == 1
+
+
+def test_a_road_under_a_deck_beside_the_strip_leaves_it_its_grade():
+    """KPHX 33.436257, -112.005508: a level pinned one vertex from a road held 1.8 m
+    lower by the deck over it (a ceiling, no level) was a step in the road."""
+    from auto_patch_v2.model.constraints import Band, Source
+    under = Source("object_floor", "authored_ground.road under a deck")
+    got, _rep, _cs = _strip(STRIP, bands=[lambda at: Band(at[60.0, 0.0], None, 3.0, under)])
+    assert got == {(53.0, 40.0): 6.0, (60.0, 40.0): 6.0}

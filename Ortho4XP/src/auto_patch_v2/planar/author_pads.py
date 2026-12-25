@@ -31,7 +31,7 @@ from ..airport.underside_grid import ON_LEVEL_M
 from ..airport.wall_sides import SideGround, sides_on_ground
 from ..classify.rules import load_rules
 from ..classify.sources import taxi_routes
-from ..geom.authored_ground import BURIED, NEAR_M, SQUARE, Shape, outward
+from ..geom.authored_ground import NEAR_M, SQUARE, Shape, outward
 from ..geom.carve_profile import merged
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
 from ..geom.rotated_rect import rectangle_axes
@@ -203,8 +203,7 @@ def _under_his(shapes: list, added: _t.Collection[int], walls, step: float) -> l
     the upper side has room there: at his height along the wall's foot."""
     taken, out = unary_union([s.polygon for s in shapes if s.n in added]), []
     for s in shapes:
-        if not s.z or s.kind not in ("pad", "floor") or s.cls == BURIED or s.derived \
-                or s.n in added:
+        if not s.z or s.kind not in ("pad", "floor") or s.derived or s.n in added:
             continue
         here = s.polygon.buffer(_SAME_M)
         for w in walls:

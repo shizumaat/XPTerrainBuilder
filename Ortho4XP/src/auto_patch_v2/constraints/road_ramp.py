@@ -722,8 +722,18 @@ def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
         runs.setdefault(b, []).append((a, d, c))
     free = {v for a, b, d, c in pairs if a in strip and b in strip
             and abs(strip[a] - strip[b]) > max(tol, c * d) for v in (a, b)}
-    free |= {v for v, w in network_windows(runs, fixed).items()
-             if v in strip and not w.lo - tol <= strip[v] <= w.hi + tol}
+    # (a ceiling of the floors', the room under a deck, bounds the road from above: each
+    # a holder of its own, one step off its vertex)
+    tops: dict[int, float] = {}
+    for r in cs.bands:
+        if r.source.generator == _FLOOR_GEN and r.hi is not None and r.v in runs:
+            tops[-1 - r.v] = min(r.hi, tops.get(-1 - r.v, r.hi))
+    low = network_windows(runs, fixed)
+    for t in tops:
+        runs[-1 - t].append((t, 0.0, 0.0))
+        runs[t] = [(-1 - t, 0.0, 0.0)]
+    free |= {v for v, w in network_windows(runs, {**fixed, **tops}).items() if v in strip
+             and (strip[v] > w.hi + tol or v in low and strip[v] < low[v].lo - tol)}
     free -= senior
     rep = {"recognised": len(strip), "senior": len(senior), "transition": len(free),
            "pinned": len(strip.keys() - senior - free)}

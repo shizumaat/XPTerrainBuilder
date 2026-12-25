@@ -27,6 +27,7 @@ from __future__ import annotations
 import collections.abc as _abc
 import copy as _copy
 import dataclasses as _dc
+import time
 import typing as _t
 
 import shapely
@@ -39,12 +40,20 @@ from ..constraints.ramp_runout import stand_off_m
 from ..geom.parts import polygon_parts_with_area
 from ..law import Law
 from ..law.tables import snap_margin_m
-from ..model.planar import Edge, EdgeKind, face_vertex_set, is_collar_ref, is_pit_bank_ref
+from ..model.planar import (
+    Edge,
+    EdgeKind,
+    face_vertex_set,
+    is_collar_ref,
+    is_pit_bank_ref,
+    validate,
+)
 from ..planar.build import cell_marks, region_face, vertex_records
 from ..planar.overlay import cell_region
 from ..planar.ribbons import _grid_parts
 
-__all__ = ["Added", "append_cells", "road_channels", "unknowns", "window"]
+__all__ = ["Added", "LateProblem", "append_cells", "late_problem", "road_channels", "unknowns",
+           "window"]
 
 #: metres: a point ON a line, a coordinate the overlay computed
 _ON_M = 1e-6
@@ -251,9 +260,11 @@ def _ring_nodes(t: _Table, coords) -> list[int]:
     return out
 
 
-def append_cells(pm, cells: _t.Sequence[_t.Any], law: Law, airport) -> tuple[_t.Any, Added]:
+def append_cells(pm, cells: _t.Sequence[_t.Any], law: Law, airport,
+                 meets: bool = True) -> tuple[_t.Any, Added]:
     """``pm`` with a face for every one of ``cells`` (module docstring), each
-    less the standing faces it touches and the tile seam's bands."""
+    less the standing faces it touches and the tile seam's bands.  Cells that
+    do not ``meets`` what stands (a car lot, cut free of it) land on nothing."""
     ident = law.tables.emit.identity
     grid = float(ident.min_distinct_spacing_m)
     small = (grid * float(law.tables.emit.terrace.sliver_area_factor)) ** 2
@@ -266,7 +277,7 @@ def append_cells(pm, cells: _t.Sequence[_t.Any], law: Law, airport) -> tuple[_t.
         region = cell_region(c)
         body = region.polygon.difference(bands).difference(t.standing(region.polygon, 0.0))
         for q in _grid_parts(body, grid):
-            for part in _settled(t, q, weld, off):
+            for part in _settled(t, q, weld, off) if meets else [q]:
                 part = orient(part, sign=1.0)
                 if part.area < small:
                     rep["small"] += 1
@@ -355,20 +366,20 @@ def _uncovered(points: tuple, polys: list[Polygon], margin: float) -> tuple:
 
 
 def _is_bank(f) -> bool:
-    """A bank: a pit's, a pad's collar, a floor's wall strip."""
-    return is_pit_bank_ref(f.ref) or is_collar_ref(f.ref) \
-        or str(f.ref).startswith("object_floor_wall:")
+    """A bank: a pit's, a pad's collar.  (A floor's WALL strip is none: the wall
+    is the step, and its foot stands on the ground.)"""
+    return is_pit_bank_ref(f.ref) or is_collar_ref(f.ref)
 
 
-def unknowns(pm, added: Added) -> tuple[frozenset[int], frozenset[int]]:
+def unknowns(pm, added: Added, leads: bool = True) -> tuple[frozenset[int], frozenset[int]]:
     """``(the vertices the late solve moves, the standing ones among them)``:
-    what only the new faces carry, and on their edge what else only a bank
-    carries (module docstring)."""
+    what only the new faces carry, and, where they ``leads`` a bank, what else
+    only a bank carries on their edge (module docstring)."""
     free: set[int] = set()
     for f in added.faces:
         for v in face_vertex_set(pm, pm.faces[f]):
             rest = [pm.faces[q] for q in pm.vertices[v].incident_faces if q not in added.faces]
-            if v not in pm.seam_vertices and all(map(_is_bank, rest)):
+            if not rest or leads and v not in pm.seam_vertices and all(map(_is_bank, rest)):
                 free.add(v)
     return frozenset(free), frozenset(free - added.vertices)
 
@@ -452,3 +463,43 @@ def _with_new(was, got, new: _t.AbstractSet[int]):
                     for k, v in {**was, **got}.items()}
         return {**was, **{k: v for k, v in got.items() if k in new}}
     return was | (got & new) if isinstance(got, frozenset) else was
+
+
+class LateProblem(_t.NamedTuple):
+    """One last stage's problem: the map with its faces (``pm``), what was
+    added, the unknowns (``free``; ``led``: the standing ones among them), the
+    constants, the generated rows and the map's shape stage."""
+
+    pm: _t.Any
+    added: Added
+    free: frozenset[int]
+    led: frozenset[int]
+    fixed: dict[int, float]
+    cs: _t.Any
+    shape: _t.Any
+    wall_s: float
+
+
+def late_problem(base: _t.Mapping[str, _t.Any], cut, airport, law: Law,
+                 out: _t.Callable[[str], None], leads: bool = True) -> LateProblem:
+    """``cut``'s new cells on the solved map ``base`` (``late_stage``): the map,
+    its roads' channels and shapes, and every generator's rows on the
+    :func:`window` of the new faces.  ``leads``: the cells meet what stands and
+    lead its banks (a road); a car lot stands free of both."""
+    from .shapes import shape_constraints, shape_stage
+    t0 = time.perf_counter()
+    pm, added = append_cells(base["pm"], cut.added, law, airport, meets=leads)
+    for ref, x, y, area in added.report["refused"]:
+        out("LAST STAGE: WARNING a piece of %s, %.1f m2 at %.6f,%.6f, fits no bare ground: "
+            "left out" % (ref, area, *airport.frame.transformers()[1](x, y)))
+    pm = road_channels(pm, added, law, airport, base["road_profiles"])
+    validate(pm)
+    shape = shape_stage(pm, law, airport, cut.cl, out=out)
+    pm = shape.pm
+    cs, _counts, _walls = shape_constraints(window(pm, added.faces), law, airport, shape)
+    free, led = unknowns(pm, added, leads)
+    z = base["z"]
+    fixed = {v: float(z[v]) for v in base["pm"].vertices if v not in led}
+    fixed.update({v: (1.0 - t) * float(z[a]) + t * float(z[b])
+                  for v, (a, b, t) in added.splits.items() if v not in free})
+    return LateProblem(pm, added, free, led, fixed, cs, shape, time.perf_counter() - t0)

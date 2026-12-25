@@ -1,25 +1,20 @@
 """THE LAST STAGE THROUGH ITS RECORDS (stage-cache spec §4b.5; issue #843
-step 9b): per pass ``late.cut.<pass>`` and ``late.solve.<pass>``, the
-derive between them going through the prefix's own records (§4b.3).
+step 9b): per pass ``late.cut.<pass>`` and ``late.solve.<pass>``.
 
 ``late.cut.<n>``: the :class:`~pipeline.late_stage.LateCut` (the cut
-classification, its report, the part stations, the pad roads' exits) and
-the lines it said.  Keyed on the classification it was handed, the BASE
-(the solved map the cut reads: the base solve's :func:`~pipeline.
-solve_record.identity` — on the one late map every cut reads it, #2206),
-the airport,
-the classify rules and the pass's kind.
+classification, its new cells, its report) and the lines it said.  Keyed on
+the classification it was handed, the BASE (the solved map the cut reads: the
+base solve's :func:`~pipeline.solve_record.identity`, then the stage before's
+record), the airport, the classify rules and the pass's kind.
 
-``late.solve.<n>``: what ``late_stage.late_solve`` returns, stored against
-the derive's own products — the final map as the fields it replaced on the
-derived map, the stage's row set and ``cs_full`` as DELTAS over the
-derived constraint set in the columnar codec (RULINGS 2026-10-18e), the
-``Solution`` (``z`` a float64 column) and the rest of the report; the cut
-classification and the strips are the cut record's and the derive's own,
-re-attached on a hit.  Keyed on the base, the cut's output digest, the
-derive's record identities (its map, the assembly's KEY, the strips),
-the ``Options`` and the pass's kind.  NEVER SERVED WITHOUT ITS
-CERTIFICATE (``pipeline/solve_record``) against ``cs_full``.
+``late.solve.<n>``: what ``late_stage.late_solve`` returns, stored as what it
+adds to that base: the map's changed fields (a table's new and changed entries
+alone), the stage's row set and ``cs_full`` as DELTAS over the base's rows in
+the columnar codec (RULINGS 2026-10-18e), the ``Solution`` (``z`` a float64
+column) and the rest of the report; the cut classification is the cut
+record's, re-attached on a hit.  Keyed on the base, the cut's output digest,
+the ``Options`` and the pass's kind.  NEVER SERVED WITHOUT ITS CERTIFICATE
+(``pipeline/solve_record``) against ``cs_full``.
 
 A hit says the record's lines again, so the log reads as the cold build's.
 
@@ -41,7 +36,7 @@ from .constraint_records import from_delta, kinds_of, set_delta
 __all__ = ["LateRecords", "prefix_identity"]
 
 #: the report keys a late record does not store: re-attached on a hit
-_ATTACHED = ("cl", "strips", "cs", "cs_full")
+_ATTACHED = ("cl", "cs", "cs_full", "shape")
 _PREFIX_KEYS = ("pm", "airport", "assembly", "strips", "chain")
 
 
@@ -68,16 +63,42 @@ class _Teed:
 _CUT_CODEC = _bc.pickle_codec(lambda o: _dc.replace(o[0], wall_s=0.0))
 
 
-def _late_codec(pm_d, cs_d, cut, strips) -> _bc.Codec:
-    base = kinds_of(cs_d)
+def _map_delta(pm, was) -> dict[str, tuple]:
+    """``pm``'s fields that are not ``was``'s own: ``("table", new and changed
+    entries, the keys gone)``, or ``("value", v)``."""
+    out: dict[str, tuple] = {}
+    for f in _dc.fields(pm):
+        v, w = getattr(pm, f.name), getattr(was, f.name)
+        if v is w:
+            continue
+        out[f.name] = ("value", v) if not (type(v) is dict and type(w) is dict) else (
+            "table", {k: x for k, x in v.items() if k not in w or w[k] is not x and w[k] != x},
+            tuple(k for k in w if k not in v))
+    return out
+
+
+def _with_delta(was, delta: _t.Mapping[str, tuple]):
+    """:func:`_map_delta`'s map, over ``was``."""
+    fields = {}
+    for name, rec in delta.items():
+        if rec[0] == "value":
+            fields[name] = rec[1]
+        else:
+            fields[name] = {**getattr(was, name), **rec[1]}
+            for k in rec[2]:
+                del fields[name][k]
+    return _dc.replace(was, **fields)
+
+
+def _late_codec(pm_b, cs_b, cut) -> _bc.Codec:
+    base = kinds_of(cs_b)
 
     def encode(o) -> tuple[bytes, _t.Callable[[], str]]:
         pm, sol, rep, cert, lines = o
-        delta = {f.name: getattr(pm, f.name) for f in _dc.fields(pm)
-                 if getattr(pm, f.name) is not getattr(pm_d, f.name)}
         kept = {k: v for k, v in rep.items() if k not in _ATTACHED}
-        blob = pickle.dumps({"pm": delta, "z": _array.array("d", sol.z),
+        blob = pickle.dumps({"pm": _map_delta(pm, pm_b), "z": _array.array("d", sol.z),
                              "sol": _dc.replace(sol, z=()), "report": kept,
+                             "shape": _dc.replace(rep["shape"], pm=None),
                              "cs": set_delta(rep["cs"], base),
                              "cs_full": set_delta(rep["cs_full"], base),
                              "cert": cert, "lines": lines}, protocol=5)
@@ -86,10 +107,10 @@ def _late_codec(pm_d, cs_d, cut, strips) -> _bc.Codec:
 
     def decode(blob: bytes):
         rec = pickle.loads(blob)
-        rep = {**rec["report"], "cl": cut.cl, "strips": strips,
+        pm = _with_delta(pm_b, rec["pm"])
+        rep = {**rec["report"], "cl": cut.cl, "shape": _dc.replace(rec["shape"], pm=pm),
                "cs": from_delta(rec["cs"], base), "cs_full": from_delta(rec["cs_full"], base)}
-        return (_dc.replace(pm_d, **rec["pm"]) if rec["pm"] else pm_d,
-                _dc.replace(rec["sol"], z=tuple(rec["z"])), rep, rec["cert"], rec["lines"])
+        return pm, _dc.replace(rec["sol"], z=tuple(rec["z"])), rep, rec["cert"], rec["lines"]
     return _bc.Codec(encode, decode)
 
 
@@ -105,9 +126,6 @@ class LateRecords:
         self.law, self.options = law, options
         self.passes = 0
         self._cut: str | None = None
-        #: per stage, its cut's pass number and digest: on the one late map
-        #: (#2206) every cut runs before the first solve
-        self._cuts: dict[str, tuple[int, str | None]] = {}
         #: the last late solve record's identity (its KEY and output digest;
         #: ``None``: not cached) — how the emit record names the final map
         self.final: str | None = None
@@ -128,7 +146,6 @@ class LateRecords:
                          codec=_CUT_CODEC,
                          as_served=True)     # the next pass digests its cl
         self._cut = got.digest
-        self._cuts[stage] = (self.passes, got.digest)
         cut, lines = got.value
         if not tee.ran:
             for m in lines:
@@ -136,15 +153,12 @@ class LateRecords:
             cut = _dc.replace(cut, wall_s=time.perf_counter() - t)
         return cut
 
-    def solve(self, cut, derive: _t.Any, derived: tuple, t_derive: float, stage: str,
+    def solve(self, cut, base: _t.Mapping[str, _t.Any], stage: str,
               run: _t.Callable[[_t.Callable[[str], None]], tuple],
               out: _t.Callable[[str], None]) -> tuple:
-        """``run(out) -> (pm, sol, report)`` through ``late.solve.<pass>``;
-        ``derived`` is the derive's ``(pm, cs, strips, hold)`` and
-        ``t_derive`` its seconds (a hit's report carries this run's clocks
-        for the cut and the derive)."""
-        pm_d, cs_d, strips_d, _hold = derived
-        ident = prefix_identity(getattr(getattr(derive, "last", None), "keys", None))
+        """``run(out) -> (pm, sol, report)`` through ``late.solve.<pass>``, on
+        ``base``, the solution it adds to (a hit's report carries this run's
+        clock for the cut)."""
         tee = _Teed(out)
 
         def fn():
@@ -154,18 +168,15 @@ class LateRecords:
 
         def check(o) -> str | None:
             return _sr.refuses(o[3], o[2]["cs_full"], o[1].z, len(o[0].vertices), self.law)
-        n, cut_digest = self._cuts.get(stage, (self.passes, self._cut))
-        got = _bc.record(self.fc, f"late.solve.{n}",
-                         {**self.inputs, "base": self.base, "cut": cut_digest,
-                          "derive": ident, "stage": stage},
-                         fn, code="late_solve", codec=_late_codec(pm_d, cs_d, cut, strips_d),
+        got = _bc.record(self.fc, f"late.solve.{self.passes}",
+                         {**self.inputs, "base": self.base, "cut": self._cut, "stage": stage},
+                         fn, code="late_solve", codec=_late_codec(base["pm"], base["cs"], cut),
                          check=check, bypass=_sr.bypass_of(self.options))
         pm, sol, rep, _cert, lines = got.value
         if not tee.ran:
             for m in lines:
                 out(m)
-            rep["wall_s"] = {**rep["wall_s"], "cut": round(cut.wall_s, 2),
-                             "derive": round(t_derive, 2)}
-        self.base = _sr.identity(ident, got.digest)
+            rep["wall_s"] = {**rep["wall_s"], "cut": round(cut.wall_s, 2)}
+        self.base = _sr.identity(self.base, got.digest)
         self.final = _sr.identity(got.key, got.digest)
         return pm, sol, rep

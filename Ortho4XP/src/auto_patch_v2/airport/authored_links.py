@@ -1346,8 +1346,9 @@ def reads(ground: Ground, root: str, texts: _t.Mapping[str, str], frame, osm_way
           ways: _t.Sequence, paved: _t.Sequence) -> dict[str, str]:
     """What :func:`derived` (and ``underside_grid.under_tracks``) is a function of beside
     the law and the survey (its record's witnesses): ``{name: digest}`` of the
-    file's ground as read, the frame, the pristine DSF dumps, the CONTENT of every model they place (a file
-    that is gone is one too), the mapped ways, the taxi lines and the pavement."""
+    file's ground as read, the frame, the pristine DSF dumps, the CONTENT of every
+    model they place (a file that is gone is one too), the mapped ways, the taxi
+    lines and the pavement."""
     files = _objects(texts)
     shas = file_shas([os.path.join(root, *f.split("/")) for f in files])
     return {"ground": value_digest(ground), "frame": repr(frame),

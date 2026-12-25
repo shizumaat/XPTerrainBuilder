@@ -742,11 +742,12 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
     does.  Where the lowest floor of its model lies in the survey at the height it will
     stand at (``geom/authored_ground.ground_fit``), a cut of his at that floor, between
     the model's own walls (:attr:`Ground.between`: walled as far as it is in the ground, no
-    mapped way in it): our wall is behind his, and a lot (``paved``) keeps its surface.  Only what its complex takes a storey or more from where he drew
-    it: nearer, the ground beside it was shaped to it as drawn.  MEASURED KPHX 33.435300,
-    -112.028907 to 33.435786,-112.025968: he drew the rail in a walled trench with no
-    ground of his under it, on a plain 7 m over the survey; with its station down on the
-    ground 284 m of rail lay up to 4.2 m in ours."""
+    mapped way in it): our wall is behind his, and a lot (``paved``) keeps its surface.
+    Only what its complex takes a storey or more from where he drew it: nearer, the
+    ground beside it was shaped to it as drawn.  MEASURED KPHX 33.435300,-112.028907
+    to 33.435786,-112.025968: he drew the rail in a walled trench with no ground of his
+    under it, on a plain 7 m over the survey; with its station down on the ground 284 m
+    of rail lay up to 4.2 m in ours."""
     fit = {k: d for k, (d, spread) in (ground_fit(ground, dem, **ground_fit_figures(law))
                                        if ground.tracks else {}).items() if np.isfinite(spread)}
     far = {k for k, d in fit.items() if abs(d) >= storey_m(law)}

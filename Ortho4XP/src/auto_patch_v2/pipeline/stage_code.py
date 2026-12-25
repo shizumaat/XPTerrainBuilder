@@ -3266,7 +3266,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     constraints.helipad model.helipad
     pipeline.registry_writes
     geom.deck_spans planar.deck_span_cut planar.route_lines
-    pipeline.late_view
+    pipeline.late_append
     geom.channel_declared planar.channel_ramp
     airport.cut_portal airport.cut_portal_seat
     airport.hung_wall_seat airport.wall_top
@@ -4859,3 +4859,10 @@ CODE_MODULES["authored_ground"] = _mods("""
     model.group_record model.placement model.planar model.pulse model.rebake
     model.registries model.road_clearance model.speed_cuts model.structures model.wall_reach
     model.walled_plate""")
+
+# llast (2026-12-24): the last stages add their faces to the solved map
+# (``pipeline/late_append``): the road channels of the new faces alone
+for _stage in ("late_cut", "late_solve"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "airport.band_run airport.bridge_span airport.lot_level airport.public_road "
+        "airport.riser_wall airport.road_joint airport.road_ramp emit.road_join")}))

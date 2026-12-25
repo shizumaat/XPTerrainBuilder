@@ -9704,11 +9704,10 @@ def late_stage_unknown_nodes(ways: List["Way"], late_stage: Optional[dict]) -> s
     """THE LAST STAGE'S UNKNOWNS, read off the patch (spec §55 (15) rule B
     2): the node ids every way carrying which is a published FOLLOWER ribbon
     (sidecar ``late_stage.followers``: the pad roads), and none is anything else — the patch-level
-    mirror of ``pipeline/stage_one_map.late_followers`` less ``late_fixed``:
+    mirror of ``pipeline/late_append.unknowns``:
     a node on any standing way is a CONSTANT of that stage (and the
     identity merge at emit puts a follower within the identity spacing of
-    a constant ON the standing way, so it reads constant here as
-    ``held_at_identity`` reads it there).  Built once per census run; a
+    a constant ON the standing way, so it reads constant here).  Built once per census run; a
     patch whose sidecar carries no ``late_stage`` (no last stage ran)
     yields the empty set and every family reads exactly as before."""
     if not late_stage:

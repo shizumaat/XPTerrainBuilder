@@ -220,6 +220,8 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     paved = set(airside_paved_roles(law))
     air = {v: roles for v, vx in planar.vertices.items()
            if (roles := {planar.faces[f].role for f in vx.incident_faces} & paved)}
+    if not air:
+        return set(), []
     vs = list(air)
     tree = shapely.STRtree(shapely.points([planar.vertices[v].xy for v in vs]))
     kept = {vs[int(k)] for s in g.of("deck") for k in tree.query(

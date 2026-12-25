@@ -1013,51 +1013,40 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     _pulse.tick("the last stage: the run-outs and the car lots")
     from .late_stage import run_last_stages
     _base_rep = design_rep
-    # the last stage re-mints the held registry (its own prefix run): the
-    # base solve's hold report is carried over it (``model.platform``)
-    from ..model.platform import install_hold_report
     from .late_records import LateRecords
     _late_records = LateRecords(
         fc, {"airport": pre.keys.get("airport"), "rules": _fc_in.get("rules"),
              "options": fc.digest(cfg.options)},
         identity(pre.keys.get("pm"), _solved.digest), law, cfg.options)
-    # the late derives' heartbeat names THEIR work (#2044)
-    derive.kw["heartbeat"] = "the last stage: the late map, shapes and constraints"
-    _late_base_pm = pm
     with _clocks.collecting() as _late_clk:
         _last = run_last_stages(
-            cl_gaps if cl_gaps is not None else cl, airport, law, derive,
-            {"pm": pm, "z": sol.z, "pin_yield": _pin_yield,
-             "hard_conflict": hard_conflict, "cs": cs, "levels": _base_rep.levels.get("rows"),
-             "group_seat": (_base_rep.reach_seed or {}).get("group_seat")},
+            cl_gaps if cl_gaps is not None else cl, airport, law,
+            {"pm": pm, "z": sol.z, "pin_yield": _pin_yield, "hard_conflict": hard_conflict,
+             "cs": cs, "levels": _base_rep.levels.get("rows"),
+             "road_profiles": pre.road_profiles},
             rules=load_rules(), options=cfg.options,
             out=lambda m: _say(f"[{icao}] {m}", out), records=_late_records)
     _solve_clk.extend(_late_clk)
     if _last is not None:
         pm, sol, _late = _last
-        install_hold_report(pm.registries.held, _base_rep.hold_report)
         hard_conflict = _late["hard_conflict"]
-        cl, cs, stage = _late["cl"], _late["cs_full"], _dc.replace(
-            derive.last.stage, pm=pm)
-        strips, design_rep = _late["strips"], _late["design"]
+        cl, cs, design_rep = _late["cl"], _late["cs_full"], _late["design"]
+        stage = _dc.replace(_late["shape"], dropped=stage.dropped,
+                            flats_straddling=stage.flats_straddling,
+                            bands_withdrawn=stage.bands_withdrawn)
         design_rep.stages["base"] = dict(_base_rep.stages)
         _fold_base_rows(design_rep, _base_rep)
         # #2090 A5: the AGP datum is read ONCE, by the base solve's stage-2
         # rewrite; a late stage's local solve carries no rewrite of its own.
         # So are the generated decks' tops (RULINGS 2026-11-19s (1), (8) (b):
         # lost here, KBNA 1.0.566 published o4gen_c944399b with no surface,
-        # its frame off a dropped centreline 90 deg across its taxiway)
-        for _key in ("agp_level", "generated_tops", _CP):
+        # its frame off a dropped centreline 90 deg across its taxiway) and
+        # the group seats (lane lb12g3b: every build with a last stage
+        # published none); they name the vertices and faces they named
+        for _key in ("agp_level", "generated_tops", "group_seat", _CP):
             _got = (_base_rep.reach_seed or {}).get(_key)
             if _got and _key not in (design_rep.reach_seed or {}):
                 design_rep.reach_seed = {**(design_rep.reach_seed or {}), _key: _got}
-        # ... and so are the group seats, read onto the full map (lane
-        # lb12g3b: lost here, every build with a last stage published none)
-        from .seat_carry import carry_seat_report
-        _got = (_base_rep.reach_seed or {}).get("group_seat")
-        if _got and "group_seat" not in (design_rep.reach_seed or {}):
-            design_rep.reach_seed = {**(design_rep.reach_seed or {}), "group_seat":
-                                     carry_seat_report(_got, _late_base_pm, pm)}
         _pin_yield = [*_late["pin_yield"], *(design_rep.pin_yield or ())]
         wall["late_stage"] = time.perf_counter() - t
         _late_report = {"cut": _late["cut"], "followers": _late["followers"],

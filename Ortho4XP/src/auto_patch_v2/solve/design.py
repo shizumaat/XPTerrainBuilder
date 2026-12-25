@@ -65,6 +65,7 @@ from ..model import clocks as _clocks
 from ..model.constraints import (Band, ConstraintSet, Diff, Flat, Linear, Offset,
                                  Pin, Row)
 from ..model.planar import PlanarMap
+from ..model.structures import with_structures_moved
 from .api import Options, Solution, Status
 from .linear import (DEFAULT_LOW_RANK, DEFAULT_METHOD, LOW_RANK_MODES,
                      METHODS, _linear_solve, _objective, _term_energies)
@@ -422,8 +423,8 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     # THE ORDER'S BAR (docs/SEATING-CONTRACT.md; ``design_stage.levels_off``): every
     # level as generated, before a rewrite moved it, a bridge's own, and the lock's
     rep2.levels = {
-        "rows": [*level_rows(cs_gen, law), *(p for p in cs_rw.pins
-                                             if p.source.generator == "deck_floor_follow"),
+        "rows": [*with_structures_moved(level_rows(cs_gen, law), seed_rep.get("restood") or {}),
+                 *(p for p in cs_rw.pins if p.source.generator == "deck_floor_follow"),
                  *held_as({v: h for v, h in {**fixed2, **locked}.items() if v not in free2})],
         "gives": {**dict.fromkeys(rose, "a wall-enclosed apron meets its door (12-09n)"),
                   **{int(r["v"]): f"gives way, named: {r.get('ruling') or 'its own rows'}"

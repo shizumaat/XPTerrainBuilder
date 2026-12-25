@@ -84,6 +84,12 @@ class Placement:
     #: its own body / file / placement at its mid-foot.  0 disarms it.
     line_segment_m: float = 100.0
 
+    #: A PACK THAT SHIPS NO GROUND TAKES THE PATH OF ONE THAT DOES (owner
+    #: 2026-12-25T15:10Z, a trial; RULINGS 2026-12-22h): its ground is read off its
+    #: models (``airport/authored_ground.modelled``).  ``false``: the partition and
+    #: the seating of the old path.
+    ground_from_models: bool = False
+
     #: THE CANOPY-AND-BUILDING GROUP (owner RULINGS 2026-09-11i; spec
     #: §11 (4)): a group whose plan span exceeds this is the HECA
     #: railway class — the only group whose connecting deck an

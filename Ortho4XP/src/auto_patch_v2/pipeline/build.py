@@ -198,7 +198,9 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         # place (``airport/authored_ground``): nothing is read or partitioned
         from ..planar.basins import read_objects as _none
         objects, report = _none(_dc.replace(airport, dsf_objects=()), law, ocache)
-        _say("  [partition] none: the pack ships its authored ground", out)
+        _say("  [partition] none: " + (
+            "the pack ships its authored ground" if airport.authored_ground.stated else
+            "its ground is read off its models"), out)
         return {"airport": airport, "ocache": ocache, "objects": objects, "report": report,
                 "partition": None, "groups": None, "clusters": (), "cache": "OFF",
                 "wall": {"total": time.perf_counter() - t}, "pool": {}}
@@ -1005,7 +1007,9 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     from .wide_place import pad_held_lines
     for _line in pad_held_lines(hard_conflict):
         _say(f"[{icao}] {_line}", out)
-    pm = with_released_roads(pm, (design_rep.reach_seed or {}).get(_CP) or {})
+    from ..constraints.authored_ground import restood
+    _stood = (design_rep.reach_seed or {}).get("restood")
+    pm = restood(with_released_roads(pm, (design_rep.reach_seed or {}).get(_CP) or {}), _stood)
     _late_report: dict | None = None
     # THE LAST STAGE: the full map through THIS build's own prefix, the followers solved
     # against constants.  Everything below reads the full map.
@@ -1029,6 +1033,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     _solve_clk.extend(_late_clk)
     if _last is not None:
         pm, sol, _late = _last
+        pm = restood(pm, _stood)
         hard_conflict = _late["hard_conflict"]
         cl, cs, design_rep = _late["cl"], _late["cs_full"], _late["design"]
         stage = _dc.replace(_late["shape"], dropped=stage.dropped,

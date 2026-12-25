@@ -387,13 +387,22 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet,
     tops = _wall_levels(planar, law, held, xy)
     level = dict.fromkeys(low, WALL_FOOT_RULING) | {v: r for v, (_z, r) in tops.items()}
 
+    # (of a pack that ships no ground every wall here holds ground, and a lot or an apron
+    # beside it carries no label of its side: MEASURED KBIL 45.802722,-108.535923, one lot
+    # on both sides of a wall, its halves 0.05 m apart where the survey has 1.0)
+    own = getattr(planar, "authored_ground", None)
+    is_step = own is not None and not own.stated
+    htree = STRtree([w.poly.buffer(-0.1) for w in held]) if is_step and held else None
+
     def crosses(vs, any_side: bool = False) -> bool:
         vs = [v for v in vs if v in xy]
         for i, a in enumerate(vs):
             for b in vs[i + 1:]:
+                seg = LineString([xy[a], xy[b]])
+                if htree is not None and len(htree.query(seg, predicate="crosses")):
+                    return True
                 if not any_side and level.get(a) == level.get(b):
                     continue
-                seg = LineString([xy[a], xy[b]])
                 if len(ltree.query(seg, predicate="intersects")):
                     return True
         return False
@@ -491,11 +500,14 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet,
     seated = _reseat_seats(planar, law, held)
     faces: dict[int, list] = {}
     beside = _ground_beside(planar, held, xy, ltree)
+    over_foot = _over_the_foot(planar, held, xy, htree, pave)
     for v, (tz, ruling) in sorted(tops.items()):
         if v in beyond:
             continue
         src = Source("wall_terrace", ruling, (f"vertex:{v}",))
         row = beside(v, src)
+        if ruling == WALL_TOP_RULING:
+            row = over_foot(v, tz, src, row)
         if row is not None:
             linears.append(row)
             rep["wall_ground_carried"] = rep.get("wall_ground_carried", 0) + 1
@@ -765,6 +777,43 @@ def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
     return row
 
 
+def _over_the_foot(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls,
+                   pave: _t.Collection[str]) -> _t.Callable[..., "Linear | None"]:
+    """``(vertex, its wall's top there, source)`` -> the row that stands the open ground
+    behind a wall over the airside AS SOLVED at its foot, by the height the wall holds
+    (its top over its foot, as both are read): of a pack that ships no ground
+    (``Ground.stated``) nobody states a height of either, and an apron solved off the
+    survey would take the step with it (MEASURED KBIL 45.803677,-108.541235: 0.46 m of
+    1.0).  ``beside``: the vertex's row to the ground on its own side, kept
+    with no airside at the foot and wherever it is one (not where what it
+    reads is nearer the low face: a wall 1 m thick is passed round its end)."""
+    from .wall_zone import carried, face_foot, face_top
+    if walls is None:
+        return lambda v, top, src, beside: beside
+    ends, edges = _edges_of(planar, xy, lambda f: f.role in pave)
+
+    def row(v: int, top: float, src: Source, beside: "Linear | None") -> "Linear | None":
+        import shapely
+        w = next((w for w in held if face_top([w], xy[v]) is not None), None)
+        if w is None or w.lower_face is None:
+            return beside
+        if beside is not None:
+            read = shapely.Point(-sum(c * np.array(planar.vertices[u].xy)
+                                      for u, c in beside.terms if u != v))
+            if w.upper_face.distance(read) <= w.lower_face.distance(read):
+                return beside
+        s_ = w.lower_face.project(shapely.Point(xy[v]))
+        at = w.lower_face.interpolate(s_).coords[0]
+        foot = face_foot([w], at)
+        out = shapely.offset_curve(w.lower_face, -0.1)      # (off the face, on its side)
+        if foot is None or out.is_empty:
+            return beside
+        got = carried(v, out.interpolate(out.project(shapely.Point(at))).coords[0], walls,
+                      ends, edges, w.smear, src)
+        return beside if got is None else _dc.replace(got, lo=top - foot, hi=top - foot)
+    return row
+
+
 def _wall_levels(planar: PlanarMap, law: Law, held: _t.Sequence, xy: _t.Mapping[int, tuple]
                  ) -> dict[int, tuple[float | None, str]]:
     """#1661 (Q299 (a)) / #1662: every vertex only wall slopes
@@ -878,7 +927,10 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     — all read stage 1's solved airside levels as constants.  The report
     carries the seed's keys and the between-levels report under
     ``between_levels``."""
+    from .agp_level import REPORT_KEY, datum_rewrite, restand
+    cs, stood = restand(planar, cs, levels)
     cs, rep = _reach_seed(planar, law, cs, levels)
+    rep["restood"] = stood
     # spec 2026-11-25 §3.2 (step 3): a road meeting a two-floor unit's
     # frontage ramps from its groundside floor (``constraints/frontage_ramp``)
     from .frontage_ramp import REPORT_KEY as _FR
@@ -908,7 +960,6 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     cs, rep["shelf_release"] = shelf_release(planar, law, cs, levels)
     # #2090 A4, LAST: the AGP groups' datum read on stage 1's levels; every
     # row a group's geometry minted moves by its delta (``constraints/agp_level``)
-    from .agp_level import REPORT_KEY, datum_rewrite
     cs, rep[REPORT_KEY] = datum_rewrite(planar, law, cs, levels)
     # #2062 R5: a deck's road run out over the airside lies on the airside
     # once it meets it (``constraints/deck_runout``)

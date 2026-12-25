@@ -32,7 +32,7 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "AUTHOR_WITNESS", "is_generated", "is_carved",
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
            "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_ROAD",
-           "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BRIDGE_GEN",
+           "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BRIDGE_GEN", "MODELS_CONTACT",
            "authored_floor_of", "on_pack_ground"]
 
 #: §45 (8) EMISSION: the channel's floor faces carry ``tunnel_trench``
@@ -191,6 +191,10 @@ AUTHORED_MARK = "ag"
 #: (``[design] hard_conflict_ranks``), so the law conflicts §5a names relax it
 #: and nothing else does (msfs-terrain-schema2 §3)
 AUTHORED_CONTACT = "authored_ground.contact meets the pavement (msfs-terrain-schema2 §3)"
+#: ... and of a building of a pack that ships no ground (``Ground.stated``): it
+#: yields before every airside law, and the building follows
+#: (``constraints/agp_level.restand``)
+MODELS_CONTACT = "authored_ground.contact of a building read from its model"
 #: the kinds of its floors (``ObjectFloor.kind``): one pad or floor of it
 #: (``planar/object_floor_cells.authored_ground_cells``)
 AUTHORED = "authored"
@@ -198,6 +202,22 @@ AUTHORED = "authored"
 #: (``geom.authored_ground.Ground.limits``): a road of OURS, graded as any other,
 #: so its ref carries this and never the author's mark
 UNDER_ROAD = "under_road"
+
+
+def structure_said(row) -> "int | None":
+    """The structure of a pack's ground a level row (``Pin`` | ``Band``) speaks for."""
+    of = row.source.inputs[:1]
+    return int(of[0][len(OBJECT_FLOOR_REF + AUTHORED_MARK):].split(".")[0]) if of and of[
+        0].startswith(OBJECT_FLOOR_REF + AUTHORED_MARK) else None
+
+
+def with_structures_moved(rows: _t.Iterable, by: _t.Mapping[int, float]) -> tuple:
+    """The level rows ``rows``, those of a structure ``by`` moves by its metres."""
+    def moved(r, d):
+        return _dc.replace(r, z=r.z + d) if hasattr(r, "z") else _dc.replace(
+            r, lo=None if r.lo is None else r.lo + d, hi=None if r.hi is None else r.hi + d)
+    return tuple(r if (d := by.get(structure_said(r), 0.0)) == 0.0 else moved(r, d)
+                 for r in rows)
 
 
 def authored_floor_of(ref: str) -> "str | None":

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import shapely
-from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, pack, sha
+from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, old_path, pack, sha
 from auto_patch.dsf_reader import _dsftool_path
 from auto_patch_v2.airport import authored_ground as AG
 
@@ -599,7 +599,7 @@ def test_an_older_file_builds_as_a_pack_without_one(patch, tmp_path, bare, capsy
     doc["schema"] = "xptb.authored_ground/1"
     w = build(tmp_path, patch, doc=doc)
     assert "export the pack again" in capsys.readouterr().out
-    assert w.airport.authored_ground is None
+    assert not w.airport.authored_ground.stated
 
     def body(x):
         g, d = _graded(x)
@@ -2477,3 +2477,197 @@ def test_a_landing_shifts_no_other_number():
     g = _landings_last(g, 7)
     assert {s.z[0]: s.n for s in g.shapes} == {-1.0: 8, -2.0: 9, 0.0: 0, 7.0: 7}
     assert g.landings == {8, 9} and g.added == {7, 8, 9}
+
+
+# ── a pack that ships no ground (``Ground.stated``) ──────────────────────
+
+NATIVE = "Earth nav data/+10+020/+10+020.dsf"
+
+
+def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), **models):
+    """``(ground, warnings, log)`` of a pack of ``models`` (``name -> (slabs, (x, y))``),
+    1e-5 of a degree a metre, no file but the ``listed`` one; the survey ``100 + rise``."""
+    from auto_patch_v2.airport.authored_links import derived
+    from auto_patch_v2.law import Law
+    from test_underside_grid import model
+    (tmp_path / NATIVE).parent.mkdir(parents=True)
+    (tmp_path / NATIVE).write_bytes(b"dsf")
+    for name, (slabs, _at) in models.items():
+        model(tmp_path / f"{name}.obj", *slabs)
+    text = "\n".join([f"OBJECT_DEF {n}.obj" for n in (*models, "lib/tree")] + [
+        f"OBJECT {k} {x * 1e-5:.8f} {y * 1e-5:.8f} 0.0"
+        for k, (_s, (x, y)) in enumerate(models.values())] + [f"OBJECT {len(models)} 0.0 0.0 0.0"])
+    if listed:
+        (tmp_path / AG.LISTED_NAME).write_text(json.dumps(
+            {"type": "FeatureCollection", "schema": AG.LISTED_SCHEMA, **listed}), encoding="utf-8")
+
+    def to_xy(lon, lat):
+        return lon * 1e5, lat * 1e5
+    ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy)
+    dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
+    ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, dem, (), (),
+                           Law.for_airport(ICAO))
+    return ground, warn, said
+
+
+HALL = [(0, 0, 40, 20, 8.0, "walls"), (0, 0, 40, 20, 0.0)]
+
+
+def _pad(structure, z, *ring):
+    return {"type": "Feature", "properties": {"kind": "pad", "structure": structure, "z": z},
+            "geometry": {"type": "Polygon", "coordinates": [
+                [[x * 1e-5, y * 1e-5] for x, y in (*ring, ring[0])]]}}
+
+
+def test_a_building_of_a_pack_with_no_file_stands_on_the_floors_it_is_drawn_with(tmp_path):
+    """Owner 2026-12-25T15:10Z: the pack runs the path of one with a file.  Its zero is the
+    survey at its origin, each floor over that; a tree of the library stays on the ground."""
+    g, warn, said = _native(tmp_path, hall=(HALL, (0.0, 0.0)), split=(
+        [*HALL, (40, 0, 80, 20, 8.0, -2.0), (40, 0, 80, 20, -2.0)], (200.0, 0.0)))
+    assert not g.stated and warn == []
+    assert set(g.added) == {s.n for s in g.shapes if s.kind in ("pad", "floor") and s.z}
+    levels = {}
+    for s in g.shapes:
+        levels.setdefault(s.structure, set()).update(np.round(s.z, 1))
+    assert sorted(map(sorted, levels.values())) == [[98.0, 100.0], [100.0]]
+    assert sorted(p.name for p in g.placed) == ["hall.obj", "split.obj"]
+    assert any("2 building(s)" in s for s in said)
+    assert any("left on the ground as today" in s and "1 of models that are not" in s for s in said)
+
+
+def test_a_file_that_lists_some_models_replaces_what_is_read_off_those_alone(tmp_path):
+    """Schema /3, scope listed: heights over the structure's own zero, whatever pad lies
+    under its origin; one the pack does not place is skipped and said."""
+    listed = {"scope": "listed", "heights": "structure", "structures": [
+        {"id": 7, "name": "Hall", "lat": 0.0, "lon": 0.0, "heading": 0.0,
+         "objects": ["hall.obj"]},
+        {"id": 8, "name": "Gone", "lat": 0.0, "lon": 0.001, "heading": 0.0,
+         "objects": ["hall.obj"]}],
+        "features": [_pad(7, 0.4, (10, -20), (40, -20), (40, 0), (10, 0)),
+                     _pad(8, 5.0, (0, 0), (9, 0), (9, 9), (0, 9))]}
+    g, (warn,), _said = _native(tmp_path, listed, hall=(HALL, (0.0, 0.0)),
+                                other=(HALL, (200.0, 0.0)))
+    assert "Gone" in warn and "skipped" in warn
+    by = {p.name: p for p in g.placed}
+    assert by["hall.obj"].z == by["other.obj"].z == 100.0
+    s, = [s for s in g.shapes if s.structure == by["hall.obj"].group]
+    assert set(s.z) == {100.4} and s.polygon.area == pytest.approx(600.0, rel=0.01)
+    assert {z for s in g.shapes if s.structure == by["other.obj"].group for z in s.z} == {100.0}
+
+
+def test_a_wall_s_top_stands_at_the_ground_it_holds(tmp_path):
+    """Owner 2026-12-19: no minimum height; the survey smears the 2 m step."""
+    g, _warn, _said = _native(
+        tmp_path, rise=lambda x, y: np.clip((np.asarray(y) + 3.0) / 3.0, 0.0, 2.0),
+        wall=([(0, 0, 60, 0.4, 0.5, -2.5)], (0.0, 0.0)))
+    wall, = g.stood
+    assert wall.seat_z + wall.top_y == pytest.approx(102.0, abs=0.05)
+    assert g.shapes == () and not g.added
+    p, = g.placed
+    assert np.isinf(p.over)                       # (what a wall stands over is not its foot)
+
+
+def test_pavement_drawn_over_a_wall_s_top_ends_at_the_wall():
+    """KBIL 45.801594,-108.521909: a taxiway drawn 1 m over a wall it lies at the foot of
+    leaves the ground behind no step; one that runs on past the wall is left whole."""
+    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.airport.wall_sides import short_of_walls
+    from auto_patch_v2.model.airport import Pavement
+    wall = WallComponent((shapely.box(39.75, 0.0, 40.25, 60.0),), 6.0, "w", 0, top_y=6.0,
+                         seat_z=10.0)
+    dem = SimpleNamespace(z_many=lambda x, y: 13.0 + 3.0 * np.clip(
+        (np.asarray(x) - 40.0) / 6.0, -1.0, 1.0))
+
+    def page(east):
+        return Pavement("p", "asphalt", (
+            (0.0, -9.0), (east, -9.0), (east, 69.0), (0.0, 69.0)), ())
+    out, = short_of_walls((wall,), (page(41.5),), dem, 0.5, 1.0)
+    cut = shapely.Polygon(out.outer)
+    assert not cut.intersects(shapely.box(40.3, 1.0, 45.0, 59.0))
+    assert cut.contains(shapely.box(1.0, -8.0, 39.0, 68.0))
+    whole = page(90.0)
+    assert short_of_walls((wall,), (whole,), dem, 0.5, 1.0) == (whole,)
+    assert short_of_walls((), (whole,), dem, 0.5, 1.0) == (whole,)
+
+
+def test_a_pack_with_nothing_to_stand_builds_and_the_switch_gives_the_old_path(
+        patch, tmp_path, bare):
+    """A pack whose models are all the library's has no pad and no wall: the airport builds
+    on the survey as before.  ``[placement] ground_from_models`` off: no ``Ground``."""
+    from auto_patch_v2.law import Law
+    g = bare.airport.authored_ground
+    assert not g.stated and g.shapes == g.stood == () and np.isfinite(
+        _graded(bare)[0].popitem()[1]).all()
+    law = old_path(Law.for_airport(ICAO))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Law, "for_airport", classmethod(lambda cls, *a, **k: law))
+        w = build(tmp_path, patch, doc=None)
+    assert w.airport.authored_ground is None
+
+
+def test_a_native_building_stands_at_its_survey_fit_whatever_the_routes_grant(monkeypatch):
+    """KBIL 45.804134,-108.542393: no complex to place, so no shift program runs: one
+    building was sunk 2.6 m to the plain route budget, the apron with it."""
+    import auto_patch_v2.constraints.authored_ground as CG
+    monkeypatch.setattr(CG, "_seated", lambda g, law, airport: ({4: 0.0874, 7: -0.11}, []))
+    monkeypatch.setattr(CG, "_net", lambda *a: pytest.fail("the routes were read"))
+    got = CG.shifts(SimpleNamespace(authored_ground=SimpleNamespace(
+        stated=False, moving=lambda: (4, 7))), None, None)
+    assert dict(got.of) == {4: 0.087, 7: -0.11} and got.terrain_only == (4, 7)
+    assert got.moves == () and "2 structure(s) moved" in got.line()
+
+
+def test_the_ground_behind_a_wall_stands_over_the_apron_as_solved():
+    """KBIL 45.803677,-108.541235: nobody states a height of either, and an apron solved off
+    the survey took the step with it.  The apron's edge runs at x = 39.5, the wall's foot
+    face at 39.75 and its top face at 40.75, 6 m of ground held between them."""
+    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.airport.wall_sides import SideGround, sides_on_ground
+    from auto_patch_v2.constraints.road_ramp import _over_the_foot
+    from auto_patch_v2.model.constraints import Linear, Source
+    wall = WallComponent((shapely.box(39.75, 0.0, 40.25, 60.0),), 6.0, "w", 0, top_y=6.0,
+                         seat_z=10.0)
+    dem = SimpleNamespace(z_many=lambda x, y: 13.0 + 3.0 * np.clip(
+        (np.asarray(x) - 40.0) / 6.0, -1.0, 1.0))
+    held, _rows = sides_on_ground((wall,), [SideGround(
+        "airside", shapely.box(0.0, -9.0, 39.5, 69.0))], dem, 0.5, 1.0)
+    at = {0: (0.0, -9.0), 1: (39.5, -9.0), 2: (39.5, 69.0), 3: (0.0, 69.0), 4: (40.75, 30.0),
+          5: (41.5, -5.0), 6: (41.5, 65.0)}
+    pm = SimpleNamespace(
+        vertices={v: SimpleNamespace(xy=p) for v, p in at.items()}, ring_vertices=list,
+        faces={0: SimpleNamespace(role="apron", ring=(0, 1, 2, 3), holes=())})
+    src = Source("wall_terrace", "top", ())
+    walls = shapely.STRtree([w.poly.buffer(-0.1) for w in held])
+    row = _over_the_foot(pm, held, at, walls, {"apron"})
+    got = row(4, 16.0, src, None)
+    assert dict(got.terms).keys() == {4, 1, 2} and got.lo == got.hi == pytest.approx(6.0)
+    # its own side's ground is kept where the row reads that, not where it went round the end
+    beside = Linear(((4, 1.0), (5, -0.5), (6, -0.5)), 0.0, 0.0, src, follows=4)
+    round_it = Linear(((4, 1.0), (1, -0.5), (2, -0.5)), 0.0, 0.0, src, follows=4)
+    assert row(4, 16.0, src, beside) is beside
+    assert row(4, 16.0, src, round_it).lo == pytest.approx(6.0)
+    # (of a pack that states its ground: as it was)
+    assert _over_the_foot(pm, held, at, None, {"apron"})(4, 16.0, src, round_it) is round_it
+
+
+def test_a_native_building_meets_the_airside_as_solved():
+    """KBIL 45.8034,-108.5323: the airside stood 1.2 m under a building's survey height
+    (its grades outrank it): the building goes down to it with every level it states,
+    another one on its own contacts stays, and so does a structure of a stated file."""
+    from auto_patch_v2.constraints.agp_level import restand
+    from auto_patch_v2.constraints.authored_ground import restood
+    from auto_patch_v2.model.constraints import Band, ConstraintSet, Pin, Source
+    from auto_patch_v2.model.structures import MODELS_CONTACT
+
+    def said(k, ruling="p"):
+        return Source("object_floor", ruling, (f"object_floor:ag{k}.1", f"structure {k}"))
+    cs = ConstraintSet(
+        pins=(Pin(9, 50.0, said(4)), Pin(8, 50.0, said(5))),
+        bands=tuple(Band(v, 50.0, 50.0, said(k, MODELS_CONTACT))
+                    for v, k in ((1, 4), (2, 4), (3, 4), (6, 5))))
+    pm = SimpleNamespace(authored_ground=SimpleNamespace(stated=False))
+    got, by = restand(pm, cs, {1: 48.8, 2: 48.7, 3: 49.9, 6: 50.03})
+    assert by == {4: pytest.approx(-1.2)} and [p.z for p in got.pins] == [48.8, 50.0]
+    assert [b.lo for b in got.bands] == [48.8, 48.8, 48.8, 50.0]
+    pm.authored_ground.stated = True
+    assert restand(pm, cs, {1: 48.8}) == (cs, {}) and restood(pm, {}) is pm

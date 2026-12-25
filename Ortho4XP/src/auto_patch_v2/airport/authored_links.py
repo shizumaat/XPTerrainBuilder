@@ -32,7 +32,7 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Ground, Placed
+from ..geom.authored_ground import NEAR_M, STEP_M, Ground, Placed, Shape
 from ..geom.fixed_overlay import canonical_union
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rotated_rectangle
@@ -53,6 +53,7 @@ from .outline_walls import is_wall
 from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
 from .wall_class import WallComponent
+from .wall_sides import upper_ground
 
 __all__ = ["derived", "reads"]
 
@@ -256,6 +257,7 @@ class _Pack:
         t0 = time.perf_counter()
         self.rows: list[tuple] = []             # (dsf, rows, file names, lat, lon, xy)
         self.at: list[np.ndarray] = []          # east, north, and the two plan axes
+        self.other = 0                          # (placements of no .obj)
         level, kind = [], []
         by: dict[tuple, int] = {}
         for dsf in sorted(ground.objects):
@@ -264,6 +266,7 @@ class _Pack:
             for r, _l, t in placement_rows(lines):
                 name = defs[int(t[1])]
                 if not name.lower().endswith(".obj"):
+                    self.other += 1
                     continue
                 n = by.setdefault((dsf, *t[0:1], *t[2:]), len(self.rows))
                 if n == len(self.rows):
@@ -898,8 +901,8 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     if ground is not whole:
         group, piece, alone, _c = _numbered(ground, pack, stand, stands, pad, spans)
     ground = _moving(ground, pack, group, piece, z, how, his, dem)
-    ground = _dc.replace(ground, stood=_stood_walls(
-        pack, ground.placed, law.tables.structures.outline_groups))
+    ground = _dc.replace(ground, stood=tuple(_stood_walls(
+        pack, ground.placed, law.tables.structures.outline_groups).values()))
     return ground, (*((decks,) if decks else ()), *_said(ground, pack, alone, ours, loops, sorted(
         asked[np.isnan(z[asked])], key=lambda k: -pack.size[k]), law,
         (pack.took, time.perf_counter() - t1)))
@@ -1107,16 +1110,18 @@ def _nearest(ground: Ground, xy: np.ndarray, which: np.ndarray) -> np.ndarray:
 
 # ── his walls ────────────────────────────────────────────────────────────
 
-def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> tuple[WallComponent, ...]:
-    """The models of ``placed`` that are one straight
+def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> dict[int, WallComponent]:
+    """The models of ``placed``, by their place in it, that are one straight
     standing wall (``outline_walls.is_wall``, its thickness the whole model's)."""
     at = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
-    of = [(p, at[(p.dsf, p.rows)]) for p in placed if p.size >= float(og.wall_min_len_m)]
-    of = [(p, k) for p, k in of if len(pack.parts[k])]
-    got = pack.each(_as_wall, [(pack.at[k], pack.parts[k], og) for _p, k in of],
-                    [(pack.parts[k],) for _p, k in of], "authored ground: walls")
-    return tuple(WallComponent((shapely.Polygon(q),), hi - lo, p.name, 0, top_y=hi, seat_z=p.z)
-                 for (p, _k), w in zip(of, got, strict=True) if w is not None for q, lo, hi in [w])
+    of = [(i, at[(p.dsf, p.rows)]) for i, p in enumerate(placed)
+          if p.size >= float(og.wall_min_len_m)]
+    of = [(i, k) for i, k in of if len(pack.parts[k])]
+    got = pack.each(_as_wall, [(pack.at[k], pack.parts[k], og) for _i, k in of],
+                    [(pack.parts[k],) for _i, k in of], "authored ground: walls")
+    return {i: WallComponent((shapely.Polygon(q),), hi - lo, placed[i].name, 0, top_y=hi,
+                             seat_z=placed[i].z)
+            for (i, _k), w in zip(of, got, strict=True) if w is not None for q, lo, hi in [w]}
 
 
 def _as_wall(g, task) -> "tuple[np.ndarray, float, float] | None":
@@ -1154,6 +1159,118 @@ def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:
         objects[name] = _dc.replace(d, fixed={g: tuple(map(tuple, v)) for g, v in runs.items()},
                                     joined={g: tuple(sorted(v)) for g, v in over.items()})
     return objects
+
+
+# ── a pack that ships no ground ──────────────────────────────────────────
+
+def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[str, ...]]:
+    """``(ground, log lines)`` of a pack that ships none (``Ground.stated``): the
+    simulator drops each of its placements on our ground at its own origin, so each is a
+    structure of its own, begun at the survey there, and a level of it counts over its own
+    zero alone.  It stands with the floors it is drawn with (``underside_grid.floors_of``),
+    pads of ours that move with it (:attr:`Ground.added`), each down to the wall's foot at
+    its edge; with those a file lists for it (:attr:`Ground.listed`) in their place.  One
+    that is a wall has its top at the ground it holds, the higher of its two sides, and no
+    pad.  What is flat, small or stands on posts stays on the ground as it is."""
+    pad, og = law.tables.structures.building_pad, law.tables.structures.outline_groups
+    listed = {(dsf, r): n for n, (dsf, rows) in ground.listed.items() for r in rows}
+    said_of: dict[int, list[Shape]] = {}
+    for s in ground.shapes:
+        said_of.setdefault(s.structure, []).append(s)
+    zero = np.asarray(dem.z_many(*pack.xy.T), float) + pack.over if len(pack.xy) else np.zeros(0)
+    ids = [k for k, p in enumerate(pack.parts) if len(p) and not pack.fixed[k]
+           and pack.size[k] >= _undersides.SMALL_M and np.isfinite(zero[k])]
+
+    def as_placed(k: int, z: float, over: float) -> Placed:
+        dsf, rows, names, lat, lon, xy = pack.rows[k]
+        return Placed(dsf, tuple(rows), os.path.basename(names[0]), lat, lon, xy,
+                      round(z, 3), float(pack.foot[k]), float(pack.size[k]),
+                      tuple(map(float, pack.foot_xy[k])), over, False, float(pack.over[k]),
+                      "our ground", k + 1)
+    walls = _stood_walls(pack, [as_placed(k, float(zero[k]), 0.0) for k in ids], og)
+    placed, stood, shapes, pads, outlines, rows_of = [], [], [], [], [], []
+    count = {"by the file": 0, "by their models": 0}
+    for i, k in enumerate(ids):
+        said = said_of.get(next((n for r in pack.rows[k][1]
+                                 for n in [listed.get((pack.rows[k][0], r))] if n is not None), -1))
+        wall = walls.get(i)
+        if said and all(s.kind == "wall" for s in said):
+            wall = _wall_of(said, pack.rows[k][2][0])
+        if wall is not None:
+            up = upper_ground(dem, wall.pieces[0], wall.height_m)
+            z = up - wall.top_y if np.isfinite(up) else float(zero[k])
+            stood.append(_dc.replace(wall, seat_z=round(z, 3)))
+            placed.append(as_placed(k, z, np.inf))
+            continue
+        a = pack.at[k]
+        if said is None:
+            t = _placed({"tri": pack.tri, "cut": pack.cut}, np.array(
+                [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]), pack.parts[k], 0.0)[:, :, [0, 2, 1]]
+            if np.ptp(t[:, :, 1]) < _LOOSE_H_M:
+                continue
+
+            def to(q: np.ndarray, a=a) -> np.ndarray:
+                return np.c_[a[0] + q[:, 0] * a[2] + q[:, 1] * a[3],
+                             a[1] + q[:, 0] * a[4] + q[:, 1] * a[5]]
+            floors, feet = _undersides.floors_of(t, lambda q, k=k, to=to: np.asarray(
+                dem.z_many(*to(q).T), float) - zero[k], float(pad.low_level_min_step_m))
+            if sum(q.area for q, _h in floors) < _undersides.LEAST_M2 or min(
+                    h for _q, h in floors) > _undersides.ON_LEVEL_M:
+                continue
+            mine = _undersides.floor_pads(
+                [(shapely.transform(q, to), h) for q, h in floors], np.c_[to(feet), feet[:, 2]])
+        else:
+            mine = said
+        count["by their models" if said is None else "by the file"] += 1
+        first = len(shapes)
+        for s in mine:
+            shapes.append(_dc.replace(s, structure=k + 1, n=len(shapes), z=tuple(
+                round(float(zero[k] + h), 3) for h in s.z), z2=tuple(
+                round(float(zero[k] + h), 3) for h in s.z2)))
+        own = [s for s in shapes[first:] if s.kind in ("pad", "floor") and s.z]
+        if not own:
+            continue
+        plan = shapely.union_all([s.polygon for s in own])
+        outlines.append(plan)
+        rows_of.append((pack.rows[k][0], tuple(pack.rows[k][1])))
+        c = plan.representative_point()
+        # (it fronts no ground of his: its level is its own alone)
+        at = round(float(zero[k]), 3)
+        pads.append({"n": [s.n for s in own], "level": at, "survey": at,
+                     "contact": (1.0, 0, at, at), "xy": (c.x, c.y), "m2": round(plan.area),
+                     "models": 1, "outside": 0, "in_other": 0, "own_shift": False, "clash": 0.0})
+        placed.append(as_placed(k, float(zero[k]), float(pack.foot[k] + pack.over[k])))
+    ground = _dc.replace(ground, placed=tuple(placed), stood=tuple(stood), pads=tuple(pads),
+                         shapes=tuple(shapes), added=frozenset(
+                             s.n for s in shapes if s.kind in ("pad", "floor") and s.z),
+                         outlines=tuple(outlines), outline_rows=tuple(rows_of))
+    levels = [len({min(s.z) for s in shapes if s.n in p["n"]}) for p in pads]
+    return _dc.replace(ground, objects=_rows_of(ground, placed)), (
+        f"{len(pads)} building(s) stand on their own floors ({count['by their models']} read off "
+        f"their models, {count['by the file']} listed by the file), {sum(n > 1 for n in levels)} "
+        f"of them on more than one level, and {len(stood)} wall(s) at the ground they hold; "
+        f"{len(pack.of)} model file(s) read ({pack.took:.1f} s)", _unread(pack, placed))
+
+
+def _wall_of(said: _t.Sequence[Shape], name: str) -> WallComponent:
+    """The wall a file lists as a line at its top with its foot, heights over its zero."""
+    s = max(said, key=lambda s: s.line.length)
+    plan = s.line.buffer(0.5 * max(s.thickness_m, _TOUCH_M), cap_style="flat", join_style="mitre")
+    top = float(np.median(s.z))
+    return WallComponent((plan,), top - float(np.median(s.z2)), os.path.basename(name), 0,
+                         top_y=top)
+
+
+def _unread(pack: _Pack, placed: _t.Sequence[Placed]) -> str:
+    """What of the placements the new path gives no place: each stays on the ground."""
+    have = {(p.dsf, r) for p in placed for r in p.rows}
+    left = [(f, k) for k, (dsf, rows, fs, *_r) in enumerate(pack.rows)
+            for r, f in zip(rows, fs, strict=True) if (dsf, r) not in have]
+    lib = sum(f not in pack.of for f, _k in left)
+    return (f"left on the ground as today: {pack.other} .agp or other placement(s), {lib} of "
+            f"models that are not the pack's (library) or have no solid face, "
+            f"{len(left) - lib} of the pack's own (small, flat, on posts or at a fixed height); "
+            f"facades and forests are not read")
 
 
 # ── the whole derivation ─────────────────────────────────────────────────
@@ -1200,7 +1317,12 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     ground = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
     ground = _dc.replace(ground, between=_authored.between_walls(ground, models, law))
     said = []
-    if ground.outlines is None:
+    if not ground.stated:
+        laps.section("what stands where")
+        with _Pack(ground, root, texts, to_xy, law).at_work() as pack:
+            ground, lines_ = _from_models(ground, pack, dem, law)
+        said += lines_
+    elif ground.outlines is None:
         ground = _authored.walled(ground, None, dem, law)
         said.append(_authored.shapes_line(ground))
     else:
@@ -1220,6 +1342,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
                                          g, models, dem, ways, law))
             ground = _authored.walled(ground, models, dem, law)
         said += [held, _authored.shapes_line(ground), *linked]
+    if ground.outlines is not None:
         laps.section("undersides")
         areas = _undersides.undersides_of(root, texts, ground, to_xy,
                                           float(pad.author_object_pad_m))

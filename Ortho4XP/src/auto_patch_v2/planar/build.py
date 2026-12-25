@@ -32,7 +32,7 @@ from ..classify.rules import load_rules
 from ..classify.wall_cutback import cut_lines_at_walls, cut_roads_at_walls
 from ..law import Law
 from ..law.reference_code import status_by_ref
-from ..law.tables import snap_margin_m
+from ..law.tables import road_family_roles, snap_margin_m
 from ..model.airport import Airport
 from ..model.frame import XY, Key
 from ..model import clocks as _clocks
@@ -351,9 +351,10 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
     airport = _dc.replace(airport, retaining_walls=(
         () if deriving() else airport.authored_ground.retaining))
     if airport.retaining_walls:     # (a road is on one side of a wall, as everywhere)
+        lots = set(road_family_roles(law)).difference(ROAD_ROLES)
         cells, _cut = cut_roads_at_walls(
-            classification.cells, ROAD_ROLES, airport.retaining_walls,
-            load_rules().cells.min_area_m2, snap_margin_m(law))
+            classification.cells, (*ROAD_ROLES, *lots), airport.retaining_walls,
+            load_rules().cells.min_area_m2, snap_margin_m(law), pages=lots)
         lines, _cut = cut_lines_at_walls(classification.cut_lines, airport.retaining_walls)
         classification = _dc.replace(classification, cells=tuple(cells), cut_lines=tuple(lines))
     classification, floors, walled = authored_ground_cells(airport, classification, law, notes,

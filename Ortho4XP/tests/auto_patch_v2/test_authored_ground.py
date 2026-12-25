@@ -2499,7 +2499,8 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
         for k, (_s, (x, y)) in enumerate(models.values())] + [f"OBJECT {len(models)} 0.0 0.0 0.0"])
     if listed:
         (tmp_path / AG.LISTED_NAME).write_text(json.dumps(
-            {"type": "FeatureCollection", "schema": AG.LISTED_SCHEMA, **listed}), encoding="utf-8")
+            {"type": "FeatureCollection", "schema": AG.LISTED_SCHEMA, **listed}), encoding="utf-8",
+            newline="\n")
 
     def to_xy(lon, lat):
         return lon * 1e5, lat * 1e5

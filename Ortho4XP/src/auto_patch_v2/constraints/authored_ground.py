@@ -26,6 +26,7 @@ nothing else is tilted or split.
 from __future__ import annotations
 
 import dataclasses as _dc
+import itertools
 import math
 import time
 import typing as _t
@@ -34,8 +35,8 @@ import highspy
 import numpy as np
 import shapely
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Ground, ground_fit, outward
-from ..geom.exact import hypot_array
+from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, ground_fit, outward
+from ..geom.exact import dist, hypot_array
 from ..law import Law
 from ..law.tables import ground_fit_figures, road_family_roles, rolled_on_roles, storey_m
 from ..model.airport import Airport
@@ -121,7 +122,8 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
         of = {k: round(float(terrain[k]), 3) for k in g.moving()}
         return Shifts(of, terrain, tuple(of), {}, (), {
             "points": 0, "pairs": 0, "no_route": 0, "grade": 0.0, "slack_m": 0.0, "wrong": [],
-            "corrected": (), "as_delivered": kept, "routes_s": 0.0, "lp_s": 0.0, "inputs": []})
+            "corrected": (), "as_delivered": kept, "steep": [], "routes_s": 0.0, "lp_s": 0.0,
+            "inputs": []})
     aside = {k for k, *_more in kept} | g.bridges
     t0 = time.perf_counter()
     ref = with_runway_chord(pm, law, airport)
@@ -138,7 +140,9 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
             z = np.array([level[v] for v in runway], float)
             of, slack, grade, off = _lean(net, z, terrain, g)
     alone = tuple(k for k in g.moving() if k not in of)
-    of = {k: round(float(of.get(k, terrain[k])), 3) for k in g.moving()}
+    of, steep = _within_grade(g, {k: float(of.get(k, terrain[k])) for k in g.moving()}, alone,
+                              float(law.tables.structures.tunnel.rail_ramp_grade))
+    of = {k: round(m, 3) for k, m in of.items()}
     return Shifts(of, terrain, alone, ends, moves, {
         "points": routed, "pairs": len(net.i), "no_route": len(met) - routed,
         "grade": grade, "slack_m": slack,
@@ -150,10 +154,33 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
         "corrected": tuple(
             (met[n].n, _along_it(met[n].line, net.xy[net.n == n], off[net.n == n]))
             for n in np.unique(net.n[(np.abs(off) > STEP_M) & (net.may == 2)])),
-        "as_delivered": kept, "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
+        "as_delivered": kept, "steep": steep, "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
         "inputs": [sorted((int(k), round(float(a), 3)) for k, a in zip(net.k, net.a, strict=True)),
                    [round(float(v), 2) for v in sorted(z)],
                    round(float(np.sum(net.b)), 2)]})
+
+
+def _within_grade(g: Ground, of: _t.Mapping[int, float], alone: _t.Collection[int],
+                  cap: float) -> tuple[dict[int, float], list[tuple[int, float, float, float]]]:
+    """``(shifts, given)``: the shifts ``of`` with the complexes a rail track tilts between
+    (:attr:`Ground.tracks`) no further apart than the grade ``cap`` lets it, from those
+    that meet aircraft pavement (all but ``alone``) outward: the farther one gives, and
+    its ground takes the rest: ``(structure, metres given, x, y)``.  Of two that both meet
+    it neither gives; the log states the grade."""
+    of, given, firm = dict(of), [], set(of) - set(alone)
+    spans = [(b.structure, p, q) for b in g.tracks for p, q in itertools.pairwise(b.ends)
+             if p[2] != q[2]]
+    while spans:
+        own, p, q = spans.pop(next((n for n, (_s, p, q) in enumerate(spans)
+                                    if (p[2] in firm) != (q[2] in firm)), 0))
+        if q[2] in firm or q[2] == own and p[2] not in firm:
+            p, q = q, p                                     # (``q`` gives)
+        most, up = cap * dist(p[:2], q[:2]), of[q[2]] - of[p[2]]
+        both, firm = firm >= {p[2], q[2]}, firm | {p[2], q[2]}
+        if abs(up) > most and not both:
+            of[q[2]] = of[p[2]] + math.copysign(most, up)
+            given.append((q[2], round(of[q[2]] - of[p[2]] - up, 3), *q[:2]))
+    return of, given
 
 
 def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, float],
@@ -700,7 +727,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     found, ``airport/underside_grid.with_pads``), the ground before each end of his
     bridges and what is laid level at a road bridge's, with the height each should
     have (``landings``: ``tools/drawn_deck_trench.landing_rows``),
-    and the models that move
+    the rail tracks that tilt (:func:`_tracks`), and the models that move
     with a structure (:func:`_models`)."""
     g, of = pm.authored_ground, pm.authored_shift
     if g is None or of is None:
@@ -765,6 +792,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
             *(("landing", s, s.pts) for s in g.shapes if s.n in g.landings),
             *(("end", e, (*e.pts, *(np.array(e.pts[::-1]) + _END_M * outward(e.pts, e.low))))
               for e in g.bridge_ends))]
+    out["tracks"] = _tracks(g, of, to_ll)
     return out | _models(pm, g, of, z, law, to_ll, dem)
 
 
@@ -782,6 +810,34 @@ def _ours(pm: PlanarMap, z, xy: np.ndarray, dem) -> np.ndarray:
     if dem is not None and off.any():
         h[off] = np.asarray(dem.z_many(*xy[off].T), float)
     return h
+
+
+def _tracks(g: Ground, of: _t.Mapping[int, float], to_ll) -> list[dict]:
+    """THE RAIL TRACKS THAT TILT (``Ground.tracks``) as they stand: per track its number
+    there (``n``), its own and its riders' in ``models`` with the move of the lowest point
+    of each (``own``), the ``moves_mm`` of its cells, its ``ends``, each ``[lat, lon, its
+    shift]``, the ``grade`` it takes between them on top of its author's, and at its
+    ``joints`` with other models how far it stands off them there, ``[lat, lon, metres]``;
+    ``station``: where his ground was taken to its station's walls, and how far."""
+    moves = [np.round(1000.0 * b.between(of)[0]).astype(int) for b in g.tracks]
+    at = {b.model: (b, m / 1000.0) for b, m in zip(g.tracks, moves, strict=True)}
+
+    def ll(x, y):
+        return [round(float(v), 6) for v in to_ll(x, y)]
+
+    def off(b: Bend, m: np.ndarray, x: float, y: float, k: int) -> float:
+        there = at[k][0].at([(x, y)], at[k][1])[0] if k in at else of[g.placed[k].group]
+        return round(float(b.at([(x, y)], m)[0] - there), 4)
+    out = []
+    for n, b in enumerate(g.tracks):
+        m, on = at[b.model][1], (b.model, *b.riders)
+        out.append({"n": n, "models": list(on), "own": [round(float(v), 3) for v in b.at(
+            [g.placed[k].foot_xy for k in on], m)], "moves_mm": moves[n].tolist(),
+                    "grade": round(b.between(of)[1], 5),
+                    "ends": [[*ll(x, y), of[k]] for x, y, k in b.ends],
+                    "station": [*ll(*b.station[:2]), b.station[2]] if b.station else [],
+                    "joints": [[*ll(x, y), off(b, m, x, y, k)] for x, y, k in b.joints]})
+    return out
 
 
 def _models(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
@@ -896,6 +952,15 @@ def lines(rec: dict) -> list[str]:
     out += [f"authored ground: contact {name} lies on the tile edge, which keeps its own height, "
             f"{off:+.2f} m off, at {lat:.6f},{lon:.6f}"
             for name, lat, lon, off in rec.get("tile_seam", ())]
+    out += [f"authored ground: authored_track_between: {rec['models'][q['models'][0]][0]} takes a "
+            f"grade of {100.0 * q['grade']:.2f} % more than its author's between " + " and ".join(
+                "{:+.2f} m at {:.6f},{:.6f}".format(e[2], *e[:2]) for e in q["ends"])
+            for q in rec.get("tracks", ())]
+    out += ["authored ground: authored_station_ground: his ground under the station of "
+            f"{rec['models'][q['models'][0]][0]} at {{:.6f}},{{:.6f}} is {{:+.2f}} m off where he "
+            "drew it, at the foot of the station's walls: the gap between them was his, the "
+            "ground there is ours".format(*q["station"]) for q in rec.get("tracks", ())
+            if q["station"]]
     return out + [f"authored ground: {name} lies under a runway: {m2:.0f} m2 at {lat:.6f},{lon:.6f}"
                   + (f", worst {dz:+.2f} m from the file" if dz is not None else "")
                   + "; the runway keeps its own law there"

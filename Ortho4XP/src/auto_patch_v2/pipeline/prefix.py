@@ -324,6 +324,10 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
             "{:.6f},{:.6f} corrected by {:+.2f} m to {:.2f} ({})".format(*ll(x, y), m, to, (
                 f"the survey {sv:+.2f} m off his height there" if sv == sv else
                 "at a bridge, where the survey is not asked")))
+    for k, m, x, y in got.facts["steep"]:
+        say(f"[{airport.icao}]   authored_track_steep: structure {k} stands {m:+.2f} m off its "
+            "own height at {:.6f},{:.6f}: the rail track to it is as steep as we may add; the "
+            "ground there takes it".format(*ll(x, y)))
     for r, end, m in moves:
         say(f"[{airport.icao}]   threshold moved (RULINGS 2026-12-20a): runway {r} end {end} "
             f"{m:+.3f} m")

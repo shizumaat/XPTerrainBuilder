@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport import authored_links as AL
-from auto_patch_v2.airport.authored_ground import row_seats, seat_rows, standing
+from auto_patch_v2.airport.authored_ground import bent_splits, row_seats, seat_rows, standing
+from auto_patch_v2.constraints.authored_ground import _tracks, _within_grade
 from auto_patch_v2.geom.authored_ground import DsfRows, Ground, Shape
 from auto_patch_v2.law import Law
 from test_underside_grid import model
@@ -42,7 +43,7 @@ def pad(n, x, z):
 
 def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
           ends=lambda *_model: (), roads=lambda *_model: (),
-          to_xy=lambda lon, lat: (lon, lat), spans=(), whole=(),
+          to_xy=lambda lon, lat: (lon, lat), spans=(), whole=(), rails=(),
           rises=lambda _outline: np.inf, **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
     where not ``fixed``; an island 40 m square per ``(n, east, height)``; ``rises``: per
@@ -66,7 +67,7 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
         stand = AL._standing(pack, ground, np.array([rises(q) for q, _r in outlines]), LAW)
         ground, _line = standing(ground, (), stand.aside)
         got, lines = AL._grouped(ground, pack, stand, dem or Dem(), LAW, ends=ends, roads=roads,
-                                 spans=spans)
+                                 spans=(*spans, *rails), rails=rails)
     return got, lines, text
 
 
@@ -434,3 +435,105 @@ def test_a_plan_geos_refuses_on_the_grid_is_taken_in_full_precision(tmp_path, mo
                       float)
     placed = np.array([0, 0, 1, 0, 0, 1], float), [0], slice(None)
     assert AL._plan({"tri": square, "cut": [0, 2]}, placed).area == pytest.approx(400.0)
+
+
+#: a mapped railway bridge along the track of :func:`lain`
+RAIL = shapely.LineString([(-40.0, 16.0), (1400.0, 16.0)])
+
+
+def track(long, wide=8, low=7.0):
+    return [(0, 5, long, 5 + wide, low), (0, 5, long, 5 + wide, 8.0, "walls")]
+
+
+@pytest.mark.parametrize("long, east, rails, more, one", [
+    (600, 104.0, (RAIL,), (), False),
+    (600, 102.0, (RAIL,), (), True),            # (less than a storey apart)
+    (150, 104.0, (RAIL,), (), True),            # (a storey is more than a rail's grade)
+    (600, 104.0, (), (), True),                 # (no railway is mapped along it)
+    (600, 104.0, (RAIL,), [("hall", 200, 38, 100.0, True), ("hall", 400, 38, 100.0, True)],
+     True)])                                    # (it joins four)
+def test_a_long_rail_track_that_alone_joins_two_complexes_tilts_between_them(
+        tmp_path, long, east, rails, more, one):
+    """KPHX's Sky Train, 33.43518,-112.01294: 1 km of track put 24th Street at the
+    terminals' height, 8 m over its ground (owner RULINGS 2026-12-25b)."""
+    far = 20 + long
+    got, _l, text = world(
+        tmp_path, [("hall", 0, 25, 100.0, True), ("track", 20, 25, 100.0, True),
+                   ("hall", far, 25, east, True), *more],
+        [(0, -20.0, 100.0), (1, far, east)], rails=rails, hall=HALL, track=track(long))
+    west, own, end = groups(got)[:3]
+    assert (west == end) == one and own in (west, end)
+    if one:
+        assert got.tracks == ()
+        return
+    (b,), of = got.tracks, {west: 1.0, end: -2.0}
+    assert {k for *_xy, k in b.ends} == {west, end} and b.structure == own
+    moves, grade = b.between(of)
+    assert grade == pytest.approx(3.0 / 600.0, rel=0.02)
+    assert np.allclose(moves, 1.0 - 3.0 * np.clip((b.at_xy[:, 0] - 20.0) / 600.0, 0.0, 1.0),
+                       atol=0.06)
+    # as it is written: one file, its ends at their complexes' heights, no joint open
+    rec, = _tracks(got, of, lambda x, y: (y, x))
+    assert [abs(q[2]) < 0.02 for q in rec["joints"]] == [True, True]
+    entry = seat_rows(got, of, {}, [rec])["dsfs"][NAME]
+    seats, splits, files, stiff = bent_splits(entry, row_seats(entry, NAME, text), str(tmp_path))
+    assert not stiff and len(splits) == len(files) == 1
+    assert {m.index: m.elevation for m in seats} == {0: 101.0, 2: east - 2.0}
+    y = np.array([[float(v) for v in ln.split()[1:4]] for ln in files[0].text.splitlines()
+                  if ln.startswith("VT")])
+    for x, up in ((y[:, 0].min(), 1.0), (y[:, 0].max(), -2.0)):
+        top = y[y[:, 0] == x, 1].max() + splits[0].bodies[0].msl_z
+        assert top == pytest.approx(108.0 + up, abs=0.03)
+
+
+def test_a_track_tilts_from_a_station_of_its_own_and_not_to_what_it_passes(tmp_path):
+    """KPHX's rental car center, 33.4314465,-112.0429451: its station is drawn in the
+    track that reaches it, which passes under the freeway's bridge, 33.4314,-112.0366."""
+    got, _l, _t = world(
+        tmp_path, [("hall", 0, 25, 100.0, True), ("track", 20, 25, 100.0, True),
+                   ("bridge", 300, 0, 100.0, True)],
+        [(0, -20.0, 100.0), (1, 580.0, 106.0)], rails=(RAIL,), hall=HALL,
+        track=[*track(600), (560, 0, 600, 15, 6.0), (560, 0, 600, 15, 6.0, "walls")],
+        bridge=[(0, 0, 12, 60, 8.0), (0, 0, 12, 60, 9.0)])
+    hall, own, bridge = groups(got)
+    (b,), station = got.tracks, next(s.structure for s in got.ground() if s.z[0] == 106.0)
+    assert own == station and len({hall, own, bridge}) == 3
+    assert [k for *_xy, k in b.ends] == [hall, station, station] and len(b.joints) == 1
+
+
+def test_what_a_rail_track_may_not_take_is_left_to_the_end_no_aircraft_reaches(tmp_path):
+    """The added grade is at most ``rail_ramp_grade`` (owner RULINGS 2026-12-25b)."""
+    got, _l, _t = world(
+        tmp_path, [("hall", 0, 25, 100.0, True), ("track", 20, 25, 100.0, True),
+                   ("hall", 620, 25, 104.0, True)],
+        [(0, -20.0, 100.0), (1, 620, 104.0)], rails=(RAIL,), hall=HALL, track=track(600))
+    west, _own, east = groups(got)
+    far = got.tracks[0].ends
+    long = abs(far[-1][0] - far[0][0])
+    of, given = _within_grade(got, {west: 1.0, east: -11.0}, {east}, 0.0125)
+    assert of == {west: 1.0, east: pytest.approx(1.0 - 0.0125 * long)}
+    (k, m, *_xy), = given
+    assert k == east and m == pytest.approx(12.0 - 0.0125 * long, abs=1e-3)
+    of, given = _within_grade(got, {west: 1.0, east: -11.0}, set(), 0.0125)
+    assert of == {west: 1.0, east: -11.0} and given == []
+
+
+@pytest.mark.parametrize("walls, off", [("walls", 9.0), ("", None)])
+def test_the_ground_under_a_station_at_the_end_of_a_track_is_at_its_walls(tmp_path, walls, off):
+    """KPHX's rental car center, 33.430200,-112.044890: 7.5 ha of walls ended 9.23 m
+    over the pad the author cut to them, and hung as far over our survey.  A platform
+    with no walls down to one height keeps the gap he drew."""
+    hall = (600, -10, 636, 26, 8.0, *([walls] if walls else []))
+    got, _l, _t = world(
+        tmp_path, [("hall", 0, 25, 100.0, True), ("track", 20, 25, 100.0, True)],
+        [(0, -20.0, 100.0), (1, 618.0, 91.0)], rails=(RAIL,), hall=HALL,
+        track=[*track(600), hall])
+    west, own = groups(got)
+    (b,), pad_, = got.tracks, next(s for s in got.ground() if s.polygon.bounds[0] > 500.0)
+    assert own != west and pad_.structure == own
+    if off is None:
+        assert b.station == () and pad_.z[0] == 91.0
+    else:
+        assert b.station[2] == off and np.allclose(pad_.z, 100.0)
+        rec, = _tracks(got, {west: 0.0, own: -3.0}, lambda x, y: (y, x))
+        assert rec["station"][2] == off

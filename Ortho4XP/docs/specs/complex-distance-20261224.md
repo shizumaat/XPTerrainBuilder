@@ -11,7 +11,8 @@ Owner's words: RULINGS 2026-12-24a (branch claude/project-thread-zad9bu). Plan o
    one industrial building beside the west freeway bridge (19.9 m). At KMRY the walls and the kerb
    building of the front road stand 18.9 m from the terminal: at 10 m they rose 1.5 m over it (solved);
    its hangars, 31 to 37 m apart on a slope, stay apart. A rail track joins what it connects, and
-   nothing bends or tilts (owner 14:56Z).
+   nothing bends or tilts (owner 14:56Z), but, since RULINGS 2026-12-25b, a long rail track that
+   alone joins two complexes: it tilts between them (`Ground.tracks`, `authored_links._tracks`).
    Cars, fences and free walls join by TOUCH only: one that touches a complex, itself or through
    others of its kind, goes with it (cars in a garage, KMRY's hill walls); the rest join nothing, hold
    none of his ground, and follow ours. `airport/authored_links.py` `_standing`, `_numbered`.

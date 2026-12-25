@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -11,11 +12,12 @@ from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
 from auto_patch_v2.airport.underside_grid import (
     among,
     on_roads,
+    under_tracks,
     undersides_of,
     ways_off,
     with_pads,
 )
-from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
+from auto_patch_v2.geom.authored_ground import Bend, Ground, Placed, Shape
 
 
 def model(path, *slabs, lod=None):
@@ -544,3 +546,41 @@ def test_a_model_of_the_file_s_height_that_moves_alone_has_a_pad_at_the_level_it
             placed(3)._replace(dsf="b")] * mates))
         got = undersides_of(str(tmp_path), {"a": dump}, g, lambda a, b: (a, b), 5.0)
         assert [(a.structure, round(a.level, 2)) for a in got] == ([(3, z)] if z else [])
+
+
+@pytest.mark.parametrize("plain, cut", [(107.0, True), (101.0, False)])
+def test_our_ground_stays_under_a_track_that_came_down(tmp_path, plain, cut):
+    """KPHX 33.435300,-112.028907: a rail in a walled trench drawn 3 m deep in a plain 7 m over
+    the survey, no ground of his under it; with its station down on the ground the
+    rail lay 4.2 m in ours (owner RULINGS 2026-12-25b).  What stays near where he drew
+    it is as it was (the terminals)."""
+    from auto_patch_v2.airport.authored_ground import Models
+    from auto_patch_v2.law import Law
+    model(tmp_path / "rail.obj", (0, 0, 200, 10, -3.0), (0, 0, 60, 10, 6.0))
+    model(tmp_path / "on.obj", (0, 0, 600, 10, 6.0))
+    dump = "OBJECT_DEF rail.obj\nOBJECT_DEF on.obj\nOBJECT 0 50 0 0\nOBJECT 1 250 0 0"
+    yard = Shape("pad", 1, 1, ((-50.0, -20.0), (50.0, -20.0), (50.0, 20.0), (-50.0, 20.0)),
+                 (plain,) * 4)
+    placed = tuple(Placed("a", (k,), n, 0.0, 0.0, (e, 0.0), plain, 0.0, 200.0, (e, 0.0), 0.0,
+                          True, 0.0, "fixed", 1) for k, (n, e) in enumerate(
+                              (("rail.obj", 50.0), ("on.obj", 250.0))))
+    x, y = np.meshgrid(np.arange(300), np.arange(5), indexing="ij")
+    bend = Bend(1, (250.0, -10.0), 2.0, np.c_[x.ravel(), y.ravel()], 1, (),
+                ((250.0, -5.0, 1), (850.0, -5.0, 1)), (), ((250.0, -5.0, 0),))
+    ground = Ground("", "", "", (yard,), {}, outlines=(), placed=placed, tracks=(bend,))
+    models = Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
+    law = Law.for_airport("TEST")
+    got, line = under_tracks(ground, models, Dem(), law)
+    new = [s for s in got.shapes if s.n != 1]
+    if not cut:
+        assert got is ground and line == ""
+        return
+    s, = new
+    assert (s.kind, s.cls, s.structure, s.key in got.between) == ("floor", "cut", 1, True)
+    assert np.allclose(s.z, plain - 3.3) and "authored_track_cut" in line
+    # (our wall is behind his, 1 m, and a cell of the grid round it; a lot keeps its surface)
+    assert s.polygon.symmetric_difference(shapely.box(49, -11, 251, 1)).area < 250.0
+    lot = SimpleNamespace(outer=((150, -30), (300, -30), (300, -5), (150, -5)), holes=())
+    s, = (s for s in under_tracks(ground, models, Dem(), law, [lot])[0].shapes if s.n != 1)
+    assert s.polygon.intersection(shapely.Polygon(lot.outer)).area < 1e-3
+    assert under_tracks(dataclasses.replace(ground, tracks=()), models, Dem(), law)[1] == ""

@@ -4877,3 +4877,9 @@ for _stage in ("late_cut", "late_solve"):
 # (``constraints/unrouted_pavement``): what the taxi chain reads
 CODE_MODULES["constraints.object_floor"] = tuple(sorted({
     *CODE_MODULES["constraints.object_floor"], *CODE_MODULES["constraints.taxi_chain"]}))
+
+# lrailtilt (2026-12-25): a bent file (``airport/obj8_warp``) reads the grid of the
+# rail track that tilts (``geom/authored_ground``)
+for _stage in ("road_profile", "classify", "jetway_strip", "verify"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "geom.authored_ground geom.exact geom.fixed_overlay")}))

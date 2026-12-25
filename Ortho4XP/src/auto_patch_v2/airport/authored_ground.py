@@ -45,7 +45,15 @@ from ..geom.deck_end_edge import end_edge
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..model.airport import Building
-from ..model.placement import KIND_MSL, KIND_ON_GROUND, MslSeat
+from ..model.placement import (
+    KIND_MSL,
+    KIND_ON_GROUND,
+    Anchor,
+    Body,
+    MslSeat,
+    PlacementRef,
+    Split,
+)
 from .backup_state import pristine_dsf_path
 from .deck_signature import bridge_lines, is_bridge_way
 from .dsf_rows import placement_rows
@@ -54,10 +62,11 @@ from .pool import map_files
 from .road_ways import road_ways
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
-           "digest", "buildings", "modelled", "check_dsfs", "other_file", "seat_rows", "row_seats",
-           "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
-           "named", "cut_to_objects", "standing", "walled", "between_walls", "Models",
-           "outlined", "stood_on", "outline_rises", "shapes_line", "bridged", "taxi_size_sources"]
+           "digest", "buildings", "modelled", "check_dsfs", "other_file", "seat_rows",
+           "row_seats", "bent_splits", "moves_of", "log_line", "shift_digest", "SHIFT_RECORD",
+           "paved", "recorded_shift", "named", "cut_to_objects", "standing", "walled",
+           "between_walls", "Models", "outlined", "stood_on", "outline_rises", "shapes_line",
+           "bridged", "taxi_size_sources"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -1072,20 +1081,94 @@ def check_dsfs(ground: Ground, pack_root: str) -> None:
 
 
 def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
-              alone: "_t.Mapping[int, float] | None" = None) -> dict:
+              alone: "_t.Mapping[int, float] | None" = None,
+              tracks: _t.Sequence[_t.Mapping] = ()) -> dict:
     """What the rebake plan carries (``model/rebake.RebakePlan.
     authored_ground``): per DSF its sha256, its row counts, the runs of rows
     at a fixed height that move, each with its structure's shift, and the rows
     over the ground that move with one, each at its height (``joined``).
     ``alone``: the structures of models alone that stand on our solved ground,
-    in place of ``shifts`` (``constraints/authored_ground.record``)."""
+    in place of ``shifts`` (``constraints/authored_ground.record``).  ``bends``: per
+    rail track that tilts (``tracks``: that record's, its move per cell) the grid of its
+    move, its rows and its axes there; such a row, and that of what stands on it, moves
+    as the lowest point of the model does, the rest is in its file
+    (:func:`bent_splits`).  ``moves``, with such a track: how far each row of ``joined``
+    stands off its author's height (:func:`moves_of`)."""
     said, shifts = shift_digest(shifts), {**shifts, **(alone or {})}
+    # (dsf, row) -> its own move; per DSF the grids
+    of: dict[tuple[str, int], float] = {}
+    bends: dict[str, list] = {}
+    for b, q in ((ground.tracks[q["n"]], q) for q in tracks):
+        moves = np.array(q["moves_mm"]) / 1000.0
+        for k in (b.model, *b.riders):
+            p = ground.placed[k]
+            of |= dict.fromkeys(((p.dsf, r) for r in p.rows),
+                                round(float(b.at([p.foot_xy], moves)[0]), 3))
+        p = ground.placed[b.model]
+        bends.setdefault(p.dsf, []).append({
+            "corner": list(b.corner), "cell_m": b.cell_m, "cells": np.c_[
+                b.cells, q["moves_mm"]].tolist(), "rows": list(p.rows),
+            "own": of[p.dsf, p.rows[0]], "axes": [round(v, 6) for v in b.axes]})
+
+    def runs(name: str, k: int, a: int, b: int):
+        """The rows ``a`` to ``b`` by the shift of the structure ``k``, but
+        those with a move of their own."""
+        for own, rs in itertools.groupby(range(a, b + 1), lambda r: of.get((name, r))):
+            r = list(rs)
+            yield [r[0], r[-1], float(shifts[k]) if own is None else own]
     return {"file": ground.sha256, "shift": said, "dsfs": {
         name: {"sha256": d.sha256, "rows": d.rows, "msl_rows": d.msl_rows,
-               "runs": sorted([a, b, float(shifts[k])] for k, rs in d.fixed.items() for a, b in rs),
-               "joined": sorted([r, round(h + float(shifts[k]), 4)]
-                                for k, rows in d.joined.items() for r, h in rows)}
+               "runs": sorted(q for k, rs in d.fixed.items() for a, b in rs
+                              for q in runs(name, k, a, b)),
+               "joined": sorted([r, round(h + of.get((name, r), float(shifts[k])), 4)]
+                                for k, rows in d.joined.items() for r, h in rows),
+               **({"moves": sorted([r, of.get((name, r), float(shifts[k]))]
+                                   for k, rows in d.joined.items() for r, _h in rows)}
+                  if tracks else {}), **({"bends": bends[name]} if name in bends else {})}
         for name, d in sorted(ground.objects.items())}}
+
+
+def moves_of(dsf: _t.Mapping[str, _t.Any]) -> dict[int, float]:
+    """How far each row that moves stands off its author's height (``dsf``: its entry of
+    :func:`seat_rows`, of an airport with a rail track that tilts)."""
+    return {int(r): s for r, s in dsf["moves"]} | {
+        r: s for a, b, s in dsf["runs"] for r in range(int(a), int(b) + 1)}
+
+
+def bent_splits(dsf: _t.Mapping[str, _t.Any], seats: _t.Sequence[MslSeat], pack_root: str
+                ) -> tuple[tuple[MslSeat, ...], tuple[Split, ...], tuple, list[str]]:
+    """``(the seats left, the rows of tracks that tilt, their files, the files that
+    cannot be bent)``: each such row (``dsf``: :func:`seat_rows`' ``bends``) draws a
+    copy of its file bent with its plan (``airport/obj8_warp``), at its seat.  A track
+    with a file that does not parse keeps its seats, whole."""
+    from . import obj8_memo
+    from .obj8_split import BodyCut, split_obj8
+    from .pack import authored_source
+    at = {m.index: m for m in seats}
+    splits, files, stiff = [], {}, []
+    for g in dsf.get("bends", ()):
+        warp = (("grid", (*g["corner"], g["cell_m"]), tuple(map(tuple, g["cells"])),
+                 tuple(g["axes"]), g["own"]),)
+        drawn = []
+        for m in (at[int(r)] for r in g["rows"]):
+            path = authored_source(os.path.join(pack_root, *m.resource.split("/")))[0]
+            geom = obj8_memo.parse(path) if path and os.path.isfile(path) else None
+            comps = tuple(range(len(obj8_memo.components(geom)))) if geom is not None else ()
+            got = split_obj8(path, [BodyCut(0, comps, warp=warp)], m.resource,
+                             allow_single=True) if comps else None
+            if got is None or len(got.files) != 1 or not got.counts.get("warped"):
+                stiff.append(m.resource)
+                break
+            drawn.append((m, comps, got.files[0]))
+        for m, comps, f in drawn if len(drawn) == len(g["rows"]) else ():
+            files.setdefault(f.resource, f)
+            splits.append(Split(PlacementRef(
+                m.index, m.resource, m.lon, m.lat, m.heading_deg), (Body(
+                    "b0", "other", comps, Anchor(m.lon, m.lat, m.heading_deg), "a rail track "
+                    "that tilts between two complexes (RULINGS 2026-12-25b)", f.resource,
+                    surface_z=m.elevation, msl_z=m.elevation),)))
+            del at[m.index]
+    return tuple(at.values()), tuple(splits), tuple(files.values()), stiff
 
 
 def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSeat, ...]:

@@ -336,19 +336,26 @@ def _g9(pr: Products) -> dict:
 
 
 def _authored_seats(pr: Products) -> list:
-    """Per model of the sidecar the heights its rows' origins stand at."""
+    """Per model of the sidecar the heights its rows' origins stand at; none
+    for a model set down on the track it drives on (its author's file states no
+    height of it: ``airport/frame_riders.path_seats``)."""
+    from auto_patch_v2.airport.frame_riders import PATH_RIDER
     at: dict = {}
+    riding: set = set()
     for dsf, d in pr.rebake["authored_ground"]["dsfs"].items():
         at[dsf] = ([(a, b, s) for a, b, s in d["runs"]], {int(r): h for r, h in d["joined"]})
         q = pr.placements.get(os.path.splitext(os.path.basename(dsf))[0])
         if q is not None:           # (as the tile's DSF was written)
             at[dsf][1].update({int(m["index"]): float(m["elevation"]) for m in q["msl_seats"]})
+            riding.update((dsf, int(m["index"])) for m in q["msl_seats"]
+                          if m.get("why") == PATH_RIDER)
     out = []
     for m in _models(pr):
         runs, by = at.get(m["dsf"], ((), {}))
         base = m["z"] if m["agl"] is None else (m["ours_at_zero"] or 0.0) + m["agl"]
         out.append([by[r] if r in by else base + next(
-            (s for a, b, s in runs if a <= r <= b), 0.0) for r in m["rows"]])
+            (s for a, b, s in runs if a <= r <= b), 0.0)
+            for r in m["rows"] if (m["dsf"], r) not in riding])
     return out
 
 
@@ -364,7 +371,12 @@ def _g10_g11(pr: Products) -> tuple:
         return no, no
     if "models" not in (pr.authored or {}):
         raise SystemExit("group_integrity: the patch sidecar records no model of the author's")
-    models, seats = _models(pr), _authored_seats(pr)
+    every = _models(pr)
+    models, seats = [], []
+    for m, s in zip(every, _authored_seats(pr), strict=True):
+        if s:
+            models.append(m)
+            seats.append(s)
     a = pr.authored
     move = {int(k): float(v) for k, v in {**a["shifts"], **a.get("alone", {})}.items()}
     off = [(m, max((h - m["z"] - move[m["structure"]] for h in s), key=abs))
@@ -376,6 +388,7 @@ def _g10_g11(pr: Products) -> tuple:
             if None not in (m["ours"], m["over_his"])]
     out = sorted((f for f in foot if abs(f[0]) > FOOT_M), key=lambda f: -abs(f[0]))
     return ({"n": len(apart), "measured": True, "models": len(models),
+             "on_their_track": len(every) - len(models),
              "complexes": len({m["structure"] for m in models}),
              "worst": sorted(apart, key=lambda w: -abs(w["gap_m"]))},
             {"n": len(out), "measured": True, "feet": len(foot),

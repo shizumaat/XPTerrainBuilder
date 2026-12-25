@@ -440,6 +440,10 @@ class Bend:
         return _fields_of(self)
 
 
+#: two levels nearer than this in height are no step for a wall to stand at (m)
+STEP_RISE_M = 0.2
+
+
 @_dc.dataclass(frozen=True)
 class Ground:
     """A pack's authored ground (schema 2)."""
@@ -504,6 +508,10 @@ class Ground:
     #: cells (``airport/wall_sides.sides_on_ground``)
     stood: tuple[_t.Any, ...] = ()
     retaining: tuple[_t.Any, ...] = ()
+    #: THE WALLS OF ALL HIS MODELS where a level of the ground ends, a wall that is part of
+    #: a larger model too (``airport/authored_ground.with_walls``): ``(the upright solid
+    #: triangles as placed (n, 3, 3), the structure each moves with (n,))``
+    walls: "tuple[np.ndarray, np.ndarray] | None" = None
     #: the rail tracks that tilt between two complexes
     tracks: tuple[Bend, ...] = ()
 

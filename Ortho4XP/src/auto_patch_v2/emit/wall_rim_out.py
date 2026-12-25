@@ -10,16 +10,53 @@ at the rim's height (OTHH basin 7: patch -0.74 m, drawn 3.96 m).  The floor
 stays on its line -- moved, it stood in front of the face (a ``wall_face_step``
 row each, lwall6) -- and the RIM yields: a vertex is inserted on the segment
 abreast of the floor vertex, a DSF cell diagonal outward (away from the floor),
-at the segment's own height.  Nothing moves but the rim, and it moves out."""
+at the segment's own height.  Nothing moves but the rim, and it moves out.
+
+THE STEP IS INSIDE THE WALL (owner RULINGS 2026-12-24b: the ground runs flat to the foot
+of each wall; #2356).  Where a pack ships its ground, the map leaves a strip between a
+level and the higher one beside it, and the mesh fills it: the step is drawn wherever the
+strip lies, up to a metre in FRONT of the wall (MEASURED KPHX: 2,663 m2 of steep ground in
+front of walls).  :class:`StepAtWall` draws the strip at the face his model shows to the
+low side (``planar/cut_lines.strip_faces`` over ``Ground.walls``: a wall that is part of a
+terminal too): the lower level grows to LOW, a DSF cell behind the face, and the strip,
+with its rim, runs on to HIGH where the higher level lies in front of it.  Only plan
+moves: a new corner takes the height of the edge it is on.  No aircraft pavement and no
+graded strip gives way; every refusal is counted with its reason.  A level the authored
+file itself ends in a wall goes onto that wall's lines first (``emit/wall_weld``), which
+alone reads its outer top edge.
+"""
 from __future__ import annotations
 
+import collections
+import dataclasses as _dc
+import math
 import typing as _t
 
-from shapely.geometry import LineString, Point, Polygon
+import numpy as np
+import shapely
+from shapely.geometry import LineString, MultiLineString, Point, Polygon
 
-__all__ = ["RimOffFloor"]
+from ..airport.cut_faces import _CutTriangles
+from ..airport.object_floor import FLOOR_REF, FLOOR_WALL_REF
+from ..geom.authored_ground import STEP_RISE_M
+from ..geom.dsf_cell import cell_diagonal_m
+from ..geom.parts import line_parts, polygon_parts_with_area
+from ..law.tables import pavement_roles, role_side
+from ..model.frame import Frame
+from ..model.structures import CutFace, WalledCut
+from ..planar.cut_lines import strip_faces
+from .graded import RIM_KIND
+from .ring_fold import ring_is_simple, written_at
+from .surface import SurfaceVertex
+
+__all__ = ["RimOffFloor", "StepAtWall"]
 
 _Key = tuple[str, int]
+
+#: the grid the strips are cut on (m): finer than any line of the map
+_GRID_M = 1e-3
+#: a contact of two faces shorter than this is a corner
+_TOUCH_M = 0.05
 
 
 class RimOffFloor:
@@ -70,3 +107,462 @@ class RimOffFloor:
             before = self.rep.inserted
             self._put(name, "rim", a, b, [p for _u, p in sorted(at)])
             self.rep.off_floor += self.rep.inserted - before
+
+
+def _gridded(g) -> _t.Any:
+    """``g`` on the grid, its next operations at full precision (GEOS buffers a shape that
+    is told its grid ON that grid: a narrow strip less half a cell came out empty)."""
+    return shapely.set_precision(shapely.set_precision(g, _GRID_M), 0.0)
+
+
+def _area(*of) -> _t.Any:
+    """The plan ``of`` cover together, on the grid; its polygons alone."""
+    parts = [p for g in of for p in polygon_parts_with_area(g)]
+    parts = polygon_parts_with_area(shapely.set_precision(
+        shapely.union_all(parts, grid_size=_GRID_M), 0.0))
+    return parts[0] if len(parts) == 1 else shapely.MultiPolygon(parts)
+
+
+def _less(a, b) -> _t.Any:
+    return _area(shapely.difference(_area(a), _area(b), grid_size=_GRID_M))
+
+
+def _both(a, b) -> _t.Any:
+    return _area(shapely.intersection(_area(a), _area(b), grid_size=_GRID_M))
+
+
+def _closed(ids: _t.Sequence[int]) -> list[tuple[int, int]]:
+    return list(zip(ids, [*ids[1:], *ids[:1]], strict=True))
+
+
+def _despiked(ids: _t.Sequence[int]) -> list[int]:
+    """The ring ``ids`` without a way out and back again."""
+    out, k = list(ids), 0
+    while k < len(out) and len(out) > 3:
+        after = (k + 1) % len(out)
+        if out[k - 1] == out[k]:
+            out.pop(k)
+        elif out[k - 1] == out[after]:
+            for i in sorted((k, after), reverse=True):
+                out.pop(i)
+            k = max(0, k - 2)
+        else:
+            k += 1
+    return out
+
+
+@_dc.dataclass
+class _Strip:
+    """The ground left open between the level ``ref`` and what stands higher beside it."""
+
+    plan: _t.Any
+    ref: str
+    #: the rims that bound it (none: a gap the map left between two levels)
+    rims: list[int]
+    was: _t.Any = None
+    #: the walls it is drawn at
+    faces: list[CutFace] = _dc.field(default_factory=list)
+
+
+class StepAtWall:
+    """One surface's strips drawn at the walls (module doc)."""
+
+    def __init__(self, surface, walls: tuple[np.ndarray, np.ndarray], shift: _t.Mapping, law):
+        self.surface = surface
+        self.to_xy, self.to_ll = Frame(surface.icao, surface.origin, surface.identity_dp,
+                                       surface.crs).transformers()
+        self.xy = {v.id: self.to_xy(v.ll[1], v.ll[0]) for v in surface.vertices}
+        self.z = {v.id: v.z for v in surface.vertices}
+        self.rings = {f.id: [list(f.ring), *map(list, f.holes)] for f in surface.faces}
+        self.ref = {f.id: f.ref.split("#")[0] for f in surface.faces}
+        rims = [b for b in surface.breaklines if b.kind == RIM_KIND and len(b.vertices) > 1]
+        self.rims = {b.id: list(b.vertices) for b in rims}
+        self.rim_ref = {b.id: b.ref.split("#")[0].split("@")[0].replace(
+            FLOOR_WALL_REF, FLOOR_REF, 1) for b in rims}
+        still = {*(r for r in pavement_roles(law) if role_side(law, r) == "airside"),
+                 "graded_strip"}
+        self.still = {f.id for f in surface.faces if f.role in still}
+        self.s = cell_diagonal_m(float(surface.origin[0]))
+        self.step = float(law.tables.emit.identity.min_distinct_spacing_m)
+        self.thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+        #: less than this left over of a face or a strip is a crumb of it
+        self.crumb = float(law.tables.structures.cutout.ring_floor_m) ** 2
+        tris, who = walls
+        up = np.zeros((len(tris), 1, 3))
+        up[:, 0, 2] = [float(shift.get(int(k), 0.0)) for k in who]
+        self.tris = _CutTriangles(tris + up, float(
+            law.tables.structures.walled_plate.wall_normal_y_max))
+        self.said: collections.Counter = collections.Counter()
+        self.first = self.next_id = max(self.xy) + 1
+        self.at: dict[tuple[int, int], int] = {}
+        for i, p in self.xy.items():
+            self.at.setdefault(self._cell(p), i)
+        #: what each changed strip was drawn at, and per vertex gone the one beside it
+        self.cuts: list[WalledCut] = []
+        self.gone: dict[int, int] = {}
+
+    @staticmethod
+    def _cell(p) -> tuple[int, int]:
+        return round(p[0] / _GRID_M), round(p[1] / _GRID_M)
+
+    def _line(self, ids: _t.Sequence[int]) -> LineString:
+        return LineString([self.xy[i] for i in ids])
+
+    def _height(self, runs: _t.Iterable[_t.Sequence[int]], p) -> float:
+        """The height at ``p`` of the nearest of the vertex runs."""
+        p = Point(p)
+        run, line = min(((r, self._line(r)) for r in runs), key=lambda q: q[1].distance(p))
+        along = np.r_[0.0, np.cumsum(np.hypot(*np.diff(np.array(line.coords), axis=0).T))]
+        return float(np.interp(line.project(p), along, [self.z[i] for i in run]))
+
+    # -- the strips -----------------------------------------------------------------------
+    def _strips(self) -> list[_Strip]:
+        """The ground no face covers beside a rim, on the grid."""
+        rims = shapely.STRtree([self._line(v) for v in self.rims.values()])
+        plans = {f: Polygon([self.xy[i] for i in r[0]], [[self.xy[i] for i in h] for h in r[1:]])
+                 for f, r in self.rings.items()}
+        self.ids = [f for f, g in plans.items()
+                    if len(rims.query(g, "dwithin", distance=self.thick + self.step))]
+        self.plan = {f: _gridded(plans[f]) for f in self.ids}
+        self.was = dict(self.plan)
+        self.tree = shapely.STRtree([self.plan[f] for f in self.ids])
+        edges = {(min(e), max(e)) for r in [
+            *(_closed(q) for f in self.ids for q in self.rings[f]),
+            *(zip(v, v[1:], strict=False) for v in self.rims.values())] for e in r if e[0] != e[1]}
+        lines = shapely.linestrings([[self.xy[a], self.xy[b]] for a, b in sorted(edges)])
+        cells = [_gridded(c) for c in shapely.get_parts(shapely.polygonize(
+            shapely.get_parts(shapely.union_all(lines, grid_size=_GRID_M))))]
+        covered = set(self.tree.query(shapely.point_on_surface(cells), "intersects")[0].tolist())
+        names = list(self.rims)
+        out = []
+        for i, cell in enumerate(cells):
+            if i in covered or cell.is_empty:
+                continue
+            by = self._beside(cell)
+            own = [names[int(j)] for j in rims.query(cell, "dwithin", distance=_GRID_M)]
+            own = [b for b in own if _gridded(self._line(self.rims[b])).intersection(
+                cell.boundary).length > _TOUCH_M]
+            refs = {self.rim_ref[b] for b in own} & {self.ref[f] for f in by}
+            if not own and len(by) > 1 and 2.0 * cell.area < self.thick * cell.length / 2.0:
+                z = {f: self._level([f], cell) for f in by if self.ref[f].startswith(FLOOR_REF)}
+                refs = {self.ref[min(z, key=z.get)]} if z else set()
+            out += [_Strip(cell, ref, [b for b in own if self.rim_ref[b] == ref], cell)
+                    for ref in sorted(refs)]
+        return out
+
+    def _beside(self, cell) -> list[int]:
+        """The faces with an edge on ``cell``."""
+        return [f for f in self._about(cell)
+                if self.plan[f].intersection(cell).length > _TOUCH_M]
+
+    def _about(self, g) -> list[int]:
+        """The faces that can have ground on ``g`` (the tree holds them as they were read, and
+        each has grown by a wall's thickness at most)."""
+        return [self.ids[int(i)] for i in self.tree.query(g, "dwithin", distance=self.thick)]
+
+    def _level(self, faces: _t.Iterable[int], cell) -> float:
+        """The mean height of the corners ``faces`` have on ``cell``."""
+        ids = np.array([i for f in faces for q in self.rings[f] for i in q])
+        if not len(ids):
+            return math.inf
+        on = ids[shapely.dwithin(shapely.points([self.xy[i] for i in ids]), cell, 0.02)]
+        return float(np.mean([self.z[i] for i in on])) if len(on) else math.inf
+
+    def _walls(self, strip: _Strip, floors: _t.Sequence[int]
+               ) -> tuple[list[CutFace], list[LineString], _t.Any]:
+        """``(the faces the models show along strip, the ways to them, what lies up the step
+        from the strip's edge there)`` (``planar/cut_lines.strip_faces``)."""
+        ends = np.array([e for f in floors for q in self.rings[f] for e in _closed(q)])
+        lines = shapely.linestrings([[self.xy[a], self.xy[b]] for a, b in ends.tolist()])
+        near = shapely.dwithin(lines, strip.plan, self.thick)
+        ends, lines = ends[near], shapely.STRtree(lines[near])
+        # (nor is a rim between two strips the higher level's edge)
+        own = shapely.union_all([*lines.geometries, *(
+            self.strips[int(i)].plan.boundary for i in self.over.query(strip.plan, "intersects")
+            if self.strips[int(i)].was is not strip.was)]).buffer(2.0 * _GRID_M)
+
+        def lower(p) -> float:
+            return self._height([ends[int(lines.nearest(Point(p)))].tolist()], p)
+        plan = shapely.orient_polygons(strip.plan)
+        out, ways, above = [], [], []
+        for r in (plan.exterior, *plan.interiors):
+            ring = list(r.coords)[:-1]
+            z = [self.z.get(self.at.get(self._cell(p)), math.nan) for p in ring]
+            upper = [None if own.contains(LineString([ring[k], ring[(k + 1) % len(ring)]]))
+                     else (z[k], z[(k + 1) % len(ring)]) for k in range(len(ring))]
+            faces, to = strip_faces(ring, upper, lower, self.tris, self.s, self.step, self.thick,
+                                    STEP_RISE_M)
+            out += faces
+            ways += [LineString(w) for w in to if w[0] != w[1]]
+            line, at = LineString([*ring, *ring, ring[0]]), np.sort(
+                [r.project(Point(p)) for p, _foot in to])
+            above += [shapely.ops.substring(line, max(0.0, t[0] - 0.5 * self.step),
+                                            t[-1] + 0.5 * self.step)
+                      for t in np.split(at, np.flatnonzero(np.diff(at) > self.step + _GRID_M) + 1)
+                      if len(t)]
+        return out, ways, _area(*(shapely.make_valid(q.buffer(
+            -self.thick, single_sided=True, join_style="mitre")) for q in above))
+
+    # -- the step ------------------------------------------------------------------------
+    def _draw(self, k: int) -> None:
+        """Strip ``k`` at its walls: the higher faces give way behind them, then its own
+        level grows to them."""
+        strip = self.strips[k]
+        by = self._beside(strip.plan)
+        floors = [f for f in by if self.ref[f] == strip.ref]
+        if not floors:
+            self.said["the level has no edge on it"] += 1
+            return
+        faces, ways, above = self._walls(strip, floors)
+        if not faces:
+            self.said["no wall stands there"] += 1
+            return
+        level = self._level(floors, strip.plan)
+        upper = [f for f in by if f not in floors and f not in self.still
+                 and self._level([f], strip.plan) > level + STEP_RISE_M]
+        behind = [q for f in faces for q in line_parts(LineString(f.low).offset_curve(
+            -2.0 * self.s, join_style="mitre"))]
+        # (a wall behind ground that stays: the step stays in front of that ground too)
+        stays = _area(*(self.plan[f] for f in by if f in self.still))
+        shut = [w.buffer(0.5 * self.step + self.s, cap_style="square") for w in ways
+                if w.intersects(stays)]
+        back = self._rim_back(strip, upper, _area(stays.buffer(2.0 * self.s, join_style="mitre"),
+                                                  *shut), _both(self._front(behind), above))
+        band = [q.buffer(-2.0 * self.s, single_sided=True, join_style="mitre")
+                for q in (LineString(f.low) for f in faces)]
+        on = self._floor_on(strip, floors, _less(
+            self._front(LineString(f.low) for f in faces), _area(*map(shapely.make_valid, band))))
+        if not (back or on):
+            return
+        strip.faces = faces
+        for other in self.strips:           # (the same ground beside another level)
+            if other.was is strip.was:
+                other.plan = strip.plan
+
+    def _front(self, lines: _t.Iterable) -> _t.Any:
+        """What lies within a wall's greatest thickness on the low side of ``lines``."""
+        return _area(*(shapely.make_valid(q.buffer(
+            self.thick, single_sided=True, join_style="mitre")) for q in lines))
+
+    def _opened(self, g):
+        """``g`` less what no DSF cell could tell from a line."""
+        return _both(g.buffer(-self.s / 2.0, join_style="mitre").buffer(
+            self.s / 2.0 + _GRID_M, join_style="mitre", mitre_limit=3.0), g)
+
+    def _refused(self, what: str, new: _t.Mapping[int, _t.Any]) -> bool:
+        """Do the changed faces ``new`` stay one piece each, and most of them?"""
+        for f, g in new.items():
+            why = ("comes apart" if g.geom_type != "Polygon" or not g.is_valid else
+                   "closes on itself" if len(g.interiors) != len(self.plan[f].interiors) else
+                   "is taken up" if g.area < 0.3 * self.plan[f].area else "")
+            if why:
+                self.said[f"{what} {why}"] += 1
+                return True
+        return False
+
+    def _rim_back(self, strip: _Strip, upper: _t.Sequence[int], keep, room) -> bool:
+        """The strip runs on under the higher faces ``upper`` as far as ``room``, clear of
+        ``keep``."""
+        others = [self.plan[f] for f in self._about(room) if f not in upper]
+        taken = [self.strips[int(i)].plan
+                 for i in self.over.query(room, "dwithin", distance=self.thick)]
+        done = False
+        for part in polygon_parts_with_area(self._opened(_less(room, _area(
+                keep, strip.plan, *others, *taken)))):
+            if part.intersection(strip.plan.boundary).length < 0.2:
+                continue
+            for f in upper:             # (what it would leave of a face as crumbs goes too)
+                left = sorted(polygon_parts_with_area(_less(self.plan[f], part)),
+                              key=lambda g: g.area)[:-1]
+                if left and sum(g.area for g in left) < self.crumb:
+                    part = _area(part, *left)
+            new = {f: g for f in upper for g in [_less(self.plan[f], part)]
+                   if not g.equals(self.plan[f])}
+            plan = _area(strip.plan, part)
+            if part.geom_type != "Polygon" or plan.geom_type != "Polygon":
+                self.said["the strip comes apart"] += 1
+            elif not self._refused("the higher level", new):
+                self.plan.update(new)
+                strip.plan, done = plan, True
+                self.said["rim back"] += 1
+        return done
+
+    def _floor_on(self, strip: _Strip, floors: _t.Sequence[int], room) -> bool:
+        """The lower level's faces ``floors`` grow over the strip as far as ``room``, two
+        cells short of the strip's far side."""
+        edge = shapely.union_all([self.plan[f].boundary for f in floors]).buffer(_GRID_M)
+        far = strip.plan.boundary.difference(edge).buffer(2.0 * self.s, join_style="mitre")
+        done = False
+        for f in floors:
+            along = line_parts(shapely.line_merge(MultiLineString(line_parts(
+                self.plan[f].boundary.intersection(strip.plan.boundary, grid_size=_GRID_M)))))
+            if not along:
+                continue
+            grown = _both(_area(*(q.buffer(self.thick, cap_style="flat", join_style="mitre")
+                                  for q in along)), strip.plan)
+            for part in polygon_parts_with_area(self._opened(_less(_both(grown, room), far))):
+                if part.intersection(self.plan[f]).length < 0.2:
+                    continue
+                part = self._with_crumbs(self.plan[f], part)
+                new = _area(self.plan[f], part)
+                if not self._refused("the lower level", {f: new}):
+                    self.plan[f] = new
+                    strip.plan, done = _less(strip.plan, part), True
+                    self.said["floor on"] += 1
+        return done
+
+    def _with_crumbs(self, floor, part):
+        """``part`` with the crumbs of the strip ``floor`` would close round with it."""
+        new = _area(floor, part)
+        if new.geom_type != "Polygon" or len(new.interiors) <= len(floor.interiors):
+            return part
+        was = shapely.MultiPoint([Polygon(q).representative_point() for q in floor.interiors])
+        holes = [Polygon(q) for q in new.interiors]
+        return _area(part, *(h for h in holes if h.area < self.crumb and not h.intersects(was)))
+
+    # -- the surface ---------------------------------------------------------------------
+    def drawn(self):
+        """The surface with every strip at its walls; the same object where none is."""
+        self.strips = self._strips()
+        if not self.strips:
+            return self.surface
+        self.over = shapely.STRtree([s.plan for s in self.strips])
+        for k in range(len(self.strips)):
+            self._draw(k)
+        drawn = [s for s in self.strips if s.faces]
+        self.cuts = [WalledCut(f"{s.ref}@{k}", s.ref, FLOOR_WALL_REF + s.ref[len(FLOOR_REF):],
+                               tuple(s.was.exterior.coords)[:-1], tuple(s.faces))
+                     for k, s in enumerate(drawn)]
+        return self._result(drawn) if drawn else self.surface
+
+    def _ids(self, ring, runs: _t.Sequence[_t.Sequence[int]]) -> list[int]:
+        """The vertices of the plan ``ring``, a new one at the height of ``runs`` there."""
+        out = []
+        for p in list(ring.coords)[:-1]:
+            i = self.at.get(self._cell(p))
+            if i is None:
+                i, self.next_id = self.next_id, self.next_id + 1
+                self.at[self._cell(p)], self.xy[i] = i, p
+                self.z[i] = self._height(runs, p)
+            out.append(i)
+        return out
+
+    def _cornered(self, ids: _t.Sequence[int]) -> list[int]:
+        """The ring ``ids`` without the new vertices it runs straight on through."""
+        out = list(ids)
+        for i in [i for i in ids if i >= self.first]:
+            k = out.index(i)
+            if len(out) > 3 and self._line((out[k - 1], out[(k + 1) % len(out)])).dwithin(
+                    Point(self.xy[i]), 1.5 * _GRID_M):
+                out.pop(k)
+        return out
+
+    def _level_with_still(self, fresh: _t.Iterable[int]) -> None:
+        """A new vertex on an edge of ground that stays is at that edge's height."""
+        edges = [e for f in self.ids if f in self.still for q in self.rings[f] for e in _closed(q)]
+        tree = shapely.STRtree([self._line(e) for e in edges])
+        for i in fresh:
+            on = tree.query(Point(self.xy[i]), "dwithin", distance=2.0 * _GRID_M)
+            if len(on):
+                self.z[i] = self._height([edges[int(on[0])]], self.xy[i])
+
+    def _through(self, ids: _t.Sequence[int], fresh: list[int], tree) -> list[int]:
+        """The ring ``ids`` through every new vertex on its edges."""
+        out = []
+        for a, b in _closed(ids):
+            out.append(a)
+            line = self._line((a, b))
+            on = {fresh[int(i)]: 0.0 for i in tree.query(line, "dwithin", distance=1.5 * _GRID_M)}
+            on = {i: line.project(Point(self.xy[i])) for i in on if i not in ids}
+            out += [i for i, t in sorted(on.items(), key=lambda q: q[1])
+                    if _GRID_M < t < line.length - _GRID_M]
+        return _despiked(out)
+
+    def _result(self, drawn: _t.Sequence[_Strip]):
+        old = {f: self.rings[f] for f in self.ids}
+        new = {f: [self._ids(q, [[*r, r[0]] for r in old[f]]) for q in (g.exterior, *g.interiors)]
+               for f, g in self.plan.items() if not g.equals(self.was[f])}
+        bounds = {k: [self._ids(q, [self.rims[b] for b in s.rims])
+                      for p in polygon_parts_with_area(s.plan) for q in (p.exterior, *p.interiors)]
+                  for k, s in enumerate(drawn) if s.rims}
+        new = {f: [self._cornered(q) for q in v] for f, v in new.items()}
+        bounds = {k: [self._cornered(q) for q in v] for k, v in bounds.items()}
+        fresh = sorted({i for v in (*new.values(), *bounds.values()) for q in v for i in q
+                        if i >= self.first})
+        self._level_with_still(fresh)
+        tree = shapely.STRtree([Point(self.xy[i]) for i in fresh])
+        for f in self.ids:
+            rings = new.get(f, old[f])
+            if f in new or len(tree.query(self.plan[f].boundary, "dwithin",
+                                          distance=1.5 * _GRID_M)):
+                self.rings[f] = [self._through(q, fresh, tree) for q in rings]
+        rims = self._rims(drawn, {k: [self._through(q, fresh, tree) for q in v]
+                                  for k, v in bounds.items()})
+        live = {i for r in self.rings.values() for q in r for i in q} | {
+            i for b in rims for i in b.vertices}
+        self._note_gone(old, live)
+        verts = [v for v in self.surface.vertices if v.id in live] + [
+            SurfaceVertex(i, self.to_ll(*self.xy[i]), self.z[i]) for i in fresh if i in live]
+        return _dc.replace(self.surface, vertices=tuple(verts), breaklines=tuple(rims), faces=tuple(
+            _dc.replace(f, ring=tuple(self.rings[f.id][0]),
+                        holes=tuple(map(tuple, self.rings[f.id][1:]))) for f in self.surface.faces))
+
+    def _rims(self, drawn: _t.Sequence[_Strip], bounds: _t.Mapping[int, list]) -> list:
+        """Every breakline, the rims of the strips ``drawn`` along what bounds them now
+        (``bounds``) and is no edge of the lower level."""
+        level: dict[str, set] = collections.defaultdict(set)
+        for f in self.ids:
+            level[self.ref[f]] |= {frozenset(e) for q in self.rings[f] for e in _closed(q)}
+        edges = {b: {frozenset(e) for e in zip(v, v[1:], strict=False)}
+                 for b, v in self.rims.items()}
+        changed = set()
+        for k, rings in bounds.items():
+            strip = drawn[k]
+            was = strip.was.boundary.buffer(2.0 * _GRID_M)
+            rim = shapely.union_all([self._line(tuple(e)) for b in strip.rims
+                                     for e in edges[b]]).buffer(2.0 * _GRID_M)
+            for b in strip.rims:
+                edges[b] = {e for e in edges[b] if not was.contains(self._line(tuple(e)))}
+            # (along what bounded the strip and was no rim there is none now)
+            edges[strip.rims[0]] |= {
+                e for e in {frozenset(e) for q in rings for e in _closed(q)} - level[strip.ref]
+                if rim.contains(line := self._line(tuple(e))) or not was.contains(line)}
+            changed |= set(strip.rims)
+        # (a rim of another level the ground now runs over is none)
+        over = _area(*(_less(g, self.was[f]) for f, g in self.plan.items()
+                       if g is not self.was[f])).buffer(-2.0 * _GRID_M)
+        shapely.prepare(over)
+        for b in edges:
+            under = {e for e in edges[b] if over.intersects(self._line(tuple(e)))}
+            if under:
+                edges[b] -= under
+                changed.add(b)
+        out, free = [], max((b.id for b in self.surface.breaklines), default=0) + 1
+        for b in self.surface.breaklines:
+            if b.id not in changed:
+                out.append(b)
+                continue
+            name = {self.xy[i]: i for e in edges[b.id] for i in e}
+            runs = line_parts(shapely.line_merge(MultiLineString(
+                [self._line(tuple(e)) for e in edges[b.id] if len(e) == 2])))
+            for k, run in enumerate(runs):
+                out.append(_dc.replace(b, id=free if k else b.id,
+                                       vertices=tuple(name[q] for q in run.coords)))
+                free += k > 0
+        return out
+
+    def _note_gone(self, old: _t.Mapping[int, list], live: _t.Collection[int]) -> None:
+        """:attr:`gone`, and the rings that would not be read back whole."""
+        for f, rings in old.items():
+            lost = {i for q in rings for i in q} - live - self.gone.keys()
+            now = [i for q in self.rings[f] for i in q]
+            for i in lost:
+                self.gone[i] = min(now, key=lambda j, i=i: math.dist(self.xy[i], self.xy[j]))
+            if self.rings[f] is not rings and not all(ring_is_simple(written_at(
+                    [self.to_ll(*self.xy[i]) for i in q], self.surface)) for q in self.rings[f]):
+                self.said["RING FOLDED"] += 1
+
+    def line(self, icao: str) -> str:
+        return (f"[{icao}] step at the wall (#2356): {len(self.cuts)} of {len(self.strips)} "
+                f"strip(s) drawn at {sum(len(c.faces) for c in self.cuts)} wall(s) of the models; "
+                + ", ".join(f"{k} {n}" for k, n in sorted(self.said.items())))

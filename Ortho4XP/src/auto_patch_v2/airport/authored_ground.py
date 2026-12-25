@@ -32,11 +32,11 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from ..geom.fixed_overlay import canonical_union
 from ..geom.authored_ground import (
     NEAR_M,
     SLOPE,
     STEP_M,
+    STEP_RISE_M,
     Deck,
     DsfRows,
     Ground,
@@ -44,6 +44,7 @@ from ..geom.authored_ground import (
     on_triangles,
 )
 from ..geom.deck_end_edge import end_edge
+from ..geom.fixed_overlay import canonical_union
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rectangle_axes
@@ -791,6 +792,38 @@ class Models:
             up = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
             out.append(q[np.abs(up[:, 2]) > _FLAT * np.linalg.norm(up, axis=1)])
         return np.concatenate(out)
+
+
+def with_walls(ground: Ground, models: "Models", law) -> tuple[Ground, str]:
+    """``(ground, its log line)`` with the upright faces of his models that stand where a
+    level of the ground ends (:attr:`Ground.walls`): what a step between two levels is
+    drawn at (``emit/wall_rim_out``).  ``stood`` holds the models that are one straight
+    wall as a whole; MEASURED KPHX: 95 % of the ground drawn in front of a wall we had no
+    record of stood at a face inside a terminal, a garage or a bridge."""
+    steep = float(law.tables.structures.walled_plate.wall_normal_y_max)
+    reach = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    edges = shapely.STRtree([ln for s in ground.ground() for ln in shapely.get_parts(
+        shapely.segmentize(s.polygon.boundary, 10.0 * reach)).tolist()])
+    models.read((p.dsf, p.rows) for p in ground.placed)
+    tris, who = [np.zeros((0, 3, 3))], [np.zeros(0, int)]
+    for p in ground.placed:
+        for row in p.rows:
+            v, f = models.faces(p.dsf, row, p.z)
+            t = v[f]
+            up = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+            t = t[(np.abs(up[:, 2]) < steep * np.linalg.norm(up, axis=1))
+                  & (np.ptp(t[..., 2], axis=1) > STEP_RISE_M)]
+            if not len(t) or not len(edges.query(shapely.box(
+                    *t[..., :2].min((0, 1)), *t[..., :2].max((0, 1))), "dwithin", distance=reach)):
+                continue
+            box = shapely.box(*t[..., :2].min(1).T, *t[..., :2].max(1).T)
+            t = t[np.unique(edges.query(box, "dwithin", distance=reach)[0])]
+            tris.append(t)
+            who.append(np.full(len(t), p.group))
+    got = np.concatenate(tris).astype(np.float32), np.concatenate(who)
+    return _dc.replace(ground, walls=got), (
+        f"{len(got[0])} upright faces of {len(tris) - 1} model(s) stand where a level of the "
+        "ground ends")
 
 
 def deck_ends(models: "Models", routes: _t.Iterable, law) -> _t.Callable:

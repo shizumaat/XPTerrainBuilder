@@ -1,0 +1,195 @@
+"""Twin for the step drawn at the walls of the pack's models (#2356; owner RULINGS
+2026-12-24b; ``emit/wall_rim_out.StepAtWall`` over ``Ground.walls``, read by
+``planar/cut_lines.strip_faces``): a wall that is part of a larger model, a wall's end, a
+corner, three levels, and a wall with aircraft pavement over it."""
+from __future__ import annotations
+
+import math
+from types import SimpleNamespace as NS
+
+import numpy as np
+import pytest
+from auto_patch_v2.airport import authored_ground as AG
+from auto_patch_v2.emit import wall_weld as WW
+from auto_patch_v2.emit.ring_fold import ring_folds
+from auto_patch_v2.emit.surface import (
+    GradedSurface,
+    SurfaceBreakline,
+    SurfaceFace,
+    SurfaceVertex,
+)
+from auto_patch_v2.geom.dsf_cell import cell_diagonal_m
+from auto_patch_v2.law import Law
+from auto_patch_v2.model.frame import Frame
+from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import unary_union
+
+LAW, FRAME = Law.for_airport("XXXX"), Frame("XXXX", (45.41, 7.41), 11)
+S = cell_diagonal_m(45.41)
+TO_XY, TO_LL = FRAME.transformers()
+
+
+def _surface(faces, rims):
+    """``faces``: ``(role, ref, polygon, height)``; ``rims``: ``(ref, points, height)``."""
+    ids, verts = {}, []
+
+    def ring(pts, z):
+        out = []
+        for p in pts:
+            key = (round(p[0], 6), round(p[1], 6))
+            if key not in ids:
+                ids[key] = len(ids)
+                verts.append(SurfaceVertex(ids[key], TO_LL(*p), z))
+            out.append(ids[key])
+        return tuple(out)
+    fs = tuple(SurfaceFace(k, role, ref, ring(g.exterior.coords[:-1], z),
+                           tuple(ring(h.coords[:-1], z) for h in g.interiors), "groundside")
+               for k, (role, ref, g, z) in enumerate(faces))
+    bs = tuple(SurfaceBreakline(k, "structure_rim", ref, ring(pts, z))
+               for k, (ref, pts, z) in enumerate(rims))
+    return GradedSurface("XXXX", "icao", FRAME.origin, FRAME.crs, FRAME.identity_dp,
+                         tuple(verts), fs, bs, {})
+
+
+def _wall(a, b, low, high):
+    """The two triangles of an upright face ``a``-``b`` drawn to the LEFT of that way."""
+    p, q, r, s = (*a, low), (*b, low), (*b, high), (*a, high)
+    return [(p, q, r), (p, r, s)]
+
+
+def _building(plan, low, high):
+    """The outside walls of a model over ``plan``, and the floor it is one piece with."""
+    ring = list(plan.exterior.coords)[::-1] if plan.exterior.is_ccw else plan.exterior.coords
+    tris = [t for a, b in zip(ring, ring[1:], strict=False) for t in _wall(a, b, low, high)]
+    x0, y0, x1, y1 = plan.bounds
+    return [*tris, ((x0, y0, high), (x1, y0, high), (x1, y1, high))]
+
+
+def _drawn(surf, tris, shift=0.0):
+    steep = float(LAW.tables.structures.walled_plate.wall_normal_y_max)
+    t = np.array(tris, float) - [0.0, 0.0, shift]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    t = t[np.abs(n[:, 2]) < steep * np.linalg.norm(n, axis=1)]
+    said = []
+    got = WW.wall_welded(surf, NS(basins=[], authored_shift={1: shift}, authored_ground=NS(
+        walls=(t, np.ones(len(t), int)))), NS(icao="XXXX", frame=FRAME), LAW, said.append)
+    after = got.surface
+    z = {v.id: v.z for v in surf.vertices}
+    assert all(v.z == z.get(v.id, v.z) for v in after.vertices) and not ring_folds(after)
+    ll = {v.id: v.ll for v in surf.vertices}
+    assert all(v.ll == ll.get(v.id, v.ll) for v in after.vertices)
+    return got, _plans(after), said[0]
+
+
+def _plans(surf):
+    xy = {v.id: TO_XY(v.ll[1], v.ll[0]) for v in surf.vertices}
+    return {f.id: Polygon([xy[i] for i in f.ring], [[xy[i] for i in h] for h in f.holes])
+            for f in surf.faces} | {
+        "rim": unary_union([LineString([xy[i] for i in b.vertices]) for b in surf.breaklines])}
+
+
+FLOOR, WALL = "object_floor:ag1.0", "object_floor_wall:ag1.0@0"
+
+
+def _step(upper_role="object_pad", upper_ref="object_floor:ag1.7"):
+    """A floor at 0 m south of y = 0, a pad at 4 m north of y = 1, the strip between."""
+    return _surface([("object_pad", FLOOR, box(0, -20, 40, 0), 0.0),
+                     (upper_role, upper_ref, box(0, 1, 40, 20), 4.0)],
+                    [(WALL, [(0, 0), (0, 1), (40, 1), (40, 0)], 4.0)])
+
+
+def _reach(plan, x):
+    """How far north ``plan`` lies along the line at ``x``."""
+    return plan.intersection(LineString([(x, -30), (x, 30)])).bounds[3]
+
+
+@pytest.mark.parametrize("y", [0.3, 0.8])
+def test_the_floor_goes_to_a_wall_that_is_part_of_a_building(y):
+    surf = _step()
+    got, plans, said = _drawn(surf, _building(box(-5, y, 45, 30), -1.0, 9.0), shift=0.25)
+    low = min(y + S, 1.0 - 2.0 * S)
+    assert _reach(plans[0], 20.0) == pytest.approx(low, abs=2e-3)
+    # (the rim stands behind the wall already: the pad keeps its edge)
+    assert plans[1].equals(_plans(surf)[1]) and "1 of 1 strip(s)" in said
+    assert got.lines and got.moves == {}
+    assert {r["floor"] for r in got.lines} == {FLOOR} and all(r["welded"] for r in got.lines)
+
+
+def test_the_rim_goes_behind_a_wall_that_stands_in_the_higher_ground():
+    _got, plans, _said = _drawn(_step(), _building(box(-5, 1.6, 45, 30), -1.0, 9.0))
+    assert _reach(plans[0], 20.0) == pytest.approx(1.6 + S, abs=2e-3)
+    assert -_reach(Polygon([(x, -y) for x, y in plans[1].exterior.coords]), 20.0) \
+        == pytest.approx(1.6 + 3.0 * S, abs=2e-3)
+    assert plans["rim"].distance(Point(20.0, 1.6 + 3.0 * S)) < 2e-3
+
+
+def test_at_a_walls_end_the_strip_goes_on_as_it_was():
+    surf = _step()
+    _got, plans, _said = _drawn(surf, _building(box(-5, 0.5, 15, 30), -1.0, 9.0))
+    assert _reach(plans[0], 10.0) == pytest.approx(0.5 + S, abs=2e-3)
+    assert _reach(plans[0], 25.0) == pytest.approx(0.0, abs=1e-6)
+    # no hole: what no face covers is one piece, all of it inside the strip as it was
+    left = box(0, -20, 40, 20).difference(unary_union([plans[0], plans[1]]).buffer(1e-6))
+    assert left.geom_type == "Polygon" and box(-.01, -.01, 40.01, 1.01).contains(left)
+
+
+def test_round_a_corner_the_floor_follows_both_walls():
+    low = box(0, 0, 40, 40).difference(box(20, 20, 40, 40))
+    high = box(21, 21, 40, 40)
+    surf = _surface([("object_pad", FLOOR, low, 0.0),
+                     ("object_pad", "object_floor:ag1.7", high, 4.0)],
+                    [(WALL, [(40, 20), (40, 21), (21, 21), (21, 40), (20, 40)], 4.0)])
+    _got, plans, _said = _drawn(surf, _building(box(20.4, 20.4, 60, 60), -1.0, 9.0))
+    grown = plans[0].difference(low.buffer(1e-6))
+    assert grown.bounds[:2] == pytest.approx((20, 20), abs=2e-3) and grown.bounds[2] > 39.9
+    assert plans[0].contains(Point(20.4 + S / 2, 20.4 + S / 2))
+    assert not plans[0].intersects(box(20.4 + S + 2e-3, 20.4 + S + 2e-3, 40, 40))
+    assert plans[1].equals(high) or plans[1].symmetric_difference(high).area < 1e-3
+
+
+def test_three_levels_each_step_at_its_own_wall():
+    mid, midwall = "object_floor:ag1.1", "object_floor_wall:ag1.1@1"
+    surf = _surface(
+        [("object_pad", FLOOR, box(0, -20, 40, 0), 0.0),
+         ("object_pad", mid, box(0, 1, 40, 10), 3.0),
+         ("object_pad", "object_floor:ag1.2", box(0, 11, 40, 20), 6.0)],
+        [(WALL, [(0, 0), (0, 1), (40, 1), (40, 0)], 3.0),
+         (midwall, [(0, 10), (0, 11), (40, 11), (40, 10)], 6.0)])
+    _got, plans, said = _drawn(surf, [*_building(box(-5, 0.4, 45, 40), -1.0, 3.0),
+                                      *_building(box(-5, 10.6, 45, 40), 2.0, 9.0)])
+    assert _reach(plans[0], 20.0) == pytest.approx(0.4 + S, abs=2e-3)
+    assert _reach(plans[1], 20.0) == pytest.approx(10.6 + S, abs=2e-3)
+    assert "2 of 2 strip(s)" in said
+
+
+@pytest.mark.parametrize("role", ["apron", "graded_strip"])
+def test_aircraft_pavement_over_a_wall_stays(role):
+    surf = _step(role, "pav0")
+    got, plans, _said = _drawn(surf, _building(box(-5, 1.6, 45, 30), -1.0, 9.0))
+    before, (f,) = _plans(surf), [f for f in got.surface.faces if f.id == 1]
+    assert plans[1].equals(before[1]) and set(f.ring) <= {v.id for v in surf.vertices}
+    # the floor goes as near as two cells: the step cannot be behind this wall
+    assert _reach(plans[0], 20.0) == pytest.approx(1.0 - 2.0 * S, abs=2e-3)
+
+
+def test_where_no_wall_stands_nothing_is_drawn_and_it_is_said():
+    surf = _step()
+    kerb = _building(box(-5, 0.5, 45, 30), -1.0, 0.8)       # (0.8 m of a 4 m step)
+    got, _plans_, said = _drawn(surf, kerb)
+    assert got.surface is surf and "0 of 1 strip(s)" in said and "no wall stands there 1" in said
+
+
+def test_the_walls_kept_are_the_upright_faces_where_a_level_ends():
+    """``airport/authored_ground.with_walls``: a face inside a level is no step's."""
+    tris = np.array([*_wall((0, 0.5), (40, 0.5), -1.0, 9.0), *_wall((0, 9), (40, 9), -1, 9),
+                     *_wall((0, 0.7), (40, 0.7), 0.0, 0.1), ((0, 0, 3), (9, 0, 3), (9, 1, 3))])
+    placed = NS(dsf="a.dsf", rows=(4,), z=2.0, group=7)
+    models = NS(read=lambda of: list(of), faces=lambda dsf, row, zero: (
+        tris.reshape(-1, 3) + [0, 0, zero], np.arange(len(tris) * 3).reshape(-1, 3)))
+    ground = AG.Ground("", "", "", (), {}, placed=(placed,))
+    square = NS(polygon=box(0, -20, 40, 0))
+    object.__setattr__(ground, "ground", lambda: (square,))
+    got, said = AG.with_walls(ground, models, LAW)
+    walls, who = got.walls
+    assert len(walls) == 2 and set(who) == {7} and "2 upright faces of 1 model(s)" in said
+    assert walls[..., 2].min() == 1.0 and math.isclose(walls[..., 1].max(), 0.5)

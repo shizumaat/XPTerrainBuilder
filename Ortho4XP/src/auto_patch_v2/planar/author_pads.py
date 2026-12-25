@@ -193,12 +193,14 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     # 33.434829,-111.992797, a bank 1.9 m under the pavement laid over it)
     paved = unary_union(aircraft_pavement(
         airport, cells, law, plan.intersection(near), plan, thick)[0])
-    # (a pad of ours under a model alone is the pavement's there, never open ground's:
-    # that model follows its ground.  MEASURED KPHX 33.433672,-112.033161: cars parked on
-    # a lot, the lot up to 1.4 m up under them; owner RULINGS 2026-12-24c)
-    alone = g.alone()
-    g = _dc.replace(g, shapes=tuple(s for s in g.shapes if s.n not in g.added or (
-        s.structure not in alone) or 2.0 * s.polygon.intersection(paved).area > s.polygon.area))
+    # (a pad of ours under a model alone is the pavement's round it, never open
+    # ground's: there the model follows its ground.  MEASURED KPHX 33.433672,-112.033161:
+    # cars parked on a lot, the lot up to 1.4 m up under them; KMRY 36.591420,-121.856698:
+    # the arrestor bed, pavement along 78 % of its edge; owner RULINGS 2026-12-24c)
+    alone, beside = g.alone(), paved.buffer(_SAME_M)
+    g = _dc.replace(g, shapes=tuple(
+        s for s in g.shapes if s.n not in g.added or s.structure not in alone or 2.0
+        * s.polygon.boundary.intersection(beside).length > s.polygon.length))
     # (so does a ramp of his between his models' walls that no aircraft crosses:
     # MEASURED KPHX 33.434554,-112.006729, a road of his down between two walls under
     # an apron's outline; owner RULINGS 2026-12-24b)

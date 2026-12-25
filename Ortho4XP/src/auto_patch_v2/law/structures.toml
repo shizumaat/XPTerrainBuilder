@@ -1038,6 +1038,9 @@ flat_site_ground_datum   = true    # the datum extends under every object footpr
 # two readings of a fence agree — and the cap on the stations is
 # [rebake] line_object_stations_max.  0 disarms the segment cut.
 line_segment_m      = 100.0        # = [rebake] body_feet_span_m (10i (2) / 10bb): one station per 100 m of fence; LEMD's perimeter reads 52 stations under the 64 cap
+# A PACK THAT SHIPS NO GROUND TAKES THE PATH OF ONE THAT DOES (owner
+# 2026-12-25T15:10Z): its ground is read off its models.  false: the old path.
+ground_from_models  = true
 # THE CANOPY-AND-BUILDING GROUP (owner RULINGS 2026-09-11i; spec §11).  A
 # canopy on columns stays connected to its columns and to the building it
 # abuts: the group is ONE object and the TERRAIN adapts to it (one pad over

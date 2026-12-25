@@ -449,6 +449,13 @@ class Ground:
     converter: str
     shapes: tuple[Shape, ...]
     objects: _t.Mapping[str, DsfRows]
+    #: whether the author states the ground (``msfs_terrain.geojson``); else it is read
+    #: off his models, which the simulator drops on ours: every pad is ours and nothing
+    #: of it holds the airside
+    stated: bool = True
+    #: ... and the models whose shapes a file lists over their own zero (``airport/
+    #: authored_ground.modelled``), per structure the DSF and the rows
+    listed: _t.Mapping[int, tuple[str, tuple[int, ...]]] = _dc.field(default_factory=dict)
     #: what the planar stage could not give as the file states it
     notes: tuple[str, ...] = ()
     #: the outlines of the standing objects at a fixed height, where the file

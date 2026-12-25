@@ -44,8 +44,8 @@ from ..model.constraints import Diff
 from ..model.planar import PlanarMap
 from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF
 
-__all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "record", "said",
-           "lines"]
+__all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "restood", "record",
+           "said", "lines"]
 
 #: the contacts and the runway points a contact is paired with (the nearest by
 #: route): a farther one is bounded through these
@@ -114,6 +114,15 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     from .runway_chord import with_runway_chord
     g = pm.authored_ground
     terrain, kept = _seated(g, law, airport)
+    if not g.stated:
+        # (nothing here is one complex to place, and a pad of ours asks for its level by a
+        # row every airside grade outranks: the airside as solved decides, its routes
+        # yielding between two held places.  MEASURED KBIL 45.804134,-108.542393: one
+        # building sunk 2.6 m to the plain budget, the apron and the next one's edge with it)
+        of = {k: round(float(terrain[k]), 3) for k in g.moving()}
+        return Shifts(of, terrain, tuple(of), {}, (), {
+            "points": 0, "pairs": 0, "no_route": 0, "grade": 0.0, "slack_m": 0.0, "wrong": [],
+            "corrected": (), "as_delivered": kept, "routes_s": 0.0, "lp_s": 0.0, "inputs": []})
     aside = {k for k, *_more in kept} | g.bridges
     t0 = time.perf_counter()
     ref = with_runway_chord(pm, law, airport)
@@ -567,10 +576,11 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     follow ours (owner RULINGS 2026-12-24c; MEASURED KPHX: 202 parked cars, lot walls
     and containers off the complexes, 5 to 9 m over it as the rest moved), and one of
     models whose height was only found (``Ground.unstated``) states nothing the survey
-    could be wrong about: they move as the survey says, and a bridge as its ends do."""
+    could be wrong about: they move as the survey says, and a bridge as its ends do;
+    so does every structure of a pack that ships no ground (``Ground.stated``)."""
     fit = ground_fit(g, airport.dem, **ground_fit_figures(law))
     land = {s.structure for s in g.ground()}
-    if not land or g.outlines is None:
+    if not land or g.outlines is None or not g.stated:
         return {k: m for k, (m, _s) in fit.items()}, []
     agree = float(law.tables.emit.terrace.pad_terrace_floor_m)
     of = {k: shapely.union_all([s.polygon for s in g.ground() if s.structure == k]) for k in land}
@@ -689,6 +699,15 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
                        walled_cuts=tuple(cut(c) for c in pm.walled_cuts))
 
 
+def restood(pm: PlanarMap, by: "_t.Mapping[int, float] | None") -> PlanarMap:
+    """``pm`` with the structures ``constraints/agp_level.restand`` moved where they
+    stand now."""
+    if not by:
+        return pm
+    of = {k: d + by.get(k, 0.0) for k, d in pm.authored_shift.items()}
+    return _dc.replace(with_shift(pm, dict(by)), authored_shift=of)
+
+
 def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
            moves: _t.Sequence = (), dem=None) -> "dict | None":
     """What the sidecar and the report carry (``None`` without the file): the
@@ -777,6 +796,9 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
 
 
 #: the fields of a row of the sidecar's ``models``
+#: how far behind a wall's upper face our ground there is read (m)
+_BEHIND_M = 1.0
+
 MODEL = ("name", "lat", "lon", "structure", "how", "size_m", "z", "foot", "over_his", "ours",
          "ours_at_zero", "agl", "dsf", "rows", "foot_ll")
 def _ours(pm: PlanarMap, z, xy: np.ndarray, dem) -> np.ndarray:
@@ -836,6 +858,8 @@ def _models(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
         if q.group not in land and not q.over > floor and math.isfinite(h):
             over = q.over if math.isfinite(q.over) else 0.0
             stood.setdefault(q.group, []).append(float(h) - (q.z + q.foot - over))
+    if not g.stated:
+        stood |= _walls_stood(pm, g, z, dem, ours[1])
     alone = {k: round(float(np.median(v)), 3) for k, v in sorted(stood.items())}
     return {"alone": {str(k): v for k, v in alone.items() if abs(v - of[k]) <= storey_m(law)},
             "model_fields": MODEL, "models": [
@@ -844,6 +868,35 @@ def _models(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
          None if q.fixed else round(q.agl, 3), q.dsf, list(q.rows),
          [round(float(v), 8) for v in to_ll(*q.foot_xy)]]
         for q, h, o in zip(p, *ours, strict=True)]}
+
+
+def _walls_stood(pm: PlanarMap, g, z, dem, at_zero) -> dict[int, list[float]]:
+    """Per wall of a pack that ships no ground the shift that stands its top at our solved
+    ground behind it, along what of it holds ground (``Ground.retaining``; its top there
+    is that ground, whatever its height: owner 2026-12-19); one that holds none stands as
+    the simulator drops it, its zero on our ground (``at_zero``)."""
+    held = shapely.STRtree([w.poly for w in g.retaining])
+    out = {}
+    for q, h in zip(g.placed, at_zero, strict=True):
+        if math.isfinite(q.over):
+            continue
+        wall = next(w for w in g.stood if w.resource == q.name and w.seat_z == q.z
+                    and shapely.Point(q.xy).distance(w.pieces[0]) <= q.size)
+        up = []
+        for i in held.query(wall.pieces[0], predicate="intersects"):
+            w = g.retaining[int(i)]
+            if w.resource != q.name or not w.poly.intersection(wall.pieces[0]).area:
+                continue
+            face = shapely.offset_curve(w.upper_face, -_BEHIND_M)
+            n = max(1, int(face.length))
+            up += _ours(pm, z, shapely.get_coordinates(face.interpolate(
+                (np.arange(n) + 0.5) / n, normalized=True)), dem).tolist()
+        up = [u for u in up if math.isfinite(u)]
+        if up:
+            out[q.group] = [float(np.median(up)) - float(wall.top_y) - q.z]
+        elif math.isfinite(h):
+            out[q.group] = [float(h) + q.agl - q.z]
+    return out
 
 
 def _on_runway(pm: PlanarMap, g, of, z, law: Law, ll) -> list:

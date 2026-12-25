@@ -14,6 +14,9 @@ id ``agp:<row>``, or the id of a deck stack whose ``datum_group`` is the
 group — has its bounds moved by ``delta``.  Where the triangle is not all
 stage 1's, ``delta = 0`` (noted ``agp_datum_unread``).  No second solve.
 
+:func:`restand` does the same for the buildings of a pack that ships no ground:
+nobody states their height, so each goes to the airside as solved.
+
 AFTER THE SOLVE :func:`final_zero` is the only reader of a group's datum or
 a joined stack's zero (the graded surface's ``agp_groups``, the bridge
 rows, the rebake plan's kept decks).
@@ -24,12 +27,18 @@ import dataclasses as _dc
 import math
 import typing as _t
 
+import numpy as np
+
 from ..law import Law
 from ..model.agp_group import AgpGroup, group_of_input
 from ..model.planar import PlanarMap
+from ..model.structures import MODELS_CONTACT, structure_said, with_structures_moved
 
 __all__ = ["REPORT_KEY", "datum_rewrite", "final_zero", "pad_deltas", "published_groups",
-           "stack_zero"]
+           "restand", "stack_zero"]
+
+#: a building this near the airside as solved is on it (m)
+_ON_IT_M = 0.05
 
 #: the stage-2 report's key (``DesignReport.reach_seed[REPORT_KEY]``)
 REPORT_KEY = "agp_level"
@@ -108,6 +117,24 @@ def datum_rewrite(planar: PlanarMap, law: Law, cs: _t.Any,
     if not any(v.get("moved") or v.get("ramp_moved") for v in rep.values()):
         return cs, {"groups": rep}
     return _dc.replace(cs, bands=bands, pins=pins, linears=linears), {"groups": rep}
+
+
+def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
+            ) -> "tuple[_t.Any, dict[int, float]]":
+    """A BUILDING MEETS THE AIRSIDE AS SOLVED (between the stages): each structure of a
+    pack that ships no ground moved by what the locked airside (``levels``) keeps off
+    its contacts, the median over them, with every level it states."""
+    if (g := getattr(pm, "authored_ground", None)) is None or g.stated:
+        return cs, {}
+    off: dict[int, list[float]] = {}
+    for r in cs.bands:
+        if r.source.ruling == MODELS_CONTACT and r.v in levels:
+            z = float(levels[r.v])
+            off.setdefault(structure_said(r), []).append(z - min(max(
+                z, -math.inf if r.lo is None else r.lo), math.inf if r.hi is None else r.hi))
+    by = {k: round(m, 3) for k, v in off.items() if abs(m := float(np.median(v))) > _ON_IT_M}
+    return _dc.replace(cs, pins=with_structures_moved(cs.pins, by),
+                       bands=with_structures_moved(cs.bands, by)) if by else cs, by
 
 
 def pad_deltas(planar, law, levels: _t.Mapping[int, float], rep: dict) -> dict[str, float]:

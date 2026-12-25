@@ -3379,7 +3379,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                  "airport": _base["airport"],
                  # what the last stages' report has none of
                  "seeds": {k: _base[k] for k in ("group_seat", "generated_tops", "agp_level",
-                                                 "connected_pavement") if _base.get(k)},
+                                                 "restood", "connected_pavement") if _base.get(k)},
                  "solve_kw": {"options": Options(verbose=verbose), "size_out": size,
                               "method": method}}
         del _base
@@ -3603,6 +3603,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         pm = with_released_roads(pm, (rep.reach_seed or {}).get("connected_pavement") or {})
     if late_from is not None:       # the base's own records, as ``pipeline/build`` keeps them
         rep.reach_seed = {**_late["seeds"], **(rep.reach_seed or {})}
+    from auto_patch_v2.constraints.authored_ground import restood
+    pm = restood(pm, (rep.reach_seed or {}).get("restood"))
     # 27a (10): the ribbon yields where the solve released a join pin — the
     # build's own post-solve step, so an --emit arm publishes it too
     try:
@@ -3818,6 +3820,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                              # run's publication
                              "group_seat": (rep.reach_seed or {}).get("group_seat"),
                              "agp_level": (rep.reach_seed or {}).get("agp_level"),
+                             "restood": (rep.reach_seed or {}).get("restood"),
                              "connected_pavement": (rep.reach_seed or {}).get(
                                  "connected_pavement"),
                              # the roads a --late-from run's faces are read against

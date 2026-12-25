@@ -145,7 +145,7 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
     ends = {k: [e for e in g.bridge_ends if e.structure == k] for k in {
         e.structure for e in g.bridge_ends}}
     over = shapely.STRtree([q.polygon for q in limits])
-    n, out, added = max(s.n for s in g.shapes), [], set(g.added)
+    n, out, added = max((s.n for s in g.shapes), default=-1), [], set(g.added)
     roads, levels = set(g.roads), set(g.levels)
     for s in g.shapes:
         if s.n not in g.added or not s.z:

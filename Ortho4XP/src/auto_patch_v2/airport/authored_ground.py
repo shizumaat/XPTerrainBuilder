@@ -56,16 +56,17 @@ from ..model.placement import (
 )
 from .backup_state import pristine_dsf_path
 from .deck_signature import bridge_lines, is_bridge_way
+from .dsf_rows import placement_rows
 from .file_hash import sha256_file
 from .pool import map_files
 from .road_ways import road_ways
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
-           "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
-           "bent_splits", "moves_of", "log_line", "shift_digest", "SHIFT_RECORD", "paved",
-           "recorded_shift", "named", "cut_to_objects", "standing", "walled", "between_walls",
-           "Models", "outlined", "stood_on", "outline_rises", "shapes_line", "bridged",
-           "taxi_size_sources"]
+           "digest", "buildings", "modelled", "check_dsfs", "other_file", "seat_rows",
+           "row_seats", "bent_splits", "moves_of", "log_line", "shift_digest", "SHIFT_RECORD",
+           "paved", "recorded_shift", "named", "cut_to_objects", "standing", "walled",
+           "between_walls", "Models", "outlined", "stood_on", "outline_rises", "shapes_line",
+           "bridged", "taxi_size_sources"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -74,6 +75,12 @@ FILENAME = "msfs_terrain.geojson"
 SHIFT_RECORD = "o4_authored_shift_{}.json"
 #: the schema the reader accepts
 SCHEMA = "xptb.authored_ground/2"
+#: the file that lists the ground of some of a pack's models over their own zero, and
+#: its schema (:func:`modelled`)
+LISTED_NAME = "authored_ground.geojson"
+LISTED_SCHEMA = "xptb.authored_ground/3"
+#: a placement this near the one a file lists is it (degrees: 1 m; of heading: a tenth)
+_SAME_DEG, _SAME_HDG = 1e-5, 0.11
 #: the key of a shape's second height, per kind
 _SECOND = {"wall": "foot", "portal": "roof", "deck": "under"}
 #: the footprint source of a pad with no height (a building pad as any:
@@ -105,15 +112,24 @@ def _document(path: str) -> tuple[bytes, _t.Any]:
         return b"", None
 
 
-def _is_schema(doc) -> bool:
-    return isinstance(doc, dict) and doc.get("schema") == SCHEMA
+def _is_schema(doc, schema: str = SCHEMA) -> bool:
+    return isinstance(doc, dict) and doc.get("schema") == schema
+
+
+def _listed_in(pack_root: str | None) -> tuple[str, bytes, _t.Any]:
+    """The file :data:`LISTED_NAME` of a pack: its path, bytes and document (``""``:
+    none of its schema)."""
+    path = os.path.join(pack_root, LISTED_NAME) if pack_root else ""
+    raw, doc = _document(path) if path and os.path.isfile(path) else (b"", None)
+    return (path, raw, doc) if _is_schema(doc, LISTED_SCHEMA) else ("", b"", None)
 
 
 def digest(pack_root: str | None) -> str:
     """The sha256 of the pack's file (16 hex), ``""`` without one of this
     schema: the patch freshness stamp's witness that the file changed."""
     raw, doc = _document(path_in(pack_root)) if path_in(pack_root) else (b"", None)
-    return hashlib.sha256(raw).hexdigest()[:16] if _is_schema(doc) else ""
+    raw = raw if _is_schema(doc) else _listed_in(pack_root)[1]
+    return hashlib.sha256(raw).hexdigest()[:16] if raw else ""
 
 
 def taxi_size_sources(pack_root: str | None) -> dict[frozenset, str] | None:
@@ -190,6 +206,55 @@ def read(pack_root: str | None, to_xy: _t.Callable[[float, float], tuple[float, 
                     outline_rows=tuple(r for _p, r in rings), bare=bare)
     _one_height_per_place(ground, doc["features"])
     return ground
+
+
+def _sha256(path: "str | None") -> str:
+    return sha256_file(path) if path and os.path.isfile(path) else "missing"
+
+
+def modelled(pack_root: str, texts: _t.Mapping[str, str],
+             to_xy: _t.Callable[[float, float], tuple[float, float]]) -> tuple[Ground, list[str]]:
+    """``(ground, warnings)`` of a pack that ships none: the rows of its pristine DSF
+    dumps ``texts`` and no ground of the author's (``Ground.stated``); every level is
+    read off his models (``airport/authored_links``), but of the ones the pack's
+    :data:`LISTED_NAME` lists: their shapes are its, heights over the model's own
+    zero, whatever lies under its origin."""
+    objects, at = {}, {}
+    for name, text in sorted(texts.items()):
+        lines = text.splitlines()
+        defs = [ln.split(None, 1)[1].strip() for ln in lines if ln.startswith("OBJECT_DEF ")]
+        rows = list(placement_rows(lines))
+        for i, _l, t in rows:
+            if t[0] != KIND_MSL:
+                hdg = float(t[4 if t[0] == KIND_ON_GROUND else 5])
+                at.setdefault(defs[int(t[1])], []).append(
+                    (name, i, float(t[3]), float(t[2]), hdg))
+        path = pristine_dsf_path(os.path.join(pack_root, *name.split("/")))
+        # (a row at a height of the author's stays at it)
+        objects[name] = DsfRows(_sha256(path), len(rows),
+                                sum(t[0] == KIND_MSL for _i, _l, t in rows), {})
+    path, raw, doc = _listed_in(pack_root)
+    said = hashlib.sha256(raw + "".join(
+        [d.sha256 for d in objects.values()] + [t for _n, t in sorted(texts.items())]).encode())
+    shapes, listed, warn = (), {}, []
+    for s in doc["structures"] if doc else ():
+        got = [r for f in s["objects"] for r in at.get(f, ()) if max(
+            abs(r[2] - s["lat"]), abs(r[3] - s["lon"])) <= _SAME_DEG and abs(
+            (r[4] - s["heading"] + 180.0) % 360.0 - 180.0) <= _SAME_HDG]
+        if len({r[0] for r in got}) == 1:
+            listed[int(s["id"])] = got[0][0], tuple(sorted(r[1] for r in got))
+        else:
+            warn.append(f"{LISTED_NAME}: {s.get('name', s['id'])} at {s['lat']:.6f},"
+                        f"{s['lon']:.6f} is not placed in the pack: skipped")
+    if doc:
+        try:
+            shapes = tuple(q for i, f in enumerate(doc["features"])
+                           for q in [_shape(f, i, to_xy)] if q.structure in listed)
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            raise AuthoredGroundError(
+                f"{LISTED_NAME}: a feature is not in the format ({exc!r})") from exc
+    return Ground(path, said.hexdigest()[:16], str((doc or {}).get("converter", "")), shapes,
+                  objects, stated=False, listed=listed, outlines=()), warn
 
 
 #: ground this far beside a path aircraft use is pavement whatever the record
@@ -631,7 +696,6 @@ class Models:
         return self._dump(dsf)[1]
 
     def _dump(self, dsf: str) -> tuple:
-        from .dsf_rows import placement_rows
         if dsf not in self._dumps:
             lines = self._texts.get(dsf, "").splitlines()
             self._dumps[dsf] = ([ln.split(None, 1)[1].strip() for ln in lines
@@ -1010,8 +1074,7 @@ def check_dsfs(ground: Ground, pack_root: str) -> None:
     backup where the live file carries our rows), byte for byte; else the
     airport stops (spec §4)."""
     for name, d in sorted(ground.objects.items()):
-        path = pristine_dsf_path(os.path.join(pack_root, *name.split("/")))
-        have = sha256_file(path) if path and os.path.isfile(path) else "missing"
+        have = _sha256(pristine_dsf_path(os.path.join(pack_root, *name.split("/"))))
         if have != d.sha256:
             raise AuthoredGroundError(other_file(
                 name, f"sha256 {have[:12]}, the file names {d.sha256[:12]}"))
@@ -1114,7 +1177,6 @@ def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSe
     structure's shift, those over the ground at the height stated for them
     (``dsf``: its entry of :func:`seat_rows`).  Raises :class:`AuthoredGroundError` where the dump
     is not the one the file numbers."""
-    from .dsf_rows import placement_rows
     lines = text.splitlines()
     rows = [toks for _o, _i, toks in placement_rows(lines)]
     defs = [ln.split(None, 1)[1].strip() for ln in lines if ln.startswith("OBJECT_DEF ")]
@@ -1157,6 +1219,10 @@ def log_line(icao: str, ground: Ground) -> str:
         kinds[s.kind] = kinds.get(s.kind, 0) + 1
     rows = sum(b - a + 1 for d in ground.objects.values()
                for runs in d.fixed.values() for a, b in runs)
+    if not ground.stated:
+        return (f"[authored-ground] {icao}: the pack ships no {FILENAME}: its ground is read off "
+                f"its models ({sum(d.rows for d in ground.objects.values())} placement(s) in "
+                f"{len(ground.objects)} DSF(s)); {LISTED_NAME} lists {len(ground.listed)} of them")
     return (f"[authored-ground] {icao}: {len(ground.moving())} structure(s) with "
             + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items()))
             + f"; {rows} fixed row(s) in {len(ground.objects)} DSF(s); {FILENAME} sha "

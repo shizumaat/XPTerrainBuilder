@@ -38,6 +38,7 @@ from . import runway_end_witness as _end_witness
 from . import runway_peers as _runway_peers
 from . import runway_refs as _refs
 from . import underside_grid as _undersides
+from . import wall_sides as _sides
 from . import dem as _dem
 from . import dsf as _dsf
 from .backup_state import pristine_dsf_path
@@ -584,11 +585,20 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
     rep.dsf_dump_paths = tuple((t, dp) for t, _m, dp, _p in reads if dp)
     # the pristine dumps by the DSF names the authored-ground file uses
     texts: dict[str, str] = {}
-    for _t1, _m, dp, _pp in reads if ground is not None else ():
+    from_models = ground is None and bool(sel.root) \
+        and law.tables.structures.placement.ground_from_models
+    for _t1, _m, dp, _pp in reads if ground is not None or from_models else ():
         if dp and os.path.isfile(dp):
             with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
                 texts[os.path.relpath(_dsf.dsf_path_in_pack(sel.root, *_t1), sel.root)
                       .replace(os.sep, "/")] = _fh.read()
+    if from_models and any("OBJECT" in text for text in texts.values()):
+        # no file: the same path, on the ground his models are drawn for (owner
+        # 2026-12-25T15:10Z)
+        ground, _warn = _authored.modelled(sel.root, texts, to_xy)
+        for _line in (_authored.log_line(icao, ground),
+                      *(f"[authored-ground] {icao}: WARNING {w}" for w in _warn)):
+            print(_line)
     n_fac = n_obj = n_agp = n_lot = 0
     # THE ADMISSION GATE (RULINGS 2026-09-06a): the tile DSF carries EVERY
     # airport's pavement pages; a page is this airport's only within
@@ -616,7 +626,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         if split and _is(pp):
             polys.read(pp, sel.pages_root, index, pages=True, rest=False, mark=mark)
         if _is(dp):
-            got = polys.read(dp, sel.root, index, pages=not split, rest=ground is None,
+            got = polys.read(dp, sel.root, index, pages=not split,
+                             rest=ground is None or not ground.stated,
                              mark=mark)
             if ground is None:
                 dumps.append((mark, got))
@@ -860,6 +871,10 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
             print(f"[authored-ground] {icao}: {line}")
         osm_ways = _undersides.ways_off(ground, osm_ways)
         buildings = _authored.buildings(ground, buildings)
+        if not ground.stated:
+            own = law.tables.structures.tunnel.object
+            pavements = _sides.short_of_walls(ground.stood, pavements, dem, float(
+                own.shell_rim_ground_m), 0.5 * float(own.wall_face_max_thickness_m))
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     if any(e.size_source == "global" or e.kind == "taxiway" for e in apt.taxi_edges):
         pack = _dc.replace(pack, taxi_size_stamp=_borrow.size_stamp(

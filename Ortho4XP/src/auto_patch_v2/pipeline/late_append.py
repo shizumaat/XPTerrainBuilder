@@ -38,6 +38,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..constraints.ramp_runout import stand_off_m
+from ..geom.collapsed_spike import without_collapsed_spikes
 from ..geom.parts import polygon_parts_with_area
 from ..law import Law
 from ..law.tables import snap_margin_m
@@ -99,6 +100,17 @@ class _Table:
         self.nv = max(self.xy, default=-1) + 1
         self.ne = max(self.edges, default=-1) + 1
         self.nf = max(self.rings, default=-1) + 1
+
+    def mark(self) -> dict[str, _t.Any]:
+        """The tables as they stand, for :meth:`back`."""
+        return {k: _copy.copy(getattr(self, k)) for k in (
+            "xy", "at", "edges", "rings", "pair", "new_edges", "root", "nv", "ne")}
+
+    def back(self, mark: dict[str, _t.Any]) -> None:
+        """The tables as :meth:`mark` read them: a piece that finds no room
+        leaves no vertex of its own (the solve reads the ids without a gap)
+        and no edge split."""
+        self.__dict__.update(mark, fresh=None)
 
     def line(self, i: int) -> LineString:
         e = self.edges[i]
@@ -199,7 +211,8 @@ class _Table:
 def _settled(t: _Table, poly: Polygon, weld: float, off: float) -> list[Polygon]:
     """``poly`` on what stands beside it (module doc): the parts of it whose
     every corner is a standing vertex, a point on a standing edge or bare
-    ground, and the bare slivers between."""
+    ground, and the bare slivers between; a fold of no width along a standing
+    edge (two edges of ``poly`` landed on one) is none of it."""
     stands = t.standing(poly, 2.0 * off)
     parts = [poly]
     for _pass in range(_SETTLE_PASSES):
@@ -261,7 +274,8 @@ def _settled(t: _Table, poly: Polygon, weld: float, off: float) -> list[Polygon]
                 continue
             if body.contains(r) or (reach.covers(cell) and cell.buffer(-0.5 * off).is_empty):
                 got.append(cell)
-        parts = polygon_parts_with_area(unary_union(got))
+        parts = [q for q in map(without_collapsed_spikes, polygon_parts_with_area(unary_union(got)))
+                 if not q.is_empty]
         if {shapely.normalize(g).wkb for g in parts} == was:
             break
     return parts
@@ -309,8 +323,10 @@ def append_cells(pm, cells: _t.Sequence[_t.Any], law: Law, airport,
                 if part.area < small:
                     rep["small"] += 1
                     continue
+                stood = t.mark()
                 rings = [_ring_nodes(t, r.coords[:-1]) for r in (part.exterior, *part.interiors)]
                 if not all(t.free(r) for r in rings):
+                    t.back(stood)
                     p = part.representative_point()
                     rep["refused"].append((str(c.ref), p.x, p.y, round(part.area, 2)))
                     continue

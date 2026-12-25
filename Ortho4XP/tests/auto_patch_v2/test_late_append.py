@@ -10,9 +10,11 @@ import pytest
 from auto_patch_v2.classify.roles import Cell
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.planar import PIT_BANK_PREFIX, face_vertex_set, validate
+from auto_patch_v2.pipeline import late_append as la
 from auto_patch_v2.pipeline.late_append import append_cells, unknowns, window
 from auto_patch_v2.pipeline.late_stage import late_cut, run_last_stages
 from auto_patch_v2.solve import Options
+from shapely.geometry import Polygon
 from tests.auto_patch_v2.test_graded_road_exit import ROAD, THROUGH, _base
 from tests.auto_patch_v2.test_pad_touch import _rect
 from tools.replay_arms import late_oracle
@@ -70,6 +72,48 @@ def test_a_piece_lands_on_a_vertex_on_an_edge_and_across_a_gap(world, law):
         assert (1.0 - t) * z[a] + t * z[b] == pytest.approx(700.0 + GRADE * out.vertices[v].xy[0])
     free, led = unknowns(out, added)
     assert free == ring - set(pm.vertices) - set(added.splits) and not led
+
+
+def _dense(pm):
+    """The solve reads the vertices by position: no id is missing."""
+    assert sorted(pm.vertices) == list(range(len(pm.vertices)))
+
+
+@pytest.mark.parametrize("near", [(68.0, 180.0), (72.0, 182.5), (75.0, 184.5)])
+def test_a_side_folded_onto_a_standing_edge_is_no_part_of_the_piece(world, law, near):
+    """MEASURED KPDX (1.0.643): the corner before a road's own corner landed on
+    the slanted edge the two share, which left a fold of no width along it; the
+    road was refused and its corners stood on the map with no face."""
+    airport, _cl, pm, _z = world
+    beside = _road("small_roads:-8", [(20.5, 150.0), (80.5, 188.5), (60.5, 220.0), (0.5, 181.5)])
+    piece = _road("small_roads:-9", [(20.5, 150.0), (40.0, 130.0), (72.0, 150.0), near,
+                                     (80.5, 188.5)])
+    out, added = append_cells(pm, [beside, piece], law, airport)
+    validate(out)
+    _sides(out)
+    _dense(out)
+    assert not added.report["refused"] and len(added.faces) == 2
+
+
+def test_a_piece_with_no_room_leaves_nothing(world, law, monkeypatch):
+    """A refused piece (one that touches itself at a corner): no vertex
+    without a face, no edge split, no id skipped, and the next piece stands."""
+    airport, _cl, pm, _z = world
+    y1 = max(y for _x, y in ROAD)
+    pinched = Polygon([(20.5, y1), (40.5, y1 + 20.0), (60.5, y1), (60.5, y1 + 40.0),
+                       (40.5, y1 + 20.0), (20.5, y1 + 40.0)])
+    settled = la._settled
+    monkeypatch.setattr(la, "_settled", lambda t, q, weld, off: (
+        [pinched] if q.bounds[0] < 100.0 else settled(t, q, weld, off)))
+    good = _road("small_roads:-9", _rect(200.0, y1, 210.0, y1 + 30.0))
+    out, added = append_cells(
+        pm, [_road("small_roads:-8", _rect(20.0, y1, 60.0, y1 + 40.0)), good], law, airport)
+    validate(out)
+    _dense(out)
+    assert [r[0] for r in added.report["refused"]] == ["small_roads:-8"]
+    alone, one = append_cells(pm, [good], law, airport)
+    assert (out.vertices, out.edges) == (alone.vertices, alone.edges)
+    assert added.splits == one.splits
 
 
 def test_a_road_leads_the_bank_it_meets_and_a_lot_none(world, law):

@@ -530,9 +530,11 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     7 m under his: 15 that sloped were left 3 to 5 m up, 1,432 m of edge).
     With none the survey there is a cut, a bank or a building's, no level of
     its ground: it moves as the rest, ``(structure, metres not moved, x, y)``;
-    so does one that nothing can be read of.  One of models whose height was
-    only found (``Ground.unstated``) states nothing the survey could be wrong about:
-    it moves as the survey says, and a bridge as its ends do."""
+    so does one that nothing can be read of.  Models no ground of his is with
+    follow ours (owner RULINGS 2026-12-24c; MEASURED KPHX: 202 parked cars, lot walls
+    and containers off the complexes, 5 to 9 m over it as the rest moved), and one of
+    models whose height was only found (``Ground.unstated``) states nothing the survey
+    could be wrong about: they move as the survey says, and a bridge as its ends do."""
     fit = ground_fit(g, airport.dem, **ground_fit_figures(law))
     land = {s.structure for s in g.ground()}
     if not land or g.outlines is None:
@@ -547,15 +549,15 @@ def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:
     tree = shapely.STRtree([of[k] for k in sure])
 
     def alone(k: int) -> bool:
-        if k in land and abs(g.under(k, airport.dem, step) - fit[k][0]) < storey_m(law):
+        if abs(g.under(k, airport.dem, step) - fit[k][0]) < storey_m(law):
             return False
-        if k not in land or not sure:
+        if not sure:
             return True
         near = sure[int(tree.nearest(of[k]))]
         return abs(fit[k][0] - fit[near][0]) > storey_m(law)
     found = g.unstated().keys() | g.bridges
-    kept = [k for k, (m, spread) in fit.items() if abs(m - rest) > storey_m(law) and (
-        k not in land or spread > agree) and k not in found and alone(k)]
+    kept = [k for k, (m, spread) in fit.items() if k in land and abs(m - rest) > storey_m(law)
+            and spread > agree and k not in found and alone(k)]
     lost = {k for k, (_m, spread) in fit.items() if math.isinf(spread)}
     kept = [k for k in kept if k not in lost]
     where = {p.group: p.xy for p in g.placed} | {

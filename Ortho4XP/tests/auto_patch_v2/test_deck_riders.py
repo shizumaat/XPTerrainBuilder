@@ -346,7 +346,7 @@ def test_a_train_goes_with_a_track_that_tilts_along_its_whole_path(tmp_path):
     def keys(text):
         return np.array([ln.split()[2:5] for ln in text.splitlines()
                          if ln.lstrip().startswith("ANIM_trans_key")], float)
-    with open(tmp_path / "objects" / "train.obj") as fh:
+    with open(tmp_path / "objects" / "train.obj", encoding="utf-8") as fh:
         was, now = keys(fh.read()), keys(f.text)
     assert np.allclose(now[:, 1] - was[:, 1], -3.0 * np.clip(was[:, 0] / 600.0, 0.0, 1.0),
                        atol=0.02)

@@ -17,6 +17,7 @@ from ..geom.ramp_grade import WAY_STEP_M
 from ..geom.valid_area import valid_area
 from ..model.road_clearance import mapped_width_m, ribbon_half_width_m  # noqa: F401 (re-export)
 from .deck_signature import is_bridge_way, is_tunnel_way
+from .osm import way_id
 
 if _t.TYPE_CHECKING:
     from ..law import Law
@@ -78,7 +79,8 @@ def off_ground(osm_ways, plan, shut=None) -> tuple:
     the level there, so no later reader sees one inside; through a wall (``shut``)
     it does not come in, and takes nothing from the ground below (MEASURED KPHX
     33.434733,-112.007094: the street up to a garage's bridge deck, over the wall of
-    the road under it).  A bridge and a bore stay whole: neither lies on that ground."""
+    the road under it).  A bridge and a bore stay whole: neither lies on that ground.
+    Each piece is a road of its own, under its own number (the first keeps the way's)."""
     shapely.prepare(plan)
     out = []
     for w in osm_ways:
@@ -96,8 +98,11 @@ def off_ground(osm_ways, plan, shut=None) -> tuple:
                 shut is not None and shapely.dwithin(p, shut, WAY_STEP_M)) else min(
                 WAY_STEP_M, 0.5 * q.length - _LEAST_M) for p in shapely.get_point(q, [0, -1]))
             inside.append(substring(q, max(0.0, a), q.length - max(0.0, b)))
-        out += [_dc.replace(w, points=tuple(q.coords), closed=False) for q in line_parts(
-            ln.difference(shapely.union_all(inside).buffer(_LEAST_M))) if q.length > WAY_STEP_M]
+        left = [q for q in line_parts(ln.difference(shapely.union_all(inside).buffer(_LEAST_M)))
+                if q.length > WAY_STEP_M]
+        out += [_dc.replace(w, points=tuple(q.coords), closed=False,
+                            id=way_id(f"{w.id}#{k}", w.kind) if k else w.id)
+                for k, q in enumerate(left)]
     return tuple(out)
 
 

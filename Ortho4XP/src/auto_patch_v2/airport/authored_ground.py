@@ -55,7 +55,7 @@ from .road_ways import road_ways
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
            "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
-           "named", "standing", "walled", "between_walls", "Models", "outlined",
+           "named", "cut_to_objects", "standing", "walled", "between_walls", "Models", "outlined",
            "outline_rises", "shapes_line", "bridged", "taxi_size_sources"]
 
 #: the file a pack ships its authored ground in, at its root
@@ -366,6 +366,28 @@ def standing(ground: Ground, faces: _t.Sequence = (), aside: _t.Container[int] =
         ground, shapes=shapes, outlines=tuple(ground.outlines[k] for k in keep),
         outline_rows=tuple(ground.outline_rows[k] for k in keep) if ground.outline_rows else ()
     ), line
+
+
+def cut_to_objects(ground: Ground, which: _t.Container[int], reach: float, step: float) -> Ground:
+    """``ground`` with each piece of ``which`` only at his standing objects and
+    ``reach`` round them: a plain several complexes stand on is none of theirs (owner
+    RULINGS 2026-12-24c).  Where the cut crosses it its new points carry his own
+    heights, ``step`` apart.  The one it was given where nothing of them is at one."""
+    tree = shapely.STRtree(ground.outlines or ())
+    n, out, cut = max((s.n for s in ground.shapes), default=-1), [], False
+    for s in ground.shapes:
+        near = tree.query(s.polygon, "dwithin", distance=reach) if s.n in which else ()
+        if not len(near):
+            out.append(s)
+            continue
+        cut = True
+        for k, q in enumerate(hole_free_parts(s.polygon.intersection(shapely.union_all(
+                [ground.outlines[i] for i in near]).buffer(reach, quad_segs=4)), _SPECK_M2)):
+            xy = shapely.get_coordinates(shapely.segmentize(q.exterior, step))[:-1]
+            n += bool(k)
+            out.append(_dc.replace(s, n=n if k else s.n, pts=tuple(map(tuple, xy.tolist())),
+                                   z=tuple(s.at(xy).tolist())))
+    return _dc.replace(ground, shapes=tuple(out)) if cut else ground
 
 
 def walled(ground: Ground, models: "Models | None", survey, law) -> Ground:

@@ -185,6 +185,21 @@ def test_levels_a_road_joins_within_its_grade_stay():
     assert rec == [] and [p for p in got.pins] == [p for p in cs.pins]
 
 
+def test_a_road_between_two_levels_of_his_climbs_straight():
+    """KMRY 36.592494,-121.856909: a road over two pads of the author's 2.3 m apart in
+    height, 12 m apart in plan, took none of its climb from us and 0.9 m in the first
+    0.7 m.  The ground between is steeper than a road's grade as he built it, and even."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, on = _two_levels(law, 30.0)
+    y = {v: pm.vertices[v].xy[1] for v in on}
+    cs = dataclasses.replace(cs, pins=tuple(
+        p for p in cs.pins if p.v not in on or y[p.v] in (300.0, 500.0)))
+    got, rec = R.way_rows(pm, law, graded_ways(airport, law), cs, {})
+    rows = [r for r in got.linears if r.source.ruling.startswith(R.WAY_RULING)]
+    assert rec == [] and rows and got.pins == cs.pins
+
+
 def test_the_airside_never_gives_way_to_a_road():
     from auto_patch_v2.constraints import pad_road_reach as R
     law = Law.for_airport("ZZZZ")

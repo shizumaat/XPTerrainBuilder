@@ -42,7 +42,7 @@ def pad(n, x, z):
 
 def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
           ends=lambda *_model: (), roads=lambda *_model: (),
-          to_xy=lambda lon, lat: (lon, lat), **models):
+          to_xy=lambda lon, lat: (lon, lat), spans=(), whole=(), **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
     where not ``fixed``; an island 40 m square per ``(n, east, height)``."""
     for name, slabs in models.items():
@@ -52,7 +52,7 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
         f"OBJECT_{'MSL' if fixed else 'AGL'} {names.index(n)} {e} {no} {h} 0"
         for n, e, no, h, fixed in rows])
     msl = [i for i, r in enumerate(rows) if r[4]]
-    ground = Ground("", "f", "", tuple(pad(*i) for i in isles), {NAME: DsfRows(
+    ground = Ground("", "f", "", (*whole, *(pad(*i) for i in isles)), {NAME: DsfRows(
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
     pack = AL._Pack(ground, str(tmp_path), {NAME: text}, to_xy, LAW, 1)
     fixed = np.flatnonzero(pack.fixed).tolist()
@@ -62,7 +62,8 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
     with pack.at_work(1):
         stand = AL._standing(pack, ground, np.full(len(fixed), np.inf), LAW)
         ground, _line = standing(ground, (), stand.aside)
-        got, lines = AL._grouped(ground, pack, stand, dem or Dem(), LAW, ends=ends, roads=roads)
+        got, lines = AL._grouped(ground, pack, stand, dem or Dem(), LAW, ends=ends, roads=roads,
+                                 spans=spans)
     return got, lines, text
 
 
@@ -138,6 +139,44 @@ def test_models_near_are_one_complex_and_models_far_are_not(tmp_path):
         d = got.objects[NAME]
         assert sorted(d.fixed.values()) == ([((0, 1),)] if one else [((0, 0),), ((1, 1),)])
         assert f"{1 if one else 2} complex(es) with ground of his and 0 without" in lines[0]
+
+
+def test_a_bridge_joins_what_it_lands_on_and_no_building_beside_it(tmp_path):
+    """KPHX 33.43076,-112.03660 and 33.43184,-112.03655: a works 19.9 m off a freeway
+    bridge and a brick building 2.8 m off the track rose 5 and 7 m with the
+    terminals.  The hall at the deck's end is one with it, and so is a wall."""
+    rows = [("deck", 0, 0, 100.0, True), ("hall", 61.4, 0, 100.0, True),
+            ("hall", 20, 18, 100.0, True), ("wall", 0, -23, 100.0, True)]
+    line = [shapely.LineString([(-20, -7.5), (80, -7.5)])]
+
+    def told(spans):
+        got, _l, _t = world(tmp_path, rows, isles=(), spans=spans, deck=SPAN, hall=HALL,
+                            wall=[(-1, 0, 61, 3, 3.0, "walls")])
+        return groups(got)
+    deck, end, beside, wall = told(line)
+    assert deck == end == wall != beside
+    assert len(set(told(()))) == 1
+    assert len(set(told([shapely.LineString([(50, -40), (50, 60)])]))) == 1     # a road under it
+
+
+def test_a_plain_many_stand_on_is_no_ground_of_one_of_them(tmp_path):
+    """KPHX 33.4327,-112.0340: he drew one plain of 50 ha 7 m up under the 24th
+    Street station and a dozen works; whole, it rose with the station.  It is
+    nobody's, and his 5 m round each building, theirs; the one the station has most of
+    is its own."""
+    rows = [("hall", 5, 38, 100.0, True), ("hall", 100, 38, 100.0, True),
+            ("hall", 200, 38, 100.0, True), ("room", 300, 38, 100.0, True)]
+
+    def plain(east):
+        q = shapely.box(0, 0, east, 50)
+        return Shape("pad", 0, 0, tuple(q.exterior.coords[:-1]), (100.0,) * 4, author_shape=0,
+                     cls="pad")
+    for east, whose in ((230.0, None), (90.0, 0)):
+        got, _l, _t = world(tmp_path, rows, isles=(), whole=(plain(east),), hall=HALL, room=ROOM)
+        assert len(set(groups(got))) == 4
+        area = {s.structure: s.polygon.area for s in got.ground()}
+        assert area.keys() == set(groups(got)[:3] if whose is None else groups(got)[:1])
+        assert max(area.values()) < 900.0 or whose == 0 and list(area.values()) == [90.0 * 50.0]
 
 
 #: a line of parked cars, and a wall 1.5 m high
@@ -216,9 +255,18 @@ def test_a_model_that_meets_no_other_over_his_ground_is_of_it(tmp_path):
     """KPHX's garage ramp, 33.436280,-111.997980: its walls, placed 0.2 m off the
     ramp and meeting no other model, had no height and no group."""
     at = {e: [(p.how, p.z, p.group) for p in world(
-        tmp_path, [("hall", e, 30, 0.0, False)], [(0, 0, 100.0)], hall=HALL)[0].placed]
+        tmp_path, [("hall", e, 30, 0.0, False), ("hall", 900, 900, 100.0, True)],
+        [(0, 0, 100.0)], hall=HALL)[0].placed if not p.fixed]
         for e in (-0.2, -19.0)}
     assert at == {-0.2: [("his level", 100.0, 0)], -19.0: []}
+
+
+def test_a_sign_takes_only_the_ground_it_stands_on(tmp_path):
+    """KMRY 36.589470,-121.846878: a sign placed over one of the author's verges took
+    3 ha of them along two taxiways, each near the next, and sank 1.3 m with them."""
+    got = world(tmp_path, [("hall", 10, 30, 0.0, False), ("hall", 900, 900, 100.0, True)],
+                [(0, 0, 100.0), (1, 45, 100.0), (2, 90, 100.0)], hall=HALL)[0]
+    assert [min(x for x, _y in s.pts) for s in got.ground()] == [0.0]
 
 
 # ── a kerb follows the ground (owner RULINGS 2026-12-04d, 22e) ──────────

@@ -38,6 +38,7 @@ from ..law import Law
 from ..law.reference_code import runway_status
 from ..law.tables import (authority_rank, chord_cap_m, input_quantum_m, is_rigid_role,
                           role_side, snap_margin_m)
+from ..airport.road_ways import low_roads
 from ..airport.wall_sides import band_setbacks
 from ..model.airport import Airport
 from ..model.registries import Registries
@@ -63,7 +64,6 @@ from .entrance_skirt import BACK_REF, back_road_zone
 from .fill_bank import fill_bank_pieces
 from .stack_ground import bridge_corridor_lines, deck_end_road_zone, stack_ground_pieces
 from .agp_ground import agp_ground_pieces
-from .object_floor_cells import low_roads
 from .pit_bank import banked_floors, pit_bank_pieces
 from .portal_foot import foot_cells, portal_foot_pieces
 from .deck_skirt import deck_skirt_pieces, is_deck_skirt_ref
@@ -317,6 +317,58 @@ def _yards_with_a_level(cells: tuple, reg: Registries, counts: dict) -> tuple:
     return tuple(c for c in cells if str(c.ref) not in gone)
 
 
+def ring_reader(airport, law, cells: _t.Sequence, standing: _t.Sequence[Region],
+                back: tuple = (None, 0.0)) -> "_t.Callable[[_t.Sequence[Region]], list[LineString]]":
+    """THE RINGS THE ARRANGEMENT READS: ``regions -> their closed rings`` as
+    lines, a vertex wherever a rule of the ring asks one.  ``cells`` are the
+    cells the regions come from, ``standing`` the regions a road may leave
+    (the airside, the pads), ``back`` a hung tunnel mouth's back and its step
+    (RULINGS 2026-11-30h)."""
+    back_zone, back_step = back
+    # #1971 v2 §3.4: a road's ribbon carries a vertex every sample step
+    # where it comes off a deck stack's end (``planar/stack_ground``)
+    end_zone, end_step = deck_end_road_zone(airport, law)
+    # #2070: a road's ring chord follows its ground (``planar/ground_chords``),
+    # never on the designed ramp it leaves an airside contact on; a
+    # structure's deck or ramp states its own level, never the ground's
+    from ..law.tables import contact_roles
+    _contact = contact_roles(law)
+    ground = road_ground_densifier(airport, law, [
+        r.polygon for r in standing if r.role in _contact])
+    stated = {c.ref for c in cells if c.kind == "structure"
+              or (c.evidence or {}).get("pavement_deck")}
+    # #1918 R3/R4-1: a PAD ROAD's kerb vertex gains its OPPOSITE — a station
+    # at its foot on the facing chord (``chords.abeam_stations``), never on
+    # or by a contact or rigid rim; the stage-1, base and gap maps hold none
+    pad_refs = {c.ref for c in cells if is_pad_road_cell(c)}
+    _keep_off = near_any([r.polygon for r in standing
+                          if r.role in _contact or is_rigid_role(law, r.role)],
+                         float(snap_margin_m(law))) if pad_refs else None
+    _abeam = (float(law.tables.emit.road_contact.pair_lateral_m),
+              float(law.tables.emit.identity.min_distinct_spacing_m))
+
+    def read(rs) -> list[LineString]:
+        out: list[LineString] = []
+        for r in rs:
+            cap = chord_cap_m(law, r.role)
+            for ring in ring_lines(tuple(r.polygon.exterior.coords)[:-1],
+                                   [tuple(h.coords)[:-1] for h in r.polygon.interiors],
+                                   cap):
+                if ground is not None and r.role in ROAD_ROLES and r.ref not in stated:
+                    ring = ground(ring)
+                if end_zone is not None and r.role in ROAD_ROLES:
+                    ring = densify_within(ring, end_zone, end_step)
+                if back_zone is not None and (r.role in ROAD_ROLES or r.source == "zone"):
+                    ring = densify_within(ring, back_zone, back_step)
+                if r.ref in pad_refs and r.role in ROAD_ROLES and r.ref not in stated:
+                    ring = abeam_stations(ring, *_abeam, face=r.polygon,
+                                          keep_off=_keep_off)
+                if len(ring) >= 2:
+                    out.append(LineString(ring))
+        return out
+    return read
+
+
 def build_arrangement(airport: Airport, classification: Classification,
                       law: Law, grid_m: float | None = None, *,
                       level_b: float | None = None,
@@ -495,7 +547,8 @@ def build_arrangement(airport: Airport, classification: Classification,
                 2.0 * input_quantum_m(law), float(law.tables.emit.design.edge_grid_m),
                 law, airside=air_cells,
                 claims=[Polygon(k) for k in classification.keepouts if len(k) >= 3],
-                streets=[ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport, law)],
+                streets=[ln.buffer(half, cap_style="flat")
+                         for ln, half in low_roads(airport.osm_ways, law)],
                 ribbons=[Polygon(c.ring, c.holes) for c in ribbon_cells],
                 notes=_pb_notes):
             regions.append(Region("graded_strip", ref, g, None, None,
@@ -627,48 +680,8 @@ def build_arrangement(airport: Airport, classification: Classification,
         base_regions, pad_regions = foot_kerbs(base_regions, pad_regions, airport, law,
                                                float(grid), reg, _pad_clip)
 
-    # #1971 v2 §3.4: a road's ribbon carries a vertex every sample step
-    # where it comes off a deck stack's end (``planar/stack_ground``)
-    end_zone, end_step = deck_end_road_zone(airport, law)
-    # RULINGS 2026-11-30h: and beside a hung tunnel mouth's back (``back_zone``)
-    # #2070: a road's ring chord follows its ground (``planar/ground_chords``),
-    # never on the designed ramp it leaves an airside contact on; a
-    # structure's deck or ramp states its own level, never the ground's
-    from ..law.tables import contact_roles
-    _contact = contact_roles(law)
-    ground = road_ground_densifier(airport, law, [
-        r.polygon for r in (*base_regions, *pad_regions) if r.role in _contact])
-    stated = {c.ref for c in classification.cells if c.kind == "structure"
-              or (c.evidence or {}).get("pavement_deck")}
-    # #1918 R3/R4-1: a PAD ROAD's kerb vertex gains its OPPOSITE — a station
-    # at its foot on the facing chord (``chords.abeam_stations``), never on
-    # or by a contact or rigid rim; the stage-1, base and gap maps hold none
-    pad_refs = {c.ref for c in classification.cells if is_pad_road_cell(c)}
-    _keep_off = near_any([r.polygon for r in (*base_regions, *pad_regions)
-                          if r.role in _contact or is_rigid_role(law, r.role)],
-                         float(snap_margin_m(law))) if pad_refs else None
-    _abeam = (float(law.tables.emit.road_contact.pair_lateral_m),
-              float(law.tables.emit.identity.min_distinct_spacing_m))
-
-    def _ring_lines_of(rs) -> list[LineString]:
-        out: list[LineString] = []
-        for r in rs:
-            cap = chord_cap_m(law, r.role)
-            for ring in ring_lines(tuple(r.polygon.exterior.coords)[:-1],
-                                   [tuple(h.coords)[:-1] for h in r.polygon.interiors],
-                                   cap):
-                if ground is not None and r.role in ROAD_ROLES and r.ref not in stated:
-                    ring = ground(ring)
-                if end_zone is not None and r.role in ROAD_ROLES:
-                    ring = densify_within(ring, end_zone, end_step)
-                if back_zone is not None and (r.role in ROAD_ROLES or r.source == "zone"):
-                    ring = densify_within(ring, back_zone, back_step)
-                if r.ref in pad_refs and r.role in ROAD_ROLES and r.ref not in stated:
-                    ring = abeam_stations(ring, *_abeam, face=r.polygon,
-                                          keep_off=_keep_off)
-                if len(ring) >= 2:
-                    out.append(LineString(ring))
-        return out
+    _ring_lines_of = ring_reader(airport, law, classification.cells,
+                                 (*base_regions, *pad_regions), (back_zone, back_step))
 
     # #770: the ZONES are not in pass A — pass A0 is the airside alone
     # (``planar/zone_pass``); the zones join its result below

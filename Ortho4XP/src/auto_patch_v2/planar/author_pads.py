@@ -24,9 +24,10 @@ import shapely
 import shapely.affinity
 from shapely.ops import unary_union
 
-from ..airport.road_ways import ribbon_half_width_m, road_ways
+from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
 from ..airport.wall_sides import SideGround, sides_on_ground
 from ..classify.rules import load_rules
+from ..classify.sources import taxi_routes
 from ..geom.authored_ground import SQUARE, Shape, outward
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
 from ..geom.valid_area import valid_area
@@ -34,7 +35,7 @@ from ..law import Law
 from ..law.tables import storey_m
 from ..model.planar import ROAD_ROLES
 from ..model.wall_reach import wall_reach_m
-from .object_floor_cells import aircraft_pavement, lies_over, low_roads
+from .object_floor_cells import aircraft_pavement, lies_over
 
 __all__ = ["at_objects"]
 
@@ -53,7 +54,7 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
     rails = road_ways(airport.osm_ways, load_rules().osm_roads.railways)
     at = shapely.STRtree([p for w in g.stood for p in w.pieces])
     roads = [(ln, ln.buffer(half, cap_style="flat").difference(own)) for ln, half in (
-        *low_roads(airport, law), *((ln, 0.5 * lane) for _w, ln in rails))
+        *low_roads(airport.osm_ways, law), *((ln, 0.5 * lane) for _w, ln in rails))
         if len(at.query(ln, predicate="dwithin", distance=max(
             wall_reach_m(w.height_m) for w in g.stood)))]
     ground = [SideGround("author", s.polygon, s.at, s.n in g.added) for s in g.ground()] + [
@@ -90,6 +91,7 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
         e.structure for e in g.bridge_ends}}
     over = shapely.STRtree([q.polygon for q in limits])
     n, out, added = max(s.n for s in g.shapes), [], set(g.added)
+    roads = set(g.roads)
     for s in g.shapes:
         if s.n not in g.added or not s.z:
             out.append(s)
@@ -122,29 +124,12 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
                                    z=tuple(s.at(xy).tolist()), z2=tuple(
                                        s.at(xy, second=True).tolist()) if s.z2 else ()))
             added.add(out[-1].n)
+            if s.n in g.roads:
+                roads.add(out[-1].n)
     if buried:
         notes.append(f"authored_pad_over_road: {buried:.0f} m2 of our pads left to the lower "
                      f"road the pack draws under the model")
-    return _dc.replace(g, shapes=tuple(out), added=frozenset(added))
-
-
-def _on_roads(g, roads, dem, storey: float, level: float) -> frozenset:
-    """The pads of ours on a road level: one of ``roads`` runs on them and the
-    survey at their edge is a ``storey`` up, or they are within ``level`` of such a
-    pad of their structure: one floor (KPHX: his walls cut Terminal 4's road
-    level into some thirty pads, a road on ten; the road under pier B1 is at
-    the apron's level).  So is what stands a ``storey`` under the ends of the
-    bridge it moves with: the way it spans."""
-    ours = [s for s in g.ground() if s.n in g.added]
-    tree = shapely.STRtree(roads)
-    down = [s for s in ours if len(tree.query(s.polygon, predicate="intersects")) and (
-        dem.z_many(*(xy := shapely.get_coordinates(s.polygon.exterior.segmentize(_LAP_M))).T)
-        - s.at(xy)).max() >= storey]
-    return frozenset([
-        *(s.n for s in ours for q in down if q.structure == s.structure and abs(
-            np.mean(q.z) - np.mean(s.z)) <= level),
-        *(s.n for s in ours for e in g.bridge_ends if e.structure == s.structure and
-          np.mean(e.z) - np.mean(s.z) >= storey)])
+    return _dc.replace(g, shapes=tuple(out), added=frozenset(added), roads=frozenset(roads))
 
 
 def _street_margins(g, airport, law: Law, notes: list[str]):
@@ -157,7 +142,7 @@ def _street_margins(g, airport, law: Law, notes: list[str]):
            and not g.on_road(s)]
     tree, slabs = shapely.STRtree([s.polygon for s in his]), shapely.STRtree(list(g.outlines))
     out = []
-    for ln, half in low_roads(airport, law):
+    for ln, half in low_roads(airport.osm_ways, law):
         ribbon = ln.buffer(half, cap_style="flat")
         # (the models the strip meets, not each pad's whole: KDFW stood here for minutes)
         met = slabs.geometries[slabs.query(ribbon, predicate="intersects")]
@@ -192,8 +177,6 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
         g = _dc.replace(g, retaining=_at_walls(g, airport, cells, law, level, notes))
     thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     g = _pads_ended(g, notes, level, thick)
-    g = _dc.replace(g, roads=_on_roads(
-        g, [ln for ln, _half in low_roads(airport, law)], airport.dem, storey_m(law), level))
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     was = g.added
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
@@ -210,8 +193,15 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     # 33.434829,-111.992797, a bank 1.9 m under the pavement laid over it)
     paved = unary_union(aircraft_pavement(
         airport, cells, law, plan.intersection(near), plan, thick)[0])
-    g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union(
-        [near, *(s.polygon for s in g.ground() if s.n in g.added or s.cls == "cut")]))]))
+    # (so does a ramp of his between his models' walls that no aircraft crosses:
+    # MEASURED KPHX 33.434554,-112.006729, a road of his down between two walls under
+    # an apron's outline; owner RULINGS 2026-12-24b)
+    marks = shapely.STRtree([*taxi_routes(airport).geoms, *(
+        shapely.Point(q.xy) for q in airport.startups)])
+    through = [s.polygon for s in g.ground() if s.cls == "cut" or s.n in g.added or (
+        s.key in g.between and s.cls in ("ramp", "road strip")
+        and not len(marks.query(s.polygon, predicate="intersects")))]
+    g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union([near, *through]))]))
     # (areas only: with none of his ground kept the union has no boundary at all)
     own = shapely.MultiPolygon(polygon_parts_with_area(
         unary_union([g.own(s) for s in g.ground()])))

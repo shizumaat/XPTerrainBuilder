@@ -290,18 +290,21 @@ def _pad_terraces(terraces) -> dict[str, frozenset]:
     return {k: frozenset(v) for k, v in out.items()}
 
 
-def _runouts(classification) -> dict[str, tuple]:
-    """``PlanarMap.ramp_runouts`` from the cells ``classify/ramp_runout``
-    minted (issue #669): ref -> ``(x0, y0, dx, dy, z0)``; a mapped road run on
-    past the patch's edge (``classify/pad_road_exit``) -> ``()``."""
+def cell_marks(cells) -> dict[str, _t.Any]:
+    """The map's marks of the road cells minted for a pad or past the patch's
+    edge: ``pad_roads``, and ``ramp_runouts`` from the cells
+    ``classify/ramp_runout`` minted (issue #669): ref -> ``(x0, y0, dx, dy,
+    z0)``; a mapped road run on past the patch's edge
+    (``classify/pad_road_exit``) -> ``()``."""
     from ..classify.pad_road_exit import ROAD_RUN
     from ..classify.ramp_runout import runout_of
     out = {}
-    for c in classification.cells:
+    for c in cells:
         r = () if c.evidence.get(ROAD_RUN) else runout_of(c)
         if r is not None:
             out[str(c.ref)] = r
-    return out
+    return {"pad_roads": frozenset(c.ref for c in cells if is_pad_road_cell(c)),
+            "ramp_runouts": out}
 
 
 class _Cuts(_t.NamedTuple):
@@ -809,23 +812,11 @@ def build(airport: Airport, classification: Classification, law: Law,
             pts.pop()
         return table.walk([vertex(p) for p in pts], fid)
 
-    road_role = load_rules().groundside.unclassified_role   # the default road
     for fid, (poly, region) in enumerate(arr.faces):
         poly = orient(poly, sign=1.0)
         ring = walk(poly.exterior.coords, fid)
         holes = tuple(walk(h.coords, fid) for h in poly.interiors)
-        # A ROAD BY DEFAULT (``classify/lot_evidence``): the arrangement
-        # read it as the lot it was (``overlay.cell_region``); its map face
-        # takes the road's role.  Only a GROUNDSIDE lot region is one: a
-        # region a later pass re-roled (§27's edge flip, a pad) is not
-        # (MEASURED EKVG apron ``dsf:pol20``)
-        by_default = (bool(getattr(region, "default_road", False))
-                      and region.side == "groundside" and region.role == DEFAULT_ROAD_PLATE)
-        faces[fid] = Face(fid, road_role if by_default else region.role,
-                          region.ref, ring, holes,
-                          region.code_number, region.code_letter, region.side,
-                          bool(getattr(region, "road_by_proportions", False)),
-                          by_default, bool(getattr(region, "service_lane", False)))
+        faces[fid] = region_face(fid, region, ring, holes)
         stats.faces_by_role[region.role] = stats.faces_by_role.get(region.role, 0) + 1
         stats.area_by_role_m2[region.role] = \
             stats.area_by_role_m2.get(region.role, 0.0) + poly.area
@@ -877,30 +868,9 @@ def build(airport: Airport, classification: Classification, law: Law,
                                  _band_only_vertices(faces, face_vs), xs, ys, zs,
                                  road_witness(airport, law))
         print(f"  [planar] {shadow.line()}")
-    # #1935: under a mapped bridge the DEM's deck is not the ground — the
-    # vertices no airside face carries read the ground beside the deck
-    # (``airport/bridge_ground``; ramp targets still win below)
-    bruns = bridge_runs(airport, law)
-    if bruns:
-        zs, stats.bridge_ground = bridge_ground(bruns, xs, ys, zs,
-                                                _airside_vertices(faces, face_vs),
-                                                _seam_vertices(arr, vertices_xy, law))
-        print(f"  [planar] {stats.bridge_ground.line()}")
-    # #2141 item 5: a generated road bridge's ends stand on their
-    # embankments and the lower roads are cut to its clearance
-    # (``airport/road_bridge_ground``; ramp targets still win below)
-    cribs = clearance_ribbons(airport)
-    if cribs:
-        zs, _cg = clearance_ground(cribs, xs, ys, zs, _airside_vertices(faces, face_vs),
-                                   _seam_vertices(arr, vertices_xy, law))
-        print(f"  [planar] {_cg.line()}")
-    # #2053 round 3: under a held object (a ground object on its bridges'
-    # ends) the vertices no airside face carries read the cut ground
-    if any(getattr(r[2], "seat_by", "") for r in getattr(airport, "terrain_models", ()) or ()):
-        from ..airport.object_ground import object_ground
-        zs, held = object_ground(airport, xs, ys, zs,
-                                 _airside_vertices(faces, face_vs))
-        print(f"  [planar] {held.line()}")
+    seam = _seam_vertices(arr, vertices_xy, law)
+    zs, stats.bridge_ground = _structure_ground(airport, law, xs, ys, zs,
+                                                _airside_vertices(faces, face_vs), seam)
     dp = frame.identity_dp
     vertices: dict[int, Vertex] = {}
     # owner RULINGS 2026-12-11: a carried face's vertex on the graticule
@@ -916,7 +886,6 @@ def build(airport: Airport, classification: Classification, law: Law,
         vertices[v] = Vertex(v, p, key, None if math.isnan(z) else z,
                              tuple(sorted(incident[v])))
 
-    seam = _seam_vertices(arr, vertices_xy, law)
     pm = PlanarMap(airport.icao, vertices, {e.id: e for e in edge_list},
                    faces, {b.id: b for b in breaklines}, seam, tunnels, basins,
                    channels=tuple(channels), object_floors=tuple(floors),
@@ -955,13 +924,11 @@ def build(airport: Airport, classification: Classification, law: Law,
                    natural_shore_wedges=_wedge_rings(arr.regions),
                    shore_verdicts=_shore_verdicts(arr.regions),
                    pad_terraces=_pad_terraces(arr.registries.terraces),
-                   pad_roads=frozenset(
-                       c.ref for c in classification.cells if is_pad_road_cell(c)),
                    sunk_pads=sunk_levels(classification.cells),
                    pad_groups=_pad_groups(classification.cells),
                    pad_levels=_pad_levels(classification.cells),
                    pad_additions=_addition_refs(classification.cells),
-                   ramp_runouts=_runouts(classification),
+                   **cell_marks(classification.cells),
                    jetway_ground=tuple(getattr(classification, "jetway_ground", ())),
                    storey_shells=tuple(storeys),
                    registries=arr.registries)
@@ -999,6 +966,73 @@ def build(airport: Airport, classification: Classification, law: Law,
 
 
 # ── helpers ──────────────────────────────────────────────────────────────
+
+def region_face(fid: int, region, ring: tuple[int, ...],
+                holes: tuple[tuple[int, ...], ...]) -> Face:
+    """The map face of an arrangement region."""
+    # A ROAD BY DEFAULT (``classify/lot_evidence``): the arrangement
+    # read it as the lot it was (``overlay.cell_region``); its map face
+    # takes the road's role.  Only a GROUNDSIDE lot region is one: a
+    # region a later pass re-roled (§27's edge flip, a pad) is not
+    # (MEASURED EKVG apron ``dsf:pol20``)
+    by_default = (bool(getattr(region, "default_road", False))
+                  and region.side == "groundside" and region.role == DEFAULT_ROAD_PLATE)
+    return Face(fid, load_rules().groundside.unclassified_role if by_default else region.role,
+                region.ref, ring, holes,
+                region.code_number, region.code_letter, region.side,
+                bool(getattr(region, "road_by_proportions", False)),
+                by_default, bool(getattr(region, "service_lane", False)))
+
+
+def _structure_ground(airport: Airport, law: Law, xs: np.ndarray, ys: np.ndarray,
+                      zs: np.ndarray, airside: _t.AbstractSet[int],
+                      seam: _t.AbstractSet[int]) -> tuple[np.ndarray, BridgeGround]:
+    """``zs`` read past the structures the survey carries, at the positions no
+    ``airside`` face and no ``seam`` holds."""
+    # #1935: under a mapped bridge the DEM's deck is not the ground — the
+    # vertices no airside face carries read the ground beside the deck
+    # (``airport/bridge_ground``; ramp targets still win)
+    rep = BridgeGround()
+    bruns = bridge_runs(airport, law)
+    if bruns:
+        zs, rep = bridge_ground(bruns, xs, ys, zs, airside, seam)
+        print(f"  [planar] {rep.line()}")
+    # #2141 item 5: a generated road bridge's ends stand on their
+    # embankments and the lower roads are cut to its clearance
+    # (``airport/road_bridge_ground``; ramp targets still win)
+    cribs = clearance_ribbons(airport)
+    if cribs:
+        zs, _cg = clearance_ground(cribs, xs, ys, zs, airside, seam)
+        print(f"  [planar] {_cg.line()}")
+    # #2053 round 3: under a held object (a ground object on its bridges'
+    # ends) the vertices no airside face carries read the cut ground
+    if any(getattr(r[2], "seat_by", "") for r in getattr(airport, "terrain_models", ()) or ()):
+        from ..airport.object_ground import object_ground
+        zs, held = object_ground(airport, xs, ys, zs, airside)
+        print(f"  [planar] {held.line()}")
+    return zs, rep
+
+
+def vertex_records(airport: Airport, law: Law, xy: _t.Mapping[int, XY],
+                   faces_at: _t.Mapping[int, _t.AbstractSet[int]],
+                   faces: _t.Mapping[int, Face], band_rings: _t.Sequence
+                   ) -> tuple[dict[int, Vertex], frozenset[int]]:
+    """The vertices ``xy`` added to a finished map (``pipeline/late_append``),
+    their ground read as :func:`build` reads it, and those of them on a tile
+    seam band's edge."""
+    ids, pts = list(xy), list(xy.values())
+    xs, ys = np.array(pts, float).T
+    lat, lon = _vector_to_ll(airport.frame)(xs, ys)
+    airside = {k for k, v in enumerate(ids)
+               if any(faces[f].side == "airside" for f in faces_at[v])}
+    seam = _on_bands([Polygon(r) for r in band_rings],
+                     float(law.tables.emit.identity.min_distinct_spacing_m), pts)
+    zs, _rep = _structure_ground(airport, law, xs, ys, _sample(airport, xs, ys), airside, seam)
+    dp = airport.frame.identity_dp
+    return {v: Vertex(v, xy[v], (round(float(lat[k]), dp), round(float(lon[k]), dp)),
+                      None if math.isnan(zs[k]) else float(zs[k]), tuple(sorted(faces_at[v])))
+            for k, v in enumerate(ids)}, frozenset(ids[k] for k in seam)
+
 
 def _vector_to_ll(frame):
     from pyproj import Transformer  # local: geodesy stays in the producers
@@ -1113,20 +1147,20 @@ def _breaklines(arr: Arrangement, edge_list: list[Edge], vxy: list[XY]
 
 
 def _seam_vertices(arr: Arrangement, vxy: list[XY], law: Law) -> frozenset[int]:
-    """Vertices on a seam band's edge (the band boundary was noded and
-    snapped with everything else, so the test is exact up to the grid)."""
-    if not arr.seam_bands:
-        return frozenset()
-    tol = 0.6 * arr.grid_m
-    edges = [_snapped(b.boundary, arr.grid_m) for b in arr.seam_bands]
-    out = set()
-    for v, p in enumerate(vxy):
-        pt = Point(p)
-        if any(e.distance(pt) <= tol for e in edges):
-            out.add(v)
+    """Vertices on a seam band's edge."""
     # owner RULINGS 2026-12-11, #1645: a carried face's vertices are its own
     # law's, never DEM pins (``planar/seam_carry``)
-    return frozenset(out) - carried_vertices(arr.faces, arr.seam_bands, vxy, tol, law)
+    return _on_bands(arr.seam_bands, arr.grid_m, vxy) - carried_vertices(
+        arr.faces, arr.seam_bands, vxy, 0.6 * arr.grid_m, law) if arr.seam_bands else frozenset()
+
+
+def _on_bands(bands, grid_m: float, vxy: _t.Sequence[XY]) -> frozenset[int]:
+    """The positions of ``vxy`` on a seam band's edge (the band boundary was
+    noded and snapped with everything else, so the test is exact up to the
+    grid)."""
+    edges = [_snapped(b.boundary, grid_m) for b in bands]
+    return frozenset(v for v, p in enumerate(vxy)
+                     if any(e.distance(Point(p)) <= 0.6 * grid_m for e in edges))
 
 
 def _edge_lines(pm: PlanarMap) -> np.ndarray:

@@ -1241,6 +1241,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.shell_seat",
         "auto_patch_v2.airport.terrain_fill",
         "auto_patch_v2.geom.memo_scope",
+        "auto_patch_v2.geom.ramp_grade",
         "auto_patch_v2.geom.water_level",
         "auto_patch_v2.airport.tilt_float",
         "auto_patch_v2.airport.topology_cache",
@@ -3265,7 +3266,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     constraints.helipad model.helipad
     pipeline.registry_writes
     geom.deck_spans planar.deck_span_cut planar.route_lines
-    pipeline.late_view
+    pipeline.late_append
     geom.channel_declared planar.channel_ramp
     airport.cut_portal airport.cut_portal_seat
     airport.hung_wall_seat airport.wall_top
@@ -4693,7 +4694,7 @@ for _stages, _names in (
         ("classify shapes constraints.assembly verify",
          "airport.road_descent geom.item_memo"),
         ("classify",
-         "geom.pad_base_slope geom.ramp_grade"),
+         "geom.pad_base_slope"),
         ("classify shapes constraints.assembly emit verify",
          "geom.pad_front geom.proportions"),
 ):
@@ -4841,7 +4842,8 @@ CODE_MODULES["authored_ground"] = _mods("""
     geom.dsf_cell geom.exact geom.foot_planes geom.grid_pickle geom.line_walk
     geom.lowest_face geom.memo_scope geom.outline_pads geom.pad_evidence geom.parts
     geom.place_matrix geom.plane_groups geom.plate_bands geom.plate_cells
-    geom.point_triangle geom.rotated_rect geom.shape_class geom.sunk_cluster
+    geom.point_triangle
+    geom.fixed_overlay geom.ramp_grade geom.rotated_rect geom.shape_class geom.sunk_cluster
     geom.terrain_deck geom.trend geom.union_find geom.valid_area geom.vector
     geom.water_level law law.agp_schema law.airports_schema law.base_profile_schema
     law.basin_schema law.cockpit_schema law.cutout_schema law.deck_gen_schema
@@ -4854,3 +4856,10 @@ CODE_MODULES["authored_ground"] = _mods("""
     model.group_record model.placement model.planar model.pulse model.rebake
     model.registries model.road_clearance model.speed_cuts model.structures model.wall_reach
     model.walled_plate""")
+
+# llast (2026-12-24): the last stages add their faces to the solved map
+# (``pipeline/late_append``): the road channels of the new faces alone
+for _stage in ("late_cut", "late_solve"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "airport.band_run airport.bridge_span airport.lot_level airport.public_road "
+        "airport.riser_wall airport.road_joint airport.road_ramp emit.road_join")}))

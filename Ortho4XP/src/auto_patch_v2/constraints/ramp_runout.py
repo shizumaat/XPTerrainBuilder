@@ -197,9 +197,9 @@ def _on_standing_edges(planar: PlanarMap, f, own: _t.AbstractSet[str],
     constants (``standing``), else one with an unknown end (a follower's:
     a run-out of the same stage) — the nearest such edge, the fraction
     ``u`` of its foot along it, and the distance.  Within the stand-off the
-    bank's node stands ON that edge (the rim rule of
-    ``pipeline/stage_one_map.late_rim_levels``, here for a follower's own
-    node the arrangement notched off the edge; MEASURED, KCLT, lane lramp2:
+    bank's node stands ON that edge (as a
+    new face's corner lands on it, ``pipeline/late_append``, here for a
+    follower's own node left off the edge; MEASURED, KCLT, lane lramp2:
     bank nodes beside the apron ``pav14``'s edge took their DEM, 0.95-2.38 m
     off the apron's edge, four mid-edge steps; lane l1093r3: a bank node
     beside the pad road ``-8201``'s edge took its DEM, a 5.18 m coverage

@@ -128,10 +128,11 @@ def held_ways(airport, bands: _t.Sequence[Polygon], lots: _t.Iterable[Polygon], 
     ground = g.ground() if g is not None and bands and carry_roles(law) else ()
     if not ground:
         return Polygon()
-    from .object_floor_cells import lies_over, low_roads
+    from ..airport.road_ways import low_roads
+    from .object_floor_cells import lies_over
     rides = lies_over(airport, g, law)
     paving = [(ln.buffer(half, cap_style="flat"), float(law.tables.common.road_max_grade))
-              for ln, half in low_roads(airport, law)]
+              for ln, half in low_roads(airport.osm_ways, law)]
     paving += [(p, float(law.tables.common.pavement_max_grade)) for p in lots]
     on, met = shapely.STRtree([p for p, _c in paving]), shapely.STRtree(
         [s.polygon for s in ground])

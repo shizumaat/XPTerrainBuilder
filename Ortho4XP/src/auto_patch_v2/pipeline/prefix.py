@@ -7,10 +7,9 @@ classification.
 The main pass runs it on the build's classification through the build's
 cache (``pipeline/front_cache.py``; the constraint and jetway-strip records
 of ``pipeline/constraint_records.py``); the ribbon-free pass
-(``stage_one_map.stage_one_problem``) and the late stage's derives
-(``late_stage``) run it on another classification through the SAME records,
-each keyed by its own classification and map (spec §4b.3, a
-:class:`Deriver` holding the cache); ``tools/v2_solve_replay.py`` runs it
+(``stage_one_map.stage_one_problem``) runs it on another classification
+through the SAME records, keyed by its own classification and map (spec
+§4b.3, a :class:`Deriver` holding the cache); ``tools/v2_solve_replay.py`` runs it
 with no cache.  The main pass says its lines; a re-run is silent."""
 from __future__ import annotations
 
@@ -316,11 +315,9 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
         f"{sum(a <= v < b for v in size)} by {t}" for a, b, t in (
             (0.0, 0.3, "under 0.3 m"), (0.3, 1.0, "0.3 to 1 m"), (1.0, 3.0, "1 to 3 m"),
             (3.0, float("inf"), "3 m or more"))))
-    kept = [k for k in got.facts["as_delivered"] if k[0] in land]
-    if got.facts["as_delivered"]:
+    if kept := got.facts["as_delivered"]:
         say(f"[{airport.icao}]   authored_island_as_delivered: {len(kept)} group(s) of his ground "
-            f"and {len(got.facts['as_delivered']) - len(kept)} of models alone move as the rest, "
-            "the survey at their edge being no level of theirs: " + "; ".join(
+            "move as the rest, the survey at their edge being no level of theirs: " + "; ".join(
                 "{} {:+.2f} m at {:.6f},{:.6f}".format(k, m, *ll(x, y)) for k, m, x, y in kept))
     for k, x, y, m, to, sv in sorted(got.facts["wrong"], key=lambda q: -abs(q[3])):
         say(f"[{airport.icao}]   authored_anchor_wrong: structure {k} at "
@@ -615,7 +612,7 @@ def _say_constraints(icao: str, stage, cs, counts: dict, gwalls: dict, wall_s: f
 
 class Deriver:
     """A ``derive(cl) -> (pm, cs, strips, hold)`` over :func:`run_prefix`
-    (silent) for ``stage_one_problem`` and the late stage; ``last`` is the
+    (silent) for ``stage_one_problem``; ``last`` is the
     last run's :class:`PrefixRecord`.  With the build's ``cache`` (and its
     ``common`` inputs) every run goes through the records, keyed by its
     own classification, and is reported as ``<stage>@prefix<n>`` (spec

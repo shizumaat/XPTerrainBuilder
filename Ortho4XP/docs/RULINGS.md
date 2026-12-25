@@ -11982,3 +11982,9 @@ ADDED (owner, 2026-12-24T14:56Z, "yes" to the master's question whether KPHX's t
 Owner (Noah), verbatim, 2026-12-24T14:52Z, on KPHX in 1.0.640: "The road inside the complex should not be mapped or left to terrain, it should just get a flat plane like under the bridge, because it's between walls and the objects define the depth and edges"; "as I've already pointed out, there's a ramp here that should be grading down to the lower road level between the two walls, which then passes under the small bridge ... On the other sides of the walls of that ramp it should be at apron level"; "So most of the issues are fairly minor, and probably all related to overcomplicating it rather than just cutting a simple flat trench."
 
 RULE. Inside a complex the objects alone give the levels: the ground between its walls is flat at the lower level, flat to the foot of each wall and to each deck; outside the walls it is at apron level; it slopes only where the author has a ramp. A mapped road or rail there gives no height, no cut and no profile. Outside a complex roads are graded as before.
+
+## 2026-12-24c — OWNER: WHAT IS NOT CONNECTED TO A LIFTED STATION STAYS ON ITS TERRAIN; THE LOT GRADES GENTLY UP TO IT (narrows the 14:56Z addition to 2026-12-24a)
+
+Owner (Noah), verbatim, 2026-12-24T17:36Z, on KPHX 24th Street as one piece (picture `handoff_1224/onepiece/st24_tile.jpg`): "I was only expecting the train station to be lifted, not rows of cars or the buildings to the north that are not connected, can we tell those apart and let them sit on their terrain and just grade the lot gently up to the train station?"
+
+RULE. The rail track joins the station to the terminals; rows of cars, walls and buildings that are not connected to it are no part of that complex and stand on their own terrain, and the ground round the station grades gently up to it.

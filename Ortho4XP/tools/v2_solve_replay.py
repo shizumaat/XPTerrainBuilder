@@ -2861,7 +2861,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                    pad_read_only: bool = False, shape_dump: Path | None = None,
                    rim_diagnostics: bool = False, late: dict | None = None,
                    gap_free: bool = False, rule: dict | None = None,
-                   hand_role: dict | None = None, prefix_twice: str | None = None,
+                   hand_role: dict | None = None,
                    judge_cache: Path | None = None) -> dict:
     """THE REPLAY'S OWN PROBLEM, up to and including the constraint set —
     the prelude ``--replay`` and ``--stage1-dump`` SHARE (a second copy of
@@ -2971,10 +2971,9 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
             print(_ln)
     def _rest(cl, stage_one: bool = True) -> dict:
         """THE PRELUDE FROM THE PLANAR BUILD ON, for one classification: the
-        map, the target channels, the shape stage and the constraint set.
-        The last stage (``--late-from``) runs it on the full classification
-        (``pipeline/late_stage.run_late_stage``'s ``derive``)."""
+        map, the target channels, the shape stage and the constraint set."""
         nonlocal pm, stage, law
+        _p = None
         # stage 1's ribbon-free derive runs in a worker beside this pass, as
         # the build's does (``pipeline/stage_one_ahead``): serial, KDFW's was
         # 860 s of a replay.  An arm that edits the channels, the rows or the
@@ -3276,6 +3275,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         return {"icao": icao, "airport": airport, "cl": cl, "pm": pm, "stage": stage,
                 "law": law, "cs": cs, "counts": counts, "inputs": inputs, "t0": t0,
                 "stage1": s1, CAPTURE_OVERLAY_KEY: _overlay, "objects": _objs,
+                "road_profiles": _p,
                 "stage_cache": _fc}
 
     if hand_role:
@@ -3299,38 +3299,34 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
         cl = _gap_free(cl) or cl
         print(f"[{icao}] --gap-free: {_n - len(cl.cells)} last-stage cell(s) (car lots) dropped, "
               f"{len(cl.cells)} cells (the build's base map)")
-    if prefix_twice is not None:
-        # #2206: the build's prefix twice, base then late (``prefix_twice_arm``)
-        from auto_patch_v2.pipeline.prefix import PackRead
-        from prefix_twice_arm import prefix_twice as _twice
-        return {"prefix_twice": _twice(icao, airport, cl, law, inputs,
-                                       PackRead(_objs, _orep, _ocache))}
     if late is None:
         return _rest(cl)
     # spec §55 (4) THE LAST STAGE — the build's own function
-    # (``pipeline/late_stage.run_late_stage``): the BASE solve (--solved-out
-    # of the same airport WITHOUT its last-stage cells) is the constant and
-    # only the followers are unknowns
+    # (``pipeline/late_stage.run_last_stages``) on the BASE solve (--solved-out
+    # of the same airport WITHOUT its last-stage cells)
     if resume not in ("classify", "planar"):
         raise SystemExit("--late-from needs --from classify or --from planar: the last "
-                         "stage's cells join BEFORE the map is built")
+                         "stage's cells join the solved map")
     from auto_patch_v2.pipeline.late_stage import run_last_stages
-    held: dict = {}
-
-    def _derive(cl_cut):
-        held.update(_rest(cl_cut, stage_one=False))
-        return held["pm"], held["cs"], None, None
-    got = run_last_stages(
-        cl, airport, law, _derive, late["base"],
-        out=lambda m: print(f"[{icao}] {m}"), **late.get("solve_kw", {}))
+    base, airport = late["base"], late["airport"]
+    if base["road_profiles"] is None:       # (a pickle that predates them; not the stage's time)
+        from auto_patch_v2.airport.road_profile import core_profiles
+        _pt = time.perf_counter()
+        base["road_profiles"] = core_profiles(airport, base["pm"], law, inputs.road_grade_limit,
+                                              inputs.lane_width_m)[0]
+        print(f"[{icao}] the base's road profiles {time.perf_counter() - _pt:.1f} s")
+    _pt = time.perf_counter()
+    got = run_last_stages(cl, airport, law, base, out=lambda m: print(f"[{icao}] {m}"),
+                          **late.get("solve_kw", {}))
     if got is None:
         raise SystemExit("--late-from: nothing runs out and no car lot: the base is "
                          "the whole map")
     pm_l, sol, lrep = got
-    held.update(pm=pm_l, cs=lrep["cs"], cl=lrep["cl"], stage1=None,
-                stage=_dc.replace(held["stage"], pm=pm_l),
-                late={"sol": sol, "rep": lrep})
-    return held
+    print(f"[{icao}] LAST STAGES {time.perf_counter() - _pt:.1f} s: {lrep['wall_s']}")
+    return {"icao": icao, "airport": airport, "cl": lrep["cl"], "pm": pm_l,
+            "stage": lrep["shape"], "law": law, "cs": lrep["cs"], "counts": {},
+            "inputs": inputs, "t0": t0, "stage1": None, CAPTURE_OVERLAY_KEY: _overlay,
+            "objects": _objs, "stage_cache": _fc, "late": {"sol": sol, "rep": lrep}}
 
 
 def say_levels(icao: str, levels: dict, z, law, pm, airport) -> int:
@@ -3356,7 +3352,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
            placement: dict | None = None,
            late_from: Path | None = None, gap_free: bool = False,
            null_change: int | None = None, rule: dict | None = None,
-           hand_role: dict | None = None, prefix_twice: str | None = None,
+           hand_role: dict | None = None, late_oracle: bool = False,
            moved_against: Path | None = None, judge: Path | None = None,
            judge_against: Path | None = None) -> int:
     import numpy as np
@@ -3368,34 +3364,29 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     if late_from is not None:
         with open(late_from, "rb") as _fh:
             _base = pickle.load(_fh)
+        _state = _capture_state()
+        _state.install(_base["pm"].registries, _base[_state.CAPTURE_STATE_KEY])
+        if _base.get("hold_report"):       # the sidecar's ``platforms[].weld_widened``
+            from auto_patch_v2.model.platform import install_hold_report
+            install_hold_report(_base["pm"].registries.held, _base["hold_report"])
         _late = {"base": {"pm": _base["pm"], "z": _base["z"],
                           "pin_yield": _base.get("pin_yield", ()),
                           "hard_conflict": _base.get("hard_conflict", ()),
-                          # the rows standing under the base's levels (the
-                          # car lots' stage carries them, #2114 round 2)
-                          "cs": _base.get("cs"),
+                          # the rows standing under the base's levels
+                          "cs": _base["cs"],
                           "levels": (_base.get("levels") or {}).get("rows"),
-                          "group_seat": _base.get("group_seat")},
-                 # the base's group seats (lane lb12g3b: the last stages'
-                 # report has none; ``pipeline/seat_carry``)
-                 "group_seat": _base.get("group_seat"),
+                          "road_profiles": _base.get("road_profiles")},
+                 "airport": _base["airport"],
+                 # what the last stages' report has none of
+                 "seeds": {k: _base[k] for k in ("group_seat", "generated_tops", "agp_level",
+                                                 "connected_pavement") if _base.get(k)},
                  "solve_kw": {"options": Options(verbose=verbose), "size_out": size,
                               "method": method}}
-        _base_hold = _base.get("hold_report")
         del _base
     prob = replay_problem(pkl, resume, drop, design_weights, chord_fill,
                           placement=placement, sites=sites, late=_late,
                           gap_free=gap_free, rule=rule, hand_role=hand_role,
-                          prefix_twice=prefix_twice, judge_cache=judge)
-    if "prefix_twice" in prob:
-        return 0
-    if late_from is not None and _base_hold:
-        # the last stage re-mints the HELD registry: the base solve's hold
-        # report is carried over it, as ``pipeline/build`` does — without it
-        # the late pass's sidecar loses ``platforms[].weld_widened`` and the
-        # census prices the welded contacts with no allowance
-        from auto_patch_v2.model.platform import install_hold_report
-        install_hold_report(prob["pm"].registries.held, _base_hold)
+                          judge_cache=judge)
     icao, airport, pm, law, cs = (prob["icao"], prob["airport"], prob["pm"],
                                   prob["law"], prob["cs"])
     cl, stage, counts, t0 = prob["cl"], prob["stage"], prob["counts"], prob["t0"]
@@ -3427,7 +3418,9 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     try:
         from auto_patch_v2.constraints.road_ramp import reach_seed_rewrite
 
-        def _rewrite(lv):
+        # (bound here: ``pm`` / ``cs`` name the SOLVED set after the solve, and
+        # the null twin runs this again)
+        def _rewrite(lv, pm=pm, cs=cs):
             lv1, _lot_z = dict(lv), {}
             cs2, rep2 = reach_seed_rewrite(pm, law, cs, lv1)
             try:
@@ -3496,7 +3489,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     try:
         # issue #359: the build's follower pass (the lot follows its pad)
         from auto_patch_v2.pipeline.lot_follow import lot_follow_rewrite
-        _kw["follow_rewrite"] = lambda cs_x, z: lot_follow_rewrite(pm, cs_x, z, law)
+        _kw["follow_rewrite"] = lambda cs_x, z, pm=pm: lot_follow_rewrite(pm, cs_x, z, law)
         # issue #517: the build's ceiling between two junctions held low
         from auto_patch_v2.constraints.taxi_trend import low_hold_retarget
         def _hold_rw(pm_x, lv):
@@ -3537,7 +3530,11 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                          "stage-2 rewrite (a tree with no group seat?)")
     if late_from is not None:
         # spec §55 (4): the last stage ran inside the prelude, through the
-        # build's own ``pipeline/late_stage.run_late_stage``
+        # build's own ``pipeline/late_stage.run_last_stages``
+        if late_oracle:
+            from replay_arms import late_oracle as _oracle
+            for _ln in _oracle(pm, prob["late"]["rep"], law, airport):
+                print(f"[{icao}] {_ln}")
         sol, _lrep = prob["late"]["sol"], prob["late"]["rep"]
         rep, _late_fixed = _lrep["design"], dict(_lrep["fixed"])
         # verify and the sidecar read the full map's WHOLE set (the standing
@@ -3604,13 +3601,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     if late_from is None:
         from auto_patch_v2.pipeline.connected_pavement import with_released_roads
         pm = with_released_roads(pm, (rep.reach_seed or {}).get("connected_pavement") or {})
-    if late_from is not None and _late.get("group_seat"):
-        # the base's group seats onto the full map, as ``pipeline/build`` does
-        from auto_patch_v2.pipeline.seat_carry import carry_seat_report
-        rep.reach_seed = {**(rep.reach_seed or {}), "group_seat": carry_seat_report(
-            _late["group_seat"], _late["base"]["pm"], pm)}
-        print(f"[{icao}] group seats carried onto the last stages' map: "
-              f"{rep.reach_seed['group_seat'].get('carried')}")
+    if late_from is not None:       # the base's own records, as ``pipeline/build`` keeps them
+        rep.reach_seed = {**_late["seeds"], **(rep.reach_seed or {})}
     # 27a (10): the ribbon yields where the solve released a join pin — the
     # build's own post-solve step, so an --emit arm publishes it too
     try:
@@ -3823,8 +3815,13 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
                              # reads the clearance under them
                              "generated_tops": (rep.reach_seed or {}).get("generated_tops"),
                              # the seats stage 2 placed, for a --late-from
-                             # run's publication (``pipeline/seat_carry``)
+                             # run's publication
                              "group_seat": (rep.reach_seed or {}).get("group_seat"),
+                             "agp_level": (rep.reach_seed or {}).get("agp_level"),
+                             "connected_pavement": (rep.reach_seed or {}).get(
+                                 "connected_pavement"),
+                             # the roads a --late-from run's faces are read against
+                             "road_profiles": prob.get("road_profiles"),
                              **({"late_fixed": dict(_late_fixed),
                                  "late_stage": _lrep["stage"],
                                  "late_wall_s": _lrep["wall_s"]}
@@ -3887,7 +3884,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
             print(ln)
     if null_change is not None and late_from is None:
         result["null_change"] = _null_twin(_null, _null_in, _null_trace, sol, rep, law,
-                                           strips, null_change, method, verbose)
+                                           strips, null_change, method, verbose,
+                                           _kw, prob)
         print(f"[{icao}] {_null.null_line(result['null_change'])}")
     if json_out is not None:
         json_out.write_text(json.dumps(result, indent=1, default=str))
@@ -3895,39 +3893,26 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
 
 
 def _null_twin(_null, held: dict, trace, sol, rep, law, strips, n: int, method: str,
-               verbose: bool) -> dict:
+               verbose: bool, bound: dict, prob: dict) -> dict:
     """spec §61 (6): the replay arm's NULL TWIN — ``held``'s problem (the
     map, the set and the stage-1 problem as they stood before the arm's
     solve) solved again with ``n`` satisfied ceilings on the set stage 1
-    solves, bound the way :func:`replay` binds the build's own solve."""
+    solves, under ``bound``: the VERY rewrites the arm's own solve ran, so
+    the ceilings are the only difference (a twin that bound its own list
+    solved another stage 2: no group seat, no connected pavement)."""
     from auto_patch_v2.constraints.no_step import hold_pass
-    from auto_patch_v2.constraints.road_ramp import reach_seed_rewrite
     from auto_patch_v2.solve import Options, solve_design
     pm, cs, s1 = held["pm"], held["cs"], held["stage1"]
+    prob["stage1"] = s1                 # the one the stage-2 rewrite reads
 
     def run(bands: tuple):
-        kw: dict = {"hold": hold_pass(pm, law)}
+        kw = {**bound, "hold": hold_pass(pm, law, held["airport"])}
         cs_x = cs
         if s1 is not None:
             s1.cs = _null.with_bands(s1.cs, bands)
             kw["stage1"] = s1
         else:
             cs_x = _null.with_bands(cs, bands)
-        def _s2(lv, cs_x=cs_x):
-            from auto_patch_v2.constraints.deck_floor_follow import floor_follow_rewrite
-            cs2, rep2 = reach_seed_rewrite(pm, law, cs_x, lv)
-            cs2, _s2 = floor_follow_rewrite(
-                pm, cs2, lv, s1, law, getattr(held["airport"], "road_bridges", ()) or (),
-                held["airport"].dem)
-            rep2.update(_s2.stage_two(rep2))
-            return cs2, rep2
-        kw["stage2_rewrite"] = _s2
-        from auto_patch_v2.constraints.taxi_trend import (
-            low_hold_retarget,
-            stage_one_retarget,
-        )
-        kw["trend_rewrite"] = lambda pm_x, lv: stage_one_retarget(pm_x, law, None, lv)
-        kw["hold_rewrite"] = lambda pm_x, lv: low_hold_retarget(pm_x, law, lv)
         return solve_design(pm, cs_x, law, Options(verbose=verbose), method=method,
                             strips=strips, **kw)
     t = time.perf_counter()
@@ -4061,11 +4046,6 @@ def main() -> int:
                     help="with --roles-against: a ref that must stay apron "
                          "(an owner-ruled apron); any flip of it is printed")
     ap.add_argument("--replay", type=Path, metavar="PKL")
-    ap.add_argument("--prefix-twice", choices=("off",), default=None,
-                    help="#2206: with --from classify, run the build's prefix on the base "
-                         "classification then the whole one in one process (no front memo: "
-                         "deleted in step 1); print the clocks and the "
-                         "late map's digest, and solve nothing (tools/prefix_twice_arm.py)")
     ap.add_argument("--from", dest="resume",
                     choices=("auto", "constraints", "shapes", "planar", "classify"),
                     default="auto",
@@ -4154,6 +4134,10 @@ def main() -> int:
                          "SAME airport without its last-stage cells (the base solve); "
                          "every vertex it carries is fixed at its level and only the "
                          "ramp feet's run-outs and the car lots are solved")
+    ap.add_argument("--late-oracle", action="store_true",
+                    help="with --late-from: run every generator on the WHOLE map the last "
+                         "stage made too, and name each whose rows on its unknowns differ from "
+                         "the ones it made on the new faces' window (replay_arms.late_oracle)")
     ap.add_argument("--no-bridge", action="store_true",
                     help="RULINGS 2026-11-19s MEASUREMENT ARM (planar/deck_airside."
                          "no_bridge_arm): the full map withholds its generated decks "
@@ -4277,9 +4261,8 @@ def main() -> int:
     if a.stage_cache and not a.capture:
         ap.error("--stage-cache writes the front half of a --capture; a replay is "
                  "served read-only with --replay-cache ICAO")
-    if a.prefix_twice and not (a.replay and a.resume in ("classify", "planar")):
-        ap.error("--prefix-twice re-runs the build's prefix from the planar stage: "
-                 "with --replay PKL --from classify|planar")
+    if a.late_oracle and not a.late_from:
+        ap.error("--late-oracle reads the map a --late-from run makes")
     if a.why_miss and not (a.stage_cache or a.replay_cache):
         ap.error("--why-miss reads the stage cache: with --capture ... --stage-cache "
                  "or --replay-cache ICAO")
@@ -4313,7 +4296,7 @@ def main() -> int:
                   {**os.environ, "PYTHONHASHSEED": "0"})
     if a.judge and not a.why_from and (not a.replay or a.resume != "classify" or a.emit or a.verify
                     or a.rebake_plan or a.late_from or a.pad_read or a.null_change
-                    or a.gap_free or a.prefix_twice):
+                    or a.gap_free):
         ap.error("--judge reads a --replay PKL --from classify up to stage 1: not with "
                  "--emit / --verify / --rebake-plan (they read stage 2's surface) or "
                  "another mode")
@@ -4511,7 +4494,7 @@ def _replay_run(a, sites, wh, pl) -> int:
                       null_change=a.null_change,
                       rule=dict(it.split("=", 1) for it in a.rule) or None,
                       hand_role=dict(it.split("=", 1) for it in a.hand_role) or None,
-                      prefix_twice=a.prefix_twice, moved_against=a.moved_against,
+                      late_oracle=a.late_oracle, moved_against=a.moved_against,
                       judge=a.judge_cache if a.judge else None, judge_against=a.judge_against)
 
 

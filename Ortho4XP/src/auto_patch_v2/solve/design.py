@@ -526,9 +526,8 @@ def solve_late_stage(planar: PlanarMap, cs: ConstraintSet, law: Law,
                      method: str = DEFAULT_METHOD,
                      low_rank: str = DEFAULT_LOW_RANK
                      ) -> tuple[Solution, DesignReport]:
-    """THE LAST STAGE (spec §53 (9)): the full map with every level the
-    earlier stages gave substituted as a constant — ``fixed``, the caller's
-    coordinate join (``pipeline/stage_one_map.late_fixed``) — so only the
+    """THE LAST STAGE (spec §53 (9)): the solved map with its new faces, every level
+    the earlier stages gave substituted as a constant (``fixed``), so only the
     followers are unknowns and every row between a follower and a leader has
     a constant on the leader's side: one-way by construction."""
     return published(*_solve_stage(planar, cs, law, options, size_out=size_out,

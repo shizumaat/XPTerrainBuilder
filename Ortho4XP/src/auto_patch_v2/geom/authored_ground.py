@@ -407,6 +407,9 @@ class Ground:
     bridge_ends: tuple[Shape, ...] = ()
     #: ... and the decks between them
     decks: tuple[Deck, ...] = ()
+    #: the ground of ours at the ends of a road's bridges, at the deck's or his level
+    #: (``planar/author_pads``), by number
+    landings: frozenset = frozenset()
     #: where the package records bare soil or a decal and no pavement (``None``:
     #: a file that lists no records)
     bare: _t.Any = None

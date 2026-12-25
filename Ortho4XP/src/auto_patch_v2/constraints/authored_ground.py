@@ -671,7 +671,9 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     (``on_runway``: the runway keeps its own law there; its area and the
     worst height between the runway and the file), the planar stage's notes,
     our pads where he shaped no ground (``pads``: how each level was
-    found, ``airport/underside_grid.with_pads``), and the models that move
+    found, ``airport/underside_grid.with_pads``), the ground at the ends of the road
+    bridges and its level (``landings``: ``tools/drawn_deck_trench.landing_rows``),
+    and the models that move
     with a structure (:func:`_models`)."""
     g, of = pm.authored_ground, pm.authored_shift
     if g is None or of is None:
@@ -730,6 +732,8 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     out["on_runway"] = _on_runway(pm, g, of, z, law, ll)
     out["pads"] = [{**{k: v for k, v in p.items() if k not in ("n", "xy")},
                     "ll": ll(*p["xy"])} for p in g.pads]
+    out["landings"] = [{"structure": s.structure, "z": round(s.z[0] + of[s.structure], 3),
+                        "ring_ll": [ll(*q) for q in s.pts]} for s in g.shapes if s.n in g.landings]
     return out | _models(pm, g, of, z, law, to_ll, dem)
 
 

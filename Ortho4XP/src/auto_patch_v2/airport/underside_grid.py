@@ -121,15 +121,6 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     level[i[on], j[on]] = True
     stands = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(level, 2), iterations=2)
                                        )[2:-2, 2:-2]
-    # (between the columns of a model at a height of his the ground is flat to the
-    # last one, under its floors: MEASURED KPHX, the east garages' outer columns up
-    # to 1.7 m over our bank, one 4 m2 patch each; pier D2's west end the same)
-    roof = np.zeros(size, bool)
-    up = hung[of] & (pts[:, 2] > ON_LEVEL_M) & (pts[:, 3] != _FOOT)
-    roof[i[up], j[up]] = True
-    bay = int(SMALL_M / CELL_M)
-    stands |= roof & ndimage.binary_closing(np.pad(level, bay), np.ones((3, 3)), bay)[
-        bay:-bay, bay:-bay]
     lab, n = ndimage.label(stands, np.ones((3, 3)))
     fl = on & (pts[:, 3] == _UP)
     lab, n = _one_plan(lab, n, of[fl], i[fl], j[fl])

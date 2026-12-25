@@ -19,6 +19,8 @@ import math
 import types as _types
 import typing as _t
 
+import numpy as np
+
 from ..geom import exact
 from ..geom.ramp_grade import built_grade, grade_envelope, least_grade
 from ..law import Law
@@ -381,6 +383,9 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet,
     from .wall_zone import retaining_lines, standing_on
     held = standing_on(retaining_lines(walls), planar, levels)
     tops = _wall_levels(planar, law, held, xy)
+    # -- and the road or lot between the airside and such a wall, level with it
+    flat = _flat_to_airside(planar, law, held, xy, ltree) if levels else {}
+    tops |= dict.fromkeys(flat, (None, WALL_TOP_RULING))
     level = dict.fromkeys(low, WALL_FOOT_RULING) | {v: r for v, (_z, r) in tops.items()}
 
     def crosses(vs, any_side: bool = False) -> bool:
@@ -491,7 +496,7 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet,
         if v in beyond:
             continue
         src = Source("wall_terrace", ruling, (f"vertex:{v}",))
-        row = beside(v, src)
+        row = flat.get(v) or beside(v, src)
         if row is not None:
             linears.append(row)
             rep["wall_ground_carried"] = rep.get("wall_ground_carried", 0) + 1
@@ -568,6 +573,83 @@ def _fill_row(held: _t.Sequence, v: int, xy: _t.Mapping[int, tuple],
     return fill_row(w, v, xy[v], faces[k], src)
 
 
+def _edges_of(planar: PlanarMap, xy: _t.Mapping[int, tuple], use: _t.Callable):
+    """``(their end vertices, a tree of them)`` of the edges in ``xy`` of the faces
+    ``use`` takes, as ``wall_zone.carried`` reads them."""
+    import shapely
+    ends = sorted({(min(p), max(p)) for f in planar.faces.values() if use(f)
+                   for vs in (planar.ring_vertices(r) for r in (f.ring, *f.holes))
+                   for p in zip(vs, (*vs[1:], vs[0]), strict=True)
+                   if p[0] in xy and p[1] in xy and p[0] != p[1]})
+    return ends, shapely.STRtree(shapely.linestrings(
+        np.array([[xy[a], xy[b]] for a, b in ends], float).reshape(-1, 2, 2)))
+
+
+def _inside(planar: PlanarMap, v: int, face) -> tuple[float, float]:
+    """A point of ``face`` beside its vertex ``v``: one snapped onto a thin wall
+    is on both its sides."""
+    import shapely
+
+    from .wall_zone import TOP_FACE_M
+    p = planar.vertices[v].xy
+    near = shapely.make_valid(shapely.Polygon([
+        planar.vertices[u].xy for u in planar.ring_vertices(face.ring)])).intersection(
+            shapely.Point(p).buffer(TOP_FACE_M))
+    return p if near.is_empty else near.representative_point().coords[0]
+
+
+def _flat_to_airside(planar: PlanarMap, law: Law, held: _t.Sequence,
+                     xy: _t.Mapping[int, tuple], walls) -> dict[int, Linear]:
+    """A ROAD OR A LOT BETWEEN THE AIRSIDE AND A WALL THAT HOLDS IT UP IS ONE LEVEL
+    WITH THE AIRSIDE, TO THE WALL (owner KPHX read 2026-12-24: "mostly rough roads
+    that should have just been flat with the apron"): vertex -> its row to the
+    nearest airside edge (``wall_zone.carried``) of every vertex of groundside
+    pavement alone with the upper face of a wall read by the ground beside it
+    (``ON_GROUND``) on its one hand and the airside on its other, no wall between.
+    None on a level the pack states, on a deck, or down a ramp between two walls."""
+    import shapely
+
+    from ..model.structures import OBJECT_FLOOR_REF
+    from ..model.wall_reach import is_wall_slope_ref
+    from .groundside import groundside_face_roles
+    from .wall_zone import carried
+    held = [w for w in held if w.low_side == ON_GROUND and w.upper_face is not None]
+    if not held:
+        return {}
+    roles = law.tables.precedence.roles
+    ends, edges = _edges_of(planar, xy, lambda f: roles[f.role].value
+                            and roles[f.role].side == "airside")
+    paved = frozenset(groundside_face_roles(law))
+    decks = {d.ref for tn in getattr(planar, "structures", ()) or () for d in tn.decks}
+    upper, reach = shapely.STRtree([w.upper_face for w in held]), max(w.reach for w in held)
+    src = Source("wall_terrace", WALL_TOP_RULING, ("road or lot beside the airside",))
+    out: dict[int, Linear] = {}
+    for v in sorted(xy):
+        inc = [planar.faces[f] for f in planar.vertices[v].incident_faces]
+        mine = [f for f in inc if f.role in paved]
+        if not mine or not all(
+                is_wall_slope_ref(f.ref) or f.role == "retaining_wall"
+                or f.role in paved and f.ref not in decks and not f.ref.startswith(OBJECT_FLOOR_REF) for f in inc):
+            continue
+        p = shapely.points(_inside(planar, v, mine[0]))
+        near = upper.query_nearest(p, max_distance=reach, all_matches=False)
+        if not len(near):
+            continue
+        w = held[int(near[0])]
+        to = shapely.get_coordinates(shapely.shortest_line(p, w.upper_face))
+        if w.upper_face.distance(p) > min(w.reach, w.lower_face.distance(p)) or len(
+                walls.query(shapely.linestrings(to), predicate="crosses")):
+            continue
+        row = carried(v, shapely.get_coordinates(p)[0], walls, ends, edges, reach, src)
+        if row is None:
+            continue
+        # (on its other hand: the airside ahead, the wall behind)
+        on = sum(-c * np.array(xy[u]) for u, c in row.terms if u != v)
+        if (on - to[0]) @ (to[1] - to[0]) <= 0.0:
+            out[v] = row
+    return out
+
+
 def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls
                    ) -> _t.Callable[[int, Source], "Linear | None"]:
     """``(vertex, source)`` -> its row to the ground beside the walls read by the
@@ -576,25 +658,16 @@ def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
     import shapely
 
     from ..model.wall_reach import is_wall_slope_ref
-    from .wall_zone import TOP_FACE_M, carried
+    from .wall_zone import carried
     if not any(w.low_side == ON_GROUND for w in held):
         return lambda v, src: None
-    ends = sorted({(min(p), max(p)) for f in planar.faces.values()
-                   if f.role != "retaining_wall" and not is_wall_slope_ref(f.ref)
-                   for vs in (planar.ring_vertices(r) for r in (f.ring, *f.holes))
-                   for p in zip(vs, (*vs[1:], vs[0]), strict=True)
-                   if p[0] in xy and p[1] in xy and p[0] != p[1]})
-    edges = shapely.STRtree(shapely.linestrings([[xy[a], xy[b]] for a, b in ends]))
+    ends, edges = _edges_of(planar, xy, lambda f: f.role != "retaining_wall"
+                            and not is_wall_slope_ref(f.ref))
     reach = max(w.reach for w in held)
 
     def row(v: int, src: Source) -> "Linear | None":
-        # (from inside its strip: a vertex snapped onto a thin wall is on both sides)
         f = planar.faces[next(iter(planar.vertices[v].incident_faces))]
-        strip = shapely.make_valid(shapely.Polygon([
-            planar.vertices[u].xy for u in planar.ring_vertices(f.ring)]))
-        near = strip.intersection(shapely.Point(xy[v]).buffer(TOP_FACE_M))
-        p = xy[v] if near.is_empty else near.representative_point().coords[0]
-        return carried(v, p, walls, ends, edges, reach, src)
+        return carried(v, _inside(planar, v, f), walls, ends, edges, reach, src)
     return row
 
 

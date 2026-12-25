@@ -1095,6 +1095,73 @@ def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
     assert "authored_walls" in notes[-1]
 
 
+def _walled(shapes, added, walls, ways=()):
+    """``author_pads`` on ``shapes`` at the foot (10 m) of ``walls`` (top 16 m)."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.geom.authored_ground import Ground
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar import author_pads as A
+    law, notes = Law.for_airport(ICAO), []
+    g = Ground("", "", "", tuple(shapes), {}, added=frozenset(added), outlines=(),
+               levels=frozenset(s.n for s in shapes if s.kind == "pad"), stood=tuple(
+                   WallComponent((w,), 6.0, "w", 0, top_y=6.0, seat_z=10.0) for w in walls))
+    ap = N(dem=N(z_many=lambda x, y: np.where(np.asarray(x) < 28.0, 10.0, 16.0)), osm_ways=ways,
+           taxi_nodes={}, taxi_edges=(), frame=N(transformers=lambda: (None, lambda x, y: (x, y))))
+    g = A._banks_flat(g, ap, law, 0.5, notes)
+    ap.authored_ground = g
+    return A._pads_ended(dataclasses.replace(
+        g, retaining=A._at_walls(g, ap, (), law, 0.5, notes)), notes, 0.5, 2.0), notes
+
+
+def _box_shape(n, x0, y0, x1, y1, z=(10.0,) * 4, **kw):
+    from auto_patch_v2.geom.authored_ground import Shape
+    return Shape(kw.pop("kind", "pad"), 1, n, ((x0, y0), (x1, y0), (x1, y1), (x0, y1)), z, **kw)
+
+
+@pytest.mark.parametrize("why", ["a part of the wall", "a thin model on its face", "his own"])
+def test_the_low_side_goes_on_under_the_part_of_a_wall_it_fronts(why):
+    """KPHX Terminal 4's side walls (33.434830,-111.996980): the step is in the
+    wall and none is drawn in front of it, whatever share of the wall is fronted."""
+    walls = [shapely.box(27.5, -1.0, 29.5, 31.0)]
+    if "thin" in why:
+        walls.append(shapely.box(27.4, -1.0, 27.6, 31.0))
+    top = 10.0 if "part" in why else 30.0
+    got, _notes = _walled([_box_shape(3, 0.0, 0.0, 27.5, top)],
+                          () if why == "his own" else {3}, walls)
+    low = shapely.union_all([s.polygon for s in got.ground()])
+    assert shapely.box(0.0, 0.0, 29.5, top).difference(low).area < 0.5
+    assert low.difference(shapely.box(0.0, -1.0, 29.6, top + 1.0)).area < 0.5
+    assert all(z == 10.0 for s in got.ground() for z in s.z)
+
+
+def test_what_a_wall_leaves_of_the_low_level_behind_it_is_the_upper_side_s():
+    """KPHX 33.436240,-111.997500: a garage's slab runs on under the road behind its
+    wall; the sliver left there drew that road 5.6 m down."""
+    got, _notes = _walled([_box_shape(3, 0.0, 0.0, 27.5, 30.0),
+                           _box_shape(4, 32.0, 0.0, 34.0, 8.0)], {3, 4},
+                          [shapely.box(27.5, -1.0, 28.5, 31.0)])
+    assert max(s.polygon.bounds[2] for s in got.ground()) == pytest.approx(28.5)
+
+
+@pytest.mark.parametrize("why, top", [("planted", 10.0), ("a road along it", 13.0),
+                                      ("no wall", 13.0)])
+def test_a_bank_up_the_foot_of_a_wall_is_flat_unless_a_road_runs_along_it(why, top):
+    """KPHX 33.436132,-111.993478: planted slopes he drew up the foot of the walls of
+    the road trench; inside a complex the ground is flat to the wall's foot."""
+    from types import SimpleNamespace as N
+    way = N(id=1, tags={"highway": "service"}, points=((25.0, -5.0), (25.0, 35.0)))
+    bank = _box_shape(5, 22.5, 0.0, 27.5, 30.0, (10.0, 13.0, 13.0, 10.0), kind="floor", cls="bank")
+    got, notes = _walled(
+        [_box_shape(3, 0.0, 0.0, 22.5, 30.0), bank], {3},
+        [shapely.box(27.5, -1.0, 28.5, 31.0) if why != "no wall" else shapely.box(80, 0, 81, 30)],
+        (way,) if "road" in why else ())
+    (his,) = [s for s in got.ground() if s.n == 5]
+    assert max(his.z) == top
+    assert any(n.startswith("authored_bank_flat") for n in notes) == (top == 10.0)
+
+
 @pytest.mark.parametrize("road, east", [(8.0, 20.0), (12.0, 40.0)])
 def test_a_pad_of_ours_ends_at_the_lower_road_its_model_stands_over(road, east):
     """KPHX's pier D2 stands over a drawn road 2 m lower than its base: the

@@ -337,3 +337,40 @@ def test_only_a_cell_on_its_own_side_keeps_a_slope_off():
     taxi = box(60.4, -100.0, 90.0, 100.0)
     ((_r, g),) = wall_slopes([w], [], [taxi], 1.0, 0.02, weld=[taxi])
     assert abs(g.bounds[2] - (60.4 - 1.5)) < 1e-6
+
+
+def test_a_road_between_the_apron_and_a_wall_is_level_with_the_apron():
+    """KPHX Terminal 4: the road along the apron fell to the survey at the wall
+    that holds it up (its far edge 3 m down).  Up to the wall it is level with the
+    apron, a lot past it too; the road at the wall's foot keeps its own level, and
+    so does a pad of the pack."""
+    import shapely
+    from auto_patch_v2.model.wall_reach import ON_GROUND
+    wall = box(60.0, 0.0, 62.0, 40.0)
+    line = WZ.RetainingLine(wall, 24.0, 6.0, {}, LineString([(60.0, 40.0), (60.0, 0.0)]),
+                            ((0.0, 6.0), (40.0, 6.0)), LineString([(62.0, 0.0), (62.0, 40.0)]),
+                            ((0.0, 0.0), (40.0, 0.0)), ON_GROUND)
+    plan = {"apron": (0.0, 45.0, "apron"), "road": (45.0, 53.0, "service_road"),
+            "lot": (53.0, 60.0, "parking_lot"), "low road": (62.0, 70.0, "service_road")}
+    xy, at, faces = {}, {}, {}
+    for f, (name, (x0, x1, role)) in enumerate(plan.items()):
+        ring = []
+        for p in ((x0, 0.0), (x1, 0.0), (x1, 40.0), (x0, 40.0)):
+            v = at.setdefault(p, len(at))
+            xy[v] = p
+            ring.append(v)
+        faces[f] = types.SimpleNamespace(ref=name, role=role, ring=tuple(ring), holes=())
+    pm = types.SimpleNamespace(faces=faces, ring_vertices=lambda r: r, structures=(), vertices={
+        v: types.SimpleNamespace(xy=p, incident_faces=tuple(
+            f for f, q in faces.items() if v in q.ring)) for v, p in xy.items()})
+    tree = shapely.STRtree([wall])
+    rows = RR._flat_to_airside(pm, LAW, [line], xy, tree)
+    assert {xy[v][0] for v in rows} == {53.0, 60.0}     # not the apron's edge, not the low road
+    for v, r in rows.items():
+        on = {u: c for u, c in r.terms if u != v}
+        assert r.follows == v and (r.lo, r.hi) == (0.0, 0.0) and sum(on.values()) == -1.0
+        assert {xy[u][0] for u in on} == {45.0}
+    # a wall read any other way, and a level the pack states: no row
+    assert not RR._flat_to_airside(pm, LAW, [line._replace(low_side="sheets")], xy, tree)
+    faces[2].ref = "object_floor:pad"
+    assert {xy[v][0] for v in RR._flat_to_airside(pm, LAW, [line], xy, tree)} == set()

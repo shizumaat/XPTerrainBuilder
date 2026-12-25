@@ -652,11 +652,11 @@ def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
 def _floors(ground: Ground, dem, law) -> list[tuple[float, dict[int, Shape]]]:
     """The levels a complex gives its ground: ``(level, the shapes on it by number)``,
     each the flat shapes of one structure on one level, his or ours, no farther apart
-    than a line of sight (:func:`_far`), that stand a storey or more off the survey
-    along the outer edge of them all, down or up, at most of it.  Nearer the survey the
-    ground between his objects is graded to them as any other (MEASURED KMRY: every
-    level of its terminal; KPHX: the trench 5 m down, 24th Street's lots 8 m up, the
-    piers on the apron's own level between).  A cut of his is room for a model, no
+    than a line of sight (:func:`_far`), that lie a storey or more under the survey
+    along the outer edge of them all, at most of it: a trench.  Nearer the survey, and
+    over it, the ground between his objects is graded to them as any other (MEASURED
+    KMRY: every level of its terminal; KPHX: the trench 4 m down, the piers on the
+    apron's own level, the station at 24th Street 8 m up: owner RULINGS 2026-12-24c).  A cut of his is room for a model, no
     level: it stays as he drew it (MEASURED KMRY 36.582331,-121.832847: two under the
     terraces of a hillside, 25 m down)."""
     flat = [s for s in ground.ground() if s.cls != "cut" and max(s.z) - min(s.z) <= ON_LEVEL_M]
@@ -675,7 +675,7 @@ def _floors(ground: Ground, dem, law) -> list[tuple[float, dict[int, Shape]]]:
         edge = np.concatenate([shapely.get_coordinates(q.exterior.segmentize(2.0 * SMALL_M))
                                for q in shapely.get_parts(canonical_union(
                                    [s.polygon for s in on]).buffer(0.5 * CELL_M))])
-        if abs(float(np.nanmedian(dem.z_many(*edge.T))) - level) >= storey_m(law):
+        if float(np.nanmedian(dem.z_many(*edge.T))) - level >= storey_m(law):
             out.append((level, {s.n: s for s in on}))
     return sorted(out, key=lambda q: -sum(s.polygon.area for s in q[1].values()))
 
@@ -702,12 +702,11 @@ def ways_off(ground: Ground, osm_ways) -> tuple:
 
 
 def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
-    """``(ground, its log line)``: the ground AMONG the objects of a complex takes their
-    level (:func:`_floors`), what lies between two pieces of it and between it and
-    the walls that stand on it, flat to the foot of each wall (owner RULINGS
-    2026-12-24b; :func:`_in_sight`): pads of the same structure and level, a road
-    level's where one is on it.  MEASURED KPHX: the terminals' trench; 24th Street,
-    whose lots stood 9 m over the aisles and the street between them."""
+    """``(ground, its log line)``: the ground AMONG the objects of a complex in a trench
+    (:func:`_floors`), between two pieces of its floor and between it and the walls
+    that stand on it, is that floor, flat to the foot of each wall (owner RULINGS
+    2026-12-24b; :func:`_in_sight`): road levels of the same structure and height.
+    MEASURED KPHX: the terminals' trench, a kilometre long."""
     levels = _floors(ground, dem, law)
     if not levels:
         return ground, ""
@@ -716,23 +715,20 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
     walls = models.walls(((p.dsf, r, p.z) for p in ground.placed for r in p.rows), ON_LEVEL_M)
     taken = canonical_union([s.polygon for s in ground.ground()])
     new: list[Shape] = []
-    roads: set[int] = set()
     for z, level in levels:
-        of, first = next(iter(level.values())).structure, len(new)
+        of = next(iter(level.values())).structure
         more, barred = _in_sight(ground, level, z, walls, law)
         for p in hole_free_parts(shapely.difference(more, taken), _SPECK_M2):
             pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
             new.append(Shape("pad", of, n + len(new) + 1, pts, (round(z, 3),) * len(pts)))
         taken = canonical_union([taken, more])
-        if level.keys() & ground.roads:
-            roads |= {s.n for s in new[first:]}
-            shut.append(barred)
+        shut.append(barred)
     mine = frozenset(s.n for s in new)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), added=ground.added | mine,
-                       roads=ground.roads | roads, levels=mine.union(*(q for _z, q in levels)),
+                       roads=ground.roads | mine, levels=mine.union(*(q for _z, q in levels)),
                        shut=shapely.union_all(shut)), (
         f"{sum(s.polygon.area for s in new):.0f} m2 among the objects of a complex are at "
-        f"their level, in {len(new)} pad(s), at {len(levels)} level(s) a storey off the survey "
+        f"their level, in {len(new)} pad(s), at {len(levels)} level(s) a storey under the survey "
         f"({', '.join(f'{z:.2f}' for z, _q in levels)})")
 
 

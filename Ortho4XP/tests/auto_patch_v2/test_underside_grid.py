@@ -458,8 +458,8 @@ def test_a_mapped_road_over_the_wall_of_a_trench_takes_nothing_from_it(tmp_path)
 
 
 def test_his_ramp_in_a_trench_keeps_its_slope_and_ground_at_the_survey_is_no_trench(tmp_path):
-    """What he drew is never floor of ours; a level less than a storey off the survey
-    has none round it (KMRY's terminal), and a mapped road says nothing of it."""
+    """What he drew is never floor of ours; a level less than a storey under the
+    survey has none round it (KMRY's terminal; KPHX's station 8 m over it)."""
     ramp = Shape("floor", 1, 2, ((0.0, 10.0), (50.0, 10.0), (50.0, 20.0), (0.0, 20.0)),
                  (100.0, 106.0, 106.0, 100.0), cls="ramp", author_shape=2)
     g, _ways, line = _trench(tmp_path, ramp, ways=[ALONG])
@@ -467,27 +467,10 @@ def test_his_ramp_in_a_trench_keeps_its_slope_and_ground_at_the_survey_is_no_tre
     assert line and ours.intersection(ramp.polygon).area < 1.0
     assert next(s for s in g.ground() if s.n == 2) == ramp
     whole = _trench(tmp_path, ways=[ALONG])[0].ground()
-    for survey, ways in ((106.0, ()), (102.0, [ALONG]), (98.0, [ALONG])):
+    for survey, ways in ((106.0, ()), (102.0, [ALONG]), (92.0, [ALONG])):
         g, _ways, line = _trench(tmp_path, ways=ways, survey=survey)
-        assert not g.roads and bool(line) == bool(g.levels) == (survey == 106.0)
+        assert bool(line) == bool(g.levels) == bool(g.roads) == (survey == 106.0)
         assert [s.pts for s in g.ground()] == [s.pts for s in whole][:None if line else 1]
-
-
-def test_the_ground_among_the_objects_of_a_complex_is_at_their_level(tmp_path):
-    """KPHX 24th Street: his lots 8 m over the survey, the aisles and the street between
-    them on it, a wall round every row of cars.  What lies among them is at their level
-    and the mapped roads end there; a lot out of sight of them stays alone."""
-    lots = [Shape("pad", 1, k, ((x, -20.0), (x + 10.0, -20.0), (x + 10.0, 20.0), (x, 20.0)),
-                  (100.0,) * 4, cls="level pad", author_shape=k)
-            for k, x in ((2, 120.0), (3, 145.0), (4, 170.0), (5, 300.0))]
-    street = (((160.0, -200.0), (160.0, 200.0)), {"highway": "secondary"})
-    g, ways, _line = _trench(tmp_path, *lots, ways=[street], survey=92.0)
-    new = shapely.union_all([s.polygon for s in g.ground() if s.n > 5])
-    assert not g.roads and {2, 3, 4} < g.levels
-    assert shapely.union_all([new, lots[1].polygon]).buffer(0.6).covers(
-        shapely.box(130.0, -19.0, 170.0, 19.0))
-    assert not new.intersects(shapely.box(190.0, -200.0, 299.0, 200.0))
-    assert sorted(round(shapely.LineString(w.points).length) for w in ways) == [181, 181]
 
 
 @pytest.mark.parametrize("foot, held", [(0.0, True), (1.9, True), (2.1, False)])

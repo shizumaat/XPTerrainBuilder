@@ -198,10 +198,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     # an apron's outline; owner RULINGS 2026-12-24b)
     marks = shapely.STRtree([*taxi_routes(airport).geoms, *(
         shapely.Point(q.xy) for q in airport.startups)])
-    # (the ground among his objects is its complex's level as far as that pavement:
-    # under it a road level alone)
-    through = [s.polygon for s in g.ground() if s.cls == "cut" or s.n in g.added and (
-        s.n in g.roads or s.n not in g.levels) or (
+    through = [s.polygon for s in g.ground() if s.cls == "cut" or s.n in g.added or (
         s.key in g.between and s.cls in ("ramp", "road strip")
         and not len(marks.query(s.polygon, predicate="intersects")))]
     g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union([near, *through]))]))

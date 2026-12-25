@@ -392,8 +392,7 @@ class Ground:
     #: what of his ground and of our pads is on a level the complex gives the ground
     #: among its objects (``airport/underside_grid.among``), by number
     levels: frozenset = frozenset()
-    #: the walls such a level ends at where it is a road level (``roads``: a trench),
-    #: in plan: no road comes in through one
+    #: the walls such a level ends at, in plan: no road comes in through one
     shut: _t.Any = None
     #: his ramps, roads, banks and cuts between the walls of his models, by
     #: :attr:`Shape.key` (``airport/authored_ground.between_walls``)

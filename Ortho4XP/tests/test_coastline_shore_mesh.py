@@ -222,10 +222,11 @@ def _posting_tile():
     return SimpleNamespace(lat=22, lon=-160)
 
 
-def test_a_grid_raised_past_its_history_reads_base_ground_at_its_history():
+def test_a_raised_grid_reads_base_ground_at_the_base_posting():
     tile = _posting_tile()
     band_box = (-159.5, 22.2, -159.4, 22.3)
-    mult = DATA_POSTING._posting_multiplier(tile, 9, 3, [(band_box, 1.0)])
+    mult = DATA_POSTING._posting_multiplier(
+        tile, 10.29, 30.87, [(band_box, 1.0)])
     assert mult.shape == (1001, 1001)
     assert mult[500, 100] == pytest.approx(1.0 / 3.0, rel=1e-5)
     rows, cols = DATA_POSTING.box_cell_slices(tile, band_box)
@@ -235,18 +236,27 @@ def test_a_grid_raised_past_its_history_reads_base_ground_at_its_history():
 def test_data_at_an_intermediate_posting_gets_its_own_ratio():
     tile = _posting_tile()
     mult = DATA_POSTING._posting_multiplier(
-        tile, 9, 1, [((-160.0, 22.0, -159.9, 22.1), 10.29)])
+        tile, 3.43, 30.87, [((-160.0, 22.0, -159.9, 22.1), 10.29)])
     assert mult[950, 50] == pytest.approx(1.0 / 3.0, rel=5e-3)
     assert mult[100, 900] == pytest.approx(1.0 / 9.0, rel=1e-3)
 
 
-def test_a_grid_at_its_history_is_untouched():
+def test_an_approach_ring_counts_inside_its_reach_only():
+    from shapely.geometry import Point
     tile = _posting_tile()
-    assert DATA_POSTING._posting_multiplier(tile, 3, 3, []) is None
+    ring_1 = (Point(-159.5, 22.5).buffer(0.1), 10.29)
+    ring_2 = (Point(-159.5, 22.5).buffer(0.2), 30.87)
+    mult = DATA_POSTING._posting_multiplier(
+        tile, 10.29, 30.87, [], [ring_2, ring_1])
+    assert mult[500, 500] == 1.0                     # ring 1's own data
+    assert mult[500, 650] == pytest.approx(1.0 / 3.0, rel=1e-5)
+    assert mult[500, 900] == pytest.approx(1.0 / 3.0, rel=1e-5)
+
+
+def test_a_grid_never_raised_is_untouched():
+    tile = _posting_tile()
     weights = numpy.full((1001, 1001), 2.0, numpy.float32)
-    tile.working_grid_factor = 3
-    tile.historic_working_grid_factor = 3
+    assert DATA_POSTING.apply_data_posting_weights(tile, weights) == 0
+    tile.working_grid_factor = 1
     assert DATA_POSTING.apply_data_posting_weights(tile, weights) == 0
     assert numpy.all(weights == 2.0)
-    del tile.historic_working_grid_factor
-    assert DATA_POSTING.apply_data_posting_weights(tile, weights) == 0

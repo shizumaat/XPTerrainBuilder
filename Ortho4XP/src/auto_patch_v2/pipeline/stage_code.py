@@ -4212,9 +4212,6 @@ for _stage, _names in _GROWN_BRIDGES.items():
 _GROWN_CARVE = "geom.carve_profile model.deck_carve planar.deck_carve"
 for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_GROWN_CARVE)}))
-# lcarve2: the stage-2 airside held at the surface solved without the cut
-for _stage in ("solve", "late_cut", "late_solve", "emit"):
-    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("solve.stage_shadow")}))
 
 # ltaxisize (RULINGS 2026-12-23l): a taxiway's strip reads the survey's banks
 for _stage in ("planar", "solve", "late_cut", "late_solve"):

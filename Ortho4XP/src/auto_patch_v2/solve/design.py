@@ -219,8 +219,8 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     retarget: dict = {}
     # one QP-budget memo for every stage-1 pass (``project_runway``, #994)
     budget_memo: dict = {}
-    # one first-QP seed per stage (``solve/warm_seed``, RULINGS 2026-10-19am (a))
-    seed1, seed2 = WarmSeed(), WarmSeed()
+    # stage 1's first-QP seed (``solve/warm_seed``, RULINGS 2026-10-19am (a))
+    seed1 = WarmSeed()
     # #2206 step 4: one §5a LP memo for every stage-1 pass (a retarget moves
     # trend targets, never a hard row; ``feasibility.LpMemo``)
     lp_memo1 = LpMemo()
@@ -312,12 +312,15 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
               and (j := to(p.v)) in air}
     locked.update(levels)
     if stage1 is not None:
-        # ... and one the full map alone carries lies on stage 1's surface
+        # ... and one the full map alone carries lies on stage 1's surface or on
+        # its edge; the count of what is left to stage 2 is reported
         from ..geom.triangulate import stage_surface
-        new = sorted(air - set(locked) - {j for v in drop if (j := to(v)) is not None})
-        on = stage_surface(stage1, [planar.vertices[v].xy for v in new])
+        new = sorted(air - locked.keys())
+        on = stage_surface(stage1, [planar.vertices[v].xy for v in new], airside_stage_roles(law),
+                           float(law.tables.emit.identity.weld_spacing_m))
         locked.update((v, float(z)) for v, z in zip(new, on, strict=True) if z == z)
-    cs_gen, fixed2, free2, follow2, shadow = cs, dict(locked), frozenset(), frozenset(), None
+        stage1.report["airside_unlocked"] = len(air - locked.keys())
+    cs_gen, fixed2, free2, follow2 = cs, dict(locked), frozenset(), frozenset()
     if stage2_rewrite is not None:
         cs, seed_rep = stage2_rewrite(levels)
         # the lots' own levels, STAGE 2's targets (``pipeline/connected_pavement``)
@@ -332,7 +335,6 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         rose = frozenset(seed_rep.pop("stage2_fixed", None) or ()) & locked.keys()
         # RULINGS 2026-12-12k: a free pad its roads serve has no level of its own
         follow2 = frozenset(seed_rep.pop("stage2_follow", None) or ())
-        shadow = seed_rep.pop("stage2_shadow", None)
     else:
         rose = frozenset()
 
@@ -352,14 +354,6 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         return cs_x
     cs_rw, cs = cs, _stage2_set(cs, free2)
     t2 = time.perf_counter()
-    if shadow is not None:
-        # RULINGS 2026-11-19s (1): the stage-2 airside a generated deck's cut
-        # must not move, held at the surface solved without the cut
-        from .stage_shadow import held_levels
-        fixed2 = held_levels(
-            shadow, cs_rw, locked, fixed2, _stage2_set, lambda cs_x, fx: _solve_stage(
-                planar2, cs_x, law, options, method=method, low_rank=low_rank, fixed=fx,
-                seed=seed2, label="stage2/shadow"), seed_rep)
     # STAGE 2 IS SOLVED ONCE (#2206, owner RULINGS 2026-11-21a: "what can
     # produce a very similar result ... with no grade violations in the
     # shortest time"): its yielding pins released up front as design targets
@@ -373,7 +367,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         planar2, cs, law, {p.v for p in cs.pins} - set(s1_read) if yield_heads else set(),
         lambda cs_x: _solve_stage(planar2, cs_x, law, options, size_out=size_out,
                                   method=method, low_rank=low_rank, fixed=fixed2,
-                                  seed=seed2, label="stage2", follow=follow2))
+                                  label="stage2", follow=follow2))
     for r in yielded:
         r["stage"] = 2
     if follow_rewrite is not None and sol2.z:

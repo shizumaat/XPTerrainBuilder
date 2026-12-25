@@ -521,10 +521,11 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
             if t[0] == KIND_MSL or not name.lower().endswith(".obj"):
                 continue
             at = anchor_at(to_xy, float(t[3]), float(t[2]))
-            if shapely.contains_xy(own, *at):
-                continue
             hdg, over = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))
             rows.append((name, at, float(hdg), over, group.get((dsf, _o), (np.nan, _NONE))))
+    on_his = shapely.contains_xy(own, np.array([at for _n, at, *_row in rows], float
+                                               ).reshape(-1, 2))
+    rows = [row for row, his in zip(rows, on_his, strict=True) if not his]
     files = sorted({name for name, *_row in rows})
     models = dict(zip(files, map_files(_points, [
         os.path.join(pack_root, *f.split("/")) for f in files],
@@ -574,7 +575,13 @@ def _points(_state, path: str) -> "np.ndarray | None":
     key = np.c_[_place_of(p[:, :3]), p[:, 3]].astype(np.int64)
     key -= key.min(0)
     one = np.ravel_multi_index(tuple(key.T), tuple(key.max(0) + 1))
-    return p[np.unique(one, return_index=True)[1]]
+    # (the first point at each place, in the order of the places: a place and its
+    # point in one number, which sorts faster than the places' ``argsort``)
+    n = len(one)
+    if int(one.max()) >= 2 ** 62 // n:
+        return p[np.unique(one, return_index=True)[1]]
+    at, of = np.divmod(np.sort(one * n + np.arange(n)), n)
+    return p[of[np.r_[True, at[1:] != at[:-1]]]]
 
 
 def _place_of(p: np.ndarray) -> np.ndarray:

@@ -16,12 +16,13 @@ the replay between the stages:
    rows, so a cut that must be falls in the sheet, never in a road;
 4. THE WINDOWS (``constraints/pad_road_reach.pavement_windows``): the least and
    the highest level the fixed holders leave every vertex through the whole
-   network.  A road's ramp ceiling under its least level is raised to it (at
-   the design grade where the pavement brings the level), so the lift a pad
-   sends through a piece runs on down the road, and a free pad's roads are
-   opened to the level they can serve it at; a pad road between two fixed
-   levels no cap-grade ramp joins is released over its run (13e,
-   ``pad_grade_release``); an EMPTY window is the proof
+   network.  A road's ramp target rises by as much as the pavement and the
+   pads lift the line of the ramps' grade there, never past that line and
+   never over ``visual_m`` under the least level, so the lift a pad sends runs
+   on down the road and centimetres of a pad move it centimetres; a free
+   pad's roads are so opened to the level they can serve it at; a pad road
+   between two fixed levels no cap-grade ramp joins is released over its run
+   (13e, ``pad_grade_release``); an EMPTY window is the proof
    that no surface within the caps joins its two holders, and is reported.
 
 Between 3 and 4 every WIDE PLACE with no direction becomes one sheet
@@ -272,7 +273,7 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
         if b is None or (w is not None and w.short_m > visual):
             continue
         # as much over its own target as the pavement and the pads lift the line of
-        # the ramps' grade, never past that line, never under the least level: no
+        # the ramps' grade, never past that line or far under the least level: no
         # choice between two levels, so centimetres of a pad move it centimetres
         z = min(b.lo, t + b.lo - (alone[v].lo if v in alone else float("-inf")))
         if w is not None:

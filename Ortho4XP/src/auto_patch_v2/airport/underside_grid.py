@@ -742,7 +742,8 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
             new.append(Shape("pad", of, n + len(new) + 1, pts, (round(z, 3),) * len(pts)))
         taken = canonical_union([taken, more])
         shut.append(barred)
-        hidden |= _behind(ground, of, z, taken, barred, law)
+        hidden |= _behind(ground, of, z, canonical_union([
+            more, *(s.polygon for s in level.values())]), taken, barred, law)
     if not levels:
         return ground, ""
     mine = frozenset(s.n for s in new)
@@ -755,19 +756,25 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
         f"({', '.join(f'{z:.2f}' for z, _q in levels)})")
 
 
-def _behind(ground: Ground, of: int, z: float, floor, barred, law) -> set[int]:
-    """The drawn surfaces of the structure ``of`` (``Ground.limits``) that run on from the
-    trench ``floor`` at ``z`` past a wall it ends at (``barred``), nowhere else out of it,
-    and climb no storey there (each cut from its surface within ``ON_LEVEL_M``): they lead
-    to no ground, so they lie in it and are no limit for it (MEASURED KPHX
+def _behind(ground: Ground, of: int, z: float, trench, floor, barred, law) -> set[int]:
+    """The drawn surfaces of the structure ``of`` (``Ground.limits``) no storey over the
+    level ``z`` that limit no ground: those over the ``trench`` alone, which has its level
+    under them (at the top of its wall they held the street behind it down to it), and those
+    that run on from there past a wall it ends at (``barred``), nowhere else out of the
+    ``floor`` his ground and ours make, and climb no storey there (each cut from its
+    surface within ``ON_LEVEL_M``): they lead to no ground, so they lie in it (MEASURED KPHX
     33.434733,-112.007094: a slab under a garage's bridge deck, 5 m past the wall, drew the
     apron and a street down 3.6 m to it; the deck's own ramps, 33.434874,-112.006283, go
     on up from the trench to it)."""
-    drawn = [(s, q) for s in ground.limits() if s.structure == of
+    top, limits = z + storey_m(law), [s for s in ground.limits() if s.structure == of]
+    out = {s.n for s in limits if min(s.z2) > z - ON_LEVEL_M and max(s.z2) < top
+           and shapely.difference(s.polygon, trench).area <= _SPECK_M2}
+    stay: set[int] = set()
+    drawn = [(s, q) for s in limits
              for q in polygon_parts_with_area(shapely.difference(s.polygon, floor))
              if q.area > _SPECK_M2]
     if not drawn:
-        return set()
+        return out
     plans = [q for _s, q in drawn]
     i, j = shapely.STRtree(plans).query(plans, predicate="dwithin", distance=ON_LEVEL_M)
     low, high = (np.array([f(s.z2) for s, _q in drawn]) for f in (min, max))
@@ -776,10 +783,9 @@ def _behind(ground: Ground, of: int, z: float, floor, barred, law) -> set[int]:
         (np.ones(on.sum()), (i[on], j[on])), (len(drawn),) * 2), directed=False)[1]
     # (not the last of the floor, along the wall's own far face)
     open_ = shapely.difference(floor, barred).buffer(-CELL_M).buffer(CELL_M)
-    out, stay = set(), set()
     for run in (np.flatnonzero(lab == k) for k in np.unique(lab)):
         past = canonical_union([plans[n] for n in run])
-        behind = high[run].max() < z + storey_m(law) and past.dwithin(
+        behind = high[run].max() < top and past.dwithin(
             barred, 0.5 * CELL_M) and not shapely.difference(past, barred).dwithin(
             open_, 0.5 * CELL_M)
         (out if behind else stay).update(drawn[n][0].n for n in run)

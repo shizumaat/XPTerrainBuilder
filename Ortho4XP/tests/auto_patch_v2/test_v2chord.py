@@ -222,6 +222,22 @@ def test_a_same_region_sliver_is_merged_into_its_neighbour():
     assert merge_slivers(faces, 1.0)[1] == 0                         # under the area gate: kept
 
 
+def test_a_chain_of_slivers_loses_no_ground():
+    """A sliver merged into a sliver merged into the body: the body takes both,
+    in whatever order they come (KPHX lost 667 m2 of pavement this way)."""
+    from itertools import permutations
+    reg = Region("apron", "pav1", Polygon(_rect(0, 0, 100, 60)), None, None, "airside", "cell")
+    chain = [(Polygon(_rect(0, 0, 100, 50)), reg),
+             (Polygon(_rect(0, 50, 40, 50.5)), reg),
+             (Polygon(_rect(0, 50.5, 60, 51)), reg),
+             (Polygon(_rect(20, 51, 60, 51.5)), reg)]
+    for faces in permutations(chain):
+        out, n = merge_slivers(list(faces), 16.0, 1.0)
+        assert n >= 1
+        assert sum(p.area for p, _r in out) == pytest.approx(5070.0)
+    assert merge_slivers(chain[::-1], 16.0, 1.0)[1] == 3
+
+
 def test_a_same_region_hairline_is_merged_whatever_its_area():
     """lane ``v2hecastep`` (2026-09-16): HECA's app-1.0.344 ``runway_step``
     DEFECT stood on a 0.50 m wide, 80 m long strip of 05C/23C beside its own

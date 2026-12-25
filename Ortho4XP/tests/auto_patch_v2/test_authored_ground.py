@@ -2145,6 +2145,13 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     (only,), _notes = author_decks(field, law)
     assert is_carved(only) and not only.stated and only.floor_min_m == only.depth_m > 5.0
     assert sum(round(shapely.Polygon(q).area) for q in only.approach) == 5 * 58 * 2
+    # (a lower level of ours that runs on 30 m past the deck keeps its ground there:
+    # KPHX 33.43472,-112.00595)
+    field.authored_ground = dataclasses.replace(got, shapes=tuple(
+        dataclasses.replace(s, pts=((-30, 1), (45, 1), (45, 59), (-30, 59)))
+        if s.n == 0 else s for s in got.shapes))
+    (only,), _notes = author_decks(field, law)
+    assert [round(shapely.Polygon(q).area) for q in only.approach] == [5 * 58]
     feet = np.array([(20.0, 30.0, 98.5), (1.0, 0.5, 99.0), (39.0, 30.0, 105.0)])
     field.authored_ground = dataclasses.replace(
         got, decks=(deck._replace(feet=feet),))

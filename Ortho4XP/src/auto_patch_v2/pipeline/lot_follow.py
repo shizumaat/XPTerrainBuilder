@@ -130,9 +130,10 @@ def _stand(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
            by: _t.Mapping[int, float], law: _t.Any
            ) -> tuple[ConstraintSet, set[int], set[int]]:
     """``cs`` with the levels of the structures ``by`` moves, what follows them, and
-    their vertices a road keeps.  What follows: their own vertices and, of the ground faces they stand in, what lies higher (the low
-    ground they come down to stays), never the airside's or a road's (no step in one:
-    MEASURED KBIL 45.803493,-108.544869, a road between a building and the apron)."""
+    their vertices a road keeps.  What follows: their own vertices and, of the ground
+    faces they stand in, what lies higher (the low ground they come down to stays), never
+    the airside's or a road's (no step in one: MEASURED KBIL 45.803493,-108.544869, a road
+    between a building and the apron)."""
     roads = set(family(law, "road_cross_section").roles)
     road = {v for f in pm.faces.values() if f.role in roads for v in face_vertex_set(pm, f)}
     cs = _dc.replace(cs, pins=with_structures_moved(cs.pins, by),

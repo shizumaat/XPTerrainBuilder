@@ -190,7 +190,7 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
                 notes.append(f"pit_bank_clipped: {base} {gap:.1f} m wide against {w:.1f} m "
                              f"(rise {rise:.2f} m, grade {rise / max(gap, 0.1):.2f})")
         if least:
-            his.append((base, least, bank))
+            his.append((base, 0.5 * w, bank))
             high.append(rise >= storey_m(law))
             continue
         claimed = claimed.union(bank)

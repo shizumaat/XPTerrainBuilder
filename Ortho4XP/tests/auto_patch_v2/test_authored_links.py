@@ -266,12 +266,14 @@ def test_a_model_that_meets_no_other_over_his_ground_is_of_it(tmp_path):
 
 def test_kerbs_with_an_island_go_with_the_ground_most_of_them_lies_on(tmp_path):
     """KMRY 36.5859,-121.8483: the airport's kerbs are one model, a few islands of it
-    higher than furniture; it held the car park and rose with it alone."""
+    higher than furniture; it held the car park and rose with it alone.  The car
+    park, with no building and near none, goes with the kerbs' complex."""
     kerbs = [(0, 0, 150, 2, 0.2, "walls"), (62, 30, 70, 38, 1.0, "walls")]
     got = world(tmp_path, [("hall", 10, 30, 100.0, True), ("kerbs", 0, 5, 100.0, True)],
-                [(0, 0, 100.0), (1, 45, 100.0), (2, 90, 100.0)], rises=lambda q: 0.2 if q.length > 200.0 else 8.0,
-                hall=HALL, kerbs=kerbs)[0]
+                [(0, 0, 100.0), (1, 45, 100.0), (2, 110, 100.0)], hall=HALL, kerbs=kerbs,
+                rises=lambda q: 0.2 if q.length > 200.0 else 8.0)[0]
     assert set(groups(got)) == {0} == {s.structure for s in got.ground()}
+    assert max(x for s in got.ground() for x, _y in s.pts) == 150.0
 
 
 def test_a_sign_takes_only_the_ground_it_stands_on(tmp_path):

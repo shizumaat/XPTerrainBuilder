@@ -928,18 +928,12 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
         group[k] = group[m] if pack.fixed[k] or stands[k] else -1
     pieces = ground.ground()
     count = int(max(group.max(initial=-1), of.max(initial=-1))) + 1
-    land = _pieces_of(ground, pack, group, pieces, {
-        k: q for k, q in zip(ids, plans, strict=True) if not pack.fixed[k]},
+    land, laid = _pieces_of(ground, pack, group, pieces, {
+        k: q for k, q in zip(ids, plans, strict=True) if not pack.fixed[k]}, stand.flat,
         float(pad.author_object_pad_m), float(pad.complex_apart_m))
-    # (what else he placed: furniture with the ground most of it lies on, the rest by its
-    # lowest corner)
-    tree = shapely.STRtree([s.polygon for s in pieces])
-    for k, q in stand.flat.items():
-        on = tree.query(q, "intersects")
-        on = on[land[on] >= 0]
-        if group[k] < 0 and len(on):
-            group[k] = np.bincount(land[on], shapely.area(shapely.intersection(
-                q, tree.geometries[on]))).argmax()
+    for k, g in laid.items():
+        group[k] = g
+    # (what else he placed goes by its lowest corner)
     rest = np.flatnonzero((group < 0) & (pack.fixed | stands & ~pack.loose))
     foot = shapely.points(pack.foot_xy[rest])
     for geoms, num in ((plans, of), ([s.polygon for s in pieces], land)):
@@ -964,18 +958,23 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
 
 
 def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequence,
-               over: _t.Mapping[int, _t.Any], reach: float, apart: float) -> np.ndarray:
-    """Per piece of his ground its complex (:func:`_numbered`): that of the models
+               over: _t.Mapping[int, _t.Any], flat: _t.Mapping[int, _t.Any], reach: float,
+               apart: float) -> tuple[np.ndarray, dict[int, int]]:
+    """``(per piece of his ground its complex, per model of furniture its)``
+    (:func:`_numbered`).  A piece is of the complex of the models
     that hold more of it than all others do, by the file's outlines and by the plans
     of those ``over`` the ground; one several hold and none so is nobody's (owner
     RULINGS 2026-12-24c; KPHX 33.4327,-112.0340: a plain of 50 ha 7 m up, the station
     and its track on less than half of what is built on it); one none holds that of the
     nearest piece within ``apart``, itself or by others, of a complex with an outline
     (MEASURED KMRY 36.589470,-121.846878: a sign placed over the ground took 3 ha of
-    taxiway verges with it, and sank 1.3 m); -1: nobody's, or near none."""
+    taxiway verges with it, and sank 1.3 m).  Furniture (``flat``) goes with the complex
+    whose ground most of it lies on, and takes the pieces with it that none holds and
+    none is near (KMRY's car park, 36.5859,-121.8475: 1.4 ha with no building, the
+    kerbs of the terminal's front run on over it); -1: nobody's, or near none."""
     land = np.full(len(pieces), -1)
     if not pieces:
-        return land
+        return land, {}
     his = np.array([s.polygon for s in pieces], object)
     stated = [(q, int(group[k])) for q, k in zip(
         ground.outlines or (), _models_of(pack, ground), strict=False) if k >= 0 <= group[k]]
@@ -993,9 +992,22 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
     by = np.lexsort((shapely.area(his[j]), -shapely.distance(his[i], his[j])))
     i, j = i[by], j[by]
     stood = np.array(sorted({k for _q, k in stated}), int)
-    while (new := (land[i] < 0) & (every[i] <= 0.0) & np.isin(land[j], stood)).any():
-        land[i[new]] = land[j[new]]
-    return land
+
+    def nearest() -> None:
+        while (new := (land[i] < 0) & (every[i] <= 0.0) & np.isin(land[j], stood)).any():
+            land[i[new]] = land[j[new]]
+    nearest()
+    laid, on = {}, np.zeros((len(pieces), int(land.max(initial=-1)) + 1))
+    for k, q in flat.items():
+        at = shapely.area(shapely.intersection(his, q))
+        if group[k] < 0 and at[land >= 0].any():
+            laid[k] = int(np.bincount(land[land >= 0], at[land >= 0], minlength=on.shape[1]).argmax())
+            on[:, laid[k]] += at
+    free = (land < 0) & (every <= 0.0) & (on.sum(axis=1) > 0.0)
+    if free.any():
+        land[free] = on[free].argmax(axis=1)
+        nearest()
+    return land, laid
 
 
 def _moving(ground: Ground, pack: _Pack, group: np.ndarray, piece: _t.Mapping[int, int], z, how,

@@ -585,3 +585,17 @@ def test_our_ground_stays_under_a_track_that_came_down(tmp_path, plain, cut):
     s, = (s for s in under_tracks(ground, models, Dem(), law, [lot, short])[0].shapes if s.n != 1)
     assert s.polygon.intersection(shapely.Polygon(lot.outer)).area < 1e-3
     assert under_tracks(dataclasses.replace(ground, tracks=()), models, Dem(), law)[1] == ""
+
+
+def test_a_row_of_a_fence_makes_no_area(tmp_path):
+    """The reader names the fences and free walls (``thin``); a hall beside them is read."""
+    model(tmp_path / "wall.obj", (0, 0, 17, 0.3, 0.8, "walls"))
+    model(tmp_path / "hall.obj", (0, 0, 20, 20, 8.0, "walls"), (0, 0, 20, 20, 0.0))
+    dump = "\n".join(["OBJECT_DEF wall.obj", "OBJECT_DEF hall.obj", "OBJECT 1 100 0 0"]
+                     + [f"OBJECT 0 0 {2 * k} 0" for k in range(12)])
+    ground = Ground("", "", "", (), {}, outlines=())
+
+    def at(thin):
+        got = undersides_of(str(tmp_path), {"a": dump}, ground, lambda a, b: (a, b), 5.0, thin)
+        return sorted(round(a.stands.centroid.x) for a in got)
+    assert len(at(())) == 2 and at({("a", k) for k in range(1, 13)}) == at(())[1:]

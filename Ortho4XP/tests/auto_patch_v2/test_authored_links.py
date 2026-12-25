@@ -246,6 +246,18 @@ def test_a_wall_off_the_ground_we_keep_is_alone():
     assert got.tolist() == [0, 1, 0, 0]
 
 
+def test_only_a_fence_that_moves_with_nothing_gets_no_pad(tmp_path):
+    """KPHX 33.436725,-112.005223: barriers of four blocks, a gap between each; a van
+    beside them is as narrow as a wall is thick, and no line."""
+    model(tmp_path / "blocks.obj", *((x, 0, x + 4, 0.3, 0.8, "walls") for x in (0, 4.2, 8.4, 12.6)))
+    model(tmp_path / "van.obj", (0, 0, 9, 2.4, 2.8, "walls"))
+    text = "OBJECT_DEF blocks.obj\nOBJECT_DEF van.obj\nOBJECT 0 0 0 0\nOBJECT 1 0 50 0"
+    ground = Ground("", "f", "", (), {NAME: DsfRows("s", 2, 0, {})}, outlines=())
+    pack = AL._Pack(ground, str(tmp_path), {NAME: text}, lambda lon, lat: (lon, lat), LAW, 1)
+    with pack.at_work(1):
+        assert AL._standing(pack, ground, np.zeros(0), LAW).thin == {(NAME, 0)}
+
+
 def test_his_ramp_goes_with_the_ground_it_is_near_and_cars_with_their_garage(tmp_path):
     """A ramp of his down from the ground a hall stands on is of that hall, and so
     are the approach across the gap of a bridge (KPHX 33.43777,-112.03251, 14 m) and

@@ -213,7 +213,7 @@ def floor_pads(floors: _t.Sequence[tuple[_t.Any, float]], feet: np.ndarray) -> l
 
 
 def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, to_xy,
-                  reach: float) -> tuple[Area, ...]:
+                  reach: float, thin: _t.Collection = ()) -> tuple[Area, ...]:
     """The areas of the pack's DSF dumps ``texts`` (by DSF) outside ``ground``.  Models
     are one area where they stand on one patch of ground; what only passes
     overhead joins nothing (MEASURED KPHX: the elevated track made one area of
@@ -224,7 +224,10 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     was found off that one's level: MEASURED KPHX's fire station, found 4.7 m
     over the road level, stood on the pad of the garages there), else his
     ground within ``reach``
-    (the object pad) of its faces at the level."""
+    (the object pad) of its faces at the level.  A fence or a free wall that moves
+    with nothing (``thin``: its rows, ``airport/authored_links``) is no standing object:
+    it follows our ground.  MEASURED KPHX 33.436725,-112.005223: 23 concrete barriers in
+    a line were one area, its pad 2.4 m under the ground beside it."""
     own = ground.plan
     shapely.prepare(own)
     free = {k for k, apart in ground.unstated().items() if apart <= ON_LEVEL_M}
@@ -234,7 +237,7 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     pts, origins, of, held = _placed(pack_root, texts, own if ground.stated else None, to_xy, {
         (p.dsf, r): (p.z, p.group) for p in ground.placed if (
             ground.stated or p.over < np.inf) and (
-            not p.fixed or p.group in alone) for r in p.rows})
+            not p.fixed or p.group in alone) for r in p.rows}, thin)
     if not len(pts):
         return ()
     hung = np.isfinite(held[:, 0])
@@ -655,7 +658,7 @@ def _clashes(new: list[Shape], pads: list[dict]) -> None:
             p["clash"] = max(p["clash"], round(abs(a.z[0] - b.z[0]), 3))
 
 
-def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
+def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping, thin: _t.Collection
             ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """``(points, origins, of, held)``: the points of the large models over
     ground of ours, east, north, over their origin's ground, their kind and how
@@ -673,7 +676,7 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
             name = defs[int(t[1])]
             with_ = group.get((dsf, _o))
             if not name.lower().endswith(".obj") or with_ is None and (
-                    own is None or t[0] == KIND_MSL):
+                    own is None or t[0] == KIND_MSL or (dsf, _o) in thin):
                 continue
             at = anchor_at(to_xy, float(t[3]), float(t[2]))
             hdg, over = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))

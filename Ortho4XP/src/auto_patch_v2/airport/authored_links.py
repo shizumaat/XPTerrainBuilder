@@ -914,7 +914,7 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
     pieces = ground.ground()
     count = int(max(group.max(initial=-1), of.max(initial=-1))) + 1
     land = _pieces_of(ground, pack, group, pieces, {
-        k: q for k, q in zip(ids, plans, strict=True) if not pack.fixed[k]},
+        k: q for k, q in zip(ids, plans, strict=True) if not pack.fixed[k]}, plans,
         float(pad.author_object_pad_m), float(pad.complex_apart_m))
     # (what else he placed, by its lowest corner)
     rest = np.flatnonzero((group < 0) & (pack.fixed | stands & ~pack.loose))
@@ -941,13 +941,15 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
 
 
 def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequence,
-               over: _t.Mapping[int, _t.Any], reach: float, apart: float) -> np.ndarray:
+               over: _t.Mapping[int, _t.Any], plans: np.ndarray, reach: float,
+               apart: float) -> np.ndarray:
     """Per piece of his ground its complex (:func:`_numbered`): that of the models
     that hold more of it than all others do, by the file's outlines and by the plans
-    of those ``over`` the ground; one several hold and none so is nobody's (owner
-    RULINGS 2026-12-24c; KPHX 33.4327,-112.0340: a plain of 50 ha 7 m up, the station
-    and its track on less than half of what is built on it); one none holds that of the nearest piece within
-    ``apart``, itself or by others; -1: nobody's, or near none."""
+    of those ``over`` the ground (``plans``: of all that stand); one several hold
+    and none so is nobody's (owner RULINGS 2026-12-24c; KPHX 33.4327,-112.0340: a
+    plain of 50 ha 7 m up, the station and its track on less than half of what is
+    built on it); one none holds that of the nearest piece within ``apart``, itself
+    or by others; -1: nobody's, or near none."""
     land = np.full(len(pieces), -1)
     if not pieces:
         return land
@@ -963,11 +965,21 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
     np.add.at(by, (i, of[j]), at)
     most, every = by.max(axis=1, initial=0.0), by.sum(axis=1)
     land = np.where(2.0 * most > every, by.argmax(axis=1) if by.shape[1] else -1, -1)
+    # (of a shape he drew that is nobody's, only what a model stands on: MEASURED KPHX
+    # 33.430907,-112.035932, strips of that plain beside a building 2.4 m under it)
+    _k, whole = np.unique([s.key for s in pieces], return_inverse=True)
+    drawn = np.zeros((len(_k), by.shape[1]))
+    np.add.at(drawn, whole, by)
+    a, b = shapely.STRtree(plans).query(his, "intersects")
+    on = np.bincount(a, shapely.area(shapely.intersection(his[a], plans[b])), len(his))
+    bare = (2.0 * drawn.max(axis=1, initial=0.0) <= drawn.sum(axis=1))[whole] & (
+        drawn.sum(axis=1) > 0.0)[whole] & (on < reach ** 2)
+    land[bare] = -1
     # (the nearest, the largest first)
     i, j = shapely.STRtree(his).query(his, "dwithin", distance=apart)
     by = np.lexsort((shapely.area(his[j]), -shapely.distance(his[i], his[j])))
     i, j = i[by], j[by]
-    while (new := (land[i] < 0) & (every[i] <= 0.0) & (land[j] >= 0)).any():
+    while (new := (land[i] < 0) & (every[i] <= 0.0) & ~bare[i] & (land[j] >= 0)).any():
         land[i[new]] = land[j[new]]
     return land
 

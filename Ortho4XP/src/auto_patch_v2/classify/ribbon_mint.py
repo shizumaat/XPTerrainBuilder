@@ -114,14 +114,22 @@ def agp_reach(groups, law: Law):
     return unary_union(parts) if parts else Polygon()
 
 
-def _his_reach(ground):
-    """A pack's authored ground (owner 2026-12-20): where a road meets it, or runs from
-    one piece of it to the next, it is ribboned however far from the aerodrome that is
-    (MEASURED KPHX 33.436397,-111.987748: between two pads at the end of the east road
-    bridge, past the boundary's reach, the road was a hole down to the survey).  Empty
-    without the file."""
-    return unary_union([s.polygon for s in ground.ground()]) \
-        if ground is not None else Polygon()
+def _his_reach(ground, law: Law):
+    """The ground between the pieces of a pack's authored ground (owner 2026-12-20): what
+    one structure's pads and floors enclose, open to each other or no farther apart than
+    ``complex_apart_m``: a road there runs on his level from one to the next, and is
+    ribboned however far from the aerodrome that is (MEASURED KPHX 33.436397,-111.987748:
+    a hole down to the survey between two pads at the end of the east road bridge).  Never
+    the ground round them: a road beside a lifted station keeps its terrain (33.4314,
+    -112.0366: ribboned 50 m round it, it climbed 5 m to it).  Empty without the file."""
+    if ground is None:
+        return Polygon()
+    r = 0.5 * float(law.tables.structures.building_pad.complex_apart_m)
+    of: dict[int, list] = {}
+    for s in ground.ground():
+        of.setdefault(s.structure, []).append(s.polygon)
+    return unary_union([Polygon(q.exterior) for v in of.values() for q in polygon_parts(
+        unary_union(v).buffer(r, join_style="mitre").buffer(-r, join_style="mitre"))])
 
 
 def road_extent(cells, law: Law, ev: Evidence, rules: Rules, runways=(), stacks=(),
@@ -140,16 +148,16 @@ def road_extent(cells, law: Law, ev: Evidence, rules: Rules, runways=(), stacks=
     reach_m = float(rules.osm_roads.boundary_reach_m)
     # #2065 A3 rule 7: a bridge's ring, aprons and banks, grown as the
     # boundary is (ONE site, 08-30l)
-    br = unary_union([g for g in (bridge_reach(stacks, law), agp_reach(groups, law),
-                                  _his_reach(ground)) if not g.is_empty]) \
-        if groups or ground is not None else bridge_reach(stacks, law)
+    br = unary_union([g for g in (bridge_reach(stacks, law), agp_reach(groups, law))
+                      if not g.is_empty]) if groups else bridge_reach(stacks, law)
     if not br.is_empty:
         br = br.buffer(max(reach_m, 0.0), join_style="mitre", mitre_limit=2.0)
+    more = [g for g in (br, _his_reach(ground, law)) if not g.is_empty]
     if boundary is None or boundary.is_empty or reach_m < 0.0:
-        return (unary_union([zone, br]) if not br.is_empty else zone), zone
+        return (unary_union([zone, *more]) if more else zone), zone
     grown = boundary.buffer(reach_m, join_style="mitre", mitre_limit=2.0) \
         if reach_m > 0.0 else boundary
-    return unary_union([g for g in (zone, grown, br) if not g.is_empty]), zone
+    return unary_union([g for g in (zone, grown, *more) if not g.is_empty]), zone
 
 
 def _way_intervals(line: LineString, inside) -> list[tuple[float, float]]:

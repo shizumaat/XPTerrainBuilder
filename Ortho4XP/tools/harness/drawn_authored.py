@@ -28,6 +28,10 @@ never the engine's plan.  Bars are absolute:
 * ``under_deck`` -- between the author's floors on either side of a pack deck
   the drawn ground stays within :data:`HUMP_M` over the straight line and has
   no step over ``drawn_roads.ROAD_STEP_M``.
+* ``deck_floors`` -- under a bridge he drew as a model, and :data:`FACE_M` round it,
+  each flat shape of his is drawn within :data:`FLAT_OFF_M` of his height plus the
+  bridge's structure's shift (owner RULINGS 2026-12-25a); one at the deck's height
+  is its landing, a place the airside pavement covers is LISTED.
 * ``roads_clear`` -- the drawn mesh is over no pack road by more than
   :data:`BAR_M`: the level faces of the pack's big models seen from
   above, off the author's shapes.  Airside places are LISTED apart.
@@ -69,7 +73,8 @@ for _p in (_HERE, os.path.dirname(_HERE), os.path.join(_HERE, "..", "..", "src")
         sys.path.insert(0, _p)
 
 __all__ = ["BAR_M", "IN_M", "FLOOR_M", "HUMP_M", "OFF_M", "authored_layer", "Scene", "load",
-           "floors", "as_delivered", "under_deck", "roads_clear", "survey", "reasons",
+           "floors", "as_delivered", "under_deck", "deck_floors", "roads_clear", "survey",
+           "reasons",
            "CHECKS", "main"]
 
 #: the format's own step (``terrain_contract.STEP_M``): heights this close
@@ -100,6 +105,9 @@ SHIFT_M = 0.01
 PASSAGE_M, FACE_M = 150.0, 20.0
 #: and both lie at least this far under it (a floor at the deck is its abutment)
 HEADROOM_M = 2.0
+#: a shape of his this level is flat; drawn off its height past this it is not his
+#: floor; read on a grid of this (m)
+FLAT_M, FLAT_OFF_M, FLAT_CELL_M = 0.15, 0.5, 2.0
 #: places smaller than this are not listed (a road a car's length long)
 AREA_M2 = 20.0
 #: the survey check: how near the author's shapes, how far off is a place, and
@@ -193,11 +201,14 @@ class Scene:
 
     def __init__(self, icao: str, rows: list, frame, corners: np.ndarray, *, pack_root: str = "",
                  ground=None, delivered=(), placements=(), roles=(), survey=None,
-                 solid: "_t.Callable | None" = None, held: "_t.Mapping | None" = None):
+                 solid: "_t.Callable | None" = None, held: "_t.Mapping | None" = None,
+                 ends=(), shifts: "_t.Mapping | None" = None):
         self.icao, self.rows, self.frame, self.pack_root = icao, rows, frame, pack_root
         self.ground = ground
         self.delivered = delivered          # (tile, object, kind, lat, lon, heading, height)
         self.held = held or {}              # (lat, lon) -> [(group, his height, over ground)]
+        self.ends = ends                    # the sidecar's ``landings`` of kind ``end``
+        self.shifts = shifts or {}          # structure -> how far it moved
         self.placements = placements        # msfs2xp_placements.csv's rows
         self.roles = roles                  # [(role, polygon in the frame)] of the patches
         self.survey = survey                # survey(lats, lons) -> z
@@ -515,6 +526,67 @@ def _passage(scene: Scene, ln, deck, walls, own) -> "tuple | None":
     return (at, z) if np.isfinite(z).all() else None
 
 
+def _bridges(scene: Scene) -> list:
+    """``(structure, plan, its height)`` of every bridge the author drew as a model:
+    two ends of one structure that face away from each other, each the other's
+    nearest across the deck."""
+    at = []
+    for r in scene.ends:
+        q = np.array([scene.frame.enter(*p) for p in r["ring_ll"]])
+        line, out = q[:len(q) // 2], q[-1] - q[0]
+        at.append((r, line, out / np.hypot(*out)))
+
+    def over(a, b) -> float:
+        d = b[1].mean(0) - a[1].mean(0)
+        if a[0]["structure"] != b[0]["structure"] or a[2] @ b[2] > -0.9 or d @ a[2] >= 0.0:
+            return math.inf
+        return float(np.hypot(*d) + 9.0 * abs(d[0] * a[2][1] - d[1] * a[2][0]))
+    other = [min(range(len(at)), key=lambda k, a=a: over(a, at[k])) for a in at]
+    return [(at[i][0]["structure"], shapely.MultiPoint(np.vstack([at[i][1], at[j][1]])).convex_hull,
+             min(at[i][0]["z"], at[j][0]["z"])) for i, j in enumerate(other)
+            if i < j and other[j] == i and math.isfinite(over(at[i], at[j]))]
+
+
+def deck_floors(scene: Scene) -> dict:
+    """The author's flat shapes under his own bridges, as drawn."""
+    if scene.ground is None:
+        return _unmeasured("the pack ships no authored ground")
+    flat = [s for s in scene.ground.of("pad", "floor") if s.z and np.ptp(s.z) <= FLAT_M]
+    cells: dict = {}
+    for k, plan, z in _bridges(scene):
+        shift = float(scene.shifts[str(k)])
+        for s in flat:
+            part = s.polygon.intersection(plan.buffer(FACE_M))
+            if part.area < AREA_M2 or s.z[0] + shift > z - HEADROOM_M:
+                continue
+            lo, hi = np.floor(np.array(part.bounds).reshape(2, 2) / FLAT_CELL_M).astype(int)
+            ij = np.stack(np.meshgrid(*map(np.arange, lo, hi + 1)), -1).reshape(-1, 2)
+            xy = (ij + 0.5) * FLAT_CELL_M
+            on = shapely.contains_xy(part, xy)
+            cells.update((tuple(c), (float(d), s.n)) for c, d in zip(
+                ij[on].tolist(), scene.z(xy[on]) - s.at(xy[on]) - shift, strict=True)
+                if np.isfinite(d))
+    bad = [c for c, v in cells.items() if abs(v[0]) > FLAT_OFF_M]
+    paved = _role_at(scene, (np.array(bad) + 0.5) * FLAT_CELL_M, "airside", paved=True)
+    lists: list = []
+    for of in (~paved, paved):
+        lists.append([])
+        if not of.any():
+            continue
+        mine = np.array(bad)[of]
+        mask = np.zeros(np.ptp(mine, axis=0) + 1, bool)
+        mask[tuple((mine - mine.min(0)).T)] = True
+        for place in _places(mask):
+            at = (place + mine.min(0)).tolist()
+            w = max(map(tuple, at), key=lambda c: abs(cells[c][0]))
+            la, lo = scene.ll((np.array(w) + 0.5) * FLAT_CELL_M)
+            lists[-1].append({"lat": la, "lon": lo, "off_m": round(cells[w][0], 2),
+                              "area_m2": round(len(at) * FLAT_CELL_M ** 2), "shape": cells[w][1]})
+    return _result(lists[0], len(cells), lambda s: s["area_m2"], bar_m=FLAT_OFF_M,
+                   read_m2=round(len(cells) * FLAT_CELL_M ** 2),
+                   off_m2=sum(s["area_m2"] for s in lists[0]), airside_sites=lists[1])
+
+
 def _raster(tris: np.ndarray, box: tuple, step: float) -> "np.ndarray":
     """The highest of the triangles at every cell centre of ``box``'s grid
     (nan where none is)."""
@@ -579,10 +651,10 @@ def _places(mask: np.ndarray) -> list:
     return np.split(ij, np.cumsum(np.bincount(lab[tuple(ij.T)], minlength=n + 1)[1:-1]))
 
 
-def _role_at(scene: Scene, xy: np.ndarray, side: str) -> np.ndarray:
-    """Whether each point lies on a patch face of ``side``."""
+def _role_at(scene: Scene, xy: np.ndarray, side: str, paved: bool = False) -> np.ndarray:
+    """Whether each point lies on a patch face of ``side`` (``paved``: a pavement)."""
     law = _law(scene)
-    polys = [p for r, p in scene.roles if law[r][0] == side]
+    polys = [p for r, p in scene.roles if law[r][0] == side and (law[r][2] or not paved)]
     out = np.zeros(len(xy), bool)
     if polys and len(xy):
         out[shapely.STRtree(polys).query(shapely.points(xy), predicate="intersects")[0]] = True
@@ -852,6 +924,7 @@ def groups(scene: Scene) -> dict:
 
 #: the checks the command runs, in order
 CHECKS = {"floors": floors, "as_delivered": as_delivered, "under_deck": under_deck,
+          "deck_floors": deck_floors,
           "roads_clear": roads_clear, "survey": survey, "groups": groups}
 
 
@@ -916,9 +989,12 @@ def load(icao: str, *, pack: str = "", patches: str = "", custom_scenery: str = 
         for s in insets:
             z = np.where(np.isnan(z), s.z(lats, lons), z)
         return z
+    rec = _recorded(dirs, icao)
     scene = Scene(icao, [], frame, corners, pack_root=pack, ground=ground,
                   delivered=_delivered(pack, tiles, work, tool), placements=said, roles=roles,
-                  survey=survey_z if insets else None, held=_held(dirs, icao))
+                  survey=survey_z if insets else None, held=_held(rec),
+                  ends=[r for r in rec.get("landings", ()) if r["kind"] == "end"],
+                  shifts=rec.get("shifts"))
     at = scene.z(np.column_stack(frame.enter(la, lo)))
     scene.rows = [Row(t, p.def_path, p.kind, p.lat, p.lon, p.heading_deg, DS.row_base(p, float(z)),
                       float(p.elevation or 0.0))
@@ -928,21 +1004,24 @@ def load(icao: str, *, pack: str = "", patches: str = "", custom_scenery: str = 
     return scene
 
 
-def _held(dirs, icao: str) -> dict:
-    """The models the build moved in a group (the patch sidecar)."""
-    out = collections.defaultdict(list)
+def _recorded(dirs, icao: str) -> dict:
+    """What the build recorded of the author's ground: the first patch sidecar's
+    ``authored_ground`` that has one."""
     for d in dirs:
         path = os.path.join(d, f"{icao}_auto.patch.osm.axes.json")
-        if not os.path.isfile(path):
-            continue
-        with open(path, encoding="utf-8") as fh:
-            a = json.load(fh).get("authored_ground") or {}
-        for m in a.get("models", ()):
-            m = dict(zip(a["model_fields"], m, strict=True))
-            out[round(m["lat"], 6), round(m["lon"], 6)].append(
-                (m["structure"], m["z"], m["agl"]))
-        if a:
-            break
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                if a := json.load(fh).get("authored_ground"):
+                    return a
+    return {}
+
+
+def _held(a: _t.Mapping) -> dict:
+    """The models the build moved in a group (:func:`_recorded`)."""
+    out = collections.defaultdict(list)
+    for m in a.get("models", ()):
+        m = dict(zip(a["model_fields"], m, strict=True))
+        out[round(m["lat"], 6), round(m["lon"], 6)].append((m["structure"], m["z"], m["agl"]))
     return out
 
 

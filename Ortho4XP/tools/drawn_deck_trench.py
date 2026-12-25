@@ -1148,19 +1148,37 @@ def bridge_end_rows(sidecar: dict, rebake: dict, rd: Reading, zero) -> list:
                     "fails": [f"C4 {f[3:]}" for f in fails] if read
                     else [],
                     "verdict": "FAIL" if fails else "PASS" if read else "NOT MEASURED"})
-    return [*rows.values(), *landing_rows(sidecar, rd.sample)]
+    return [*rows.values(), *landing_rows(sidecar, rd.sample, _his_ground(sidecar, rd))]
 
 
-def landing_rows(sidecar: dict, sample) -> list:
+def _his_ground(sidecar: dict, rd: Reading):
+    """``[(lat, lon), ...] -> `` the pack's own ground there as its file states it, nan
+    where the author drew none, and how near a deck's height it is the deck's own
+    landing (``shell_rim_ground_m``, as ``airport/authored_ground.landed`` reads one)."""
+    from auto_patch_v2.airport.authored_ground import read
+    ends = (sidecar.get("authored_ground") or {}).get("landings")
+    if not ends:
+        return None
+    to_m, _to_ll = _local(*ends[0]["ring_ll"][0])
+    g = read(rd.drawn.root, lambda lon, lat: to_m(lat, lon))
+    if g is None:
+        return None
+    near = float(rd.law.tables.structures.tunnel.object.shell_rim_ground_m)
+    return (lambda at: g.height([to_m(*q) for q in at])), near
+
+
+def landing_rows(sidecar: dict, sample, his=None) -> list:
     """One BRIDGE END row per ``authored_ground.landings`` record of ``sidecar``
     (``constraints/authored_ground.record``): ``sample(lat, lon)``, the ground,
     every :data:`LANDING_GRID_M` over the record's plan, off its edge, against the
     height it should have, on the contract's one bar; a plan ``sample`` has nothing
-    of is the neighbour tile's."""
+    of is the neighbour tile's.  Where the author's own shape lies at an END's height
+    (``his``: :func:`_his_ground`) the ground should stand as far off the deck as HE
+    drew it: KPHX's freeway bridge is his pads 0.12 m under its deck."""
     import shapely
     from drawn_site import PAVEMENT_BAR_M
-    rows = []
-    for rec in (sidecar.get("authored_ground") or {}).get("landings", ()):
+    rows, own = [], sidecar.get("authored_ground") or {}
+    for rec in own.get("landings", ()):
         to_m, to_ll = _local(*rec["ring_ll"][0])
         plan = shapely.Polygon([to_m(*q) for q in rec["ring_ll"]]).buffer(0)
         inner = plan.buffer(-0.5 * LANDING_GRID_M)
@@ -1168,9 +1186,14 @@ def landing_rows(sidecar: dict, sample) -> list:
         at = [(float(x), float(y)) for x in numpy.arange(x0, x1, LANDING_GRID_M)
               for y in numpy.arange(y0, y1, LANDING_GRID_M) if inner.covers(shapely.Point(x, y))]
         at = at or [inner.representative_point().coords[0]] if not inner.is_empty else []
-        got = [(*to_ll(*q), sample(*to_ll(*q))) for q in at]
-        off = [(round(la, 6), round(lo, 6), round(rec["z"] - z, 3)) for la, lo, z in got
-               if z is not None and math.isfinite(z)]
+        at = [to_ll(*q) for q in at]
+        want = numpy.full(len(at), float(rec["z"]))
+        if his is not None and rec["kind"] == "end":
+            there = his[0](at) + float(own["shifts"][str(rec["structure"])])
+            want = numpy.where(numpy.abs(there - want) <= his[1], there, want)
+        off = [(round(la, 6), round(lo, 6), round(float(w) - z, 3))
+               for (la, lo), w in zip(at, want, strict=True)
+               for z in [sample(la, lo)] if z is not None and math.isfinite(z)]
         if not off:
             continue
         bad = [q for q in off if abs(q[2]) > PAVEMENT_BAR_M]

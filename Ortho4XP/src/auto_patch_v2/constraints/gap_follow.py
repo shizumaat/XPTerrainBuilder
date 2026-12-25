@@ -496,6 +496,7 @@ def _standing_holds(planar: PlanarMap, law: Law, fixed, on_sheet, caps, skip,
         if v not in fixed:
             by_cap.setdefault(caps[f], []).append(v)
     reach, reach_pad = reach_m(law), reach_m(law, pad=True)
+    authored = behind_step and getattr(planar, "authored_ground", None) is not None
     for cap, vs in sorted(by_cap.items(), reverse=True):      # the stricter cap last
         rings = standing_rings(planar, law, fixed, cap, lambda f: f.id in skip or f.id in later
                                or is_car_lot_ref(f.ref), behind_step)
@@ -506,6 +507,11 @@ def _standing_holds(planar: PlanarMap, law: Law, fixed, on_sheet, caps, skip,
         for v in sorted(set(vs)):
             got = rings.bounds(shapely.Point(planar.vertices[v].xy), reach, reach_pad,
                                tree, drops)
+            # (along a wall on the pack's ground its open end stands on the level at its
+            # foot: MEASURED KPHX 33.434886,-112.007143, a street held 4 m down there)
+            for f in planar.vertices[v].incident_faces if authored else ():
+                if (w := planar.faces[f]).role == behind_step.void:
+                    got.pop(f"{w.role}:{str(w.ref).split('#')[0]}", None)
             if got:
                 holds.setdefault(v, {}).update(got)
 

@@ -50,6 +50,9 @@ great now, implement this in the app so it works everywhere".
   degrees or more on both sides, only where the data is 12 m or finer, fading
   out over 45 m beside roads, held lines and closed ground. The lidar is right
   there, but a photo and plants cannot carry an edge that sharp (Na Pali).
+- A flat tile's even mesh has few vertices: the start points are then set
+  farther apart, at most half of the tile's points, and the tolerance stops
+  rising once it saves none.
 - Not run with text mesh files; the even mesh is then used as before.
 
 ## Rock on near-vertical walls

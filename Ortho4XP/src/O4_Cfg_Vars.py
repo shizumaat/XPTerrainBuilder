@@ -808,7 +808,11 @@ cfg_tile_vars = {
     "coast_curv_tol": {
         "type": float,
         "default": 1.0,
-        "hint": "If smaller, it supersedes curvature_tol along the coastline when the number of points for the tile is worked out. The points themselves go where the ground needs them, on the coast or off it.",
+        "hint": (
+            "If smaller, it supersedes curvature_tol along the coastline "
+            "when the number of points for the tile is worked out. The "
+            "points themselves go where the ground needs them, on the "
+            "coast or off it."),
     },
     "coast_curv_ext": {
         "type": float,

@@ -61,6 +61,16 @@ def test_a_box_never_takes_more_points_than_it_may(monkeypatch):
     assert box.tolerance > SELECTED.TOLERANCE_M
 
 
+def test_flat_ground_ends_at_its_start_points():
+    box = _targeted(numpy.zeros((200, 200)))
+    SELECTED._fit_boxes([(box, numpy.empty((0, 3)))], 5)
+    starts = box.chosen.sum()
+    assert starts > 5
+    box.start = 100
+    SELECTED._fit_boxes([(box, numpy.empty((0, 3)))], 5)
+    assert box.chosen.sum() <= 5
+
+
 @pytest.mark.parametrize("edge", [2.0, -3.0])
 def test_open_ground_meets_an_edge_and_eases_to_the_lidar(edge):
     held = numpy.zeros((200, 200), dtype=bool)

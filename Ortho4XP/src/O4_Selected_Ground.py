@@ -130,6 +130,7 @@ class _Box:
         self.step = (x[1] - x[0], y[0] - y[1])
         self.target = self.open = self.chosen = None
         self.tolerance = TOLERANCE_M
+        self.start = START
 
     @property
     def area_km2(self):
@@ -570,8 +571,8 @@ def _fit_block(box, padded, lines, tolerance):
     if not is_open.any():
         return chosen
     target = box.target[padded].ravel().astype(numpy.float64)
-    chosen[-padded[0].start % START::START,
-           -padded[1].start % START::START] = True
+    chosen[-padded[0].start % box.start::box.start,
+           -padded[1].start % box.start::box.start] = True
     chosen = chosen.ravel() & is_open
     stretch = box.step[0] / box.step[1]        # Triangle4XP's own frame
     (c, r) = (axis.ravel().astype(float) for axis in numpy.meshgrid(
@@ -635,15 +636,18 @@ def _fit_blocks(boxes, step=1):
 
 def _fit_boxes(boxes, most):
     """Choose the points of ``boxes`` (``[(box, its held lines)]``), at the
-    first tolerance at which they are at most ``most`` together."""
+    first tolerance at which they are at most ``most`` together, or the one
+    past which none is saved: on flat ground only the start points are left."""
+    last = None
     while True:
         for (box, _lines) in boxes:
             box.chosen = numpy.zeros(box.shape, dtype=bool)
         for (box, core, part) in _fit_blocks(boxes):
             box.chosen[core] = part
         count = sum(int(box.chosen.sum()) for (box, _lines) in boxes)
-        if count <= most:
+        if count <= most or count == last:
             return
+        last = count
         for (box, _lines) in boxes:
             box.tolerance *= max(1.05, count / most)
 
@@ -704,7 +708,11 @@ def _choose(boxes, alt_file, poly_file, node_path, ele_path, given):
             _fit_boxes([(box, lines)],
                        POINTS_PER_KM2 * max(box.area_km2, MIN_BOX_KM2))
     if rest:
-        most = TILE_SHARE * (len(nodes) - given)
+        # the start points are at most half of it, on a flat tile too
+        most = max(TILE_SHARE * (len(nodes) - given), 100.0 * len(rest))
+        ground = sum(int(box.open.sum()) for (box, _lines) in rest)
+        for (box, _lines) in rest:
+            box.start = max(START, int(numpy.ceil((2.0 * ground / most) ** 0.5)))
         _tolerance_for(rest, most)
         # the sample is not the tile: a tenth over is not fitted again
         _fit_boxes(rest, 1.1 * most)

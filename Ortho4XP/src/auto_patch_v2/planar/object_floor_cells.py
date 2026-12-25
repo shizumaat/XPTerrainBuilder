@@ -78,6 +78,8 @@ _ON_LINE_M = 1e-6
 #: two lines of the authored file this near are one line: wider than the
 #: file's own rounding, far under its least wall
 _SAME_M = 0.1
+#: a tile of :func:`_near` has no more corners than this
+_TILE_CORNERS = 1000
 
 
 def _parts(geom) -> list:
@@ -636,6 +638,29 @@ def _roads_through(airport, plans, law, band: float, notes: list[str], to_ll
     return out, roads, sides
 
 
+def _near(ground):
+    """``ground`` read in the box of a shape: cut once into tiles, so that a face reads
+    what lies near it (MEASURED KMRY: 445 faces, each against the whole airport's
+    pavement, 23 s; so, 2 s).  Not ``clip_by_rect``: GEOS stops on a spike of one."""
+    tiles, todo = [], [ground]
+    while todo:
+        q = todo.pop()
+        x0, y0, x1, y1 = q.bounds if not q.is_empty else (0.0,) * 4
+        if shapely.get_num_coordinates(q) <= _TILE_CORNERS:
+            tiles.append(q)
+            continue
+        x, y = ((x0 + x1) / 2.0, y1) if x1 - x0 > y1 - y0 else (x1, (y0 + y1) / 2.0)
+        todo += [areal_part(q.intersection(shapely.box(*b))) for b in (
+            (x0, y0, x, y), (x if x < x1 else x0, y if y < y1 else y0, x1, y1))]
+    tree = shapely.STRtree(tiles)
+
+    def near(q):
+        box = shapely.box(*q.bounds)
+        return areal_part(unary_union(tree.geometries[tree.query(
+            box, predicate="intersects")]).intersection(box))
+    return near
+
+
 def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str], to_ll) -> list:
     """Per face of ``plans`` the strips inside it (``band`` wide) along the edges
     where pavement (``beside``: any but a road; a road or a lot) meets it at
@@ -668,6 +693,7 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     held = areal_part(unary_union([paved, *(q for _s, _k, q in plans)]))
     if g.outlines is None or paved.is_empty and street.is_empty:
         return out
+    paved, street, held = _near(paved), _near(street), _near(held)
     kept = lies_over(airport, g, law)
     met = {c.structure for c in g.of("contact") if c.meets == "airside"}
     ways = [(w, ln) for w, ln in road_ways(airport.osm_ways) if not is_covered(w.tags)]
@@ -681,16 +707,10 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     turn = np.arange(8) * np.pi / 4.0
     ring = past_m * np.column_stack([np.cos(turn), np.sin(turn)])
 
-    def by(ground, p, reach=band + past_m):
-        """``ground`` in the box ``reach`` round ``p``: each face reads what is near
-        it (MEASURED KMRY: 445 faces against the whole airport's, 23 s; so, 2 s)."""
-        return areal_part(shapely.make_valid(shapely.clip_by_rect(
-            ground, *p.buffer(reach).bounds)))
-
     def facing(s, p, ground, lies):
         """The edge of the face ``p`` that ``ground`` meets, and what that lies over
         ``s`` at points of it, his heights ``lies`` lower than they will be."""
-        beyond = by(ground, p)
+        beyond = ground(p.buffer(band + past_m))
         edge = p.boundary.intersection(beyond.buffer(_SAME_M))
 
         def rise(xy):
@@ -712,14 +732,15 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         xy = shapely.get_coordinates(p.exterior.segmentize(past_m))
         up = float(np.nanmax(s.at(xy) + kept[s.structure] - airport.dem.z_many(*xy.T)))
         if up < storey_m(law):
-            return by(street, p)
+            return street
         near = 0.5 * bank_width(up, law)
         here = p.buffer(near + band)
         roads = [q for i in down.query(here) for q in shapely.get_parts(
             down.geometries[i].intersection(here)) if not q.intersects(p)]
-        return unary_union([by(street, p), areal_part(fixed_difference(unary_union(
-            [*roads, by(street, here, 0.0).intersection(here)]).buffer(near),
-            by(held, here, near)))])
+        bank = areal_part(fixed_difference(unary_union(
+            [*roads, street(here).intersection(here)]).buffer(near), held(here.buffer(near))))
+        return lambda q: areal_part(unary_union([street(q), bank.intersection(
+            shapely.box(*q.bounds))]))
     faces = shapely.STRtree([q for _s, _k, q in plans])
     left = []       # (what of a face's edge with the pavement has no wall yet)
 

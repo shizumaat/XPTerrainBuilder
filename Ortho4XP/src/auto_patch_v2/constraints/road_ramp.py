@@ -701,21 +701,27 @@ def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
     def standing(rows) -> dict[int, float]:
         return {v: z for v, (_k, z) in standing_levels(
             law, rows, levels, lambda v: vx[v].dem_z).items()}
-    fixed = standing((*cs.pins, *cs.bands))
+    # (a floor's contact with the pavement is a level too, stated as a band of no width)
+    fixed = {**{b.v: b.hi for b in cs.bands if b.source.generator == _FLOOR_GEN
+                and b.lo == b.hi}, **standing((*cs.pins, *cs.bands))}
     strip = _strip_levels(planar, law, fixed, ours)
     pins = {v: Pin(v, z, Source(_FLOOR_GEN, _PAD_RULING, (STRIP,))) for v, z in strip.items()}
     held = standing((*pins.values(), *cs.bands))
     senior = {v for v, z in strip.items() if held[v] != z}
     cap = role_cap(law, "service_road").longitudinal
     tol = float(law.tables.emit.cockpit.visual_m) / 10.0
+    pairs = [(a, b, exact.dist(vx[a].xy, vx[b].xy), cap) for a, b in _edges_of(
+        planar, {v: q.xy for v, q in vx.items()}, ours)[0]]
+    on = {v for a, b, _d, _c in pairs for v in (a, b)}
+    # (and a road's rows across it: a kerb follows the other)
+    pairs += [(r.a, r.b, r.d, r.cap) for r in cs.diffs
+              if r.source.generator == "roads" and r.a in on and r.b in on]
     runs: dict[int, list[tuple[int, float, float]]] = {}
-    free: set[int] = set()
-    for a, b in _edges_of(planar, {v: q.xy for v, q in vx.items()}, ours)[0]:
-        d = exact.dist(vx[a].xy, vx[b].xy)
-        runs.setdefault(a, []).append((b, d, cap))
-        runs.setdefault(b, []).append((a, d, cap))
-        if a in strip and b in strip and abs(strip[a] - strip[b]) > max(tol, cap * d):
-            free |= {a, b}
+    for a, b, d, c in pairs:
+        runs.setdefault(a, []).append((b, d, c))
+        runs.setdefault(b, []).append((a, d, c))
+    free = {v for a, b, d, c in pairs if a in strip and b in strip
+            and abs(strip[a] - strip[b]) > max(tol, c * d) for v in (a, b)}
     free |= {v for v, w in network_windows(runs, fixed).items()
              if v in strip and not w.lo - tol <= strip[v] <= w.hi + tol}
     free -= senior

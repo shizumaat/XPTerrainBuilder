@@ -629,7 +629,8 @@ def _flat_to_airside(planar: PlanarMap, law: Law, held: _t.Sequence,
         mine = [f for f in inc if f.role in paved]
         if not mine or not all(
                 is_wall_slope_ref(f.ref) or f.role == "retaining_wall"
-                or f.role in paved and f.ref not in decks and not f.ref.startswith(OBJECT_FLOOR_REF) for f in inc):
+                or f.role in paved and f.ref not in decks
+                and not f.ref.startswith(OBJECT_FLOOR_REF) for f in inc):
             continue
         p = shapely.points(_inside(planar, v, mine[0]))
         near = upper.query_nearest(p, max_distance=reach, all_matches=False)
@@ -655,8 +656,6 @@ def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
     """``(vertex, source)`` -> its row to the ground beside the walls read by the
     ground that lies there (``wall_zone.carried``: every face but the walls' own
     strips and voids); ``None`` for every other wall's vertex."""
-    import shapely
-
     from ..model.wall_reach import is_wall_slope_ref
     from .wall_zone import carried
     if not any(w.low_side == ON_GROUND for w in held):

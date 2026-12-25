@@ -107,8 +107,9 @@ def _banks_flat(g, airport, law: Law, level: float, notes: list[str]):
             continue
         out.append(_dc.replace(s, kind="pad", z=(z[0],) * len(s.pts), cls="level pad", grade=0.0))
         c = airport.frame.transformers()[1](*s.polygon.representative_point().coords[0])
-        notes.append(f"authored_bank_flat: bank {s.n} at {c[0]:.6f},{c[1]:.6f}, {s.polygon.area:.0f}"
-                     f" m2, up to {max(s.z) - z[0]:.2f} m up the foot of a wall, is flat")
+        notes.append(f"authored_bank_flat: bank {s.n} at {c[0]:.6f},{c[1]:.6f}, "
+                     f"{s.polygon.area:.0f} m2, up to {max(s.z) - z[0]:.2f} m up "
+                     "the foot of a wall, is flat")
     return _dc.replace(g, shapes=tuple(out))
 
 
@@ -130,8 +131,9 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
     one going on under the part of the wall it fronts to its upper face (the step is
     in the wall, never in front of it), one of ours under it where the ground in front
     is his.  What is left of a level of the complex (``Ground.levels``) behind the
-    wall it ends at is the upper side's (:func:`_behind_walls`).  And at a road the pack draws lower than the pad
-    (``Ground.limits``): the model stands over the road, not on the ground there
+    wall it ends at is the upper side's (:func:`_behind_walls`).  And at a road the
+    pack draws lower than the pad (``Ground.limits``): the model stands over the road,
+    not on the ground there
     (MEASURED KPHX 33.434818,-112.001239: 1.9-2.4 m of ground on the road under
     a pier).  The end of a bridge of its structure more than ``level`` over it holds
     ground too, ``thick`` wide, behind it and between it and the next: what stands
@@ -174,7 +176,8 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
             for same in (roads, levels):
                 same.update({out[-1].n} if s.n in same else ())
     out = _behind_walls(out, levels & added, walls)
-    for n, (s, q, z) in enumerate(_under_his(out, added, walls), n + 1):
+    for s, q, z in _under_his(out, added, walls):
+        n += 1
         out.append(Shape("pad", s.structure, n, q, z))
         added.add(n)
         roads.update({n} if g.on_road(s) else ())

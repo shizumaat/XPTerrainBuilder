@@ -1691,6 +1691,32 @@ def test_a_drawn_road_is_no_shape_of_the_author_s():
     assert g.plan.area == pytest.approx(100.0)
 
 
+@pytest.mark.parametrize("crest", [53.0, 52.0])
+def test_a_ramp_that_bends_beside_a_wall_has_points_along_its_strip(world, crest):
+    """KPHX 33.436000,-112.006525: the strip under a wall left a ramp with one edge of 52 m
+    there, which ran 0.21 m off it where it bends; a ramp of one plane needs no point."""
+    import dataclasses as dc
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import authored_ground_cells
+    along = ((0.0, 50.0), (20.0, crest), (40.0, 54.0))
+    ramp = Shape("floor", 7, 0, (*((x, 0.0) for x, _z in along),
+                                 *((x, 8.0) for x, _z in along[::-1])),
+                 (*(z for _x, z in along), *(z for _x, z in along[::-1])))
+    wall = Shape("wall", 7, 1, ((0.0, 0.0), (40.0, 0.0)), (56.0,) * 2, (50.0, 54.0), low="left")
+    ap = dc.replace(world.airport, osm_ways=(), authored_ground=Ground(
+        "", "g", "", (ramp, wall), {}, outlines=()))
+    cells = authored_ground_cells(ap, dc.make_dataclass("Cells", [
+        "cells", ("cut_lines", tuple, ()), ("keepouts", tuple, ())])([]),
+        Law.for_airport(ICAO), [])[0].cells
+    (floor,) = (q for q in cells if q.role != "retaining_wall")
+    x = np.sort([p[0] for p in floor.ring if abs(p[1] - 1.0) < 0.01])
+    at = np.arange(41.0)
+    off = np.interp(at, x, ramp.at(np.c_[x, x * 0.0 + 1.0])) - ramp.at(np.c_[at, at * 0.0 + 1.0])
+    assert np.abs(off).max() < 0.01 and (len(x) == 2) is (crest == 52.0)
+
+
 def test_a_wall_along_many_faces_has_no_notch_between_them(world):
     """KMRY 36.58697,-121.84962: his ramp is strips side by side, their ends at
     one wall.  No strip's floor reaches the wall's top line, not even by a line

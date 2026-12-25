@@ -252,13 +252,18 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     letters: dict[str, str | None] = {}
     new: list[tuple] = []
     floors: list[ObjectFloor] = []
+    ob = law.tables.structures.tunnel.object
     for (s, k, q), void in zip(plans, inside, strict=True):
         fid = f"{FLOOR_REF}ag{s.structure}.{s.n}" + (f".{k}" if k else "")
         wall = FLOOR_WALL_REF + fid[len(FLOOR_REF):]
         # (on a grid: a plain difference keeps a line of no width along a strip
         # another face's strip ends at, and the wall took his foot's height at
         # its top there -- MEASURED KMRY 36.58697,-121.84962: a 3 m notch)
-        floor = _parts(fixed_difference(q, void))
+        # (along a strip a face that bends has a point every ``wall_sample_m``: MEASURED KPHX
+        # 33.436000,-112.006525: one edge of 52 m lay 0.21 m off the ramp between its ends)
+        bends = plane_fit_m(s.triangles()) > float(ob.floor_plane_fit_m)
+        floor = _parts(fixed_difference(q, shapely.segmentize(void, float(ob.wall_sample_m))
+                                        if bends else void))
         # a face of the file's own heights keeps every point of it (a point on
         # a straight edge carries its own height: converter PLANAR = False)
         role = ROLE_OF.get(s.cls, PAD_ROLE)

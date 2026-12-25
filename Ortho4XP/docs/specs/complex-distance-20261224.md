@@ -2,19 +2,28 @@
 
 Owner's words: RULINGS 2026-12-24a (branch claude/project-thread-zad9bu). Plan of record: docs/SEATING-CONTRACT.md. Airport: KPHX; KMRY is the reference.
 
-## What is built (amended 07:05 and 14:56Z; this section states the code)
-1. A COMPLEX is found by plain distance in plan, `[building_pad] complex_apart_m` (20 m; at 50 m four KMRY hangars that step down a slope 31 to 37 m apart became one, 0.8 m off the apron, and KPHX is one piece from 10 m up): his shapes,
-   the file's outlines of his standing objects (`Ground.outlines`), and the plan of each model 15 m or
-   larger that the pack places over the ground and that stands at a height of his. A fence and a free
-   wall join nothing (SEATING-CONTRACT). A rail track joins what it connects, and nothing bends or
-   tilts (owner 14:56Z). `airport/authored_links.py` `_numbered`, `_complexes`.
-   WHY THE MODELS: the file alone parts KPHX's Terminals 3 and 4 and the east side (most piers stand
-   50 to 140 m from anything the file outlines, and it states no height for them).
+## What is built (amended 07:05, 14:56Z and by RULINGS 2026-12-24c; this section states the code)
+1. ONLY MODELS JOIN MODELS (24c); a sheet of his ground joins nothing. A model that is no loose item,
+   no fence, no free wall and no pavement furniture stands by itself: a fixed one by its outlines in
+   the file, one placed over the ground (15 m or larger, at a height of his) by its plan. Two are one
+   COMPLEX when they lie nearer than `[building_pad] complex_apart_m` (20 m). Measured by the models
+   alone at KPHX: the terminals, garages, control tower and track are one piece from 10 m up; 20 m adds
+   one industrial building beside the west freeway bridge (19.9 m). At KMRY the walls and the kerb
+   building of the front road stand 18.9 m from the terminal: at 10 m they rose 1.5 m over it (solved);
+   its hangars, 31 to 37 m apart on a slope, stay apart. A rail track joins what it connects, and
+   nothing bends or tilts (owner 14:56Z).
+   Cars, fences and free walls join by TOUCH only: one that touches a complex, itself or through
+   others of its kind, goes with it (cars in a garage, KMRY's hill walls); the rest join nothing, hold
+   none of his ground, and follow ours. `airport/authored_links.py` `_standing`, `_numbered`.
+1b. HIS GROUND goes with the complex whose models hold most of it, that is the 5 m round its models
+   and the ramps, roads and banks that meet it, not the sheet. The rest of the sheet is ours.
+   WHY THE MODELS PLACED OVER THE GROUND TOO: the file alone parts KPHX's Terminals 3 and 4 and the
+   east side (most piers stand 50 to 140 m from anything the file outlines).
 2. Every shape and every fixed-height row in a complex has that complex's number: one height change
    each, by the existing `_net` / `_lean` / `_pull`. Thresholds move last and least (2026-12-21b).
-3. A fixed row: the complex nearest to its outline (else its lowest corner) within the distance, else
-   it is alone and follows the ground at its place. What the file says nothing near, a fixed model or
-   a chain of large models over the ground, is one only where it touches.
+3. Any other fixed row: the complex whose model or ground its lowest corner stands on, else it is alone
+   and keeps its height over the terrain at its place, then follows the solved ground there. A chain of
+   large models over the ground that reaches no fixed model is one only where it touches.
 4. A model over the ground that belongs to a complex keeps the author's height (`joined`) and moves
    with it; one that is loose (cart, lamp, car), a fence, or with nothing else near stays on the
    ground. Its height is found by `_Heights` as before. MEASURED: one zero per complex would match at

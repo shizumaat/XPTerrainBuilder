@@ -388,5 +388,6 @@ def test_the_build_installs_the_planar_record_before_the_shape_stage():
 
     stage, install, shapes = calls("planar_stage")[0], calls("install")[0], calls("shape_stage")[0]
     assert stage.lineno < install.lineno < shapes.lineno
-    assert ast.unparse(install.args[0]) == "pm.registries"
+    # (into the very map the shape stage is handed)
+    assert ast.unparse(install.args[0]) == f"{ast.unparse(shapes.args[0])}.registries"
     assert [getattr(a, "id", None) for a in install.args[1:]] == ["planar_record"]

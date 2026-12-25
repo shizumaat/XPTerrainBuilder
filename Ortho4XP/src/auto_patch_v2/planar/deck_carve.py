@@ -61,8 +61,8 @@ from ..model.structures import is_carved
 
 __all__ = ["deck_carve"]
 
-#: the wall under the end of a deck on supports: from the pavement's crest to
-#: the floor at their foot in one step of the map
+#: the wall at the edge of a bridge the pack's author drew: from what lies beyond to
+#: the floor under it in one step of the map
 ABUTMENT_M = 1.5
 #: the surveyed ground is read along a path this often (m)
 STEP_M = 2.0
@@ -278,14 +278,10 @@ def _estimate_floor(db, terrain, s0: float, s1: float, clearance: float, law) ->
     from the solved top, ``constraints/deck_carve``): the deeper of the
     lidar road -- its lowest survey within ``[deck_gen] level_probe_m`` of
     the stretch, the road open past the bridge -- and the pre-solve top
-    less the slab and clearance; under a deck on supports,
-    :meth:`DeckBridge.foot_level`."""
+    less the slab and clearance."""
     probe = float(law.tables.structures.deck_gen.level_probe_m)
     under = [z for s, z in terrain if s0 - probe <= s <= s1 + probe]
     slab = float(law.tables.structures.deck_gen.thickness_m)
-    if db.stated:
-        here = [z for s, z in terrain if s0 <= s <= s1] or under or [float("inf")]
-        return db.foot_level(float(db.deck_z), sorted(here)[len(here) // 2])
     return min([float(db.deck_z) - slab - clearance] + under)
 
 
@@ -377,11 +373,6 @@ def _deck_paths(db, decks, airport, law, lines=None, tree=None, main=None) -> De
             _s, n = frame.project_signed([q[0] for q in pts], [q[1] for q in pts])
             w = carriageway_width_m(tg, law) / 2.0 + sh
             lo, hi = min(lo, float(n.min()) - w), max(hi, float(n.max()) + w)
-    if db.feet:
-        _s, n = frame.project_signed(*zip(*db.feet, strict=True))
-        # ... short of the end lines, whose crest is the pavement's
-        lo = max(min(lo, float(n.min())), span[0] + ABUTMENT_M)
-        hi = min(max(hi, float(n.max())), span[1] - ABUTMENT_M)
     cp = _path(way, kind, max(-lo, hi), clearance, cap, rate, path, decks, past, airport,
                span, (lo, hi))
     own = [(a, b) for a, b, oid in cp.stretches if oid == db.object_id]
@@ -785,20 +776,34 @@ def _ring_dense(cells, rings, law) -> tuple[list, int]:
     return out, n
 
 
+def end_walls(db):
+    """The plan of the walls at the two ends of ``db``, a bridge the pack's author drew,
+    :data:`ABUTMENT_M` inside it: its deck's height at the end line, the floor under it
+    on the other side (owner RULINGS 2026-12-25a: vertical where no slope fits)."""
+    from .deck_bridge import deck_polygon
+    return deck_polygon(db).intersection(unary_union([LineString(e).buffer(
+        ABUTMENT_M, cap_style="square", join_style="mitre") for e in (db.seats_a, db.seats_b)
+        if len(e) >= 2]))
+
+
 def deck_carve(classification, decks, airport, law, tunnels=()
                ) -> tuple[_t.Any, tuple, list[str]]:
     """``(classification with every generated deck's cut cells, decks with
     their :class:`DeckCarve`, notes)`` (module doc).  Unchanged with no
     generated deck (stage 1's map: withheld).  ``tunnels``: the structure
     pass's corridors -- those under a generated deck are the deck's cut,
-    split along its roads' floors (:func:`_split_structures`)."""
+    split along its roads' floors (:func:`_split_structures`).  A bridge the pack's
+    author drew takes no cut of ours, and nothing past its ring (owner RULINGS
+    2026-12-25a): what neither his ground nor a pad of ours covers under it is the
+    floor's, up to a wall along its edge."""
     from ..classify.roles import Cell
     from ..geom.fixed_overlay import is_hairline
     from ..law.tables import role_side
     from .cell_knife import knife_cells
     from .deck_bridge import deck_polygon
-    gen = [d for d in decks if is_carved(d)]
-    if not gen or classification is None or getattr(airport, "dem", None) is None:
+    his = [d for d in decks if d.datum]
+    gen = [d for d in decks if is_carved(d) and not d.datum]
+    if not (gen or his) or classification is None or getattr(airport, "dem", None) is None:
         return classification, tuple(decks), []
     lines, tree = _road_lines(airport)
     carves = {d.object_id: _deck_paths(d, gen, airport, law, lines, tree) for d in gen}
@@ -840,6 +845,10 @@ def deck_carve(classification, decks, airport, law, tunnels=()
                     (d.object_id, "ground", ground)]
         notes.append(f"{d.object_id}: its cut is the deck's (owner 2026-11-19T23:07Z): "
                      f"evidence {', '.join(dc.evidence) or 'none'}; ramps {dc.direction}")
+    for d in his:
+        ring = deck_polygon(d)
+        floor = ring.buffer(-ABUTMENT_M, join_style="mitre")
+        regions += [(d.object_id, "ground", floor), (d.object_id, "bank", ring.difference(floor))]
     polys = []
     for c in classification.cells:
         p = Polygon(c.ring, c.holes) if len(c.ring) >= 3 else Polygon()
@@ -886,11 +895,13 @@ def deck_carve(classification, decks, airport, law, tunnels=()
     # under the deck carries vertices on the ring (KJFK 1.0.565
     # ``o4gen_a900c332``: one tunnel-ramp face spanned the ring, a 35 m
     # triangle from the neighbour's ramp stood 0.15 m over its floor)
-    rings = unary_union([deck_polygon(d) for d in gen])
-    cells, n_ring = _split_structures(cells, rings.intersection(taken_over), law)
+    rings = unary_union([deck_polygon(d) for d in (*gen, *his)])
+    cells, n_ring = _split_structures(cells, rings.intersection(unary_union(
+        [taken_over, *(deck_polygon(d) for d in his)])), law)
     cells, n_dense = _ring_dense(cells, rings.boundary, law)
     cells = [_dc.replace(c, id=i) for i, c in enumerate(cells)]
-    notes.append(f"{len(new)} cut cell(s) minted under {len(gen)} generated deck(s), "
+    notes.append(f"{len(new)} cut cell(s) minted under {len(gen)} generated deck(s) and "
+                 f"{len(his)} of the author's, "
                  f"{n} groundside cell(s) cut, {n_split} structure cell(s) under them split "
                  f"along the roads' floors, {n_need} along their carriageways, {n_land} "
                  f"along the deck ends' landings and {n_ring} along the rings, {n_dense} noded "

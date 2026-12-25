@@ -324,9 +324,15 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     # an apron's outline; owner RULINGS 2026-12-24b)
     marks = shapely.STRtree([*taxi_routes(airport).geoms, *(
         shapely.Point(q.xy) for q in airport.startups)])
+    # (and a floor of his most of which lies under a bridge of his, a storey down:
+    # MEASURED KPHX 33.434737,-112.004242, 100 m2 of taxiway between two bridges)
+    top = {e.n: min(e.z) - storey_m(law) for e in g.bridge_ends}
+    spans = [(shapely.Polygon(d.ring), min(top[n] for n in d.ends)) for d in g.decks]
     through = [s.polygon for s in g.ground() if s.cls == "cut" or s.n in g.added or (
         s.key in g.between and s.cls in ("ramp", "road strip")
-        and not len(marks.query(s.polygon, predicate="intersects")))]
+        and not len(marks.query(s.polygon, predicate="intersects"))) or any(
+        max(s.z) < low and 2.0 * s.polygon.intersection(q).area > s.polygon.area
+        for q, low in spans)]
     g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union([near, *through]))]))
     # (areas only: with none of his ground kept the union has no boundary at all)
     own = shapely.MultiPolygon(polygon_parts_with_area(

@@ -155,9 +155,11 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     face per pad and floor of the file, at its corners, under the role of what
     it is (``geom/authored_ground.ROLE_OF``: a cut alone is ``tunnel_trench``,
     owner RULINGS 2026-12-22b), and the airport's cells cut at them and under
-    his ``bridges`` (``planar/deck_generated.author_decks``), where the ground is
-    the carve's (``planar/deck_carve``) and no pad of his fills it (MEASURED KDFW
-    32.89389,-97.01576: his pad 4.9 m over the road).
+    his ``bridges`` (``planar/deck_generated.author_decks``).  Under one his floor is
+    the ground (owner RULINGS 2026-12-25a), up to the wall at its ends
+    (``planar/deck_carve.end_walls``), but what he drew within a storey of the deck,
+    which is the deck's own (MEASURED KDFW 32.89389,-97.01576: his pad 4.9 m over the
+    road); where he drew none the carve lays it.
 
     An edge is SHARED where a contact runs, where the next authored face
     stands level with it, and where our pavement, road or ground lies beyond:
@@ -176,6 +178,8 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     alone keeps its own law, so the face stops a band short of it (counted);
     every other cell, pavement aircraft use included, is cut and takes the
     authored height."""
+    from .deck_bridge import deck_polygon
+    from .deck_carve import end_walls
     from .walled_cuts import authored_cuts
     from .water_deck import MARK, lines_off
     g = airport.authored_ground
@@ -183,7 +187,11 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     cells = _pads_on_one_level(g, classification.cells, law, notes, to_ll)
     polys = [shapely.make_valid(shapely.Polygon(c.ring, c.holes)) for c in cells]
     band = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
-    decks = unary_union([shapely.Polygon(q) for d in bridges for q in (d.ring, *d.approach)])
+    decks = unary_union([deck_polygon(d) for d in bridges])
+    # (per bridge its plan, the walls at its ends and a storey under its deck; stage 1
+    # has no bridge, nor what is under one)
+    under = [] if deriving() else [
+        (deck_polygon(d), end_walls(d), d.datum[0] - storey_m(law)) for d in bridges]
     runway = unary_union([p for p, c in zip(polys, cells, strict=True)
                           if c.role in _RUNWAY_FAMILY])
     off_runway = runway.buffer(band, join_style="mitre")
@@ -207,8 +215,12 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
             notes.append(f"authored_floor_under_runway: {p.intersection(runway).area:.0f} m2 of "
                          f"{_named(s)} at {_ll(to_ll, p.intersection(runway))}, not cut there")
             p = p.difference(off_runway)
-        parts = _parts(p.difference(unary_union([runway, decks, *(
-            q for j in sorted(before) for q in of.get(j, ()))])))
+        taken = unary_union([runway, *(q for j in sorted(before) for q in of.get(j, ()))])
+        parts = _parts(p.difference(unary_union([taken, decks])))
+        for ring, walls, low in under:
+            here = areal_part(p.intersection(ring))
+            if not here.is_empty and s.at(shapely.get_coordinates(here)).max() < low:
+                parts += _parts(here.difference(unary_union([taken, walls])))
         if not parts:
             notes.append(f"authored_ground_lost: {_named(s)} at {_ll(to_ll, s.polygon)} "
                          f"({s.polygon.area:.1f} m2)")
@@ -216,13 +228,15 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
         of[i] = parts
     plans, through, beside_road = _roads_through(airport, plans, law, band, notes, to_ll)
     own = unary_union([q for _s, _k, q in plans])
+    # (the pavement over a bridge is the bridge's, no neighbour of the floor under it)
+    off = own if deriving() else unary_union([own, decks])
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     paved = unary_union([p for p, c in zip(polys, cells, strict=True)
                          if not is_rigid_role(law, c.role)
                          and (c.role == "groundside_pavement"
-                              or role_side(law, c.role) == "airside")]).difference(own)
+                              or role_side(law, c.role) == "airside")]).difference(off)
     street = unary_union([p for p, c in zip(polys, cells, strict=True) if c.role in ROAD_ROLES
-                          or c.role == "groundside_pavement"]).difference(own)
+                          or c.role == "groundside_pavement"]).difference(off)
     # (two points this near may be one point of the map's grid)
     inside = _steps(g, plans, band, float(
         law.tables.emit.identity.min_distinct_spacing_m) * 2.0 ** 0.5, level, notes, to_ll,
@@ -239,7 +253,8 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
                                 q.buffer(2.0 * _SAME_M, join_style="mitre"))
                             for s, q in zip(g.of("wall"), low, strict=True)
                             if q.area > 0.5 * band * band])
-    ways = [(p, c) for p, c in zip(polys, cells, strict=True)
+    ways = [(p if deriving() else p.difference(decks), c)
+            for p, c in zip(polys, cells, strict=True)
             if role_side(law, c.role) == "airside" and c.role not in _RUNWAY_FAMILY]
 
     def over(q):

@@ -58,7 +58,6 @@ import re
 import types
 import typing as _t
 
-import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import linemerge, unary_union
 from shapely.strtree import STRtree
@@ -738,7 +737,6 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
     g, out, notes = getattr(airport, "authored_ground", None), [], []
     end = {e.n: e for e in getattr(g, "bridge_ends", ())}
     clear = float(law.tables.structures.tunnel.clearance_m)
-    margin = float(law.tables.structures.building_pad.author_object_pad_m)
     for k, d in enumerate(getattr(g, "decks", ())):
         a, b = (end[n] for n in d.ends)
         za, zb = (sum(e.z) / len(e.z) for e in (a, b))
@@ -772,14 +770,6 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
                             datum=(z, a.structure))
             if (up := _ends_ground(airport, law, db.seats_a, db.seats_b)) is not None:
                 db = _dc.replace(db, deck_z=0.5 * (up[0] + up[1]))
-            # (a pad of his most of which lies under it is the fill it stands in, and so
-            # is one of ours no further than its margin round a model.  MEASURED KPHX
-            # 33.43472,-112.00595: a strip of the terminal's lower level, 80 m out from
-            # under a deck, went to the bank, and the road there climbed it)
-            near = piece.buffer(margin, join_style="mitre")
-            under = [q for s in g.ground() for q in shapely.get_parts(s.polygon.difference(piece))
-                     if 2.0 * s.polygon.intersection(piece).area > s.polygon.area
-                     and (s.n not in g.added or near.covers(q))]
             roads = roads_under([db], airport, law)
             depth = _depth_m(law, roads) if low is None else z - low
             main = max(roads, key=lambda r: r.line.length, default=None)
@@ -787,7 +777,6 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
                 db, bottom_y=-depth, floor_min_m=depth if low is None else 0.0,
                 foot_y=max(foot, default=z) - z,
                 road=tuple(main.line.coords) if main else (),
-                approach=tuple(tuple(q.exterior.coords[:-1]) for q in under if q.area > 1.0),
                 covered=tuple((r.id, tuple(sorted(r.tags.items())), tuple(r.line.coords))
                               for r in roads)))
             notes.append(f"{db.object_id}: his bridge, {piece.area:,.0f} m2 over {len(roads)} "

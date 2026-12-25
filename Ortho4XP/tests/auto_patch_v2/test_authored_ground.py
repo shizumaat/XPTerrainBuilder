@@ -2296,25 +2296,72 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
                    if 0.5 < x < 39.5 and abs(_y - y) < 0.6) <= 0.05
 
     # the one carve takes it (owner 2026-12-23T13:54Z): nothing but a deck, its
-    # floor is a road's clearance under it; on supports, their foot; and his
-    # ground under it yields, with the overhang of a pad it stands in
+    # floor is a road's clearance under it; on supports, their foot; no ground of his
+    # beside it is opened (owner RULINGS 2026-12-25a)
     field.openings, field.aeroways = (), ()
     (only,), _notes = author_decks(field, law)
     assert is_carved(only) and not only.stated and only.floor_min_m == only.depth_m > 5.0
-    assert sum(round(shapely.Polygon(q).area) for q in only.approach) == 5 * 58 * 2
-    # (a lower level of ours that runs on 30 m past the deck keeps its ground there:
-    # KPHX 33.43472,-112.00595)
-    field.authored_ground = dataclasses.replace(got, shapes=tuple(
-        dataclasses.replace(s, pts=((-30, 1), (45, 1), (45, 59), (-30, 59)))
-        if s.n == 0 else s for s in got.shapes))
-    (only,), _notes = author_decks(field, law)
-    assert [round(shapely.Polygon(q).area) for q in only.approach] == [5 * 58]
+    assert only.approach == ()
     feet = np.array([(20.0, 30.0, 98.5), (1.0, 0.5, 99.0), (39.0, 30.0, 105.0)])
     field.authored_ground = dataclasses.replace(
         got, decks=(deck._replace(feet=feet),))
     (stands,), _notes = author_decks(field, law)
     assert stands.stated and stands.depth_m == 106.0 - 98.5
     assert set(stands.feet) == {(20.0, 30.0), (1.0, 0.5)}
+
+
+def test_under_a_bridge_he_drew_his_floor_is_the_ground(world):
+    """Owner RULINGS 2026-12-25a: "following the authors ground everywhere they shaped
+    it".  His floor and a pad of ours run on under his deck up to a wall at its ends; a
+    slab of his in the deck does not (KDFW 32.89389,-97.01576: his pad 4.9 m over the
+    road) but stays past its end; what he left open under it is the floor's, and nothing
+    past its ring is cut."""
+    import dataclasses as dc
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS, DeckBridge
+    from auto_patch_v2.planar.deck_carve import ABUTMENT_M, deck_carve
+    from auto_patch_v2.planar.object_floor_cells import authored_ground_cells
+    law = Law.for_airport(ICAO)
+
+    def box(x0, y0, x1, y1):
+        return ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+    floor = Shape("pad", 7, 0, box(-30, -5, 70, 20), (50.0,) * 4, cls="level pad")
+    ours = Shape("pad", 7, 1, box(-30, 20, 70, 30), (50.0,) * 4)
+    slab = Shape("pad", 7, 2, box(10, 50, 30, 80), (55.8,) * 4, cls="level pad")
+    ap = dc.replace(world.airport, osm_ways=(), runways=(), dem=N(
+        z=lambda x, y: 50.0, z_many=lambda x, y: np.full(np.shape(x), 50.0)),
+        authored_ground=Ground("", "g", "", (floor, ours, slab), {}, outlines=(),
+                               added=frozenset({1})))
+    deck = DeckBridge("author7.0.0", "", (), box(0, 0, 40, 60), ((0, 0), (40, 0)),
+                      ((0, 60), (40, 60)), 0.0, 0.0, -6.0, 56.0, witness=AUTHOR_WITNESS,
+                      datum=(56.0, 7), feet=((20.0, 30.0),))
+    Cells = dc.make_dataclass("Cells", [
+        "cells", ("cut_lines", tuple, ()), ("keepouts", tuple, ())])
+    lot = Cell(0, "groundside_pavement", "lot", box(-60, -60, 100, 120), (), None, None,
+               "groundside", "pavement", {})
+    got = authored_ground_cells(ap, Cells([lot]), law, [], (deck,))[0]
+    got, (after,), _notes = deck_carve(got, (deck,), ap, law)
+    area: dict[str, float] = {}
+    ring = shapely.Polygon(deck.ring)
+    for c in got.cells:
+        q = shapely.Polygon(c.ring, c.holes)
+        for k, part in (("in", q.intersection(ring)), ("out", q.difference(ring))):
+            key = f"{k} {c.ref.split('#')[0]}"
+            area[key] = area.get(key, 0.0) + part.area
+    of = lambda k, n: sum(v for q, v in area.items() if q.startswith(  # noqa: E731
+        f"{k} object_floor:ag7.{n}"))
+    assert of("in", 0) == pytest.approx(40 * (20 - ABUTMENT_M), abs=1.0)
+    assert of("in", 1) == pytest.approx(40 * 10, abs=1.0) and of("in", 2) < 0.1
+    assert of("out", 0) == pytest.approx(60 * 25 + 40 * 5, rel=0.02)
+    assert of("out", 2) == pytest.approx(18 * 18, abs=2.0)      # (less the walls round it)
+    cut = {k: v for k, v in area.items() if "deck_carve" in k}
+    assert sum(v for k, v in cut.items() if k[:2] == "in") == pytest.approx(
+        40 * (30 + ABUTMENT_M), abs=2.0)
+    assert sum(v for k, v in cut.items() if k[:3] == "out") < 0.5 and after.carve is None
 
 
 def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it():

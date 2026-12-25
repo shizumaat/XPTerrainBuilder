@@ -323,10 +323,12 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     # RULINGS 2026-11-19s (1): no road is bored under a generated deck stage
     # 1 withholds (``planar/deck_airside``): the carve is stage 2's
     from .deck_airside import drop_bores, withheld
-    tunnel_ways, _n_held = drop_bores(tunnel_ways, withheld())
+    # (nor under a bridge the author drew: the road there is on his ground)
+    tunnel_ways, _n_held = drop_bores(tunnel_ways, [*withheld(), *(
+        d for d in deck_bridges if d.datum)])
     if _n_held:
-        stats.hard_decks.append(f"{_n_held} bore(s) under withheld generated deck(s) "
-                                f"dropped from stage 1's map (RULINGS 2026-11-19s (1))")
+        stats.hard_decks.append(f"{_n_held} bore(s) dropped under generated deck(s) withheld "
+                                f"from stage 1's map (RULINGS 2026-11-19s (1)) and the author's")
     # R6 (RULINGS 2026-10-28k Q228 a): a road under stacked viaducts inside
     # the airport is an open level a mouth depth below the apron
     # it yields to a level seed's passage (§19 S1, ``level_seeds``)

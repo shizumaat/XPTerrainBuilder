@@ -148,123 +148,70 @@ def test_carve_levels_the_cut_and_never_an_airside_vertex():
     assert rep["o4gen_t"]["evidence"] == ["OSM road -1 highway=primary"]
 
 
-@pytest.mark.parametrize("foot_y, floor", [(-8.5, 164.5), (-7.5, 165.5), (-5.0, 168.0)])
-def test_a_deck_on_supports_is_cut_to_their_foot(foot_y, floor):
-    """Owner 2026-12-23T13:54Z: "if the bridge has a support structure we cut
-    based on that" -- off its two ends as stage 1 solved them, whatever the
-    survey or a clearance asks, and as wide as its supports stand; between a
-    footing's foot (8.5 m down) and the highest one the surveyed road decides,
-    and here it is the deck's own level."""
+def _his(bottom_y, foot_y=None, **kw):
+    """:func:`_deck` as the pack's author draws one: no cut of ours, its ends' height his."""
     import dataclasses
 
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS
+    return dataclasses.replace(
+        _deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS, datum=(173.0, 1), carve=None,
+        bottom_y=bottom_y, foot_y=bottom_y if foot_y is None else foot_y, floor_min_m=0.0,
+        feet=((0.0, 19.0), (0.0, -19.0)), road=((-100.0, 0.0), (100.0, 0.0)), **kw)
+
+
+def _under(d, shapes=(), added=(), survey=173.0, fixed=()):
+    """``carve_levels`` of ``d`` alone on :func:`_pm`, by plan position."""
     from auto_patch_v2.constraints.deck_carve import carve_levels
     from auto_patch_v2.law import Law
-    from auto_patch_v2.model.structures import AUTHOR_WITNESS
-    law = Law.load()
     pm, air = _pm()
-    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
-                            bottom_y=-8.5, foot_y=foot_y, floor_min_m=0.0,
-                            feet=((0.0, 19.0), (0.0, -19.0)))
-    assert d.stated
-    (p,) = d.carve.paths
-    d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(dataclasses.replace(
-        p, stretches=((185.0, 215.0, d.object_id),), need=(-19.0, 19.0), span=(-20.0, 20.0)),)))
-    got, rep = carve_levels(pm, [d], {d.object_id: _Top()}, air, {v: 173.0 for v in air}, {}, law)
-    assert rep[d.object_id]["floor"] == pytest.approx(floor)
-    by = {pm.vertices[v].xy: z for v, z in got.items()}
-    assert by[(0.0, 0.0)] == by[(0.0, 16.0)] == pytest.approx(floor, abs=0.01)
+    if shapes:
+        pm.authored_ground = Ground("", "", "", shapes, {}, added=frozenset(added))
+    got, rep = carve_levels(pm, [d], {d.object_id: _Top()}, air, {v: 173.0 for v in air},
+                            dict(fixed), Law.load(),
+                            dem=types.SimpleNamespace(z=lambda _x, _y: survey))
+    assert rep["_vertices"]["levelled"] == len(got)
+    return {pm.vertices[v].xy: z for v, z in got.items()}
 
 
-@pytest.mark.parametrize("shipped", [False, True])
-def test_the_ground_under_a_bridge_on_supports_stands_at_their_feet(shipped):
-    """KPHX, two taxiway bridges on piers that end at 339.38 over ground surveyed at
-    337.5: the whole underside stands at the feet, the ground between the two as
-    well, and beside them it goes down at a road's grade."""
-    import dataclasses
-
-    from auto_patch_v2.constraints.deck_carve import _Below, carve_levels
-    from auto_patch_v2.law import Law
-    from auto_patch_v2.model.structures import AUTHOR_WITNESS
-    pm, air = _pm()
-    if shipped:
-        pm.authored_ground = Ground("", "", "", (Shape("floor", 0, 0, (
-            (-9.0, -19.0), (9.0, -19.0), (9.0, 19.0), (-9.0, 19.0)), (165.5,) * 4),), {})
-        pm.faces[1] = types.SimpleNamespace(ref="small_roads:-1", role="service_road")
-        for vx in pm.vertices.values():                 # a road along the edge of the cut
-            if vx.xy[1] == 0.0 and 12.5 < vx.xy[0] < 23.5:
-                vx.incident_faces = (0, 1)
-    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
-                            bottom_y=-7.5, foot_y=-7.5, floor_min_m=0.0,
-                            feet=((0.0, 19.0), (0.0, -19.0)))
-    x = 36.0                                            # the second bridge, 11 m on
-    ring = tuple((a + x, b) for a, b in d.ring)
-    two = dataclasses.replace(d, object_id="author1.1.0", ring=ring)
-    (p,) = d.carve.paths
-    p = dataclasses.replace(p, terrain=tuple((s, 163.7) for s, _z in p.terrain), need=(-19.0, 19.0),
-                            span=(-20.0, 20.0), stretches=(
-        (187.5, 212.5, d.object_id), (187.5 + x, 212.5 + x, two.object_id)))
-    d, two = (dataclasses.replace(q, carve=dataclasses.replace(d.carve, paths=(p,)))
-              for q in (d, two))
-    top = _Top()
-    tops = {d.object_id: top, two.object_id: dataclasses.replace(top, o=(x - 12.5, -20.0))}
-    got = carve_levels(pm, [d, two], tops, air,
-                       {v: 173.0 for v in air}, {}, Law.load(),
-                       dem=types.SimpleNamespace(z=lambda _x, _y: 163.7))[0]
-    road = {vx.xy[0]: got[v] for v, vx in pm.vertices.items() if v in got and vx.xy[1] == 0.0}
-    assert {16.0, 20.0} <= set(road)
-    for at, z in road.items():
-        if -12.5 <= at <= 48.5:
-            assert z == pytest.approx(165.5, abs=0.15), at     # both undersides and between them
-        elif -26.0 < at < 62.0:
-            off = max(-12.5 - at, at - 48.5)
-            assert z == pytest.approx(165.5 - 0.1 * off, abs=0.15), at
-    assert road[-60.0] == road[96.0] == pytest.approx(163.7, abs=0.05)      # the survey
-    # piers 2 m under the walls' foot are footings where the survey has the road at the walls'
-    p = dataclasses.replace(p, terrain=tuple((s, 166.0) for s, _z in p.terrain))
-    deep = [dataclasses.replace(q, bottom_y=-9.5, carve=dataclasses.replace(q.carve, paths=(p,)))
-            for q in (d, two)]
-    below = _Below(pm, deep, tops, Law.load())
-    if not shipped:
-        assert below([(0.0, 0.0), (36.0, 0.0)]) == pytest.approx([165.5, 165.5])
+@pytest.mark.parametrize("foot_y, survey, floor", [
+    (-8.5, 173.0, 164.5), (-7.5, 173.0, 165.5), (-5.0, 173.0, 168.0), (-7.5, 163.7, 165.5),
+    (-5.0, 166.0, 166.0)])
+def test_where_he_draws_no_ground_the_floor_is_at_a_bridges_feet(foot_y, survey, floor):
+    """Owner 2026-12-23T13:54Z: "if the bridge has a support structure we cut based on
+    that": between a footing's foot (at most 8.5 m down) and the highest one the surveyed
+    road decides.  The whole underside is level (RULINGS 2026-12-24b), and nothing past
+    its ring is shaped (2026-12-25a): KPHX, two taxiway bridges on piers that end 1.8 m
+    over the survey."""
+    got = _under(_his(-8.5 if survey > 164.5 else foot_y, foot_y), survey=survey)
+    assert sorted(set(got.values())) == pytest.approx([floor])
+    assert {(0.0, 0.0), (12.0, 16.0), (-12.0, -16.0)} <= set(got)
+    assert max(abs(x) for x, _y in got) <= 12.5 + 0.5 and max(abs(y) for _x, y in got) < 20.0
 
 
+@pytest.mark.parametrize("added", [(), (0, 1)])
 @pytest.mark.parametrize("slab", [False, True])
-def test_under_a_bridge_the_ground_is_what_its_author_draws_there(slab):
+def test_under_a_bridge_the_ground_is_what_its_author_draws_there(slab, added):
     """KDFW, taxiway bridges with walls that end 2-6 m under the ground he draws below
-    them: the road stands on his ground, not on their footings, and past its edge it
-    comes down to the survey at a road's grade.  A floor of his in the bridge itself
-    (0.3 m under its top) is no ground of the road."""
-    import dataclasses
-
-    from auto_patch_v2.constraints.deck_carve import carve_levels, in_slab
+    them: the road stands on his ground or a pad of ours, not on their footings, and off
+    it comes down at a road's grade.  A floor of his in the bridge itself (0.3 m under its
+    top) is no ground of the road."""
+    from auto_patch_v2.constraints.deck_carve import in_slab
     from auto_patch_v2.law import Law
-    from auto_patch_v2.model.structures import AUTHOR_WITNESS
-    law, (pm, air) = Law.load(), _pm()
 
     def floor(n, x0, x1, z):
         return Shape("floor", 0, n, ((x0, -19.0), (x1, -19.0), (x1, 19.0), (x0, 19.0)), (z,) * 4)
     shapes = (floor(0, -12.5, 2.0, 167.0), floor(1, 2.0, 24.0, 172.7) if slab
               else floor(1, 2.0, 12.5, 167.0))
-    pm.authored_ground = Ground("", "", "", shapes, {})
-    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
-                            bottom_y=-9.0, foot_y=-9.0, floor_min_m=0.0,
-                            feet=((0.0, 19.0), (0.0, -19.0)))
-    (p,) = d.carve.paths
-    p = dataclasses.replace(p, terrain=tuple((s, 163.7) for s, _z in p.terrain),
-                            need=(-19.0, 19.0), span=(-20.0, 20.0),
-                            stretches=((187.5, 212.5, d.object_id),))
-    d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(p,)))
-    tops = {d.object_id: _Top()}
-    got = carve_levels(pm, [d], tops, air, {v: 173.0 for v in air}, {}, law,
-                       dem=types.SimpleNamespace(z=lambda _x, _y: 163.7))[0]
-    road = {vx.xy[0]: got[v] for v, vx in pm.vertices.items() if v in got and vx.xy[1] == 0.0}
+    d, law = _his(-9.0), Law.load()
+    got = _under(d, shapes, added, survey=163.7)
     cap = law.tables.structures.tunnel.ramp_max_grade
-    his = 2.0 if slab else 12.5
-    for at, z in road.items():
-        off = max(-12.5 - at, at - his, 0.0)
-        assert z == pytest.approx(max(163.7, 167.0 - cap * off), abs=0.05), at
-    up = in_slab(pm, [d], tops, law)([(10.0, 0.0), (20.0, 0.0), (0.0, 0.0)], [172.7, 172.7, 167.0])
-    assert up.tolist() == [True, slab, False]
+    for (x, y), z in got.items():
+        off = max(x - (2.0 if slab else 12.5), 0.0)
+        assert z == pytest.approx(167.0 - cap * off, abs=0.05), (x, y)
+    assert min(got.values()) > 164.5 and (0.0, 0.0) in got
+    up = in_slab(None, [d], {d.object_id: _Top()}, law)(
+        [(10.0, 0.0), (20.0, 0.0), (0.0, 0.0)], [172.7, 172.7, 167.0])
+    assert up.tolist() == [True, False, False]
 
 
 def test_the_cut_never_raises_the_ground_a_pack_ships():
@@ -325,70 +272,6 @@ def test_a_bore_past_the_ramp_keeps_the_floor_not_its_corridors_level():
     pm.structures = (types.SimpleNamespace(deck_bridge="o4gen_t", half_width_m=6.0, wall_path=(),
                                            axis=((-150.0, 0.0), (150.0, 0.0))),)
     assert run()[v] < 161.0 and run()[road] == run()[v]        # the road between two bridges too
-
-
-@pytest.mark.parametrize("below, wall, banked", [
-    (False, None, True),            # a deck alone, ours or the pack's: the bank
-    (False, "his", True),           # ... whatever stands beside it
-    (True, None, True),             # structure below, no wall on this side: the bank
-    (True, "his", False),           # his wing wall: no bank behind it
-    (True, "model", False),         # a wall model of the pack's: the same
-])
-def test_a_bank_never_runs_on_behind_a_wall_at_a_bridge_with_structure_below(below, wall, banked):
-    """Owner 2026-12-23T20:53Z: "if the bridge has a wall or structure below it, we
-    have to see and grade to that"; a deck alone keeps its banked cut."""
-    import dataclasses
-
-    from auto_patch_v2.constraints.deck_carve import carve_levels
-    from auto_patch_v2.law import Law
-    pm, air = _pm()
-    pm.faces[0] = types.SimpleNamespace(ref="open", role="graded_strip")
-    deck = dataclasses.replace(_deck(), floor_min_m=0.0 if below else 6.0, foot_y=-6.0)
-    assert deck.stated is below
-    if wall == "his":
-        line = Shape("wall", 0, 0, ((20.0, 6.0), (60.0, 6.0)))
-        pm.authored_ground = Ground("", "", "", (line,), {})
-    elif wall == "model":
-        pm.road_terrace = {"wall": {0: {"retains": True, "height_m": 6.0, "line": [
-            (20.0, 5.8), (60.0, 5.8), (60.0, 6.2), (20.0, 6.2)]}}}
-    got = carve_levels(pm, [deck], {"o4gen_t": _Top()}, air, {v: 173.0 for v in air}, {},
-                       Law.load())[0]
-    at = {vx.xy: v for v, vx in pm.vertices.items()}
-    assert got[at[(24.0, 0.0)]] < 168.0                       # the floor, either way
-    assert (at[(24.0, 8.0)] in got) is banked
-    if banked:
-        assert 168.0 < got[at[(24.0, 8.0)]] < 173.0
-    assert 168.0 < got[at[(24.0, -8.0)]] < 173.0              # the side without a wall
-
-
-@pytest.mark.parametrize("level, floor", [
-    (165.0, 165.0),     # the road's ground on either side: carried through
-    (166.5, 166.5),
-    (170.0, 167.0),     # ... no higher than the bridge leaves room for
-    (None, 162.0),      # no ground stated: the survey
-])
-def test_a_survey_under_the_roads_ground_puts_no_step_under_a_bridge(level, floor):
-    """KPHX, two taxiway bridges: the ground 339.35 on either side of them and
-    337.5 surveyed under and beside them, every road down 1.8 m at their edges.
-    The road runs on at the level it has on both sides (owner 2026-12-23)."""
-    from auto_patch_v2.constraints.deck_carve import carve_levels
-    from auto_patch_v2.law import Law
-    pm, air = _pm()
-    pads = () if level is None else tuple(
-        Shape("pad", 0, n, ((x, -45.0), (x + 100.0, -45.0), (x + 100.0, 45.0), (x, 45.0)),
-              (level - 1.0,) * 4) for n, x in enumerate((-114.0, 14.0)))
-    pm.authored_ground = Ground("", "", "", pads, {}, added=frozenset({0, 1}))
-    pm.authored_shift = {0: 1.0}
-    stands = {v for v, vx in pm.vertices.items() if pads and 14.0 <= abs(vx.xy[0]) <= 114.0}
-    got = carve_levels(pm, [_deck()], {"o4gen_t": _Top()}, air, {v: 173.0 for v in air}, {},
-                       Law.load(), (), stands,
-                       dem=types.SimpleNamespace(z=lambda _x, _y: 162.0))[0]
-    road = {vx.xy[0]: got[v] for v, vx in pm.vertices.items()
-            if v in got and vx.xy[1] == 0.0 and abs(vx.xy[0]) < 114.0}
-    assert {x: z for x, z in road.items() if abs(x) <= 12.0} == {
-        x: pytest.approx(floor, abs=0.01) for x in np.arange(-12.0, 13.0, 4.0)}
-    if level is not None and level <= 167.0:
-        assert set(road.values()) == {level}      # and beside it
 
 
 def test_a_path_stops_where_its_way_leaves_the_ground_on_a_bridge():
@@ -465,35 +348,6 @@ def test_the_floor_is_the_decks_full_span_less_its_embankments():
     assert lo == pytest.approx(-19.0, abs=0.01) and hi == pytest.approx(5.0)
     # never narrower than the road under it (a wall where it needs it)
     assert floor_band(p, 20.0, law) == (-5.0, 5.0)
-
-
-def test_past_a_bridge_the_cut_goes_down_from_its_feet_to_the_road_without_a_step():
-    """KPHX, two bridges by Terminal 3: past the deck the surveyed road lies 3 m under
-    the foot of its supports, and a tunnel ramp's end stood across it at that level:
-    from the feet down at a ramp's grade, whatever floor a corridor states."""
-    import dataclasses
-
-    from auto_patch_v2.constraints.deck_carve import carve_levels
-    from auto_patch_v2.law import Law
-    from auto_patch_v2.model.structures import AUTHOR_WITNESS
-    pm, air = _pm()
-    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
-                            bottom_y=-6.0, foot_y=-6.0, floor_min_m=0.0,
-                            feet=((0.0, 19.0), (0.0, -19.0)))
-    (p,) = d.carve.paths
-    d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(dataclasses.replace(
-        p, stretches=((185.0, 215.0, d.object_id),), need=(-19.0, 19.0), span=(-20.0, 20.0),
-        terrain=tuple((s, 164.0) for s, _z in p.terrain)),)))
-    at = {vx.xy: v for v, vx in pm.vertices.items()}
-    ramp, road = at[(16.0, 0.0)], at[(20.0, 0.0)]
-    pm.vertices[ramp].dem_z, pm.vertices[road].dem_z = 167.0, 164.0
-    pm.faces[1] = types.SimpleNamespace(ref="tunnel_ramp", role="tunnel_ramp")
-    pm.vertices[ramp].incident_faces = (0, 1)
-    got = carve_levels(pm, [d], {d.object_id: _Top()}, air, {v: 173.0 for v in air}, {},
-                       Law.load(), dem=types.SimpleNamespace(z=lambda _x, _y: 164.0))[0]
-    assert got[ramp] == pytest.approx(167.0 - 0.1 * 3.5, abs=0.01)      # the ring ends at 12.5
-    assert got[road] == pytest.approx(167.0 - 0.1 * 7.5, abs=0.01)
-    assert got[at[(60.0, 0.0)]] == pytest.approx(164.0)
 
 
 def test_the_ramp_owns_its_floor_over_a_corridor_that_lowered_its_ground():
@@ -627,5 +481,5 @@ def test_between_two_spans_of_a_bridge_he_drew_the_ground_stays_under_its_deck()
     xy = np.array([(45.0, 10.0), (65.0, 10.0), (45.0, 26.0), (55.0, 500.0)])
     lid = _between_spans(pm, spans, tops, Law.load(), xy)
     assert lid[:2] == pytest.approx([99.95, 100.95])        # just under the nearer span's end
-    assert 102.0 < lid[2] < 105.0 and lid[3] > 300.0        # beside it a bank up
+    assert np.isinf(lid[2:]).all()                          # beside it none
     assert np.isinf(_between_spans(pm, spans[:1], tops, Law.load(), xy)).all()

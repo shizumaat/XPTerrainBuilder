@@ -3427,7 +3427,9 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     try:
         from auto_patch_v2.constraints.road_ramp import reach_seed_rewrite
 
-        def _rewrite(lv):
+        # (bound here: ``pm`` / ``cs`` name the SOLVED set after the solve, and
+        # the null twin runs this again)
+        def _rewrite(lv, pm=pm, cs=cs):
             lv1, _lot_z = dict(lv), {}
             cs2, rep2 = reach_seed_rewrite(pm, law, cs, lv1)
             try:
@@ -3496,7 +3498,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     try:
         # issue #359: the build's follower pass (the lot follows its pad)
         from auto_patch_v2.pipeline.lot_follow import lot_follow_rewrite
-        _kw["follow_rewrite"] = lambda cs_x, z: lot_follow_rewrite(pm, cs_x, z, law)
+        _kw["follow_rewrite"] = lambda cs_x, z, pm=pm: lot_follow_rewrite(pm, cs_x, z, law)
         # issue #517: the build's ceiling between two junctions held low
         from auto_patch_v2.constraints.taxi_trend import low_hold_retarget
         def _hold_rw(pm_x, lv):
@@ -3887,7 +3889,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
             print(ln)
     if null_change is not None and late_from is None:
         result["null_change"] = _null_twin(_null, _null_in, _null_trace, sol, rep, law,
-                                           strips, null_change, method, verbose)
+                                           strips, null_change, method, verbose,
+                                           _kw, prob)
         print(f"[{icao}] {_null.null_line(result['null_change'])}")
     if json_out is not None:
         json_out.write_text(json.dumps(result, indent=1, default=str))
@@ -3895,39 +3898,26 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
 
 
 def _null_twin(_null, held: dict, trace, sol, rep, law, strips, n: int, method: str,
-               verbose: bool) -> dict:
+               verbose: bool, bound: dict, prob: dict) -> dict:
     """spec §61 (6): the replay arm's NULL TWIN — ``held``'s problem (the
     map, the set and the stage-1 problem as they stood before the arm's
     solve) solved again with ``n`` satisfied ceilings on the set stage 1
-    solves, bound the way :func:`replay` binds the build's own solve."""
+    solves, under ``bound``: the VERY rewrites the arm's own solve ran, so
+    the ceilings are the only difference (a twin that bound its own list
+    solved another stage 2: no group seat, no connected pavement)."""
     from auto_patch_v2.constraints.no_step import hold_pass
-    from auto_patch_v2.constraints.road_ramp import reach_seed_rewrite
     from auto_patch_v2.solve import Options, solve_design
     pm, cs, s1 = held["pm"], held["cs"], held["stage1"]
+    prob["stage1"] = s1                 # the one the stage-2 rewrite reads
 
     def run(bands: tuple):
-        kw: dict = {"hold": hold_pass(pm, law)}
+        kw = {**bound, "hold": hold_pass(pm, law, held["airport"])}
         cs_x = cs
         if s1 is not None:
             s1.cs = _null.with_bands(s1.cs, bands)
             kw["stage1"] = s1
         else:
             cs_x = _null.with_bands(cs, bands)
-        def _s2(lv, cs_x=cs_x):
-            from auto_patch_v2.constraints.deck_floor_follow import floor_follow_rewrite
-            cs2, rep2 = reach_seed_rewrite(pm, law, cs_x, lv)
-            cs2, _s2 = floor_follow_rewrite(
-                pm, cs2, lv, s1, law, getattr(held["airport"], "road_bridges", ()) or (),
-                held["airport"].dem)
-            rep2.update(_s2.stage_two(rep2))
-            return cs2, rep2
-        kw["stage2_rewrite"] = _s2
-        from auto_patch_v2.constraints.taxi_trend import (
-            low_hold_retarget,
-            stage_one_retarget,
-        )
-        kw["trend_rewrite"] = lambda pm_x, lv: stage_one_retarget(pm_x, law, None, lv)
-        kw["hold_rewrite"] = lambda pm_x, lv: low_hold_retarget(pm_x, law, lv)
         return solve_design(pm, cs_x, law, Options(verbose=verbose), method=method,
                             strips=strips, **kw)
     t = time.perf_counter()

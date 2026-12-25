@@ -100,6 +100,25 @@ def test_the_road_that_enters_is_lifted_by_its_distance_alone(law):
         assert w.lo - 0.06 <= z <= w.hi + 1e-6
 
 
+def test_a_pad_moved_by_centimetres_moves_no_road_target_by_more(law):
+    """No choice between two levels (lane lsettle, 2026-12-24): a road held high at
+    its far end, and a pad that adds little to it: the targets follow the pad's
+    level, without a jump to the line of the ramps' grade (KMRY 36.582053,
+    -121.837936: 3 m over the survey for 0.3 m of a pad)."""
+    airport, pm = _beside(law, ENTERING)
+    pad, road = _of(pm, "b"), _of(pm, "small_roads:-1")
+    top = max(pm.vertices[v].xy[1] for v in road)
+    end = {v: GROUND + 18.0 for v in road if pm.vertices[v].xy[1] > top - 0.01}
+    step, was = 0.25, None
+    for k in range(9):
+        _got, _rep, target = _join(law, airport, pm, {
+            **dict.fromkeys(pad, GROUND + 4.0 + k * step), **end})
+        now = {v: target[v] for v in road & set(target)}
+        if was is not None:
+            assert max(abs(now[v] - was[v]) for v in now) <= step + 1e-6, k
+        was = now
+
+
 @pytest.mark.parametrize("dz, joins", [(1.0, True), (3.0, False)])
 def test_two_levels_the_run_cannot_join_are_named_and_none_is_split(law, dz, joins):
     """Two pads 20 m apart with pavement between that no road touches."""

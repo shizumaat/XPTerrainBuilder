@@ -212,15 +212,22 @@ def _on_level(pts: np.ndarray, of, i, j) -> np.ndarray:
     stands = pts[:, 4] >= -ON_LEVEL_M
     at = (np.abs(pts[:, 2]) <= ON_LEVEL_M) & stands
     under = np.flatnonzero((pts[:, 3] == _FOOT) & (pts[:, 2] < -ON_LEVEL_M))
-    over = (pts[:, 2] >= -ON_LEVEL_M) & stands
+    if not len(under):
+        return at
+    # (only a model with a wall under the level is asked what it has over it)
+    sunk = np.zeros(int(of.max()) + 1, bool)
+    sunk[of[under]] = True
+    over = np.flatnonzero((pts[:, 2] >= -ON_LEVEL_M) & stands & sunk[of])
     rows, cols = int(i.max()) + 3, int(j.max()) + 3
-    key = (of.astype(np.int64) * rows + i + 1) * cols + j + 1
-    drawn = np.unique(key[over])
-    cells, back = np.unique(key[under], return_inverse=True)
+    drawn, key = (((of[k].astype(np.int64) * rows + i[k] + 1) * cols + j[k] + 1)
+                  for k in (over, under))
+    drawn = np.append(np.unique(drawn), np.iinfo(np.int64).max)
+    cells, back = np.unique(key, return_inverse=True)
     near = np.zeros(len(cells), bool)
     for a in (-1, 0, 1):
         for b in (-1, 0, 1):
-            near |= np.isin(cells + a * cols + b, drawn)
+            q = cells + a * cols + b
+            near |= drawn[np.searchsorted(drawn, q)] == q
     at[under] |= near[back.ravel()]
     return at
 
@@ -557,10 +564,18 @@ def _points(_state, path: str) -> "np.ndarray | None":
                         for k in (_UP, _DOWN, _FOOT) for m in [stands & (kind == k)]])
     if not len(p):
         return None
-    key = np.floor(np.c_[p[:, [0, 2]] * 2.0 / CELL_M, p[:, 1] / _SLICE_M, p[:, 3]]).astype(np.int64)
+    key = np.c_[_place_of(p[:, :3]), p[:, 3]].astype(np.int64)
     key -= key.min(0)
     one = np.ravel_multi_index(tuple(key.T), tuple(key.max(0) + 1))
     return p[np.unique(one, return_index=True)[1]]
+
+
+def _place_of(p: np.ndarray) -> np.ndarray:
+    """The half cell and the slice of height of each of the points ``p``."""
+    q = p[..., [0, 2, 1]]
+    q[..., :2] = q[..., :2] * 2.0 / CELL_M
+    q[..., 2] /= _SLICE_M
+    return np.floor(q, out=q)
 
 
 def _runs_down_to(t: np.ndarray, wall: np.ndarray) -> np.ndarray:
@@ -588,7 +603,9 @@ def _runs_down_to(t: np.ndarray, wall: np.ndarray) -> np.ndarray:
 def _spread(t: np.ndarray, kind: int, low: "np.ndarray | float" = np.inf) -> np.ndarray:
     """Points no further apart than half a cell over the triangles ``t``; of a
     wall (:data:`_FOOT`) its edges, near the level alone.  Each with its kind
-    and the ``low`` of its triangle (:func:`_runs_down_to`)."""
+    and the ``low`` of its triangle (:func:`_runs_down_to`).  Of a face, a point at
+    the place of the one before it or a step back is left out: a thin face has
+    thousands at one (MEASURED KPHX: a garage, 20 million for 2)."""
     low = np.broadcast_to(low, len(t))
     if kind == _FOOT and len(t):
         near = t[:, :, 1].min(1) <= ON_LEVEL_M
@@ -607,9 +624,17 @@ def _spread(t: np.ndarray, kind: int, low: "np.ndarray | float" = np.inf) -> np.
         k = np.flatnonzero(reps == r)
         for q in np.array_split(k, len(k) * len(uv) // 4_000_000 + 1):
             a, b, c = (t[q][:, None, i] for i in range(3))
-            p = (a + uv[None, :, :1] * (b - a) + uv[None, :, 1:] * (c - a)).reshape(-1, 3)
-            p = np.c_[p, np.full(len(p), float(kind)), np.repeat(low[q], len(uv))]
-            out.append(p[p[:, 1] <= ON_LEVEL_M] if kind == _FOOT else p)
+            p = a + uv[None, :, :1] * (b - a) + uv[None, :, 1:] * (c - a)
+            if kind == _FOOT:
+                new = p[:, :, 1] <= ON_LEVEL_M
+            else:
+                at, new = _place_of(p), np.ones(p.shape[:2], bool)
+                new[:, 1:] = (at[:, 1:] != at[:, :-1]).any(2)
+                row = np.repeat(np.arange(1, r + 1), np.arange(r, 0, -1))
+                new[:, r + 1:] &= (at[:, r + 1:] != at[:, np.arange(r + 1, len(uv)) - (r + 2 - row)]
+                                   ).any(2)
+            p, of = p[new], np.nonzero(new)[0]
+            out.append(np.c_[p, np.full(len(p), float(kind)), low[q][of]])
     return np.concatenate(out)
 
 

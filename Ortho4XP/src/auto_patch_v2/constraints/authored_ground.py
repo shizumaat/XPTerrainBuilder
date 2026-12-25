@@ -197,6 +197,7 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
             rows[at[n, u], at[n, v], -1] = max(b, abs(met[n][1][u] - met[n][1][v]))
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     pts: list[tuple] = [()] * len(at)
+    stated = {s.structure for s, _top in met if s.meets == "airside"}
     for n, (s, top) in enumerate(met):
         own = [v for m, v in at if m == n]
         m = max(1, int(math.ceil(s.line.length / step)))
@@ -205,9 +206,13 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
         by = np.argmin([hypot_array(*(xy - ref.vertices[v].xy).T) for v in own]
                        or [[0] * m], axis=0)
         for q, v in enumerate(own):
-            mine = off[(by == q) & np.isfinite(off)]
+            # (where pads alone say how a structure moves, each edge is one level and
+            # the survey asks one thing of it.  MEASURED KMRY 36.5875,-121.8504: its
+            # two halves asked for 1.03 and -0.10 m, and 2 m of edge more in one
+            # lowered the terminal by 0.3 m)
+            mine = off[np.isfinite(off) & ((by == q) | (s.structure not in stated))]
             pts[at[n, v]] = (s.structure, top[v], n, *ref.vertices[v].xy, len(
-                mine) * s.line.length / m, float(np.median(mine)) if len(
+                off[(by == q) & np.isfinite(off)]) * s.line.length / m, float(np.median(mine)) if len(
                     mine) and s.structure not in aside else math.nan, 2 + (s.meets == "pad"))
     routed, k = len({n for n, _v in at}), len(met)
     for e, s, z_e, z_s in ground.at_ends:

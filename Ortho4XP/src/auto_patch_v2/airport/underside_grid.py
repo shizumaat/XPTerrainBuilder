@@ -128,7 +128,7 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     up = hung[of] & (pts[:, 2] > ON_LEVEL_M) & (pts[:, 3] != _FOOT)
     roof[i[up], j[up]] = True
     bay = int(SMALL_M / CELL_M)
-    stands |= roof & ndimage.binary_closing(np.pad(level, bay), iterations=bay)[
+    stands |= roof & ndimage.binary_closing(np.pad(level, bay), np.ones((3, 3)), bay)[
         bay:-bay, bay:-bay]
     lab, n = ndimage.label(stands, np.ones((3, 3)))
     fl = on & (pts[:, 3] == _UP)

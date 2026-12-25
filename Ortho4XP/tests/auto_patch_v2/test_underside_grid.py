@@ -521,3 +521,37 @@ def test_a_wall_stands_on_the_level_its_foot_comes_down_to(foot, held):
                   [2.5, 0.0, 2.5, 9.0, 101.0 + foot, 106.0]])
     got = _stands(q, 100.0, 2.0, np.zeros(2), (6, 9))
     assert got.any() == held and not got[[0, 1, 3, 4, 5]].any()
+
+
+def test_between_the_columns_of_a_garage_the_ground_is_flat_to_the_last(tmp_path):
+    """KPHX's east garages, 33.434814,-111.983932: the outer columns stood up to 1.7 m
+    over the bank that began short of them.  The pad runs to the last column of a
+    model at a height of his, under its floors and no farther."""
+    cols = [(x, y, x + 0.6, y + 0.6, 6.0, "walls") for x in range(0, 41, 8) for y in (0, 8, 16)]
+    g = Ground("", "", "", (Shape("pad", 7, 0, ((60, -40), (90, -40), (90, 40), (60, 40)),
+                                  (90.0,) * 4),), {}, outlines=(), placed=_held((90.0, 7), how="his ground").placed)
+    g, got = areas(tmp_path, [("park", 0, 0, None)], g,
+                   park=[(0, 0, 40.6, 16.6, 6.0), (0, 0, 40.6, 16.6, 3.0), *cols])
+    pad, = (s.polygon for s in with_pads(g, got, Dem()).ground() if s.n)
+    assert all(pad.buffer(1.0).contains(shapely.Point(x + 0.3, -y - 0.3))
+               for x, y, *_c in cols)
+    assert pad.area == pytest.approx(40.6 * 16.6, rel=0.15)
+
+
+def test_a_model_of_the_file_s_height_that_moves_alone_has_a_pad_at_the_level_it_stands_on(
+        tmp_path):
+    """KMRY 36.591421,-121.856698: the arrestor bed at a runway's end, its base 0.8 m
+    under the model's zero and its blocks on it.  With others in its complex those
+    hold it."""
+    model(tmp_path / "bed.obj", (0, 0, 60, 40, -0.8), *(
+        (x, 0, x + 4, 40, 0.0) for x in range(0, 60, 8)))
+    dump = "OBJECT_DEF bed.obj\nOBJECT_MSL 0 300 0 95 0"
+
+    def placed(group):
+        return Placed("a", (0,), "bed.obj", 0.0, 0.0, (300.0, 0.0), 95.0, -0.8, 60.0,
+                      (300.0, 0.0), 0.0, True, 0.0, "fixed", group)
+    for mates, z in ((0, 94.2), (1, None)):
+        g = Ground("", "", "", (), {}, outlines=(), placed=(placed(3), *[
+            placed(3)._replace(dsf="b")] * mates))
+        got = undersides_of(str(tmp_path), {"a": dump}, g, lambda a, b: (a, b), 5.0)
+        assert [(a.structure, round(a.level, 2)) for a in got] == ([(3, z)] if z else [])

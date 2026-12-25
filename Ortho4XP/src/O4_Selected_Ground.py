@@ -97,7 +97,7 @@ TILE_BOXES = 6
 TILE_PAD_M = 200.0
 #: The most points it may take, as a share of the vertices the mesher spreads
 #: over it evenly: the tile must not come out heavier than it was.
-TILE_SHARE = 1.0
+TILE_SHARE = 0.9
 #: Every so many-th block tells the tolerance that affords.
 SAMPLE = 7
 #: A ridge is rounded where the ground falls away on both sides, at each of
@@ -410,9 +410,10 @@ def _blocks(box, overlap=0):
                 for (s, n) in zip(core, (rows, cols), strict=True))
 
 
-def _drape(box, corners):
+def _drape(box, corners, stride=1):
     """``(height, face)`` of the triangles ``corners`` ((n, 3, 3): column,
-    row, height) at every lattice point; NaN and -1 where none covers it."""
+    row, height) at every ``stride``-th lattice point; NaN and -1 elsewhere
+    and where none covers it."""
     import shapely
 
     height = numpy.full(box.shape, numpy.nan)
@@ -427,8 +428,8 @@ def _drape(box, corners):
         if not len(near):
             return
         (c, r) = (axis.ravel() for axis in numpy.meshgrid(
-            numpy.arange(cols.start, cols.stop),
-            numpy.arange(rows.start, rows.stop)))
+            numpy.arange(cols.start, cols.stop, stride),
+            numpy.arange(rows.start, rows.stop, stride)))
         (point, which) = shapely.STRtree(
             shapely.polygons(corners[near][:, :, :2])).query(
                 shapely.points(c, r), predicate="intersects")
@@ -452,11 +453,13 @@ def _drape(box, corners):
 def _faces_near(box, xy, height, triangles):
     """The triangles over ``box`` as ``(corners in lattice cells, which)``."""
     (col, row) = box.cells(xy)
-    (c, r) = (col[triangles], row[triangles])
-    near = numpy.flatnonzero(
-        (c.max(axis=1) >= 0) & (r.max(axis=1) >= 0)
-        & (c.min(axis=1) <= len(box.x) - 1) & (r.min(axis=1) <= len(box.y) - 1))
-    return numpy.stack((c[near], r[near], height[triangles[near]]),
+    # a face is off the box when all its corners are past the same side
+    past = ((col < 0) + 2 * (row < 0) + 4 * (col > len(box.x) - 1)
+            + 8 * (row > len(box.y) - 1)).astype(numpy.uint8)
+    near = numpy.flatnonzero((past[triangles[:, 0]] & past[triangles[:, 1]]
+                              & past[triangles[:, 2]]) == 0)
+    corners = triangles[near]
+    return numpy.stack((col[corners], row[corners], height[corners]),
                        axis=2), near
 
 
@@ -587,7 +590,7 @@ def _fit_block(box, padded, lines, tolerance):
     fixed_at = fixed[:, :2] * (stretch, 1.0)
     # the rest of the tile is large: its big faces are read on every fourth
     # lattice point first, and _refine adds what the last round leaves
-    (strides, enough) = ((1,), 0.0) if box.allow is None else ((4, 2, 1), 0.02)
+    (strides, enough) = ((1,), 0.0) if box.allow is None else ((4, 2, 1), 0.05)
     for (level, stride) in enumerate(strides, 1):
         read = (slice(None, None, stride),) * 2
         at = numpy.arange(rows * cols).reshape(rows, cols)[read].ravel()
@@ -608,7 +611,7 @@ def _fit_block(box, padded, lines, tolerance):
             more = _worst_per_face(miss, face, tolerance)
             chosen[at[more]] = True
             last = level == len(strides)
-            if len(more) < max(4, (enough if last else 0.1) * len(index)):
+            if len(more) < max(4, (enough if last else 0.25) * len(index)):
                 break
     return chosen.reshape(rows, cols)
 
@@ -675,10 +678,15 @@ def _choose(boxes, alt_file, poly_file, node_path, ele_path, given):
     rest = []
     for box in boxes:
         (raster, lidar, edited) = _raster_window(alt_file, box)
-        (corners, near) = _faces_near(box, nodes[:, :2], height, triangles)
+        # the rest of the tile is all mesh: what is not under a taken face
+        # is open, and the free faces need not be read
+        read = numpy.flatnonzero((attribute != 0) | (box.lidar is not None))
+        (corners, near) = _faces_near(box, nodes[:, :2], height,
+                                      triangles[read])
         (held_z, face) = _drape(box, corners)
-        bits = numpy.where(face < 0, 0, attribute[near][face]).astype(int)
-        held = (face < 0) | (bits != 0)
+        bits = numpy.zeros(box.shape, dtype=int)
+        bits[face >= 0] = attribute[read[near]][face[face >= 0]]
+        held = (bits != 0) | ((face < 0) & (box.lidar is not None))
         held_z = numpy.where(numpy.isfinite(held_z), held_z, raster)
         lines = _held_lines(box, nodes[:, :2], nodes[:, 5], segments, markers)
         (c, r) = (lines[:, 0].round().astype(int),
@@ -713,7 +721,7 @@ def _refine(boxes, node_path, ele_path):
         height = nodes[:, 2].copy()
         _to_target(box, nodes[:, :2], height, triangles[attribute != 0])
         (corners, near) = _faces_near(box, nodes[:, :2], height, triangles)
-        (z, face) = _drape(box, corners)
+        (z, face) = _drape(box, corners, 1 if box.lidar is not None else 2)
         miss = box.miss(z)
         miss[~box.open | box.chosen | (face < 0) | ~numpy.isfinite(miss)
              | (attribute[near][face] != 0)] = 0.0

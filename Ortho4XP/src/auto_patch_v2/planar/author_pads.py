@@ -265,13 +265,24 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     notes.append(f"author_ground_at_objects: {own.area:.0f} m2 of his ground; "
                  f"{far['airside']:.0f} m of contact with aircraft pavement, "
                  f"{far['road']:.0f} m with roads")
-    g = _dc.replace(g, shapes=(*g.shapes, *met))
+    g = _landings_last(_dc.replace(g, shapes=(*g.shapes, *met)), n)
     if (street := _street_margins(g, airport, law, notes)).is_empty:
         return g
     on = street.buffer(_SAME_M)
     return _dc.replace(g, ours=unary_union([g.ours, street]), shapes=tuple(
         s for s in g.shapes if s.kind != "contact" or s.meets != "road" or
         2.0 * s.line.intersection(on).length < s.line.length))
+
+
+def _landings_last(g, n: int):
+    """``g`` with its landings, below zero so far, numbered from ``n`` on: stage 1's map,
+    cut without roads, has other landings, and what the full map found of a contact goes
+    by its number (MEASURED KPHX: four corrections on another's contact, the aprons round
+    them 0.1 to 0.24 m off)."""
+    to = {k: n + i for i, k in enumerate(sorted(g.landings, reverse=True), 1)}
+    return _dc.replace(
+        g, shapes=tuple(_dc.replace(s, n=to[s.n]) if s.n in to else s for s in g.shapes),
+        landings=frozenset(to.values()), added=frozenset(to.get(k, k) for k in g.added))
 
 
 def _between(ends, off: float):
@@ -334,11 +345,14 @@ def _abutments(g, aircraft, roads, law: Law, notes: list[str]):
                     continue
                 xy = shapely.get_coordinates(q.exterior)[:-1]
                 far = shapely.distance(shapely.points(xy), e.line)
-                n += 1
-                new.append(Shape("floor", e.structure, n, tuple(map(tuple, xy.tolist())), tuple(
-                    (e.at(xy) - drop * np.minimum(far / deep, 1.0)).round(3).tolist())))
-                if e.meets == "road" and not drop:
-                    flat.add(n)
+                lands = e.meets == "road" and not drop
+                n += not lands
+                new.append(Shape("floor", e.structure, -1 - len(flat) if lands else n,
+                                 tuple(map(tuple, xy.tolist())), tuple((
+                                     e.at(xy) - drop * np.minimum(far / deep, 1.0)
+                                 ).round(3).tolist())))
+                if lands:
+                    flat.add(new[-1].n)
         on = shapely.get_coordinates(e.line)
         for s in g.ground():
             at = on[shapely.dwithin(s.polygon, shapely.points(on), _SAME_M)]
@@ -374,16 +388,14 @@ def _landings(g, airport, aircraft, roads, law: Law, notes: list[str]):
         ends, predicate="dwithin", distance=NEAR_M)[1]}
     ways = [(ln, ribbon_half_width_m(w.tags, law)) for w, ln in road_ways(airport.osm_ways)]
     cap, clear = groundside_ramp_max(law), aircraft.buffer(NEAR_M)
-    n, new = max(s.n for s in (*g.shapes, *g.bridge_ends)), []
+    new: list[Shape] = []
 
     def add(plan, of: Shape, z: float) -> None:
-        nonlocal n
         plan = areal_part(plan).difference(unary_union([clear, *(s.polygon for s in new)]))
         for q in hole_free_parts(areal_part(plan), 1.0):
-            n += 1
             xy = shapely.get_coordinates(q.exterior)[:-1]
-            new.append(Shape("floor", of.structure, n, tuple(map(tuple, xy.tolist())),
-                             (round(z, 3),) * len(xy)))
+            new.append(Shape("floor", of.structure, -1 - len(g.landings) - len(new),
+                             tuple(map(tuple, xy.tolist())), (round(z, 3),) * len(xy)))
             at = airport.frame.transformers()[1](*q.representative_point().coords[0])
             notes.append(f"author_landing: {q.area:.0f} m2 at {at[0]:.6f},{at[1]:.6f} on the "
                          f"level of {of.kind} {of.n} of structure {of.structure}")

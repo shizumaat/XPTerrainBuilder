@@ -2439,3 +2439,18 @@ def test_a_landing_does_not_move_the_ground_it_is_laid_at():
     got = dataclasses.replace(alone, shapes=(*his, laid), added=frozenset({2}))
     assert ground_fit(got, dem, **figures) != want
     assert ground_fit(dataclasses.replace(got, landings=frozenset({2})), dem, **figures) == want
+
+
+def test_a_landing_shifts_no_other_number():
+    """What the full map found of a contact goes to stage 1's by its number, and stage 1's,
+    cut without roads, has other landings (KPHX: four corrections on another's contact)."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.planar.author_pads import _landings_last
+
+    def pad(n):
+        return Shape("floor", 1, n, ((0, 0), (1, 0), (1, 1)), (float(n),) * 3)
+    g = Ground("", "", "", (pad(-2), pad(-1), pad(0), pad(7)), {}, outlines=(),
+               added=frozenset({-2, -1, 7}), landings=frozenset({-2, -1}))
+    g = _landings_last(g, 7)
+    assert {s.z[0]: s.n for s in g.shapes} == {-1.0: 8, -2.0: 9, 0.0: 0, 7.0: 7}
+    assert g.landings == {8, 9} and g.added == {7, 8, 9}

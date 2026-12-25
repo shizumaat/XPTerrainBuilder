@@ -650,34 +650,43 @@ def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
 
 
 def _floors(ground: Ground, dem, law) -> list[tuple[float, dict[int, Shape]]]:
-    """The levels a complex gives its ground: ``(level, the shapes on it by number)``,
-    each the flat shapes of one structure on one level, his or ours, no farther apart
-    than a line of sight (:func:`_far`), that lie a storey or more under the survey
-    along the outer edge of them all, at most of it: a trench.  Nearer the survey, and
-    over it, the ground between his objects is graded to them as any other (MEASURED
-    KMRY: every level of its terminal; KPHX: the trench 4 m down, the piers on the
-    apron's own level, the station at 24th Street 8 m up: owner RULINGS 2026-12-24c).  A cut of his is room for a model, no
-    level: it stays as he drew it (MEASURED KMRY 36.582331,-121.832847: two under the
-    terraces of a hillside, 25 m down)."""
+    """What may be the floor of a trench: ``(level, the shapes on it by number)``, each
+    the flat shapes of one structure on one level, his or ours, no farther apart than a
+    line of sight (:func:`_far`), somewhere as wide as a road, with ground a storey
+    or more over it in sight.  A cut of his is room for a
+    model, no level: it stays as he drew it (MEASURED KMRY 36.582331,-121.832847: two
+    under the terraces of a hillside, 25 m down)."""
+    far = _far(law)
     flat = [s for s in ground.ground() if s.cls != "cut" and max(s.z) - min(s.z) <= ON_LEVEL_M]
     tree = shapely.STRtree([s.polygon for s in flat])
-    a, b = tree.query(tree.geometries, predicate="dwithin", distance=_far(law))
+    a, b = tree.query(tree.geometries, predicate="dwithin", distance=far)
     z, of = (np.array(q) for q in zip(*((np.mean(s.z), s.structure) for s in flat),
                                       strict=True)) if flat else (np.zeros(0),) * 2
     one = (of[a] == of[b]) & (np.abs(z[a] - z[b]) <= ON_LEVEL_M)
     _n, group = connected_components(sparse.coo_matrix(
         (np.ones(one.sum()), (a[one], b[one])), (len(flat),) * 2), directed=False)
 
-    out = []
+    tunnel = law.tables.structures.tunnel
+    out, wide = [], float(tunnel.lane_width_m) * float(tunnel.default_lanes)
     for g in range(_n):
         on = [flat[k] for k in np.flatnonzero(group == g)]
         level = float(np.average([np.mean(s.z) for s in on], weights=[s.polygon.area for s in on]))
-        edge = np.concatenate([shapely.get_coordinates(q.exterior.segmentize(2.0 * SMALL_M))
-                               for q in shapely.get_parts(canonical_union(
-                                   [s.polygon for s in on]).buffer(0.5 * CELL_M))])
-        if float(np.nanmedian(dem.z_many(*edge.T))) - level >= storey_m(law):
+        plan = canonical_union([s.polygon for s in on])
+        x0, y0, x1, y1 = plan.buffer(far).bounds
+        near = np.stack([q.ravel() for q in np.meshgrid(
+            np.arange(x0, x1, wide), np.arange(y0, y1, wide))])
+        near = near[:, shapely.dwithin(plan, shapely.points(*near), far)]
+        if not plan.buffer(-0.5 * wide).is_empty and np.nanmax(
+                dem.z_many(*near)) - level >= storey_m(law):
             out.append((level, {s.n: s for s in on}))
     return sorted(out, key=lambda q: -sum(s.polygon.area for s in q[1].values()))
+
+
+def _under(plan, z: float, dem) -> np.ndarray:
+    """How far the level ``z`` lies under the survey along the outer edge of ``plan``."""
+    edge = np.concatenate([shapely.get_coordinates(q.exterior.segmentize(2.0 * SMALL_M))
+                           for q in shapely.get_parts(plan.buffer(0.5 * CELL_M))])
+    return dem.z_many(*edge.T) - z
 
 
 def _far(law) -> float:
@@ -705,24 +714,34 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
     """``(ground, its log line)``: the ground AMONG the objects of a complex in a trench
     (:func:`_floors`), between two pieces of its floor and between it and the walls
     that stand on it, is that floor, flat to the foot of each wall (owner RULINGS
-    2026-12-24b; :func:`_in_sight`): road levels of the same structure and height.
-    MEASURED KPHX: the terminals' trench, a kilometre long."""
-    levels = _floors(ground, dem, law)
-    if not levels:
+    2026-12-24b; :func:`_in_sight`): road levels of the same structure and height.  A
+    trench is a storey or more under the survey along most of the edge that gives it
+    (MEASURED KPHX: the terminals', a kilometre long, 4.2 m).  Nearer the survey, and
+    over it, the ground between his objects is graded to them as any other (KMRY:
+    every level of its terminal, 1.3 m at most; KPHX: the piers on the apron's own
+    level, and the station at 24th Street 8 m up: owner RULINGS 2026-12-24c)."""
+    if not (floors := _floors(ground, dem, law)):
         return ground, ""
     n, shut = max(s.n for s in ground.shapes), []
     models.read((p.dsf, p.rows) for p in ground.placed)
     walls = models.walls(((p.dsf, r, p.z) for p in ground.placed for r in p.rows), ON_LEVEL_M)
     taken = canonical_union([s.polygon for s in ground.ground()])
     new: list[Shape] = []
-    for z, level in levels:
+    levels: list[tuple[float, dict[int, Shape]]] = []
+    for z, level in floors:
         of = next(iter(level.values())).structure
         more, barred = _in_sight(ground, level, z, walls, law)
+        if np.nanmedian(_under(canonical_union([more, *(
+                s.polygon for s in level.values())]), z, dem)) < storey_m(law):
+            continue
+        levels.append((z, level))
         for p in hole_free_parts(shapely.difference(more, taken), _SPECK_M2):
             pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
             new.append(Shape("pad", of, n + len(new) + 1, pts, (round(z, 3),) * len(pts)))
         taken = canonical_union([taken, more])
         shut.append(barred)
+    if not levels:
+        return ground, ""
     mine = frozenset(s.n for s in new)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), added=ground.added | mine,
                        roads=ground.roads | mine, levels=mine.union(*(q for _z, q in levels)),

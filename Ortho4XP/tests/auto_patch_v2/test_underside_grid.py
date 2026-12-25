@@ -407,7 +407,7 @@ def _trench(tmp_path, *shapes, ways=(), more=(), survey=106.0):
                                  for k, (n, e, no) in enumerate(rows)))
     ways = tuple(OsmWay(-k, "airport_small_roads", pts, False, tags)
                  for k, (pts, tags) in enumerate(ways, start=1))
-    dem = N(z_many=lambda x, y: np.full(np.shape(x), survey))
+    dem = N(z_many=survey if callable(survey) else lambda x, y: np.full(np.shape(x), survey))
     models = Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
     law = Law.for_airport("TEST")
     ground, line = among(on_roads(ground, ways, dem, law), models, dem, law)
@@ -471,6 +471,16 @@ def test_his_ramp_in_a_trench_keeps_its_slope_and_ground_at_the_survey_is_no_tre
         g, _ways, line = _trench(tmp_path, ways=ways, survey=survey)
         assert bool(line) == bool(g.levels) == bool(g.roads) == (survey == 106.0)
         assert [s.pts for s in g.ground()] == [s.pts for s in whole][:None if line else 1]
+
+
+def test_a_trench_the_survey_reads_is_told_by_the_ground_behind_its_walls(tmp_path):
+    """KPHX: the survey sees the road between the terminals, so the pads under them have
+    it on their own level; the edge that counts is that of all the ground between."""
+    def survey(x, y):
+        return np.where(np.abs(y) < 30.0, 100.0, 106.0)
+    seen = _trench(tmp_path, ways=[ALONG], survey=survey)[0]
+    whole = _trench(tmp_path, ways=[ALONG])[0]
+    assert seen.levels and [s.pts for s in seen.ground()] == [s.pts for s in whole.ground()]
 
 
 @pytest.mark.parametrize("foot, held", [(0.0, True), (1.9, True), (2.1, False)])

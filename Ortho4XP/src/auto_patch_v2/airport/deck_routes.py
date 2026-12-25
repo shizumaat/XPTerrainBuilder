@@ -149,7 +149,7 @@ def attach_deck_routes(airport, objects, osm_root: str, law, radius_deg: float
     import dataclasses as _dc
 
     from ..model.airport import OsmWay
-    from .load import _osm_id
+    from .osm import way_id
     frame = getattr(airport, "frame", None)
     if not osm_root or frame is None or law is None:
         return airport, []
@@ -167,7 +167,7 @@ def attach_deck_routes(airport, objects, osm_root: str, law, radius_deg: float
     add = []
     for k in sorted(_walked(ways, far, law)):
         w = ways[k]
-        key = (w.feed, _osm_id(w.raw.id))
+        key = (w.feed, way_id(w.raw.id, w.feed))
         if key in have:
             continue
         have.add(key)

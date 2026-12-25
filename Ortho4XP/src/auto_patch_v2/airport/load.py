@@ -14,7 +14,6 @@ import math
 import os
 import sys as _sys
 import typing as _t
-import zlib
 
 from ..law import Law
 from ..law.reference_code import is_instrument, runway_code_number
@@ -455,7 +454,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
             osm_relations = osm_relations.merge(doc.relations)
             for w in doc.ways:
                 pts = tuple(to_xy(lo, la) for la, lo in w.points)
-                osm_ways.append(OsmWay(_osm_id(w.id), feed, pts, w.closed, w.tags))
+                osm_ways.append(OsmWay(_osm.way_id(w.id, feed), feed, pts, w.closed, w.tags))
                 if w.closed and _is_building(w.tags):
                     buildings.append(Building(
                         f"osm:{w.id}", pts[:-1], (), "osm",
@@ -1427,20 +1426,6 @@ def _is_building(tags: _t.Mapping[str, str]) -> bool:
     if tags.get("building:part", "no") != "no":
         return True
     return tags.get("aeroway") in BUILDING_AEROWAY_TAGS
-
-
-def _osm_id(wid: str) -> int:
-    """Namespaced way id -> a stable int (tile prefix folded in).
-
-    A non-numeric id — §25's stitched relation rings, ``-2#0`` — folds
-    through CRC32, never ``hash()``: ``hash(str)`` is salted per process
-    (PYTHONHASHSEED), so the same extract would name the same ring a
-    different way on every run."""
-    tail = wid.rsplit(":", 1)[-1]
-    try:
-        return int(tail)
-    except ValueError:
-        return -(zlib.crc32(wid.encode("utf-8")) % (1 << 31)) - 1
 
 
 def _float_or_none(s: str | None) -> float | None:

@@ -4251,8 +4251,10 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage],
                                              *_mods("planar.frontage_roads")}))
     if "auto_patch_v2.airport.road_ways" in _mods_of:
-        # its carriageway corridors (``road_corridors``) read valid areas
-        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("geom.valid_area")}))
+        # its carriageway corridors (``road_corridors``) read valid areas, its
+        # pieces of a cut way take their numbers from the feeds' reader
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage],
+                                             *_mods("airport.osm geom.valid_area")}))
     if "auto_patch_v2.constraints.road_ramp" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage],
                                              *_mods("constraints.frontage_ramp "
@@ -4812,7 +4814,7 @@ CODE_MODULES["authored_ground"] = _mods("""
     airport.obj8_drape airport.obj8_grade airport.obj8_memo airport.obj8_rest
     airport.obj8_roof airport.obj8_split airport.obj8_warp airport.object_cut
     airport.object_floor airport.object_pack airport.one_building airport.one_zero
-    airport.open_frame_seat airport.outline_decks airport.outline_groups
+    airport.open_frame_seat airport.osm airport.outline_decks airport.outline_groups
     airport.outline_links airport.outline_nodes airport.outline_support
     airport.outline_track airport.outline_walls airport.own_ground_coarsen airport.pack
     airport.pack_art airport.pack_choice airport.pack_ground airport.pack_health

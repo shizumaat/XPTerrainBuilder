@@ -43,6 +43,7 @@ from . import authored_ground as _authored
 from . import outline_nodes as _on
 from . import underside_grid as _undersides
 from .contact import _point_tri_dist2_rows
+from .deck_signature import bridge_lines
 from .dsf_rows import placement_rows
 from .file_readings import file_shas
 from .line_object import is_line_shaped
@@ -740,11 +741,22 @@ def _met_ends(pack: _Pack, k: int, kept: _t.Callable, survey: _t.Callable,
 
 # ── the complexes ────────────────────────────────────────────────────────
 
-def _complexes(plans: _t.Sequence, apart: float) -> np.ndarray:
+def _complexes(plans: _t.Sequence, apart: float, spans: _t.Sequence = ()) -> np.ndarray:
     """Per plan the number of its complex: no plan of it is farther than
-    ``apart`` (m) from the next."""
-    one = list(range(len(plans)))
-    for i, j in shapely.STRtree(plans).query(plans, "dwithin", distance=apart).T.tolist():
+    ``apart`` (m) from the next.  A model that carries one of ``spans`` (the mapped
+    road and rail bridges), most of it or of that, joins what it lands on, never a
+    building beside it (owner RULINGS 2026-12-24c; MEASURED KPHX 33.43076,-112.03660
+    and 33.43184,-112.03655: 19.9 m off a freeway bridge and 2.8 m off the track, 5
+    and 7 m up with the terminals); a wall beside it is its own."""
+    one, tree = list(range(len(plans))), shapely.STRtree(plans)
+    decks = {k for n, k in tree.query(np.array(spans, object), "intersects").T.tolist()
+             if 2.0 * spans[n].intersection(plans[k]).length >= min(
+                 spans[n].length, 0.5 * rotated_rectangle(plans[k]).length)}
+    wide = 2.0 * shapely.area(plans) >= _LOOSE_M * shapely.length(plans)
+    for i, j in tree.query(plans, "dwithin", distance=apart).T.tolist():
+        if (i in decks) != (j in decks) and wide[j if i in decks else i] and (
+                plans[i].distance(plans[j]) > NEAR_M):
+            continue
         one[find_root(one, i)] = find_root(one, j)
     return np.unique([find_root(one, i) for i in range(len(plans))], return_inverse=True)[1].ravel()
 
@@ -830,7 +842,8 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
 
 def _grouped(ground: Ground, drawn: Ground, pack: _Pack, stand: _Stand, dem, law, *,
              ends: _t.Callable = lambda *_model: (),
-             roads: _t.Callable = lambda *_model: ()) -> tuple[Ground, tuple[str, ...]]:
+             roads: _t.Callable = lambda *_model: (), spans: _t.Sequence = ()
+             ) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: ``ground`` (cut to his objects) with every
     shape and row numbered by its COMPLEX (module doc), its models
     (:attr:`Ground.placed`), and the rows that were placed over the ground and
@@ -838,7 +851,8 @@ def _grouped(ground: Ground, drawn: Ground, pack: _Pack, stand: _Stand, dem, law
     before the cut, whose heights his models were placed on.  ``ends``: the
     ends of a model's decks that a taxiway crosses (``airport/
     authored_ground.deck_ends``); ``roads``: that a road does (``road_ends``), a
-    witness of its height alone."""
+    witness of its height alone; ``spans``: the mapped road and rail bridges
+    (:func:`_complexes`)."""
     t1 = time.perf_counter()
     his, kept = drawn.height, ground.height
     at_his = his(pack.xy)
@@ -862,7 +876,7 @@ def _grouped(ground: Ground, drawn: Ground, pack: _Pack, stand: _Stand, dem, law
     stands = np.zeros(len(pack.rows), bool)
     stands[parts.owner[parts.joins & found[parts.owner]]] = True
     group, piece, alone = _numbered(ground, pack, stand, stands,
-                                    law.tables.structures.building_pad)
+                                    law.tables.structures.building_pad, spans)
     ours = [s.polygon.area for s in ground.ground() if piece[s.n] < 0]
     ground = _moving(ground, pack, group, piece, z, how, his, dem)
     ground = _dc.replace(ground, stood=_stood_walls(
@@ -872,8 +886,8 @@ def _grouped(ground: Ground, drawn: Ground, pack: _Pack, stand: _Stand, dem, law
         (pack.took, time.perf_counter() - t1))
 
 
-def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pad
-              ) -> tuple[np.ndarray, dict[int, int], int]:
+def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pad,
+              spans: _t.Sequence = ()) -> tuple[np.ndarray, dict[int, int], int]:
     """``(per model its complex, -1: none; per piece of his ground its; how many
     fixed models stand alone)``, the complex with the most of his ground first.
     THE MODELS OF ONE COMPLEX stand no farther apart than ``pad.
@@ -888,7 +902,7 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
     placed over the ground stays on it, as does a model nothing else is with."""
     ids = [k for k in stand.plans if pack.fixed[k] or stands[k]]
     plans = np.array([stand.plans[k] for k in ids], object)
-    of = _complexes(plans, float(pad.complex_apart_m)) if ids else np.zeros(0, int)
+    of = _complexes(plans, float(pad.complex_apart_m), spans) if ids else np.zeros(0, int)
     said = pack.fixed[ids] if ids else np.zeros(0, bool)
     far = np.flatnonzero(~np.isin(of, of[said]))
     if len(far):
@@ -929,9 +943,11 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
 def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequence,
                over: _t.Mapping[int, _t.Any], reach: float, apart: float) -> np.ndarray:
     """Per piece of his ground its complex (:func:`_numbered`): that of the models
-    that hold most of it, by the file's outlines and by the plans of those ``over``
-    the ground, else of the nearest piece within ``apart``, itself or by others;
-    -1: near none."""
+    that hold more of it than all others do, by the file's outlines and by the plans
+    of those ``over`` the ground; one several hold and none so is nobody's (owner
+    RULINGS 2026-12-24c; KPHX 33.4327,-112.0340: a plain of 50 ha 7 m up, the station
+    and its track on less than half of what is built on it); one none holds that of the nearest piece within
+    ``apart``, itself or by others; -1: nobody's, or near none."""
     land = np.full(len(pieces), -1)
     if not pieces:
         return land
@@ -942,13 +958,16 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
     geoms = np.array([q for q, _g in held], object)
     i, j = shapely.STRtree(geoms).query(his, "dwithin", distance=reach)
     at = shapely.area(shapely.intersection(his[i], shapely.buffer(geoms[j], reach)))
-    for q in np.argsort(at, kind="stable").tolist():
-        land[i[q]] = held[j[q]][1]
+    of = np.array([g for _q, g in held], int)
+    by = np.zeros((len(pieces), int(of.max(initial=-1)) + 1))
+    np.add.at(by, (i, of[j]), at)
+    most, every = by.max(axis=1, initial=0.0), by.sum(axis=1)
+    land = np.where(2.0 * most > every, by.argmax(axis=1) if by.shape[1] else -1, -1)
     # (the nearest, the largest first)
     i, j = shapely.STRtree(his).query(his, "dwithin", distance=apart)
     by = np.lexsort((shapely.area(his[j]), -shapely.distance(his[i], his[j])))
     i, j = i[by], j[by]
-    while (new := (land[i] < 0) & (land[j] >= 0)).any():
+    while (new := (land[i] < 0) & (every[i] <= 0.0) & (land[j] >= 0)).any():
         land[i[new]] = land[j[new]]
     return land
 
@@ -1134,7 +1153,8 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
             # (what may be a bridge is asked for its deck: those files at once)
             models.read(pack.rows[k][:2] for k in stand.plans if not pack.fixed[k])
             ground, linked = _grouped(ground, drawn, pack, stand, dem, law,
-                                     ends=_authored.deck_ends(models, ways, law), roads=roads)
+                                     ends=_authored.deck_ends(models, ways, law), roads=roads,
+                                     spans=[ln for _w, ln in bridge_lines(osm_ways)])
         said += linked
         laps.section("undersides")
         areas = _undersides.undersides_of(root, texts, ground, to_xy,

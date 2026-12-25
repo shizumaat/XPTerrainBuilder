@@ -26,7 +26,6 @@ from .fixed_overlay import canonical_union
 from .exact import hypot_array
 from .parts import polygon_parts_with_area
 from .rotated_rect import rectangle_axes
-from .union_find import find_root
 
 __all__ = ["Shape", "Deck", "DsfRows", "Ground", "NEAR_M", "STEP_M", "SLOPE",
            "on_triangles", "ground_fit", "undersides",

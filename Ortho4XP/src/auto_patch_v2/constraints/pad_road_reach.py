@@ -417,14 +417,16 @@ def _least_off(s, h, rank, cap: float):
 def _holds(t, u, on, held, rank, his):
     """``(heights, ranks, on his ground)`` per station of a way: the height the
     held vertices of its triangle ``t`` (weights ``u``) ask, where they carry most
-    of it (nan: none), the rank of the first of them to give, and whether every
+    of it, of his levels all (nan: none), the rank of the first of them to give, and whether every
     one is at a level of the author's (``his``)."""
     import numpy as np
     h, r, on_his = np.full(len(t), np.nan), np.zeros(len(t), int), np.zeros(len(t), bool)
     for k in np.flatnonzero(on).tolist():
         vs = [(v, c) for v, c in zip(t[k].tolist(), u[k].tolist(), strict=True) if c]
         by = [(v, c) for v, c in vs if v in held]
-        if (share := sum(c for _v, c in by)) > 0.5:
+        # (partly on his ground is on the ground between: it climbs from his edge)
+        off = len(by) < len(vs) and all(v in his for v, _c in by)
+        if (share := sum(c for _v, c in by)) > 0.5 and not off:
             h[k] = sum(c * held[v] for v, c in by) / share
             r[k] = max(rank.get(v, 0) for v, _c in by)
             on_his[k] = all(v in his for v, _c in vs)

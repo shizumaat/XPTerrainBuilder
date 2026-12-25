@@ -523,7 +523,9 @@ def aircraft_pavement(airport, cells, law, own, on=None, neck_m: float = 0.0
         off = unary_union(loose).buffer(half, join_style="mitre")
         rest = [q for p in parts for q in _parts(p.difference(off))]
         parts = [*rest, *(q.buffer(half, join_style="mitre") for q in loose)]
-        apart = [*(q.difference(off.buffer(half)) for q in rest), *loose]
+        # (a sliver no wider than the neck is of what it lies on)
+        apart = [*(q if (p := q.difference(off.buffer(half))).is_empty else p for q in rest),
+                 *loose]
     alone = without_aircraft(apart, [p for p, r in polys if r in _RUNWAY_FAMILY], airport, law)
     return ([p for p, a in zip(parts, alone, strict=True) if not a],
             [p for p, a in zip(parts, alone, strict=True) if a])

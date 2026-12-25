@@ -125,12 +125,15 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
                 if np.isfinite(g[r]).any() else 0.0
             # (as wide as its author says (owner RULINGS 2026-12-25a), a bank's
             # least width at least and no wider than a toe is sought)
-            w = bank_width(max(0.0, float(rise)), law) if not f.bank_m else min(
-                max(f.bank_m, bank_width(0.0, law)),
-                float(law.tables.zones.adjacent_ground.fall_skirt_max_run_m))
+            asks = w = bank_width(max(0.0, float(rise)), law)
+            if f.bank_m:
+                w = min(max(f.bank_m, bank_width(0.0, law)),
+                        float(law.tables.zones.adjacent_ground.fall_skirt_max_run_m))
             # ... and an aircraft strip or a road beside it, on its own
-            # height, stands half the bank's width off it at least
-            least = 0.5 * w if f.kind in (AUTHORED, UNDER_ROAD) else 0.0
+            # height, stands half the bank's width off it at least: the width its
+            # rise asks, where he blends it wider (MEASURED KMRY 36.5863,-121.8478: 17 m
+            # from his car park's edge to an apron, 20 m of blend, and no bank)
+            least = 0.5 * min(w, asks) if f.kind in (AUTHORED, UNDER_ROAD) else 0.0
             axis = LineString(T[r, :2]) if len(r) > 1 else Point(T[r[0], :2])
             kinds.append(f.kind)
             plan.append((f"{PIT_BANK_PREFIX}{f.id}:{k}", axis, w, float(rise), least))

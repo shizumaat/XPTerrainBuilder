@@ -793,12 +793,13 @@ def _models_of(pack: _Pack, ground: Ground) -> list[int]:
 
 class _Stand(_t.NamedTuple):
     """What stands by itself (:func:`_standing`): per such model its plan, per
-    model that goes with one it touches that one, and the file's outlines that
-    hold none of his ground."""
+    model that goes with one it touches that one, the file's outlines that
+    hold none of his ground, and per model that is furniture what it covers."""
 
     plans: dict[int, _t.Any]
     lead: dict[int, int]
     aside: frozenset[int]
+    flat: dict[int, _t.Any]
 
 
 def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
@@ -809,7 +810,10 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
     states, one placed over the ground from :data:`_MATCH_M` on.  A car, a fence
     or a wall goes with the one it touches, itself or by others of its kind (the
     walls that hold the hill off KMRY's front road are eleven, end to end); one
-    that touches none follows our ground and holds none of his."""
+    that touches none follows our ground and holds none of his.  A model most of whose
+    plan is furniture is furniture (MEASURED KMRY 36.5859,-121.8483: the airport's kerbs
+    are one model, with a few wide islands: the car park rose with it, 0.47 m off the
+    terminal's front they run along)."""
     thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     least = float(law.tables.structures.building_pad.author_furniture_m)
 
@@ -817,9 +821,15 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
         return 2.0 * q.area <= thick * q.length
     of, low = _models_of(pack, whole), set(np.flatnonzero(rises < least).tolist())
     mine: dict[int, list] = {}
+    flat: dict[int, list] = {}
     for n, (k, q) in enumerate(zip(of, whole.outlines or (), strict=False)):
-        if n not in low and k >= 0:
-            mine.setdefault(k, []).append(q)
+        if k >= 0:
+            (flat if n in low else mine).setdefault(k, []).append(q)
+    for k in flat.keys() & mine.keys():
+        if shapely.area(flat[k]).sum() > shapely.area(mine[k]).sum():
+            flat[k] += mine.pop(k)
+        else:
+            del flat[k]
     plans, small = {}, {}
     for k, rings in mine.items():
         big = [] if pack.loose[k] else [q for q in rings if not thin(q)]
@@ -835,7 +845,8 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
         lead[i[new][::-1]] = lead[j[new][::-1]]
     led = {k: int(m) for k, m in zip(ids, lead, strict=True) if k in small and m >= 0}
     return _Stand(plans, led, frozenset(low | {
-        n for n, k in enumerate(of) if k >= 0 and k not in plans and k not in led}))
+        n for n, k in enumerate(of) if k >= 0 and k not in plans and k not in led}),
+        {k: shapely.union_all(q) for k, q in flat.items()})
 
 
 def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
@@ -920,7 +931,15 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
     land = _pieces_of(ground, pack, group, pieces, {
         k: q for k, q in zip(ids, plans, strict=True) if not pack.fixed[k]},
         float(pad.author_object_pad_m), float(pad.complex_apart_m))
-    # (what else he placed, by its lowest corner)
+    # (what else he placed: furniture with the ground most of it lies on, the rest by its
+    # lowest corner)
+    tree = shapely.STRtree([s.polygon for s in pieces])
+    for k, q in stand.flat.items():
+        on = tree.query(q, "intersects")
+        on = on[land[on] >= 0]
+        if group[k] < 0 and len(on):
+            group[k] = np.bincount(land[on], shapely.area(shapely.intersection(
+                q, tree.geometries[on]))).argmax()
     rest = np.flatnonzero((group < 0) & (pack.fixed | stands & ~pack.loose))
     foot = shapely.points(pack.foot_xy[rest])
     for geoms, num in ((plans, of), ([s.polygon for s in pieces], land)):

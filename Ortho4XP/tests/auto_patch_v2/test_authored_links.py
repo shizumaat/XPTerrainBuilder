@@ -42,9 +42,11 @@ def pad(n, x, z):
 
 def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
           ends=lambda *_model: (), roads=lambda *_model: (),
-          to_xy=lambda lon, lat: (lon, lat), spans=(), whole=(), **models):
+          to_xy=lambda lon, lat: (lon, lat), spans=(), whole=(),
+          rises=lambda _outline: np.inf, **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
-    where not ``fixed``; an island 40 m square per ``(n, east, height)``."""
+    where not ``fixed``; an island 40 m square per ``(n, east, height)``; ``rises``: per
+    outline how far its model stands up there."""
     for name, slabs in models.items():
         model(tmp_path / f"{name}.obj", *slabs)
     names = list(models)
@@ -56,11 +58,12 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
     pack = AL._Pack(ground, str(tmp_path), {NAME: text}, to_xy, LAW, 1)
     fixed = np.flatnonzero(pack.fixed).tolist()
-    ground = dataclasses.replace(ground, outlines=tuple(AL._plan({"tri": pack.tri, "cut": pack.cut}, (
-        pack.at[k], pack.parts[k], slice(None))) for k in fixed),
-                                 outline_rows=tuple((NAME, tuple(pack.rows[k][1])) for k in fixed))
+    outlines = [(q, (NAME, tuple(pack.rows[k][1]))) for k in fixed for q in shapely.get_parts(
+        AL._plan({"tri": pack.tri, "cut": pack.cut}, (pack.at[k], pack.parts[k], slice(None))))]
+    ground = dataclasses.replace(ground, outlines=tuple(q for q, _r in outlines),
+                                 outline_rows=tuple(r for _q, r in outlines))
     with pack.at_work(1):
-        stand = AL._standing(pack, ground, np.full(len(fixed), np.inf), LAW)
+        stand = AL._standing(pack, ground, np.array([rises(q) for q, _r in outlines]), LAW)
         ground, _line = standing(ground, (), stand.aside)
         got, lines = AL._grouped(ground, pack, stand, dem or Dem(), LAW, ends=ends, roads=roads,
                                  spans=spans)
@@ -259,6 +262,16 @@ def test_a_model_that_meets_no_other_over_his_ground_is_of_it(tmp_path):
         [(0, 0, 100.0)], hall=HALL)[0].placed if not p.fixed]
         for e in (-0.2, -19.0)}
     assert at == {-0.2: [("his level", 100.0, 0)], -19.0: []}
+
+
+def test_kerbs_with_an_island_go_with_the_ground_most_of_them_lies_on(tmp_path):
+    """KMRY 36.5859,-121.8483: the airport's kerbs are one model, a few islands of it
+    higher than furniture; it held the car park and rose with it alone."""
+    kerbs = [(0, 0, 150, 2, 0.2, "walls"), (62, 30, 70, 38, 1.0, "walls")]
+    got = world(tmp_path, [("hall", 10, 30, 100.0, True), ("kerbs", 0, 5, 100.0, True)],
+                [(0, 0, 100.0), (1, 45, 100.0), (2, 90, 100.0)], rises=lambda q: 0.2 if q.length > 200.0 else 8.0,
+                hall=HALL, kerbs=kerbs)[0]
+    assert set(groups(got)) == {0} == {s.structure for s in got.ground()}
 
 
 def test_a_sign_takes_only_the_ground_it_stands_on(tmp_path):

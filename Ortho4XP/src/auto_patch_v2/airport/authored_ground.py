@@ -27,7 +27,6 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import shapely
-from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from ..geom.fixed_overlay import canonical_union
@@ -55,8 +54,8 @@ from .road_ways import road_ways
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
            "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
-           "named", "cut_to_objects", "standing", "walled", "between_walls", "Models", "outlined",
-           "outline_rises", "shapes_line", "bridged", "taxi_size_sources"]
+           "named", "cut_to_objects", "standing", "walled", "between_walls", "Models",
+           "outlined", "outline_rises", "shapes_line", "bridged", "taxi_size_sources"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -71,8 +70,6 @@ _SECOND = {"wall": "foot", "portal": "roof", "deck": "under"}
 #: ``rules.buildings.sources`` admits the ``dsf:object`` family)
 FREE_PAD = "dsf:object:authored"
 _KINDS = ("pad", "floor", "deck", "wall", "portal", "contact")
-#: the grid the lowest faces of a deck are read on (m)
-_CELL_M = 1.0
 #: threads the plans of the pack's models are read on
 _PLAN_THREADS = 4
 
@@ -260,7 +257,7 @@ def _shape(f: _t.Mapping, n: int, to_xy) -> Shape:
 _SPECK_M2 = 1.0
 
 
-#: what of his ground is kept whole where it meets a kept pad (owner RULINGS
+#: what of his ground runs on from one of his pads to the next (owner RULINGS
 #: 2026-12-22b): his ramps, roads, banks and cuts
 _WHOLE = ("ramp", "road strip", "bank", "cut")
 

@@ -534,7 +534,8 @@ def edit_dump(text: str, plan: PlacementPlan,
             # unit's plane (or the surface) has at this placement, on the
             # row, so one file serves N anchors at N seats
             m = msl[o]
-            edits[i] = [" ".join((KIND_MSL, toks[1], _num(m.lon, 9),
+            edits[i] = [" ".join((KIND_MSL, str(new_index[m.new_resource])
+                                  if m.new_resource else toks[1], _num(m.lon, 9),
                                   _num(m.lat, 9), _num(m.elevation, 4),
                                   _num(m.heading_deg, 6))) + eol]
         elif o in spl:

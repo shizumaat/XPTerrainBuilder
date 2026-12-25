@@ -890,10 +890,12 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     (``driver``), and moves nothing of this one.  ``None`` where the file numbers no
     row of this tile's DSF; raises where the DSF is not the one it numbers."""
     import O4_File_Names as FNAMES
+    import O4_UI_Utils as UI
     from auto_patch_v2.airport import authored_ground as _authored
     from auto_patch_v2.airport import dsf as _dsf2
     from auto_patch_v2.airport.dsf_write import pristine_dsf_path
     from auto_patch_v2.airport.file_hash import sha256_file
+    from auto_patch_v2.airport.frame_riders import path_seats
     from auto_patch_v2.law.tables import law_tables_digest
     from auto_patch_v2.model import placement as _pl
 
@@ -903,20 +905,35 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     target_root = _copy.ensure_copy(plan_.pack_root) or plan_.pack_root
     dsf_path = _dsf2.dsf_path_in_pack(target_root, tile.lat, tile.lon)
     name = os.path.relpath(dsf_path, target_root).replace(os.sep, "/")
-    dsf = plan_.authored_ground["dsfs"].get(name)
+    dsfs = plan_.authored_ground["dsfs"]
+    dsf = dsfs.get(name)
     if dsf is None or not (dsf["runs"] or dsf.get("joined")):
         return None
-    pristine = pristine_dsf_path(dsf_path)
-    sha = sha256_file(pristine) if os.path.isfile(pristine) else "missing"
-    if sha != dsf["sha256"]:
-        raise _authored.AuthoredGroundError(_authored.other_file(
-            name, f"sha256 {sha[:12]}, the file names {dsf['sha256'][:12]}"))
     cache = _dsf2.mod_cache_dir(FNAMES.airport_mod_cache_root(), pack_name)
-    dump = _DSFR.ensure_dsf_text_path(pristine, cache)
-    if not dump:
-        raise RuntimeError(f"no DSF text dump of {name}")
-    with open(dump, encoding="utf-8", errors="surrogateescape") as fh:
-        seats = _authored.row_seats(dsf, name, fh.read())
+
+    def rows_of(name: str) -> tuple:
+        dsf, pristine = dsfs[name], pristine_dsf_path(os.path.join(target_root, *name.split("/")))
+        sha = sha256_file(pristine) if os.path.isfile(pristine) else "missing"
+        if sha != dsf["sha256"]:
+            raise _authored.AuthoredGroundError(_authored.other_file(
+                name, f"sha256 {sha[:12]}, the file names {dsf['sha256'][:12]}"))
+        dump = _DSFR.ensure_dsf_text_path(pristine, cache)
+        if not dump:
+            raise RuntimeError(f"no DSF text dump of {name}")
+        with open(dump, encoding="utf-8", errors="surrogateescape") as fh:
+            return _authored.row_seats(dsf, name, fh.read())
+    moving: dict = {}
+    seats = path_seats(rows_of(name), target_root, lambda: [
+        m for other in sorted(dsfs) if other != name for m in rows_of(other)], moving)
+    if moving["path_rows_as_authored"]:
+        UI.vprint(1, f"  [v2 placement] {plan_.icao}: {moving['path_rows_as_authored']} row(s) "
+                     f"of moving models drawn as their author drew the path; "
+                     f"{moving['path_riders_on_track']} of {moving['path_riders']} model(s) that "
+                     f"drive one stand on the track it runs on")
+    if moving["path_rows_without_author"]:
+        UI.vprint(1, f"  [v2 placement] {plan_.icao}: WARNING {moving['path_rows_without_author']} "
+                     f"row(s) of moving models keep a path on X-Plane's own terrain: the pack "
+                     f"holds no file with their author's")
     digest = str(law_tables_digest().get("sha256") or "")
     plan = _pl.PlacementPlan(
         plan_.icao, pack_name, target_root, dsf_path, dsf_path + _pl.BACKUP_SUFFIX,

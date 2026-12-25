@@ -132,18 +132,23 @@ class MslSeat:
     #: what chose it — ``unit`` (a footprint unit's plane) or ``surface``;
     #: :data:`HIDDEN` drops the row from the written DSF (#1914 A7)
     why: str = ""
+    #: a file of the pack the row draws instead (a moving model as its author
+    #: drew its path, ``airport/frame_riders.path_seats``)
+    new_resource: str = ""
 
     def to_dict(self) -> dict[str, _t.Any]:
         return {"index": self.index, "resource": self.resource,
                 "lon": self.lon, "lat": self.lat,
                 "heading": self.heading_deg,
-                "elevation": self.elevation, "why": self.why}
+                "elevation": self.elevation, "why": self.why,
+                **({"new_resource": self.new_resource} if self.new_resource else {})}
 
     @classmethod
     def from_dict(cls, d: _t.Mapping[str, _t.Any]) -> "MslSeat":
         return cls(int(d["index"]), str(d["resource"]), _f(d["lon"]),
                    _f(d["lat"]), _f(d.get("heading", 0.0)),
-                   _f(d.get("elevation", 0.0)), str(d.get("why", "")))
+                   _f(d.get("elevation", 0.0)), str(d.get("why", "")),
+                   str(d.get("new_resource", "")))
 
 
 @_dc.dataclass(frozen=True)
@@ -617,7 +622,7 @@ class PlacementPlan:
         return frozenset(s.placement.index for s in self.splits)
 
     def new_resources(self) -> tuple[str, ...]:
-        """Every ``new_resource`` a split needs an ``OBJECT_DEF`` for, in
+        """Every ``new_resource`` a split or a row seat needs an ``OBJECT_DEF`` for, in
         first-appearance order and de-duplicated (two bodies may share a
         resource only by construction error, but the def list must not
         gain it twice)."""
@@ -625,6 +630,9 @@ class PlacementPlan:
         for s in self.splits + self.guests:
             for b in s.bodies:
                 seen.setdefault(b.new_resource, None)
+        for m in self.msl_seats:
+            if m.new_resource:
+                seen.setdefault(m.new_resource, None)
         return tuple(seen)
 
     def new_facades(self) -> tuple[str, ...]:

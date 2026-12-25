@@ -205,6 +205,15 @@ def test_g10_a_model_off_its_complex_fails(tmp_path, bad, gap):
     assert g["worst"][0]["gap_m"] == pytest.approx(gap, abs=1e-6)
 
 
+def test_g10_a_model_on_the_track_it_drives_on_is_counted_apart(tmp_path):
+    _authored(tmp_path, written=101.0)
+    placed = tmp_path / "o4_v2_placement_XTST.json"
+    placed.write_text(placed.read_text(encoding="utf-8").replace("authored ground", "path_rider"),
+                      encoding="utf-8", newline="\n")
+    g = GI.card(GI.load("XTST", [str(tmp_path)]), storey=3.0)["lines"]["G10"]
+    assert (g["n"], g["models"], g["on_their_track"]) == (0, 1, 1)
+
+
 def test_g10_a_pack_with_no_ground_of_its_own_is_not_measured(tmp_path):
     c = GI.card(GI.load("XTST", _products(tmp_path)), storey=3.0)
     assert c["lines"]["G10"]["measured"] is False

@@ -29,10 +29,10 @@ FAIL in the control, ground 6-7 m over the bank) a skirt carried the bank's
 face down beside ground standing at the deck -- obj24614's walk 5 -> 20
 jags.  The ground's own datum
 holds it on the DEM (``solve/design_ground``: ground reaching the patch's
-edge); the deck's blend holds it under the bank's face (a ceiling), and under
-an author's deck the carve levels it, the cut's bank or else the survey
-(``constraints/deck_carve``; MEASURED KDFW: 207 of the 459 vertices it shares
-with the cut's cells lie 1 to 2.2 m under the survey, an open edge without it).  Each
+edge); the deck's blend holds it under the bank's face (a ceiling).  Beside an
+author's deck nothing past its ring is cut (owner RULINGS 2026-12-25a): the skirt
+there keeps the survey, but between two spans of one bridge, where it stays under
+their deck (``constraints/deck_carve``).  Each
 piece welds to the zone bands, the keep-outs and the deck's own corridor
 (its ground, walls and floor), stands off every other cell and the airside
 pavement by its frontage.  No airport is named

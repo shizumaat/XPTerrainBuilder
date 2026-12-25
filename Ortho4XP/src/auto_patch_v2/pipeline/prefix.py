@@ -1,15 +1,15 @@
 """THE BUILD'S PREFIX, ONE NAMED FUNCTION (stage-cache spec §4b.3, §10 step
-8): planar → flat site → the preferred road profile → the target channels
-→ the shape stage → the constraint generators → the jetway strips → the
-hold binding, for one classification.
+8): planar → flat site → the preferred road profile → the shifts of a pack's
+authored ground → the target channels and the shape stage (one record) → the
+constraint generators → the jetway strips → the hold binding, for one
+classification.
 
 The main pass runs it on the build's classification through the build's
 cache (``pipeline/front_cache.py``; the constraint and jetway-strip records
 of ``pipeline/constraint_records.py``); the ribbon-free pass
-(``stage_one_map.stage_one_problem``) and the late stage's derives
-(``late_stage``) run it on another classification through the SAME records,
-each keyed by its own classification and map (spec §4b.3, a
-:class:`Deriver` holding the cache); ``tools/v2_solve_replay.py`` runs it
+(``stage_one_map.stage_one_problem``) runs it on another classification
+through the SAME records, keyed by its own classification and map (spec
+§4b.3, a :class:`Deriver` holding the cache); ``tools/v2_solve_replay.py`` runs it
 with no cache.  The main pass says its lines; a re-run is silent."""
 from __future__ import annotations
 
@@ -118,10 +118,25 @@ def _run(cache, law, stage: str, inputs: _t.Callable[[], dict], fn, view=None):
     return fn(law) if cache is None else cache.run(stage, inputs(), fn, view=view)
 
 
-def _channels(icao: str, pm, law, law_c, airport, road_profiles, road_rep, road_s: float,
-              lrep, out: _t.Callable[[str], None]) -> tuple[_t.Any, list]:
-    """THE TARGET CHANNELS in their order, and their lines: ``(pm, the §50.4
-    yielded-runway records)``; the reports go into ``lrep``."""
+def _road_line(icao: str, road_rep: dict, road_s: float) -> str:
+    """The road-profile stage's line."""
+    rs = road_rep["profiles"]
+    return (f"[{icao}] road profile {road_s:.2f} s  ways {rs['ways']} "
+            f"(osm {rs['ways_by_kind'].get('osm', 0)}, route {rs['ways_by_kind'].get('route', 0)}, "
+            f"axis {rs['ways_by_kind'].get('axis', 0)})"
+            f"  stations {rs['stations']}  clamped {rs['clamped_stations']} "
+            f"(max lift {rs['max_lift_m']:.2f} m, cut {rs['max_cut_m']:.2f} m)  cap {rs['cap']:.3f}"
+            f"  vertices {road_rep['vertices']}  preferred {road_rep['preferred']}"
+            f"  DEM fallback {road_rep['dem_fallback']}"
+            f"  off-DEM {road_rep['preferred_off_dem']} (max {road_rep['max_preferred_shift_m']:.2f} m)")
+
+
+def _channels(icao: str, pm, law, airport, road_profiles, out: _t.Callable[[str], None]
+              ) -> tuple[_t.Any, dict, list]:
+    """THE TARGET CHANNELS in their order, and their lines: ``(pm, their
+    reports by name (``PrefixRecord.reports``), the §50.4 yielded-runway
+    records)``."""
+    reports: dict[str, dict] = {}
     # THE RUNWAY PROFILE (RULINGS 2026-09-08d (1) / 09-10q/10r/10t (3), spec
     # §21; ``constraints/runway_chord.py``): every runway-family vertex of a
     # two-pin runway takes the TARGET PROFILE at weight ``[design] chord`` —
@@ -129,8 +144,8 @@ def _channels(icao: str, pm, law, law_c, airport, road_profiles, road_rep, road_
     # straight chord where the DEM frame is degraded.  The DEM fit stays for
     # every other role.
     chord_rep: ChordReport = {}
-    pm = with_runway_chord(pm, law_c, airport, chord_rep)
-    lrep.runway_chord = dict(chord_rep)
+    pm = with_runway_chord(pm, law, airport, chord_rep)
+    reports["runway_chord"] = dict(chord_rep)
     out(f"[{icao}] runway profile (08d-1/10t-3): target {chord_rep.get('target_kind', '-')} "
          f"(window {chord_rep.get('window_m', 0.0):.0f} m, {chord_rep.get('runways_trend', 0)} trend / "
          f"{chord_rep.get('runways_chord', 0)} chord"
@@ -177,8 +192,8 @@ def _channels(icao: str, pm, law, law_c, airport, road_profiles, road_rep, road_
     # taxi_trend``.  Fitted AFTER the runway profile, because a chain's
     # runway contact is pinned to the runway's own target.
     tt_rep: TaxiTrendReport = {}
-    pm = with_taxi_trend(pm, law_c, airport, tt_rep)
-    lrep.taxi_trend = dict(tt_rep)
+    pm = with_taxi_trend(pm, law, airport, tt_rep)
+    reports["taxi_trend"] = dict(tt_rep)
     out(f"[{icao}] taxi profile (10v-1): {tt_rep.get('chains', 0)} chains "
          f"({tt_rep.get('chains_without', 0)} without a fit) "
          f"window {tt_rep.get('window_m', 0.0):.0f} m  vertices "
@@ -195,8 +210,8 @@ def _channels(icao: str, pm, law, law_c, airport, road_profiles, road_rep, road_
     # because a vertex the taxi chain already holds takes no second
     # authority.
     at_rep: ApronTrendReport = {}
-    pm = with_apron_trend(pm, law_c, airport, at_rep)
-    lrep.apron_trend = dict(at_rep)
+    pm = with_apron_trend(pm, law, airport, at_rep)
+    reports["apron_trend"] = dict(at_rep)
     out(f"[{icao}] apron surface (10ar): {at_rep.get('bodies', 0)} bodies on the "
          f"ground's 2-D TREND ({at_rep.get('vertices', 0)} vertices, "
          f"{at_rep.get('samples', 0)} DEM cells, fit "
@@ -216,8 +231,8 @@ def _channels(icao: str, pm, law, law_c, airport, road_profiles, road_rep, road_
     # trend channels are WITHDRAWN, not outweighed.  Runs AFTER both are
     # published, so neither claim is re-opened by the other's absence.
     er_rep: dict = {}
-    pm = withdraw_trend_over_reach(pm, law_c, airport, er_rep)
-    lrep.eat_reach = dict(er_rep)
+    pm = withdraw_trend_over_reach(pm, law, airport, er_rep)
+    reports["eat_reach"] = dict(er_rep)
     if er_rep.get("pins"):
         out(f"[{icao}] EAT ramp reach (13aa/§36-5): {er_rep.get('pins', 0)} pinned feet on "
              f"{len(er_rep.get('feet', []))} loop(s), reach "
@@ -237,24 +252,15 @@ def _channels(icao: str, pm, law, law_c, airport, road_profiles, road_rep, road_
     # the core's soft road fit for every vertex it governs — the ONE
     # superseding site.  The rows are ``constraints/road_ramp.py``'s.
     ramp_rep: dict = {}
-    pm = with_road_ramp(pm, law_c, airport, ramp_rep, road_profiles,
+    pm = with_road_ramp(pm, law, airport, ramp_rep, road_profiles,
                         service=load_rules().service)
     # §37 (9) THE COVERAGE-EDGE JOIN (owner RULINGS 2026-09-13be): the core
     # levels the road OUTSIDE the coverage and not inside it, so where a
     # way leaves, the patch takes the ribbon's own altitude there.
     join_rep: dict = {}
-    pm = with_road_coverage_join(pm, law_c, road_profiles, join_rep)
+    pm = with_road_coverage_join(pm, law, road_profiles, join_rep)
     ramp_rep.update({f"join_{k}": v for k, v in join_rep.items()})
-    lrep.road_ramp = dict(ramp_rep)
-    rs = road_rep["profiles"]
-    out(f"[{icao}] road profile {road_s:.2f} s  ways {rs['ways']} "
-         f"(osm {rs['ways_by_kind'].get('osm', 0)}, route {rs['ways_by_kind'].get('route', 0)}, "
-         f"axis {rs['ways_by_kind'].get('axis', 0)})"
-         f"  stations {rs['stations']}  clamped {rs['clamped_stations']} "
-         f"(max lift {rs['max_lift_m']:.2f} m, cut {rs['max_cut_m']:.2f} m)  cap {rs['cap']:.3f}"
-         f"  vertices {road_rep['vertices']}  preferred {road_rep['preferred']}"
-         f"  DEM fallback {road_rep['dem_fallback']}"
-         f"  off-DEM {road_rep['preferred_off_dem']} (max {road_rep['max_preferred_shift_m']:.2f} m)")
+    reports["road_ramp"] = dict(ramp_rep)
     out(f"[{icao}] road ramps (§37 (6)): {ramp_rep.get('vertices', 0)} groundside-road "
          f"vertices from {ramp_rep.get('mouths', 0)} airside contacts at cap "
          f"{ramp_rep.get('cap') or 0.0:.3f} -> {ramp_rep.get('targets', 0)} targets "
@@ -271,19 +277,22 @@ def _channels(icao: str, pm, law, law_c, airport, road_profiles, road_rep, road_
     out(f"[{icao}] road {descent_line(ramp_rep)}")
     for _ln in deck_ramp_lines(ramp_rep, airport.frame.transformers()[1]):
         out(f"[{icao}]   {_ln}")
-    return pm, _yield_records
+    return pm, reports, _yield_records
 
 
 def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
                     say: _t.Callable[[str], None],
-                    of: _t.Mapping[int, float] | None = None) -> tuple:
+                    of: _t.Mapping[int, float] | None = None,
+                    kept: _t.Callable[[_t.Callable[[_t.Any], _t.Any]], _t.Any] | None = None
+                    ) -> tuple:
     """``(pm, airport)`` with every structure of the pack's authored ground at
     its shift and the thresholds it moved at their heights (``constraints/
     authored_ground``): the full map's shifts where stage 1's map is derived,
     the main pass's (``of``) on a later pass's map (its airport is the main
     pass's already), else the pack's record of this very state -- the tiles of
-    one airport build on ONE set of shifts -- else computed here and
-    recorded."""
+    one airport build on ONE set of shifts -- else as solved here, and
+    recorded.  ``kept(fn)``: ``fn(law)`` through the build's record of the
+    shifts, looked up before they are solved (``None``: solved)."""
     full = full_map()
     # (the walls the map was cut at; none in stage 1's: ``planar/build``)
     airport = _dc.replace(airport, retaining_walls=pm.authored_ground.retaining)
@@ -292,7 +301,9 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
         pm, airport = (_corrected(x, full.authored_ground.corrected) for x in (pm, airport))
     if full is not None or of is not None:
         return _authored.with_shift(pm, full.authored_shift if full is not None else of), airport
-    got = _authored.shifts(pm, law, airport)
+    def solve(lw):
+        return _authored.shifts(pm, lw, airport)
+    got = solve(law) if kept is None else kept(solve)
     of, ends, moves, off, how = _shift_record(got, law, airport, mod_cache_root)
     say(f"[{airport.icao}] authored ground: {got.line()} [shifts {how}]")
     land = {s.structure for s in airport.authored_ground.ground()}
@@ -381,7 +392,10 @@ def _of_record(have: _t.Mapping[str, _t.Any]) -> tuple:
             frozen(have["corrected"]))
 
 
-_REPORTS = ("runway_chord", "taxi_trend", "apron_trend", "eat_reach", "road_ramp")
+def _unclocked(got):
+    """What names a record of the shifts: them without their clocks."""
+    return _dc.replace(got, facts={k: v for k, v in got.facts.items()
+                                   if k not in ("routes_s", "lp_s")})
 
 
 def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
@@ -405,9 +419,10 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
     pulse (a re-run's own work).  ``targets(pm, airport, road profiles) -> pm``
     replaces the target channels and ``rows(cs) -> cs`` filters the constraint set (the replay
     tool's arms; ``None`` in a build).  ``after_channels(airport, pm)`` is
-    called once the target channels have run — the airport with its
-    flat-site verdict, the map with its decks and deck anchors final (the
-    build starts stage 1's derive there, ``pipeline/stage_one_ahead``).
+    called once the shape stage's record is served or made (the target
+    channels are part of it) — the airport with its flat-site verdict, the
+    map with its decks and deck anchors final (the build starts stage 1's
+    derive there, ``pipeline/stage_one_ahead``).
     ``authored_shift``: the main pass's shifts, for a later pass's map."""
     icao = icao or airport.icao
     say = out or (lambda m: None)
@@ -476,40 +491,44 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
         lambda lw: preferred_road_z(airport, pm, lw, inputs.road_grade_limit,
                                     inputs.lane_width_m))
     pm = _dc.replace(pm, preferred_z=road_pref)
-    # the target channels below read the law the shape record is keyed on
-    law_c = cache.stage_law() if cache is not None else law
     wall["road_profile"] = time.perf_counter() - t
+    say(_road_line(icao, road_rep, wall["road_profile"]))
     t = time.perf_counter()
     if pm.authored_ground is not None:
         was = airport
-        pm, airport = authored_shifts(pm, law, airport, inputs.mod_cache_root, say,
-                                      authored_shift)
+        pm, airport = authored_shifts(
+            pm, law, airport, inputs.mod_cache_root, say, authored_shift,
+            # (the walls the map was cut at, which the airport takes there, are the
+            # planar record's)
+            kept=lambda fn: _run(cache, law, "channels", lambda: {
+                **common, "airport": ap_digest, "planar": cache.output_digest("planar"),
+                "road_profile": cache.output_digest("road_profile")}, fn, view=_unclocked))
         common["authored_shift"] = repr(sorted(pm.authored_shift.items()))
         if airport is not was and cache is not None:
             ap_digest = cache.airport_digest(airport, flat_site=cache.output_digest("flat_site"))
-    if targets is not None:
-        pm, yield_records = targets(pm, airport, road_profiles), []
-    else:
-        pm, yield_records = _channels(icao, pm, law, law_c, airport, road_profiles, road_rep,
-                                      wall["road_profile"], lrep, say)
-    wall["channels"] = time.perf_counter() - t
-    if after_channels is not None:
-        t = time.perf_counter()
-        after_channels(airport, pm)
-        wall["after_channels"] = time.perf_counter() - t
-    # THE SHAPE STAGE (owner RULINGS 2026-09-08k; ``pipeline/shapes.py``):
-    # the route bands, the withdraw set, the joint filter, the yield transform
+    wall["authored_shift"] = time.perf_counter() - t
+    # THE TARGET CHANNELS AND THE SHAPE STAGE (owner RULINGS 2026-09-08k;
+    # ``pipeline/shapes.py``: the route bands, the withdraw set, the joint
+    # filter, the yield transform), ONE record: the shape stage's map IS the
+    # channels', so a hit computes neither and says the lines of both
     t = time.perf_counter()
     tick("the shapes")
-    if planar_record is not None:
-        _cstate.install(pm.registries, planar_record)   # #840: the planar stage's record
+    wall["channels"] = 0.0
 
     def _shapes(lw):
+        t_c = time.perf_counter()
         lines: list[str] = []
-        return shape_stage(pm, lw, airport, cl, out=lines.append), lines
-    # keyed on what the target channels above were handed (their code is
-    # the ``channels`` digest of the shape record's key)
-    stage, shape_lines = _run(
+        if targets is not None:
+            on, reports, yields = targets(pm, airport, road_profiles), {}, []
+        else:
+            on, reports, yields = _channels(icao, pm, lw, airport, road_profiles, lines.append)
+        wall["channels"] = time.perf_counter() - t_c
+        if planar_record is not None:
+            _cstate.install(on.registries, planar_record)   # #840: the planar stage's record
+        return shape_stage(on, lw, airport, cl, out=lines.append), lines, reports, yields
+    # keyed on what the target channels are handed (their code is the
+    # ``channels`` digest of the shape record's key)
+    stage, shape_lines, reports, yield_records = _run(
         cache, law, "shapes",
         lambda: {**common, "airport": ap_digest, "planar": cache.output_digest("planar"),
                  "road_profile": cache.output_digest("road_profile"),
@@ -520,8 +539,14 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
         cache.close()
     for ln in shape_lines:
         say(ln)
+    for name, rep in reports.items():
+        setattr(lrep, name, rep)
     pm = stage.pm
-    wall["shapes"] = time.perf_counter() - t
+    wall["shapes"] = time.perf_counter() - t - wall["channels"]
+    if after_channels is not None:
+        t = time.perf_counter()
+        after_channels(airport, pm)
+        wall["after_channels"] = time.perf_counter() - t
     t = time.perf_counter()
     tick("generating the law constraints")
     seam_yielded: list = []
@@ -560,7 +585,7 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
     return PrefixRecord(
         airport=airport, planar_pm=planar_pm, pstats=pstats, planar_record=planar_record,
         flat_how=flat_how, road_rep=road_rep, road_profiles=road_profiles,
-        reports={k: getattr(lrep, k, None) for k in _REPORTS},
+        reports=reports,
         yield_records=yield_records, stage=stage, pm=pm, cs=cs, counts=counts,
         gwalls=gwalls, seam_yielded=seam_yielded, strips=strips,
         hold=hold, wall=wall,
@@ -587,7 +612,7 @@ def _say_constraints(icao: str, stage, cs, counts: dict, gwalls: dict, wall_s: f
 
 class Deriver:
     """A ``derive(cl) -> (pm, cs, strips, hold)`` over :func:`run_prefix`
-    (silent) for ``stage_one_problem`` and the late stage; ``last`` is the
+    (silent) for ``stage_one_problem``; ``last`` is the
     last run's :class:`PrefixRecord`.  With the build's ``cache`` (and its
     ``common`` inputs) every run goes through the records, keyed by its
     own classification, and is reported as ``<stage>@prefix<n>`` (spec

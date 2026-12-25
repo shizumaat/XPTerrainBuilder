@@ -15,8 +15,8 @@ holds no more entries than there are live maps (issue #412; the pattern
 
 ONE VALUE PER CONTENT (#2206; owner RULINGS 2026-11-24d: "recomputing
 anything whose inputs did not change is the defect").  A build derives its
-prefix more than once -- the main pass on the base classification, the
-late stage on the full one -- and a derivation whose inputs are EQUAL in
+prefix more than once -- the main pass on the base classification,
+stage 1 on the one without its ribbons -- and a derivation whose inputs are EQUAL in
 both (the map's taxi stretches, which no gap piece, pad road or car lot
 touches) is the same value both times.  :class:`ContentSlots` hands back
 the object built for content EQUAL to the asked one -- keyed by the

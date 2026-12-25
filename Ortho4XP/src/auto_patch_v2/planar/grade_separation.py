@@ -41,8 +41,8 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import linemerge
 from shapely.strtree import STRtree
 
-from ..airport.deck_signature import is_bridge_way, is_tunnel_way
-from ..airport.road_ways import mapped_width_m, road_ways
+from ..airport.deck_signature import is_bridge_way
+from ..airport.road_ways import mapped_level, mapped_width_m, road_ways
 from ..classify.pad_cut_corridor import is_covered
 from ..classify.rules import load_rules
 from ..geom.ramp_grade import WAY_STEP_M
@@ -52,7 +52,7 @@ from ..model.deck_ends import way_of_ref
 from ..model.grade_separation import RoadCrossing, road_key
 from ..model.planar import OSM_RIBBON_FEEDS, PlanarMap
 
-__all__ = ["graded_ways", "mapped_level", "road_crossings"]
+__all__ = ["graded_ways", "road_crossings"]
 
 #: the survey reads this far along a road past the other's edge (m)
 _READ_M = 20.0
@@ -63,19 +63,6 @@ _ALONG_COS = 0.8
 #: a face runs along a centreline where this share of it lies within the
 #: carriageway half width plus a lane of the line
 _ALONG_SHARE = 0.75
-
-
-def mapped_level(tags: _t.Mapping[str, str], law: Law) -> int:
-    """The way's mapped level: its ``layer``, else +1 for a bridge, -1 for
-    a bore, 0."""
-    try:
-        return int(str(tags.get("layer", "")).strip())
-    except ValueError:
-        pass
-    if is_bridge_way(tags):
-        return 1
-    tn = law.tables.structures.tunnel
-    return -1 if is_tunnel_way(tags, tn.admitted_values) else 0
 
 
 def graded_ways(airport, law: Law, ground=None) -> list[tuple]:

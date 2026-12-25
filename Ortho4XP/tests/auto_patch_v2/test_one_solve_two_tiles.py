@@ -18,6 +18,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import json
 import multiprocessing
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -28,7 +29,7 @@ from auto_patch_v2.airport import authored_ground as AG
 from auto_patch_v2.airport import authored_links as AL
 from auto_patch_v2.airport import dsf as S
 from auto_patch_v2.airport import partition_cache as PC
-from auto_patch_v2.airport.load import Inputs, load_with_report, tiles_of
+from auto_patch_v2.airport.load import Inputs, LoadReport, load_with_report, tiles_of
 from auto_patch_v2.airport.tile_rows import for_tile
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import OsmWay
@@ -193,9 +194,13 @@ LIGHT: dict[str, "frozenset[str] | None"] = {
     "airport/authored_links.py": frozenset(("reads", "_objects")),
     "airport/file_readings.py": frozenset(("file_shas", "_file_sha")),
     "airport/obj8.py": frozenset(("library_index_path", "read_library_index")),
+    # (the mapped ways ended at his ground, MEASURED KPHX: 0.2 s over 9,713 ways)
+    "airport/road_ways.py": frozenset(("off_ground",)),
+    "airport/underside_grid.py": frozenset(("ways_off",)),
     "geom/authored_ground.py": frozenset((
-        "Ground.__getstate__", "Ground.moving", "Ground.of", "Ground.plan", "Shape.__getstate__",
-        "Shape.polygon", "_fields_of")),
+        "Ground.__getstate__", "Ground.ground", "Ground.moving", "Ground.of", "Ground.on_road",
+        "Ground.plan", "Shape.__getstate__", "Shape.key", "Shape.line", "Shape.polygon",
+        "_fields_of")),
 }
 
 
@@ -294,7 +299,8 @@ def _keep(root: Path, **changed) -> str:
     pack = type("P", (), {"name": "Made up", "root": str(p)})
     keep("authored_ground", pack, dem,
          lambda: AL.reads(ground, str(p), texts, frame, ways, taxi),
-         lambda law_, dem_: AL.derived("TEST", ground, str(p), texts, to_xy, dem_, ways, taxi, law_))
+         lambda law_, dem_: AL.derived(
+             "TEST", ground, str(p), texts, to_xy, dem_, ways, taxi, law_))
     return keep.stages["authored_ground"]["state"]
 
 
@@ -351,3 +357,157 @@ def test_what_the_machine_measured_is_no_input(tmp_path, monkeypatch):
         keep("authored_ground", pack, None, lambda: {"a": 1},
              lambda _law, _dem: (jobs._read_peaks(), []))
         assert keep.stages["authored_ground"]["state"] == state
+
+
+# ── the shifts and the target channels (lrecords 2026-12-24) ──────────────
+
+class _Asked(Exception):
+    """The build got as far as its prefix."""
+
+
+@pytest.fixture(scope="module")
+def asked(tmp_path_factory):
+    """What a build of the made-up airport hands its prefix: ``(airport, with its own
+    survey; classification; inputs; pack)``."""
+    from auto_patch_v2.pipeline.build import build as run_build
+    tmp = tmp_path_factory.mktemp("asked")
+    AW.models(AW.pack(tmp, AW.outlined()))
+
+    def stop(airport, cl, _law, inputs, pack, *_a, **_kw):
+        raise _Asked(airport, cl, inputs, pack)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(sys.modules[run_build.__module__], "run_prefix", stop)
+        with pytest.raises(_Asked) as got:
+            AW.build(tmp, mp, doc=AW.outlined())
+    return got.value.args
+
+
+def _prefix(asked, root: Path, *, law=None, **changed) -> dict:
+    """The prefix on the records in ``root``, the airport's fields ``changed``."""
+    from auto_patch_v2.airport.stage_cache import content_digest
+    from auto_patch_v2.pipeline.front_cache import FrontCache
+    from auto_patch_v2.pipeline.prefix import run_prefix
+    airport, cl, inputs, pack = asked
+    law = law or Law.for_airport("TEST")
+    airport = _dc.replace(airport, **changed)
+    fc = FrontCache("TEST", airport, law, enabled=True, mod_cache_root=str(root))
+    airport = fc.airport(airport)
+    fc.window(True)
+    lines: list[str] = []
+    pre = run_prefix(airport, cl, law, _dc.replace(inputs, mod_cache_root=str(root)), pack, fc,
+                     common=fc.common_inputs(None, None), cl_digest=fc.digest(cl),
+                     lrep=LoadReport(), out=lines.append)
+    fc.finish()
+
+    def clockless(v):
+        return {k: clockless(w) for k, w in v.items() if not str(k).endswith("_s")} \
+            if isinstance(v, dict) else v
+    return {"states": {s: r["state"] for s, r in fc.report["stages"].items()},
+            "shift": dict(pre.pm.authored_shift), "lines": lines,
+            "same": [content_digest([getattr(pre.pm, f.name) for f in _dc.fields(pre.pm)]),
+                     content_digest(tuple(pre.cs.rows())),
+                     content_digest(clockless(pre.reports)), content_digest(pre.yield_records)]}
+
+
+@pytest.fixture(scope="module")
+def first_tile(asked, tmp_path_factory):
+    """``(the records of the first tile's prefix, what it made)``."""
+    root = tmp_path_factory.mktemp("first")
+    return root, _prefix(asked, root)
+
+
+@pytest.fixture
+def kept(first_tile, tmp_path):
+    """A copy of those records for one test, and what the prefix made."""
+    shutil.copytree(first_tile[0], tmp_path / "kept")
+    return tmp_path / "kept", first_tile[1]
+
+
+def _never(*_a, **_kw):
+    raise AssertionError("computed again")
+
+
+def test_the_second_tile_solves_no_shift_and_computes_no_channel(asked, kept, monkeypatch):
+    """KPHX, December 2026: every record served the second tile, and 95 s of shifts and
+    channels were computed beside them and thrown away."""
+    from auto_patch_v2.constraints import authored_ground as own
+    from auto_patch_v2.pipeline import prefix
+    root, first = kept
+    assert (first["states"]["channels"], first["states"]["shapes"]) == ("miss", "miss")
+    monkeypatch.setattr(own, "shifts", _never)
+    monkeypatch.setattr(prefix, "_channels", _never)
+    second = _prefix(asked, root)
+    assert set(second["states"].values()) == {"hit"}
+    assert second["same"] == first["same"] and second["shift"] == first["shift"]
+
+    def said(run):               # (the clocks and the state of the shifts' own file)
+        return [re.sub(r"\d+\.\d+ s\b|\[shifts \w+\]", "T", ln) for ln in run["lines"]]
+    assert said(second) == said(first)
+    assert any("runway profile" in ln for ln in second["lines"])
+
+
+def _law_with(at: str, value) -> Law:
+    """The airport's law with the figure at the dotted path ``at`` of its tables."""
+    def put(node, path):
+        return value(node) if not path else _dc.replace(
+            node, **{path[0]: put(getattr(node, path[0]), path[1:])})
+    law = Law.for_airport("TEST")
+    return _dc.replace(law, tables=put(law.tables, at.split(".")))
+
+
+@pytest.mark.parametrize("change", [
+    "a threshold", "the survey under a runway", "a law value of the shifts",
+    "a law value of the channels", "one shift", "the code"])
+def test_a_changed_input_solves_the_shifts_or_the_channels_again(asked, kept, tmp_path,
+                                                                 monkeypatch, change):
+    """A wrong hit is worse than a miss, and no record made before serves the change."""
+    from auto_patch_v2.constraints import authored_ground as own
+    (root, first), how, both = kept, {}, True
+    airport = asked[0]
+    if change == "a threshold":
+        rw = airport.runways[0]
+        how = {"runways": (_dc.replace(rw, ends=(_dc.replace(
+            rw.ends[0], threshold_elev_m=AW.FIELD + 0.2), rw.ends[1])),
+            *airport.runways[1:])}
+    elif change == "the survey under a runway":
+        (x0, y0), (x1, y1) = (e.xy for e in airport.runways[0].ends)
+        x, y = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+        how = {"dem": AW.Dem((*airport.dem.boxes, (x - 15.0, y - 15.0, x + 15.0, y + 15.0, 0.5)))}
+    elif change == "a law value of the shifts":
+        how = {"law": _law_with("emit.design.runway_profile_window_m", lambda v: v + 1.0)}
+    elif change == "a law value of the channels":
+        how = {"law": _law_with("emit.design.taxi_trend_face_reach_m", lambda v: v + 1.0)}
+        both = False
+    elif change == "one shift":
+        real = own.shifts
+
+        def moved(*args):
+            got = real(*args)
+            k = min(got.of)
+            return _dc.replace(got, of={**got.of, k: got.of[k] + 0.05})
+        monkeypatch.setattr(own, "shifts", moved)
+        for f in (*root.rglob("o4_*channels*"), *root.rglob("o4_authored_shift_*")):
+            f.unlink()
+    else:
+        real = SCODE.runtime_digests()
+        monkeypatch.setattr(SCODE, "runtime_digests", lambda: {**real, "channels": "0" * 64})
+    got = _prefix(asked, root, **how)
+    assert got["states"]["shapes"] != "hit"
+    assert (got["states"]["channels"] != "hit") is both
+    # what it made is what no record at all gives
+    clean = _prefix(asked, tmp_path / "clean", **how)
+    assert got["same"] == clean["same"] and got["shift"] == clean["shift"]
+    if change == "one shift":
+        assert got["shift"] != first["shift"] and got["same"] != first["same"]
+
+
+@pytest.mark.parametrize("stage", ["channels", "shapes"])
+def test_a_broken_record_is_made_again(asked, kept, stage):
+    root, first = kept
+    (path,) = root.rglob(f"o4_stage_TEST_{stage}_*.cache")
+    raw = path.read_bytes()
+    path.write_bytes(raw[:-40] + b"\0" * 40)
+    got = _prefix(asked, root)
+    assert got["states"][stage].startswith("refused: ")
+    assert got["same"] == first["same"] and got["shift"] == first["shift"]
+    assert set(_prefix(asked, root)["states"].values()) == {"hit"}

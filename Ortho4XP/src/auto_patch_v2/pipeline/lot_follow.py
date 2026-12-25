@@ -6,7 +6,7 @@ may not import ``constraints``, M0 §1; ``solve/follow_stage`` runs it).
 THE FOLLOWERS: every vertex of a lot a declared wall terrace stands over
 (``PlanarMap.road_terrace['lot_level']['lots']``, ``airport/lot_level``)
 LESS every vertex another face
-carries — the late stage's held rule (``stage_one_map.late_followers``): a
+carries — the late stage's held rule (``late_append.unknowns``): a
 pad, a road, an airside face, a neighbouring lot keeps the level stage 2
 gave it and the lot grades up to it.  Everything else is a constant at its
 stage-2 level.

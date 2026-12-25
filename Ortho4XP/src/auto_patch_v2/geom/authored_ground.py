@@ -387,9 +387,17 @@ class Ground:
     #: the pads that are ours, under models he shaped no ground for
     #: (``airport/underside_grid``)
     added: frozenset = frozenset()
-    #: those of them on a level a mapped road runs on, a storey down
-    #: (``planar/author_pads``)
+    #: those of them on a level a mapped road runs on, a storey down: a trench's
+    #: floor (``airport/underside_grid.among``)
     roads: frozenset = frozenset()
+    #: what of his ground and of our pads is on a level the complex gives the ground
+    #: among its objects (``airport/underside_grid.among``), by number
+    levels: frozenset = frozenset()
+    #: the walls such a level ends at, in plan: no road comes in through one
+    shut: _t.Any = None
+    #: his ramps, roads, banks and cuts between the walls of his models, by
+    #: :attr:`Shape.key` (``airport/authored_ground._lies_between_walls``)
+    between: frozenset = frozenset()
     #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
     pads: tuple = ()
     #: the ends of the bridges he drew as models that a taxiway runs over, or a

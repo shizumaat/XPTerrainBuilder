@@ -149,15 +149,3 @@ def test_a_rewrite_moves_the_lock_by_at_most_its_give(law):
     got = stage_two_levels({0: 10.0, 1: 10.0, 2: 10.0},
                            {"stage2_fixed": {0: 13.0, 1: 10.2, 3: 7.0}, "stage2_free": [2]}, law)
     assert got == {0: 10.5, 1: 10.2, 3: 7.0}
-
-
-def test_a_follower_inside_a_cut_takes_the_cuts_level(law):
-    """The last stage derives its rows anew: the bore's old floor and not the
-    cut that took it over."""
-    from auto_patch_v2.pipeline.car_lot_stage import carry_cut
-    base = {"pm": NS(vertices={7: NS(xy=(1.0, 2.0))}),
-            "levels": [Pin(7, 90.0, CUT), Pin(7, 96.0, HIS)]}
-    late = NS(vertices={0: NS(xy=(1.0, 2.0), dem_z=100.0)})
-    floor = Pin(0, 95.0, Source("structures", "tunnel.mouth_depth_m", ()))
-    cs = ConstraintSet(pins=(floor, *carry_cut(base, late)))
-    assert _reduce(late, cs, law).fixed[0][1] == 90.0

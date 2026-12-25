@@ -7,8 +7,9 @@ only download what we need and enhance those areas").
 The base elevation (90 m) says which 0.1 degree cells hold steep ground at
 all; those are read at 10 m, and the blocks of about 250 m whose 10 m ground
 is steep become the areas to fetch at 1 m, at most :data:`MOST_BLOCKS` a
-tile: first where the steep ground starts at gentle ground (a mesa's rim, a
-gully), then plain steep mountainsides.  Knife-edge ridges count against a block: finer
+tile: first near an airport, where it is seen from low down, and there first
+where the steep ground starts at gentle ground (a mesa's rim, a gully), then
+plain steep mountainsides.  Knife-edge ridges count against a block: finer
 data makes them look worse, not better (owner 2026-12-24, Na Pali).
 
 This module only PICKS.  The cells are the coastline band's and the approach
@@ -73,10 +74,19 @@ def _index_path(tile):
                         "sharp_ground.json")
 
 
-def _rule(tile):
+def _near_airports(tile, dico_airports):
+    """The 0.1 degree cells the approach rings read at their finest class:
+    within 10 km of an airport."""
+    plan = LEVEL.resolve_approach_ring_plan(tile, dico_airports)
+    finest = LEVEL.approach_rung_ladder()[0].label
+    return sorted({(cell["column"], cell["row"]) for cell in plan["cells"]
+                   if cell["reach_ring"] == finest}) if plan else []
+
+
+def _rule(tile, near):
     """What the pick depends on: another rule picks again."""
     return repr((ROUGH_DEG, ROUGH_M2, STEEP_DEG, STEEP_M2, GENTLE_DEG, EDGE_M,
-                 BLOCKS, MOST_BLOCKS, MARGIN_M, COARSEST_FINE_M,
+                 BLOCKS, MOST_BLOCKS, MARGIN_M, COARSEST_FINE_M, near,
                  getattr(tile, "airport_elevation_providers", "auto")))
 
 
@@ -261,7 +271,7 @@ def _read_index(tile):
         return {}
 
 
-def ensure(tile):
+def ensure(tile, dico_airports):
     """Pick the tile's sharp ground and fetch what is not held of it, once
     per rule; returns the number of 1 m cells held.  After a source's failure
     the next build asks again."""
@@ -271,7 +281,8 @@ def ensure(tile):
         return 0
     index = _read_index(tile)
     folder = FNAMES.coastline_band_directory(tile.lat, tile.lon)
-    if index.get("rule") == _rule(tile) and all(
+    near = _near_airports(tile, dico_airports)
+    if index.get("rule") == _rule(tile, near) and all(
             os.path.isfile(os.path.join(folder, name))
             for name in index["cells"]):
         return len(index["cells"])
@@ -292,11 +303,11 @@ def ensure(tile):
         looks = list(pool.map(
             lambda cell: _look(tile, *cell, scale, outcomes, failed), rough))
         found = sorted((
-            (-look[0][at], -look[1][at], *cell, *at)
+            (cell not in near, -look[0][at], -look[1][at], *cell, *at)
             for (cell, look) in zip(rough, looks, strict=True)
             if look is not None
             for at in zip(*numpy.nonzero(look[1] >= STEEP_M2), strict=True)))
-        picked = [entry[2:] for entry in found[:MOST_BLOCKS]]
+        picked = [entry[3:] for entry in found[:MOST_BLOCKS]]
         area = _areas(tile, picked, scale)
         wanted = [(column, row, part) for column in range(10)
                   for row in range(10)
@@ -322,7 +333,7 @@ def ensure(tile):
                   % len(failed))
     with open(_index_path(tile), "w", encoding="utf-8", newline="\n") as out:
         json.dump({
-            "rule": None if failed else _rule(tile), "area": area.wkt,
+            "rule": None if failed else _rule(tile, near), "area": area.wkt,
             "cells": [os.path.basename(path) for path in held],
             "blocks": len(picked), "blocks_left_out": len(found) - len(picked),
             "checked": datetime.date.today().isoformat()}, out, indent=2)

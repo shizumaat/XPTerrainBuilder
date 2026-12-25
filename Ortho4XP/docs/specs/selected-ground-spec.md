@@ -68,7 +68,11 @@ rock should get it around those cliff edges".
 - Blocks of 250 m with 1,000 m2 over 50 degrees in the 10 m data, less their
   knife edges (the ridge rule above), are fetched at 1 m with 100 m around
   them, at most 250 a tile. The log says how many were left out.
-- First come the blocks with the most steep ground within 30 m of gentle
+- First come the blocks in the 0.1 degree cells the approach rings read at 10 m
+  (within 10 km of an airport), where cliffs are seen from low down: on the
+  Billings tile the canyon at the south edge took all 250 places and the 55
+  blocks of the rims by the airport got none.
+- Of each group, first come those with the most steep ground within 30 m of gentle
   ground (under 15 degrees): a mesa's rim, a gully's lip. The Medford tile has
   1,316 steep blocks, nearly all mountainsides; by steepness alone Table Rocks
   got 4 of their 25, by this 22. It orders and does not refuse: as a refusal

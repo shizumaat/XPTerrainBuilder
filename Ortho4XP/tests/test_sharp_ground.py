@@ -65,6 +65,7 @@ def tile(monkeypatch, tmp_path):
     monkeypatch.setattr(SHARP.DEM, "DEM", lambda *a, **k: None)
     monkeypatch.setattr(SHARP, "_rough_cells", lambda dem, scale: [(3, 4)])
     monkeypatch.setattr(INSETS, "baked_inset_boxes", lambda tile: [])
+    monkeypatch.setattr(LEVEL, "resolve_approach_ring_plan", lambda *_: None)
     score = numpy.zeros((SHARP.BLOCKS, SHARP.BLOCKS))
     score[0, 0] = 5000.0            # the north-west corner of the cell
     score[20, 20:23] = (3000.0, 2000.0, 10.0)
@@ -86,22 +87,44 @@ def tile(monkeypatch, tmp_path):
 
 def test_only_the_sharp_blocks_are_fetched_and_only_once(tile):
     # the corner block's margin reaches into three more cells
-    assert SHARP.ensure(tile) == 4
+    assert SHARP.ensure(tile, {}) == 4
     assert {cell[:2] for cell in tile.asked} == {
         (3, 4), (2, 4), (3, 5), (2, 5)}
     (area,) = [cell[2] for cell in tile.asked if cell[:2] == (3, 4)]
     assert area.contains(shapely.Point(-109.6988, 40.4988))
     assert area.contains(shapely.Point(-109.6488, 40.4488))
     assert area.area < 0.0001
-    assert SHARP.ensure(tile) == 4 and len(tile.asked) == 4
+    assert SHARP.ensure(tile, {}) == 4 and len(tile.asked) == 4
 
 
 def test_the_sharpest_blocks_come_first(tile, monkeypatch):
     monkeypatch.setattr(SHARP, "MOST_BLOCKS", 1)
-    SHARP.ensure(tile)
+    SHARP.ensure(tile, {})
     area = shapely.union_all([cell[2] for cell in tile.asked])
     assert area.contains(shapely.Point(-109.6988, 40.4988))
     assert not area.intersects(shapely.Point(-109.6488, 40.4488))
+
+
+def test_a_gentler_cliff_by_an_airport_comes_before_a_far_canyon(
+        tile, monkeypatch):
+    # Billings, 2026-12-25: a canyon 80 km off took all 250 places and the
+    # rims beside the airport got none
+    canyon, rims = numpy.zeros((2, SHARP.BLOCKS, SHARP.BLOCKS))
+    canyon[20, 20], rims[20, 20] = 9000.0, 2000.0
+    looks = {(3, 4): (canyon, canyon), (6, 7): (rims, rims)}
+    monkeypatch.setattr(SHARP, "_rough_cells", lambda dem, scale: list(looks))
+    monkeypatch.setattr(SHARP, "_look",
+                        lambda tile, column, row, *_: looks[column, row])
+    monkeypatch.setattr(SHARP, "MOST_BLOCKS", 1)
+    SHARP.ensure(tile, {})
+    assert {cell[:2] for cell in tile.asked} == {(3, 4)}
+    tile.asked.clear()
+    # an airport's elevation arrived since: the tile picks again
+    monkeypatch.setattr(LEVEL, "resolve_approach_ring_plan", lambda *_: {
+        "cells": [{"column": 6, "row": 7, "reach_ring": "ring1"},
+                  {"column": 3, "row": 4, "reach_ring": "ring2"}]})
+    SHARP.ensure(tile, {})
+    assert {cell[:2] for cell in tile.asked} == {(6, 7)}
 
 
 def test_an_airports_own_lidar_is_left_out(tile, monkeypatch):
@@ -110,16 +133,16 @@ def test_an_airports_own_lidar_is_left_out(tile, monkeypatch):
     monkeypatch.setattr(INSETS, "baked_inset_boxes", lambda tile: [
         ((-109.72, 40.48, -109.68, 40.52), 1.0, "a.tif"),
         ((-109.7, 40.4, -109.6, 40.5), 10.0, "b.tif")])
-    assert SHARP.ensure(tile) == 1
+    assert SHARP.ensure(tile, {}) == 1
     assert not tile.asked[0][2].intersects(shapely.Point(-109.6988, 40.4988))
 
 
 def test_a_source_that_failed_is_asked_again(tile):
     tile.fails.append("cell")
-    SHARP.ensure(tile)
+    SHARP.ensure(tile, {})
     tile.fails.clear()
     before = len(tile.asked)
-    SHARP.ensure(tile)
+    SHARP.ensure(tile, {})
     assert len(tile.asked) == 2 * before
 
 

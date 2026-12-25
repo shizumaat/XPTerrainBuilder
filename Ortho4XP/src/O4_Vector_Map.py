@@ -1751,7 +1751,7 @@ def _fetch_tile_frame(tile, dico_airports):
     ELEVATION_LEVEL.ensure_approach_rings(tile, dico_airports)
     # 1 m data where the rough data shows cliffs, after the insets and the
     # rings it reads (docs/specs/selected-ground-spec.md).
-    SHARP.ensure(tile)
+    SHARP.ensure(tile, dico_airports)
 
 
 def _record_coarsened_rings(tile):

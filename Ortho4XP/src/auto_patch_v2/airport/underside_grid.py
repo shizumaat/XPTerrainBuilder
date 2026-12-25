@@ -138,11 +138,14 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     x, y = (lo[k] + CELL_M * (np.arange(size[k]) + 0.5) for k in (0, 1))
     ours = ~shapely.contains_xy(own, *np.meshgrid(x, y, indexing="ij"))
     seam = _seam(ground, pts, reach)
-    order = np.argsort(home[of], kind="stable")
-    cuts = np.flatnonzero(np.diff(home[of][order])) + 1
     patch = ndimage.find_objects(lab)
+    # (a model's points lie together: its patch's are the runs of its models)
+    first = np.searchsorted(of, np.arange(len(home) + 1))
+    by = np.argsort(home, kind="stable")
+    by = by[first[by + 1] > first[by]]
     out = []
-    for mine in np.split(order, cuts):
+    for models in np.split(by, np.flatnonzero(np.diff(home[by])) + 1):
+        mine = np.concatenate([np.arange(first[m], first[m + 1]) for m in models])
         k = int(home[of[mine[0]]])
         a, b = i[mine], j[mine]
         box = (slice(a.min(), a.max() + 1), slice(b.min(), b.max() + 1))

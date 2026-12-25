@@ -637,10 +637,13 @@ def _flat_to_airside(planar: PlanarMap, law: Law, held: _t.Sequence,
         if not len(near):
             continue
         w = held[int(near[0])]
-        to = shapely.get_coordinates(shapely.shortest_line(p, w.upper_face))
-        if w.upper_face.distance(p) > min(w.reach, w.lower_face.distance(p)) or len(
-                walls.query(shapely.linestrings(to), predicate="crosses")):
+        ln = shapely.shortest_line(p, w.upper_face)
+        # (it ends on the wall's own face, by the last digit in the wall at times)
+        if ln.length > w.lower_face.distance(p) or any(
+                walls.geometries[i].intersection(ln).length > 1e-6
+                for i in walls.query(ln, predicate="crosses")):
             continue
+        to = shapely.get_coordinates(ln)
         row = carried(v, shapely.get_coordinates(p)[0], walls, ends, edges, reach, src)
         if row is None:
             continue

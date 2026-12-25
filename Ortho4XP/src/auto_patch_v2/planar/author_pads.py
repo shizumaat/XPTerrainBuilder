@@ -26,7 +26,6 @@ import shapely.affinity
 from shapely.ops import unary_union
 
 from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
-from ..airport.underside_grid import ON_LEVEL_M
 from ..airport.wall_sides import SideGround, sides_on_ground
 from ..classify.rules import load_rules
 from ..classify.sources import taxi_routes
@@ -93,7 +92,7 @@ def _banks_flat(g, airport, law: Law, level: float, notes: list[str]):
     for s in g.shapes:
         on = [low[i] for i in at.query(s.polygon, predicate="dwithin", distance=NEAR_M)] \
             if s.cls == "bank" and s.z and s.n not in g.added else []
-        z = [float(np.mean(q.z)) for q in on if abs(np.mean(q.z) - min(s.z)) <= ON_LEVEL_M]
+        z = [float(np.mean(q.z)) for q in on if abs(np.mean(q.z) - min(s.z)) <= level]
         if not z:
             out.append(s)
             continue
@@ -175,8 +174,8 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
             added.add(out[-1].n)
             for same in (roads, levels):
                 same.update({out[-1].n} if s.n in same else ())
-    out = _behind_walls(out, levels & added, walls)
-    for s, q, z in _under_his(out, added, walls):
+    out = _behind_walls(out, levels & added, walls, level)
+    for s, q, z in _under_his(out, added, walls, 0.5 * thick):
         n += 1
         out.append(Shape("pad", s.structure, n, q, z))
         added.add(n)
@@ -188,10 +187,10 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
                        levels=frozenset(levels))
 
 
-def _under_his(shapes: list, added: _t.Collection[int], walls) -> list[tuple]:
+def _under_his(shapes: list, added: _t.Collection[int], walls, step: float) -> list[tuple]:
     """``(his shape, a plan, its heights)`` of the parts of the walls that his own low
-    ground fronts and nothing of ours (``added``) lies under: at his height along
-    the wall's foot."""
+    ground fronts and nothing of ours (``added``) lies under, where the ``step`` up to
+    the upper side has room there: at his height along the wall's foot."""
     taken, out = unary_union([s.polygon for s in shapes if s.n in added]), []
     for s in shapes:
         if not s.z or s.kind not in ("pad", "floor") or s.cls == BURIED or s.derived \
@@ -205,6 +204,8 @@ def _under_his(shapes: list, added: _t.Collection[int], walls) -> list[tuple]:
                 continue
             free = _under(w, front).difference(unary_union([taken, s.polygon]))
             for q in hole_free_parts(free, _SAME_M):
+                if q.buffer(-0.5 * step).is_empty:
+                    continue
                 xy = shapely.get_coordinates(q.exterior)[:-1]
                 foot = shapely.line_interpolate_point(
                     w.lower_face, shapely.line_locate_point(w.lower_face, shapely.points(xy)))
@@ -214,19 +215,19 @@ def _under_his(shapes: list, added: _t.Collection[int], walls) -> list[tuple]:
     return out
 
 
-def _behind_walls(shapes: list, level: _t.Collection[int], walls) -> list:
+def _behind_walls(shapes: list, low: _t.Collection[int], walls, level: float) -> list:
     """``shapes`` without the pieces of a level of the complex that are left behind the
-    walls it ends at: pads of ours on it (``level``), one against the other, that come to the
+    walls it ends at: pads of ours on it (``low``), one against the other, that come to the
     upper side of such a wall and to no lower side (MEASURED KPHX 33.436240,-111.997500: a
     garage's slab runs on 10 m under the road behind its wall, and what of it was
     left there drew the road between it and the apron 5.6 m down)."""
-    k = [i for i, s in enumerate(shapes) if s.n in level]
+    k = [i for i, s in enumerate(shapes) if s.n in low]
     if not k or not walls:
         return shapes
     plans, z = [shapes[i].polygon for i in k], [float(np.mean(shapes[i].z)) for i in k]
     parent = list(range(len(k)))
     for i, j in shapely.STRtree(plans).query(plans, "dwithin", distance=NEAR_M).T.tolist():
-        if abs(z[i] - z[j]) <= ON_LEVEL_M:
+        if abs(z[i] - z[j]) <= level:
             parent[find_root(parent, i)] = find_root(parent, j)
     behind, before = set(), set()
     for side, of in ("upper", behind), ("lower", before):

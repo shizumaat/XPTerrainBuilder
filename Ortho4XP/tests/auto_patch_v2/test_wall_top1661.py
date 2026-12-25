@@ -345,6 +345,7 @@ def test_a_road_between_the_apron_and_a_wall_is_level_with_the_apron():
     apron, a lot past it too; the road at the wall's foot keeps its own level, and
     so does a pad of the pack."""
     import shapely
+    import shapely.affinity
     from auto_patch_v2.model.wall_reach import ON_GROUND
     wall = box(60.0, 0.0, 62.0, 40.0)
     line = WZ.RetainingLine(wall, 24.0, 6.0, {}, LineString([(60.0, 40.0), (60.0, 0.0)]),
@@ -370,6 +371,18 @@ def test_a_road_between_the_apron_and_a_wall_is_level_with_the_apron():
         on = {u: c for u, c in r.terms if u != v}
         assert r.follows == v and (r.lo, r.hi) == (0.0, 0.0) and sum(on.values()) == -1.0
         assert {xy[u][0] for u in on} == {45.0}
+    # (the line to the wall's own face may end in it by the last digit: KPHX, a third
+    # of the vertices went without a row)
+    turn = lambda g: shapely.affinity.rotate(g, 17.3, origin=(0, 0))  # noqa: E731
+    xyr = {v: turn(Point(p)).coords[0] for v, p in xy.items()}
+    pmr = types.SimpleNamespace(faces=faces, ring_vertices=lambda r: r, structures=(), vertices={
+        v: types.SimpleNamespace(xy=xyr[v], incident_faces=q.incident_faces)
+        for v, q in pm.vertices.items()})
+    wr = turn(wall)
+    got = RR._flat_to_airside(pmr, LAW, [line._replace(
+        poly=wr, upper_face=turn(line.upper_face), lower_face=turn(line.lower_face))],
+        xyr, shapely.STRtree([wr]))
+    assert set(got) == set(rows)
     # a wall read any other way, and a level the pack states: no row
     assert not RR._flat_to_airside(pm, LAW, [line._replace(low_side="sheets")], xy, tree)
     faces[2].ref = "object_floor:pad"

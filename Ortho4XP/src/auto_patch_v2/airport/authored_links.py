@@ -1234,9 +1234,11 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
         outlines.append(plan)
         rows_of.append((pack.rows[k][0], tuple(pack.rows[k][1])))
         c = plan.representative_point()
-        pads.append({"n": [s.n for s in own], "level": round(float(zero[k]), 3), "survey": round(
-            float(zero[k]), 3), "contact": (), "xy": (c.x, c.y), "m2": round(plan.area),
-            "models": 1, "outside": 0, "in_other": 0, "own_shift": True, "clash": 0.0})
+        # (it fronts no ground of his: its level is its own alone)
+        at = round(float(zero[k]), 3)
+        pads.append({"n": [s.n for s in own], "level": at, "survey": at,
+                     "contact": (1.0, 0, at, at), "xy": (c.x, c.y), "m2": round(plan.area),
+                     "models": 1, "outside": 0, "in_other": 0, "own_shift": False, "clash": 0.0})
         placed.append(as_placed(k, float(zero[k]), float(pack.foot[k] + pack.over[k])))
     ground = _dc.replace(ground, placed=tuple(placed), stood=tuple(stood), pads=tuple(pads),
                          shapes=tuple(shapes), added=frozenset(
@@ -1255,7 +1257,8 @@ def _wall_of(said: _t.Sequence[Shape], name: str) -> WallComponent:
     s = max(said, key=lambda s: s.line.length)
     plan = s.line.buffer(0.5 * max(s.thickness_m, _TOUCH_M), cap_style="flat", join_style="mitre")
     top = float(np.median(s.z))
-    return WallComponent((plan,), top - float(np.median(s.z2)), os.path.basename(name), 0, top_y=top)
+    return WallComponent((plan,), top - float(np.median(s.z2)), os.path.basename(name), 0,
+                         top_y=top)
 
 
 def _unread(pack: _Pack, placed: _t.Sequence[Placed]) -> str:
@@ -1349,8 +1352,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
                sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),
-               sum(p["contact"] != () and not (
-                   p["contact"][2] <= p["level"] <= p["contact"][3]) for p in at)]
+               sum(not p["contact"][2] <= p["level"] <= p["contact"][3] for p in at)]
         said.append(
             f"{len(areas)} area(s) of models with no ground of the "
             f"file; {len(at)} pad(s) at his ground beside them, {len(ground.pads) - len(at)} "

@@ -200,6 +200,22 @@ AUTHORED = "authored"
 UNDER_ROAD = "under_road"
 
 
+def structure_said(row) -> "int | None":
+    """The structure of a pack's ground a level row (``Pin`` | ``Band``) speaks for."""
+    of = row.source.inputs[:1]
+    return int(of[0][len(OBJECT_FLOOR_REF + AUTHORED_MARK):].split(".")[0]) if of and of[
+        0].startswith(OBJECT_FLOOR_REF + AUTHORED_MARK) else None
+
+
+def with_structures_moved(rows: _t.Iterable, by: _t.Mapping[int, float]) -> tuple:
+    """The level rows ``rows``, those of a structure ``by`` moves by its metres."""
+    def moved(r, d):
+        return _dc.replace(r, z=r.z + d) if hasattr(r, "z") else _dc.replace(
+            r, lo=None if r.lo is None else r.lo + d, hi=None if r.hi is None else r.hi + d)
+    return tuple(r if (d := by.get(structure_said(r), 0.0)) == 0.0 else moved(r, d)
+                 for r in rows)
+
+
 def authored_floor_of(ref: str) -> "str | None":
     """The floor ref of the authored face ``ref`` (a floor's own or its
     void's) belongs to; ``None`` for any other."""

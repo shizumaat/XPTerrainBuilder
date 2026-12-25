@@ -47,6 +47,7 @@ from ..law import Law
 from ..law.tables import design as design_law
 from ..law.tables import is_rigid_role
 from ..model.planar import PlanarMap, pad_block
+from ..model.structures import AUTHORED_CONTACT
 from .design_report import row_metre_scale
 from .design_roles import HeadTest, ruling_head
 
@@ -238,13 +239,16 @@ def cap_seniority(law: Law, heads: _t.Sequence[str], tiers: np.ndarray
     2026-11-05a; the 11-05 15:09Z yield order "runway is #1 (last to
     bend)") is priced HALF A TIER UNDER THE LAST TIER, whatever its own:
     under the runway's first hold, so the taxi centreline exceeds its grade
-    before a runway is pulled off its profile to spare it."""
+    before a runway is pulled off its profile to spare it; a pad's contact half a
+    tier under those (MEASURED KBIL 45.806008,-108.538228: the airside met a hangar at
+    its survey height and a centreline broke by 1.65 m over 43 m)."""
     d = design_law(law)
     gs = list(d.hard_conflict_tiers).index(GROUNDSIDE_TIER)
     n_t = len(d.hard_conflict_tiers)
     side_ranked = frozenset(SIDE_RANKED_HEADS)
     first = frozenset(d.hard_conflict_yield_first)
-    return np.array([-(n_t - 1 - int(t)) - 0.5 if h in first
+    contact = AUTHORED_CONTACT.split(" (")[0]
+    return np.array([-(n_t - 1 - int(t)) - (2.0 if h == contact else 0.5) if h in first
                      else 0.5 if (h in side_ranked and int(t) == gs) else 0.0
                      for h, t in zip(heads, tiers)], dtype=float)
 

@@ -35,7 +35,8 @@ from .obj8 import parse_obj8, stand_in
 from .pool import map_files
 from .road_ways import low_roads, off_ground
 
-__all__ = ["Area", "among", "floor_pads", "floors_of", "on_roads", "undersides_of", "ways_off", "with_pads"]
+__all__ = ["Area", "among", "floor_pads", "floors_of", "on_roads", "undersides_of", "ways_off",
+           "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0

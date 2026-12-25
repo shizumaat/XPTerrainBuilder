@@ -1111,7 +1111,10 @@ hard_conflict_tier_ratio = 1000.0
 # THE CONNECTED PAVEMENT YIELDS BEFORE A ROAD (owner RULINGS 2026-12-12c/f,
 # "the roads rise"): where two fixed holders leave no surface within grade,
 # the cut falls in the piece and at its contact, never in a road.
+# A PAD'S CONTACT YIELDS BEFORE A CENTRELINE ("airside is king"; the ranks above:
+# "the file's contact yields to every airside law"): half a tier under the rest here.
 hard_conflict_yield_first = [
+  "authored_ground.contact meets the pavement",
   "rulesets.taxi.longitudinal centreline",
   "gap_piece follows its standing neighbour across the stand-off",
   "connected pavement meets across the stand-off",

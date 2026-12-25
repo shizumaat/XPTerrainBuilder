@@ -927,7 +927,10 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     — all read stage 1's solved airside levels as constants.  The report
     carries the seed's keys and the between-levels report under
     ``between_levels``."""
+    from .authored_ground import restand
+    cs, stood = restand(planar, cs, levels)
     cs, rep = _reach_seed(planar, law, cs, levels)
+    rep["restood"] = stood
     # spec 2026-11-25 §3.2 (step 3): a road meeting a two-floor unit's
     # frontage ramps from its groundside floor (``constraints/frontage_ramp``)
     from .frontage_ramp import REPORT_KEY as _FR

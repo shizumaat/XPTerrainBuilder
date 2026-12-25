@@ -525,3 +525,22 @@ def test_a_wall_stands_on_the_level_its_foot_comes_down_to(foot, held):
                   [2.5, 0.0, 2.5, 9.0, 101.0 + foot, 106.0]])
     got = _stands(q, 100.0, 2.0, np.zeros(2), (6, 9))
     assert got.any() == held and not got[[0, 1, 3, 4, 5]].any()
+
+
+def test_a_model_of_the_file_s_height_that_moves_alone_has_a_pad_at_the_level_it_stands_on(
+        tmp_path):
+    """KMRY 36.591421,-121.856698: the arrestor bed at a runway's end, its base 0.8 m
+    under the model's zero and its blocks on it.  With others in its complex those
+    hold it."""
+    model(tmp_path / "bed.obj", (0, 0, 60, 40, -0.8), *(
+        (x, 0, x + 4, 40, 0.0) for x in range(0, 60, 8)))
+    dump = "OBJECT_DEF bed.obj\nOBJECT_MSL 0 300 0 95 0"
+
+    def placed(group):
+        return Placed("a", (0,), "bed.obj", 0.0, 0.0, (300.0, 0.0), 95.0, -0.8, 60.0,
+                      (300.0, 0.0), 0.0, True, 0.0, "fixed", group)
+    for mates, z in ((0, 94.2), (1, None)):
+        g = Ground("", "", "", (), {}, outlines=(), placed=(placed(3), *[
+            placed(3)._replace(dsf="b")] * mates))
+        got = undersides_of(str(tmp_path), {"a": dump}, g, lambda a, b: (a, b), 5.0)
+        assert [(a.structure, round(a.level, 2)) for a in got] == ([(3, z)] if z else [])

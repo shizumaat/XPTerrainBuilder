@@ -590,7 +590,7 @@ def test_a_file_that_names_no_model_at_a_height_builds_on_our_ground(patch, tmp_
     from auto_patch_v2.constraints.object_floor import _kept_airside
     from auto_patch_v2.law import Law
     air = {v for f in w.pm.faces.values() if f.role in AIR for v in w.pm.ring_vertices(f.ring)}
-    assert air and _kept_airside(w.pm, Law.for_airport(ICAO), {}, [], 0.0)[0] >= air
+    assert air and _kept_airside(w.pm, Law.for_airport(ICAO), w.airport, {}, [], 0.0)[0] >= air
 
 
 def test_an_older_file_builds_as_a_pack_without_one(patch, tmp_path, bare, capsys):
@@ -803,6 +803,14 @@ def test_the_ground_fit_reads_no_floor():
     law = ground_fit_figures(Law.for_airport(ICAO))
     fit = ground_fit(Ground("", "", "", shapes, {}), ground.dem, **law)
     assert fit == {1: (pytest.approx(1.0), pytest.approx(0.0))}
+    # KPHX 33.430726,-112.036644: a yard with a wall nearly all round and strips of
+    # the plain over it beside: the yard meets the terrain, not the strips
+    yard, strip = shapely.box(0, 0, 80, 80), shapely.box(80, 0, 90, 80)
+    shapes = (Shape("pad", 1, 0, ring(yard), (10.0,) * 4),
+              Shape("pad", 1, 1, ring(strip), (12.4,) * 4),
+              Shape("wall", 1, 2, ((80, 0), (80, 80), (0, 80), (0, 0), (60, 0)), (10.0,) * 5))
+    fit = ground_fit(Ground("", "", "", shapes, {}), ground.dem, **law)
+    assert fit[1][0] == pytest.approx(1.0)
 
 
 @pytest.mark.parametrize("slope,beside,seated", [

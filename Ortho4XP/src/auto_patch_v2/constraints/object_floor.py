@@ -40,6 +40,7 @@ apart, and the airside solve had no solution.  A walled pit's lowered rim
 from __future__ import annotations
 
 import dataclasses as _dc
+import functools
 import math
 import typing as _t
 
@@ -47,6 +48,7 @@ import numpy as np
 
 from ..geom.authored_ground import NEAR_M, STEP_M, on_triangles, undersides
 from ..geom.lowest_face import floor_z_at
+from ..geom.route_over_pad import RouteWitness
 from ..law import Law
 from ..law.tables import (
     airside_paved_roles,
@@ -62,6 +64,7 @@ from ..model.platform import datum_vertices, stage_air_vertices
 from ..model.structures import AUTHORED, AUTHORED_CONTACT, AUTHORED_LEVEL, AUTHORED_MARK, UNDER_ROAD
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
+from .unrouted_pavement import JUNCTION_ROLE, _face_poly
 from .water_deck import anchors
 
 __all__ = ["GEN", "object_floor_pins"]
@@ -113,7 +116,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     # first: where two share an edge a little apart in height, the first is the
     # ground there, as it is in plan)
     order = [fid for fid in floors if fid in by_floor and floors[fid].kind != UNDER_ROAD]
-    under, held = _kept_airside(planar, law, floors, order, law_clearance)
+    under, held = _kept_airside(planar, law, airport, floors, order, law_clearance)
     rows += held
     STATS["object_floor_pins"]["author_pad_apron_pins"] = len(held)
     met: dict[str, dict[int, float]] = {}
@@ -186,8 +189,8 @@ def _road_ceilings(planar: PlanarMap, law: Law, pinned: set[int]) -> list[Row]:
             if z < np.inf]
 
 
-def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
-                 law_clearance: float) -> tuple[set[int], list[Row]]:
+def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
+                 order: list[str], law_clearance: float) -> tuple[set[int], list[Row]]:
     """The vertices airside pavement keeps at a pack's authored ground, and the
     floors a pad of ours sets the apron's.  Kept: those inside a deck the file
     states, where the pavement is the deck's top; and those off his standing
@@ -206,9 +209,10 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     over his contacts on such a pad, and 1.3 m over the feet of Terminal 4's
     piers), and nowhere else on it (MEASURED KDFW: one corner between two walls
     held an apron 0.2 m off its grade); a road level (``Ground.roads``) holds it
-    up only, another floor being beside it.  It takes no taxiway, and
-    no apron where its level is a storey off the survey: that is another floor
-    of the building, unless the pad is the lower and no road runs on it
+    up only, another floor being beside it.  It takes no taxiway (a junction no
+    route runs on is an apron: MEASURED KPHX 33.434200,-112.006816, the fire
+    station's yard 1.1 m under its walls), and no apron where its level is a
+    storey off the survey: that is another floor of the building, unless the pad is the lower and no road runs on it
     (``Ground.roads``: no wall parts them there), a floor under the apron alone.
     The first of ``order`` with a face at the vertex decides, as it does for
     the pin.  MEASURED KPHX: Terminal 3's concourse stood up to 2.2 m over the
@@ -218,8 +222,8 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
         return set(), []
     import shapely
     paved = set(airside_paved_roles(law))
-    air = {v: roles for v, vx in planar.vertices.items()
-           if (roles := {planar.faces[f].role for f in vx.incident_faces} & paved)}
+    air = {v for v, vx in planar.vertices.items()
+           if any(planar.faces[f].role in paved for f in vx.incident_faces)}
     if not air:
         return set(), []
     vs = list(air)
@@ -242,9 +246,16 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
     ours = {fid for fid, s in of.items() if s.n in g.added}
     down = {fid for fid, s in of.items() if fid not in ours and g.on_road(s)}
     rank = {fid: k for k, fid in enumerate(order)}
+    routes = RouteWitness(airport)
+
+    @functools.cache
+    def flat(f: int) -> bool:
+        # (an airport with no routes says nothing of where aircraft go)
+        return planar.faces[f].role in apron or planar.faces[f].role == JUNCTION_ROLE and bool(
+            routes) and routes.read(_face_poly(planar, f))[0] == ""
     held: list[Row] = []
     on_ours: set[int] = set()
-    for v in sorted(air.keys() - kept):
+    for v in sorted(air - kept):
         vx = planar.vertices[v]
         fids = {r for f in vx.incident_faces
                 if (r := planar.faces[f].ref.split("#")[0]) in rank}
@@ -257,8 +268,8 @@ def _kept_airside(planar: PlanarMap, law: Law, floors: dict, order: list[str],
         z = float(on_triangles(fl.faces, [vx.xy])[0]) - fl.cut_clearance(law_clearance)
         up = 0.0 if vx.dem_z is None else float(vx.dem_z) - z
         road = g.on_road(of[fid])
-        takes = air[v] <= apron and vx.dem_z is not None and (
-            abs(up) < storey or up > 0 and not road)
+        takes = vx.dem_z is not None and (abs(up) < storey or up > 0 and not road) and all(
+            flat(f) for f in vx.incident_faces if planar.faces[f].role in paved)
         if takes and v in met and v not in off and abs(up) < storey:
             continue                    # a contact of his, beside his object: pinned, below
         on_ours.add(v)

@@ -298,7 +298,7 @@ def _keep(root: Path, **changed) -> str:
     keep = LoadRecords("TEST", law, enabled=True, mod_cache_root=str(root / "mod"))
     pack = type("P", (), {"name": "Made up", "root": str(p)})
     keep("authored_ground", pack, dem,
-         lambda: AL.reads(ground, str(p), texts, frame, ways, taxi),
+         lambda: AL.reads(ground, str(p), texts, frame, ways, taxi, changed.get("paved", ())),
          lambda law_, dem_: AL.derived(
              "TEST", ground, str(p), texts, to_xy, dem_, ways, taxi, law_))
     return keep.stages["authored_ground"]["state"]

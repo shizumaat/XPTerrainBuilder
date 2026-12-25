@@ -1017,7 +1017,9 @@ def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
     terrace.sliver_area_factor)²``) whose ring shares a boundary run with a
     face of the SAME region (same role, same ref — one cell the noding cut
     twice) is a classification artefact, never a cell of its own: it is
-    unioned into that neighbour (the largest sharing one).  HECA pav131
+    unioned into that neighbour (the one it shares most with; of two alike the
+    larger, then the more westerly: MEASURED KPHX 33.436081,-112.003537, 2.5 m with
+    each, the first the tree gave won, and a cut 2 km off moved the road 0.47 m).  HECA pav131
     face 269 (3 nodes, 9.8 m², 47 m along face 215's edge) became a
     terrace joint of 6.2 m at the owner's site.  Returns the faces and
     the number merged.
@@ -1061,7 +1063,7 @@ def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
         if keep[i] is None or (poly.area >= area_max and not _hairline(poly)):
             continue
         best = None
-        best_len = 0.0
+        best_len = (0.0,)
         for j in tree.query(poly, predicate="intersects"):
             j = int(j)
             if j == i or keep[j] is None:
@@ -1073,9 +1075,10 @@ def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
             shared = run.length
             if tile_line is not None and shared > 0.0 and tile_line.contains(run):
                 continue
-            if shared > best_len:
-                best, best_len = j, shared
-        if best is None or best_len <= 0.0:
+            if shared > 0.0 and (by := (round(shared, 6), round(pj.area, 6), *(
+                    -v for v in pj.bounds))) > best_len:
+                best, best_len = j, by
+        if best is None:
             continue
         pj, rj = keep[best]
         u = pj.union(poly)

@@ -1343,17 +1343,18 @@ def _objects(texts: _t.Mapping[str, str]) -> list[str]:
 
 
 def reads(ground: Ground, root: str, texts: _t.Mapping[str, str], frame, osm_ways,
-          ways: _t.Sequence) -> dict[str, str]:
-    """What :func:`derived` is a function of beside the law and the survey (its
-    record's witnesses): ``{name: digest}`` of the file's ground as read, the
-    frame, the pristine DSF dumps, the CONTENT of every model they place (a file
-    that is gone is one too), the mapped ways and the taxi lines."""
+          ways: _t.Sequence, paved: _t.Sequence) -> dict[str, str]:
+    """What :func:`derived` (and ``underside_grid.under_tracks``) is a function of beside
+    the law and the survey (its record's witnesses): ``{name: digest}`` of the
+    file's ground as read, the frame, the pristine DSF dumps, the CONTENT of every model they place (a file
+    that is gone is one too), the mapped ways, the taxi lines and the pavement."""
     files = _objects(texts)
     shas = file_shas([os.path.join(root, *f.split("/")) for f in files])
     return {"ground": value_digest(ground), "frame": repr(frame),
             "dsfs": value_digest(sorted(texts.items())),
             "models": value_digest(list(zip(files, shas, strict=True))),
-            "ways": value_digest(tuple(osm_ways)), "taxi": value_digest(tuple(ways))}
+            "ways": value_digest(tuple(osm_ways)), "taxi": value_digest(tuple(ways)),
+            "paved": value_digest(tuple(paved))}
 
 
 def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, dem,

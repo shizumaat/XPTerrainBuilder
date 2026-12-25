@@ -26,7 +26,7 @@ from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import Ground, Shape, ground_fit
 from ..geom.fixed_overlay import canonical_union
-from ..geom.parts import hole_free_parts, polygon_parts_with_area
+from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..law.tables import ground_fit_figures, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
@@ -735,13 +735,14 @@ def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
           np.mean(e.z) - np.mean(s.z) >= storey)]))
 
 
-def under_tracks(ground: Ground, models, dem, law) -> tuple[Ground, str]:
+def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
+                 ) -> tuple[Ground, str]:
     """``(ground, its log line)``: OUR GROUND STAYS UNDER A RAIL TRACK THAT CAME DOWN
     (owner RULINGS 2026-12-25b): one that tilts (:attr:`Ground.tracks`) or meets one that
     does.  Where the lowest floor of its model lies in the survey at the height it will
     stand at (``geom/authored_ground.ground_fit``), a cut of his at that floor, between
     the model's own walls (:attr:`Ground.between`: walled as far as it is in the ground, no
-    mapped way in it).  Only what its complex takes a storey or more from where he drew
+    mapped way in it): our wall is behind his, and a lot (``paved``) keeps its surface.  Only what its complex takes a storey or more from where he drew
     it: nearer, the ground beside it was shaped to it as drawn.  MEASURED KPHX 33.435300,
     -112.028907 to 33.435786,-112.025968: he drew the rail in a walled trench with no
     ground of his under it, on a plain 7 m over the survey; with its station down on the
@@ -750,7 +751,9 @@ def under_tracks(ground: Ground, models, dem, law) -> tuple[Ground, str]:
                                        if ground.tracks else {}).items() if np.isfinite(spread)}
     far = {k for k, d in fit.items() if abs(d) >= storey_m(law)}
     bends = {b.model: b for b in ground.tracks if all(e[2] in fit for e in b.ends)}
-    taken = canonical_union([s.polygon for s in ground.ground()])
+    taken = canonical_union([*(s.polygon for s in ground.ground()), *(
+        areal_part(shapely.make_valid(shapely.Polygon(p.outer, p.holes))) for p in paved)])
+    behind = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     n, new = max((s.n for s in ground.shapes), default=-1), []
     for k in sorted({*bends, *(j for b in bends.values() for *_xy, j in b.joints)}):
         p, bend = ground.placed[k], bends.get(k)
@@ -774,7 +777,7 @@ def under_tracks(ground: Ground, models, dem, law) -> tuple[Ground, str]:
             mask = ndimage.binary_closing(np.pad(mask, 2), iterations=2)[2:-2, 2:-2]
             z = z[tuple(ndimage.distance_transform_edt(
                 np.isnan(z), return_distances=False, return_indices=True))]
-            plan = shapely.difference(_plan(mask, lo), taken)
+            plan = shapely.difference(_plan(mask, lo).buffer(behind, join_style="mitre"), taken)
             for q in hole_free_parts(plan.buffer(-0.5 * CELL_M).buffer(
                     0.5 * CELL_M, join_style="mitre"), LEAST_M2):
                 pts = shapely.get_coordinates(q.exterior.segmentize(SMALL_M))[:-1]

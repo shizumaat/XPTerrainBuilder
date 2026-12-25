@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -577,5 +578,9 @@ def test_our_ground_stays_under_a_track_that_came_down(tmp_path, plain, cut):
     s, = new
     assert (s.kind, s.cls, s.structure, s.key in got.between) == ("floor", "cut", 1, True)
     assert np.allclose(s.z, plain - 3.3) and "authored_track_cut" in line
-    assert s.polygon.symmetric_difference(shapely.box(50, -10, 250, 0)).area < 250.0     # (a cell round it)
+    # (our wall is behind his, 1 m, and a cell of the grid round it; a lot keeps its surface)
+    assert s.polygon.symmetric_difference(shapely.box(49, -11, 251, 1)).area < 250.0
+    lot = SimpleNamespace(outer=((150, -30), (300, -30), (300, -5), (150, -5)), holes=())
+    s, = (s for s in under_tracks(ground, models, Dem(), law, [lot])[0].shapes if s.n != 1)
+    assert s.polygon.intersection(shapely.Polygon(lot.outer)).area < 1e-3
     assert under_tracks(dataclasses.replace(ground, tracks=()), models, Dem(), law)[1] == ""

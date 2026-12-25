@@ -291,3 +291,15 @@ def test_the_apron_edge_ramps_to_the_groundside(lot_site, law):
     # level difference is reported in the lane's record, not asserted here)
     # (the yielded-rows reading is deleted with the yield machinery, 08t:
     # the ramp row's own residual is what the design report carries)
+
+
+def test_a_sliver_between_two_alike_goes_to_the_larger_in_any_order():
+    """KPHX 33.436081,-112.003537: 5.5 x 2.5 m of a road, 2.5 m along each neighbour;
+    the first the tree gave won, and a cut 2 km off moved the road 0.47 m."""
+    import itertools
+    road = Region("service_road", "pav207", Polygon(_rect(0, 0, 21, 2.5)), None, None,
+                  "groundside", "cell")
+    parts = [Polygon(_rect(a, 0, b, 2.5)) for a, b in ((0, 9), (9, 14.5), (14.5, 21))]
+    for order in itertools.permutations(parts):
+        out, n = merge_slivers([(p, road) for p in order], 16.0)
+        assert n == 1 and sorted(p.area for p, _r in out) == [16.25, 36.25]

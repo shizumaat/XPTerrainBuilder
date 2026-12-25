@@ -318,7 +318,8 @@ def _yards_with_a_level(cells: tuple, reg: Registries, counts: dict) -> tuple:
 
 
 def ring_reader(airport, law, cells: _t.Sequence, standing: _t.Sequence[Region],
-                back: tuple = (None, 0.0)) -> "_t.Callable[[_t.Sequence[Region]], list[LineString]]":
+                back: tuple = (None, 0.0),
+                ) -> "_t.Callable[[_t.Sequence[Region]], list[LineString]]":
     """THE RINGS THE ARRANGEMENT READS: ``regions -> their closed rings`` as
     lines, a vertex wherever a rule of the ring asks one.  ``cells`` are the
     cells the regions come from, ``standing`` the regions a road may leave

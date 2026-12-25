@@ -332,7 +332,8 @@ def _late_arm(root: Path | None, **kw) -> dict:
     lines: list[str] = []
     pm1, sol1, rep = run_last_stages(
         cl, airport, law,
-        {"pm": pm0, "cs": cs0, "road_profiles": derive.last.road_profiles, "z": sol0.z, "pin_yield": list(got.value.design.pin_yield or ()),
+        {"pm": pm0, "cs": cs0, "road_profiles": derive.last.road_profiles, "z": sol0.z,
+         "pin_yield": list(got.value.design.pin_yield or ()),
          "hard_conflict": list(got.value.design.hard_conflict)},
         options=Options(), out=lines.append, records=records)
     return {"pm": pm1, "sol": sol1, "rep": rep, "lines": lines,

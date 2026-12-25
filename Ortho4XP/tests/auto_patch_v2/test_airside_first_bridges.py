@@ -201,7 +201,8 @@ def test_airside_the_full_map_alone_carries_takes_stage_ones_edge():
     # KPHX 33.436166, -111.992604: a face with a low pad's pins (the fill a deck
     # stands in for) fills in no airside vertex -- beside the apron it takes the
     # apron's edge, further it is unsaid
-    stage1.cs = ConstraintSet(pins=(Pin(4, 95.0, Source("t", "low")), Pin(5, 95.0, Source("t", "low"))))
+    stage1.cs = ConstraintSet(pins=(Pin(4, 95.0, Source("t", "low")),
+                                    Pin(5, 95.0, Source("t", "low"))))
     beside, out = stage_surface(stage1, [(10.8, 5.0), (15.0, 5.0)], apron, 1.0)
     assert beside == pytest.approx(101.0) and out != out
     assert stage_surface(stage1, [(15.0, 5.0)])[0] == pytest.approx(98.0)

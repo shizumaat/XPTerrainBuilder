@@ -356,7 +356,8 @@ def _strip_map(columns, dem=10.0):
             if role == "apron":
                 levels[v] = h
             elif h is not None:
-                pins.append(Pin(v, h, Source("object_floor", "authored_ground.pad of ours", (name,))))
+                pins.append(Pin(v, h, Source("object_floor", "authored_ground.pad of ours",
+                                               (name,))))
         faces[f] = types.SimpleNamespace(ref=name, role=role, ring=tuple(ring), holes=())
     pm = types.SimpleNamespace(faces=faces, ring_vertices=lambda r: r, structures=(), vertices={
         v: types.SimpleNamespace(xy=p, dem_z=dem, incident_faces=tuple(

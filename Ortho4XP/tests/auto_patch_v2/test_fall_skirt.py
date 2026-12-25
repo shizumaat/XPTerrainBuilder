@@ -6,7 +6,6 @@ road; no solver row."""
 from __future__ import annotations
 
 import dataclasses as _dc
-import math
 from types import SimpleNamespace as NS
 
 import pytest

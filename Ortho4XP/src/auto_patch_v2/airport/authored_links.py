@@ -723,7 +723,8 @@ class _Heights:
 def _met_ends(pack: _Pack, k: int, his: _t.Callable, survey: _t.Callable,
               ends: _t.Callable) -> "float | None":
     """The zero at which the deck of the bridge ``k`` meets the ground at its
-    ends (``None``: it has none): his along most of one of them, else our survey there.  A start for the shift, which its two ends give it."""
+    ends (``None``: it has none): his along most of one of them, else our
+    survey there.  A start for the shift, which its two ends give it."""
     dsf, rows, _file, _lat, _lon, at = pack.rows[k]
     got = ends(dsf, rows, at, float(pack.size[k]))
     said, ours = [], []
@@ -874,7 +875,8 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     votes = _votes(pack, {k: v for k, v in parts.near(big, np.inf).items()
                           if not known[list(k)].all()}, here)
     asked = np.unique([k for q in votes for k in q]).astype(int)
-    z, how, loops = _Heights(pack, ground, dem, votes, np.where(known, z, np.nan), here, ends, roads,
+    z, how, loops = _Heights(pack, ground, dem, votes, np.where(known, z, np.nan), here,
+                              ends, roads,
                              np.unique(parts.owner[big & ~known[parts.owner]])).found()
     found = np.isfinite(z)
     if how:
@@ -1022,7 +1024,8 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
     for k, q in flat.items():
         at = shapely.area(shapely.intersection(his, q))
         if group[k] < 0 and at[land >= 0].any():
-            laid[k] = int(np.bincount(land[land >= 0], at[land >= 0], minlength=on.shape[1]).argmax())
+            laid[k] = int(np.bincount(land[land >= 0], at[land >= 0],
+                                      minlength=on.shape[1]).argmax())
             on[:, laid[k]] += at
     free = (land < 0) & ~bare & (every <= 0.0) & (on.sum(axis=1) > 0.0)
     if free.any():

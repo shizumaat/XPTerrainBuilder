@@ -50,10 +50,10 @@ import O4_Console_Encoding as _o4console                             # noqa: E40
 _o4console.configure_console_streams()
 
 import argparse
-import dataclasses
+import dataclasses  # noqa: E402
 import json
 import pathlib
-import pickle
+import pickle  # noqa: E402
 import sys
 
 DEFAULT_KEYS = ("tunnels", "basins")

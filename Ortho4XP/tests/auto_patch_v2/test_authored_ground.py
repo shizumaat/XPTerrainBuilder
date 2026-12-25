@@ -1968,7 +1968,6 @@ def test_his_ramp_between_the_walls_of_a_riding_model_is_kept(tmp_path, walls, k
     """KPHX 33.434554,-112.006729, RULINGS 2026-12-24b: the garage rides on the
     ground, so the file outlines nothing at its ramp; its walls along most of
     the ramp's edge keep it; a wall along one side, two some way off, or none, do not."""
-    import dataclasses
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Ground, Shape

@@ -212,7 +212,8 @@ def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
     up only, another floor being beside it.  It takes no taxiway (a junction no
     route runs on is an apron: MEASURED KPHX 33.434200,-112.006816, the fire
     station's yard 1.1 m under its walls), and no apron where its level is a
-    storey off the survey: that is another floor of the building, unless the pad is the lower and no road runs on it
+    storey off the survey: that is another floor of the building, unless the pad
+    is the lower and no road runs on it
     (``Ground.roads``: no wall parts them there), a floor under the apron alone.
     The first of ``order`` with a face at the vertex decides, as it does for
     the pin.  MEASURED KPHX: Terminal 3's concourse stood up to 2.2 m over the

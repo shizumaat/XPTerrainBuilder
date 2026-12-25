@@ -90,15 +90,19 @@ def stage_surface(stage1, pts, airside: _t.Collection[str] = (),
     """Stage 1's solved surface (:func:`surface_at`; its pins, then its answer)
     at frame points ``pts``: the level of an airside vertex the full map alone
     carries.  ``stage1``: ``pipeline/stage_one_map.StageOne``, duck-typed.
-    A point off its levelled faces but within ``weld_m`` of the edge of a face
-    of an ``airside`` role IS on that edge (each map snaps the points it nodes
+    With ``airside`` roles a face of any other role says nothing (its pins are
+    groundside's: KPHX, an apron corner filled in 2.95 m down on a low pad), and a
+    point off the levelled faces but within ``weld_m`` of an airside face's edge
+    IS on that edge (each map snaps the points it nodes
     an edge at to the lattice, so one map's fall just outside the other's) and
     takes the edge's level at its foot."""
     z = np.full(len(stage1.pm.vertices), np.nan)
     for v, h in (*((p.v, p.z) for p in stage1.cs.pins), *stage1.solved.items()):
         z[v] = h
     xy = np.reshape(list(pts), (-1, 2))
-    out = surface_at(stage1.pm, z, *xy.T)[0]
+    out, role = surface_at(stage1.pm, z, *xy.T)
+    if airside:
+        out[~np.isin(role.astype(str), list(airside))] = np.nan
     off = np.flatnonzero(np.isnan(out))
     if len(off) and airside:
         import shapely

@@ -182,7 +182,7 @@ def test_airside_the_full_map_alone_carries_takes_stage_ones_edge():
     stage 1's airside edge is locked at that edge's level; one further off, or
     beside a groundside face, is not stage 1's to say."""
     from auto_patch_v2.geom.triangulate import stage_surface
-    from auto_patch_v2.model.constraints import ConstraintSet
+    from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
     xy = {0: (0.0, 0.0), 1: (10.0, 0.0), 2: (10.0, 10.0), 3: (0.0, 10.0),
           4: (20.0, 0.0), 5: (20.0, 10.0)}
     pm = types.SimpleNamespace(
@@ -197,6 +197,13 @@ def test_airside_the_full_map_alone_carries_takes_stage_ones_edge():
     assert list(got[:2]) == [pytest.approx(100.5), pytest.approx(100.25)]
     assert got[2] != got[2] and got[3] != got[3]
     assert stage_surface(stage1, pts)[1] != stage_surface(stage1, pts)[1]    # its faces alone
+    # KPHX 33.436166, -111.992604: a road face with a low pad's pins fills in no
+    # airside vertex -- beside the apron it takes the apron's edge, further it is unsaid
+    stage1.cs = ConstraintSet(pins=(Pin(4, 95.0, Source("t", "low")), Pin(5, 95.0, Source("t", "low"))))
+    beside, out = stage_surface(stage1, [(10.8, 5.0), (15.0, 5.0)], {"apron"}, 1.0)
+    assert beside == pytest.approx(101.0) and out != out
+    assert stage_surface(stage1, [(15.0, 5.0)])[0] == pytest.approx(98.0)
+    stage1.cs = ConstraintSet()
     stage1.solved = {}
     assert all(h != h for h in stage_surface(stage1, pts, {"apron"}, 1.0))
 

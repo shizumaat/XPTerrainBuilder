@@ -59,6 +59,8 @@ owner's words if he retires it.
 | KPHX ramp by the fire station | 33.434554247, -112.006728582; under the small bridge at 33.434644544, -112.006169015 | The ramp runs down between its two walls to the lower road and passes under the bridge; apron level outside both walls (was flat apron, no ramp). Pointed out before today | C6, C9 | owner 2026-12-24T14:52Z, app 1.0.640 (open), screenshots `handoff_1224/kphx_read_1452z` |
 | KPHX road between the walls east of Terminal 3 | 33.435010032, -112.005413312 | One flat plane (339.3 m in 1.0.640), no mapped road cut into it | C6, C9 | owner 2026-12-24T14:52Z, app 1.0.640 (open), screenshots `handoff_1224/kphx_read_1452z` |
 | KPHX ramp and rail west of Terminal 4 | 33.434724111, -112.002854849 | No ground over the ramp or the rail; the ramp follows the author between its walls | C1, C6 | owner 2026-12-24T14:52Z, app 1.0.640 (open), screenshots `handoff_1224/kphx_read_1452z` |
+| KPHX east road bridge, both ends | 33.436397, -111.987748 (N); 33.434520, -111.987733 (S); 33.434131, -111.987635 (foot of its south ramp) | The ground between his pads at an end is at their level, the bridge's width: no hole, no hump (was +0.9 m), no step where the road leaves the ramp (was 0.64 m) | C4, C9 | owner read `handoff_1224/kphx_read_2349` (13, 14, 34), lane lbridgeend |
+| KPHX end of the ramp west of Terminal 3 | 33.436690, -112.010997 | The road meets the end of the curved ramp (open: the ramp's end hangs over it; he drew no ground there) | C4 | owner read `handoff_1224/kphx_read_2349/34.jpg`, lane lbridgeend |
 
 Rows marked "approx." need their exact site from the lane that owns them;
 the lane updates the row.

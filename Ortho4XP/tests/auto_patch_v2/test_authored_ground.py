@@ -985,7 +985,8 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (
         FIELD if why.endswith("street") or "between" in why else z,) * 2, meets="airside")
     of = {"contact": [] if "no contact" in why else [kept]}
-    g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(), bridge_ends=(),
+    g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
+          landings=(), bridge_ends=(),
           roads={3} if "road" in why and "up" not in why else (), retaining=(
               N(poly=shapely.box(39.75, 0.0, 40.25, 8.0)),) * ("model" in why),
           on_road=lambda _s, _e=None: "ramp" in why, of=lambda *k: of.get(k[0], []),
@@ -1125,7 +1126,8 @@ def test_walls_that_end_by_one_another_make_one_line():
     z = (FIELD - 5.0,) * 4
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
-    g = N(added={3}, roads=(), outlines=(), on_road=lambda *_s: False, shut=None, between=(),
+    g = N(added={3}, roads=(), outlines=(), landings=(), between=(),
+          on_road=lambda *_s: False, shut=None,
           retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
           of=lambda *k: of.get(k[0], []), shapes=(s, *of["contact"]), placed=(),
@@ -1357,7 +1359,8 @@ def test_a_street_beside_a_slab_takes_the_margin_of_its_pad(why, want):
     line = ((50.0, -20.0), (50.0, 20.0)) if "into" in why else ((-20.0, -1.0), (120.0, -1.0))
     met = Shape("contact", 1, 4, ((0.0, 40.0), (0.0, 45.0)), (
         106.0 if "down" in why else 100.0,) * 2, meets="airside")
-    g = N(outlines=(slab,), added=frozenset(), on_road=lambda _s: False, ground=lambda: [s],
+    g = N(outlines=(slab,), landings=(), added=frozenset(),
+          on_road=lambda _s: False, ground=lambda: [s],
           of=lambda _k: [met], shapes=(s, met), placed=(), bridges=(), moving=lambda: (1,))
     ap = N(osm_ways=(N(id=-1, points=line, tags={"highway": "service"}),),
            dem=N(z_many=lambda x, _y: np.full(np.shape(x), 100.0)),

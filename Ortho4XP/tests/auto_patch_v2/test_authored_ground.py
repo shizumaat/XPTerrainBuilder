@@ -2361,7 +2361,7 @@ def test_the_ground_between_two_pads_at_a_bridge_s_end_is_on_their_level():
     """KPHX 33.434520,-111.987733: a hump of the survey 0.9 m over his pads in the 35 m
     between them.  As wide as the pads, off the aircraft pavement beside; no ground at
     the pad beside a road, nor at a bridge that ends on none of his."""
-    south, north = _landed()
+    north, south = _landed()
     assert south[1] == north[1] == 100.0
     assert south[0][1] == pytest.approx(-45.0) and south[0][3] == pytest.approx(-10.0)
     assert south[0][0] <= -15.0 and south[0][2] >= 15.0

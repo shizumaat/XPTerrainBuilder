@@ -116,12 +116,13 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
         off += [_below(e, *q) for e in over_it for q in ((thick,), (-_LAP_M, thick))]
         off.append(_between(over_it, thick))
         cut = unary_union(under).difference(unary_union(off))
-        if over_it:
+        if foot := [e.line for e in over_it if e.meets == "road"
+                    and e.line.dwithin(s.polygon, thick)]:
             # (nor is a corner of it no wider than a wall, left beside the deck: MEASURED
             # KPHX 33.436262,-111.991570, 2.5 m2 of it a pit 6 m deep at the end)
             cut = unary_union([q for q in polygon_parts_with_area(cut) if
                                not q.buffer(-0.5 * thick).is_empty or
-                               not any(q.dwithin(e.line, thick) for e in over_it)])
+                               not any(q.dwithin(ln, thick) for ln in foot)])
         if cut.symmetric_difference(s.polygon).area < 1e-6:
             out.append(s)
             continue
@@ -320,9 +321,11 @@ def _abutments(g, aircraft, roads, law: Law, notes: list[str]):
         gap = unary_union([face, paving.intersection(e.line.buffer(2.0 * reach))])
         gap = gap.buffer(0.5 * reach, join_style="mitre").buffer(-0.5 * reach, join_style="mitre")
         gap = areal_part(gap.intersection(out)).difference(paving)
-        if e.meets == "road":           # (its landing: the road comes to the deck's height)
-            gap = areal_part(unary_union([gap, _below(e, -landing).difference(
-                unary_union([paving, kinds[""]]))]))
+        if e.meets == "road":
+            # (its landing: the road comes to the deck's height, the aircraft pavement,
+            # which it keeps off, never: airside is solved first)
+            gap = areal_part(unary_union([gap, _below(e, -landing).difference(paving)]).difference(
+                kinds[""].buffer(NEAR_M)))
         for plan, drop in ((inside, fall), (gap, 0.0)):
             plan = areal_part(plan)
             plain = plan.buffer(-_SAME_M, join_style="mitre").buffer(_SAME_M, join_style="mitre")
@@ -370,12 +373,12 @@ def _landings(g, airport, aircraft, roads, law: Law, notes: list[str]):
     held = {level[int(i)].n: level[int(i)] for i in on.query(
         ends, predicate="dwithin", distance=NEAR_M)[1]}
     ways = [(ln, ribbon_half_width_m(w.tags, law)) for w, ln in road_ways(airport.osm_ways)]
-    cap = groundside_ramp_max(law)
+    cap, clear = groundside_ramp_max(law), aircraft.buffer(NEAR_M)
     n, new = max(s.n for s in (*g.shapes, *g.bridge_ends)), []
 
     def add(plan, of: Shape, z: float) -> None:
         nonlocal n
-        plan = areal_part(plan).difference(unary_union([aircraft, *(s.polygon for s in new)]))
+        plan = areal_part(plan).difference(unary_union([clear, *(s.polygon for s in new)]))
         for q in hole_free_parts(areal_part(plan), 1.0):
             n += 1
             xy = shapely.get_coordinates(q.exterior)[:-1]

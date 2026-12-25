@@ -34,7 +34,7 @@ import highspy
 import numpy as np
 import shapely
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Ground, ground_fit
+from ..geom.authored_ground import NEAR_M, STEP_M, Ground, ground_fit, outward
 from ..geom.exact import hypot_array
 from ..law import Law
 from ..law.tables import ground_fit_figures, road_family_roles, rolled_on_roles, storey_m
@@ -51,6 +51,8 @@ __all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "record", "said"
 _NEAREST = 8
 #: ``RunwayEnd.pin_source`` of an end the file's contacts moved
 PIN_SOURCE = "authored_ground"
+#: how far before the end of a bridge the ground is published at the deck's height (m)
+_END_M = 2.0
 
 @_dc.dataclass(frozen=True)
 class Shifts:
@@ -671,8 +673,9 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     (``on_runway``: the runway keeps its own law there; its area and the
     worst height between the runway and the file), the planar stage's notes,
     our pads where he shaped no ground (``pads``: how each level was
-    found, ``airport/underside_grid.with_pads``), the ground at the ends of the road
-    bridges and its level (``landings``: ``tools/drawn_deck_trench.landing_rows``),
+    found, ``airport/underside_grid.with_pads``), the ground before each end of his
+    bridges and what is laid level at a road bridge's, with the height each should
+    have (``landings``: ``tools/drawn_deck_trench.landing_rows``),
     and the models that move
     with a structure (:func:`_models`)."""
     g, of = pm.authored_ground, pm.authored_shift
@@ -732,8 +735,12 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     out["on_runway"] = _on_runway(pm, g, of, z, law, ll)
     out["pads"] = [{**{k: v for k, v in p.items() if k not in ("n", "xy")},
                     "ll": ll(*p["xy"])} for p in g.pads]
-    out["landings"] = [{"structure": s.structure, "z": round(s.z[0] + of[s.structure], 3),
-                        "ring_ll": [ll(*q) for q in s.pts]} for s in g.shapes if s.n in g.landings]
+    out["landings"] = [
+        {"kind": kind, "structure": s.structure, "z": round(s.z[0] + of[s.structure], 3),
+         "ring_ll": [ll(*q) for q in pts]} for kind, s, pts in (
+            *(("landing", s, s.pts) for s in g.shapes if s.n in g.landings),
+            *(("end", e, (*e.pts, *(np.array(e.pts[::-1]) + _END_M * outward(e.pts, e.low))))
+              for e in g.bridge_ends))]
     return out | _models(pm, g, of, z, law, to_ll, dem)
 
 

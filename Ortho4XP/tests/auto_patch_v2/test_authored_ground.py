@@ -2302,3 +2302,102 @@ def test_the_second_tile_reads_the_shifts_the_first_one_used(tmp_path, monkeypat
     assert (wrote, read) == ("WROTE", "READ")
     assert [value_digest(v) for v in first] == [value_digest(v) for v in second]
     assert first[0] == dict(got.of) and first[3] == got.facts["corrected"]
+
+
+def _landed(*, far_level=100.0, tilt=1.0, pad_at_end=True):
+    """The landings of a 60 m road bridge between two level pads of his at 100 m, a
+    second pad 12 m past the north one and one 35 m past the south one, the survey
+    2.2 m under and 1.6 m over; beside it a pad 8 m up with a road 20 m off, and a bridge
+    that ends on no ground of his."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar import author_pads
+    mp = pytest.MonkeyPatch()
+    mp.setattr(author_pads, "lies_over", lambda *_a: {})       # it stands where he drew it
+
+    def pad(n, x0, y0, x1, y1, z=100.0):
+        return Shape("pad", 1, n, ((x0, y0), (x1, y0), (x1, y1), (x0, y1)), (z,) * 4)
+
+    def way(k, y0, y1, x=0.0, **tags):
+        return NS(id=k, kind="osm", points=((x, y0), (x, y1)),
+                  tags={"highway": "unclassified", **tags})
+    pads = (pad(0, -20, -10, 20, 0), pad(1, -20, 60, 20, 70), pad(2, -20, 82, 20, 92, far_level),
+            pad(3, -15, -55, 15, -45), pad(4, 100, 0, 130, 40, 108.0))
+    if not pad_at_end:
+        pads = pads[2:]
+    ways = (way(1, 0, 60, bridge="yes"), way(2, 60, 200), way(3, -200, 0),
+            way(4, -50, 100, x=150.0), way(5, 0, 60, x=300.0, bridge="yes"),
+            way(6, 60, 200, x=300.0))
+    dem = NS(z_many=lambda x, y: 100.0 + tilt * np.where(np.asarray(y) > 30, -2.2, 1.6))
+    airport = NS(osm_ways=ways, dem=dem, frame=NS(transformers=lambda: (
+        None, lambda x, y: (y * 1e-5, x * 1e-5))))
+    g = Ground("", "", "", pads, {}, outlines=())
+    with mp.context():
+        got = author_pads._landings(g, airport, shapely.box(-40, 74, -21, 78), shapely.Polygon(),
+                                    Law.for_airport(ICAO), [])
+    mp.undo()
+    assert [s for s in got.shapes if s.n not in got.landings] == list(pads)    # his as they were
+    return sorted((s.polygon.bounds, s.z[0]) for s in got.shapes if s.n in got.landings)
+
+
+def test_the_ground_between_two_pads_at_a_bridge_s_end_is_on_their_level():
+    """KPHX 33.434520,-111.987733: a hump of the survey 0.9 m over his pads in the 35 m
+    between them.  As wide as the pads, off the aircraft pavement beside; no ground at
+    the pad beside a road, nor at a bridge that ends on none of his."""
+    south, north = _landed()
+    assert south[1] == north[1] == 100.0
+    assert south[0][1] == pytest.approx(-45.0) and south[0][3] == pytest.approx(-10.0)
+    assert south[0][0] <= -15.0 and south[0][2] >= 15.0
+    assert north[0] == pytest.approx((-20.0, 70.0, 20.0, 82.0), abs=0.2)
+
+
+def test_a_way_with_room_to_leave_the_level_of_a_bridge_s_end_leaves_it():
+    # the survey 0.4 and 0.55 m off: 35 m are room at 5 % for the one, 12 m for neither
+    assert [b[1] for b, _z in _landed(tilt=0.25)] == pytest.approx([70.0])
+    # another level next: his heights rule on either side, the road climbs between them
+    assert len(_landed(far_level=97.0)) == 1
+    assert _landed(pad_at_end=False) == []
+
+
+def test_past_the_foot_of_a_bridge_s_ramp_the_road_not_laid_is_at_the_foot():
+    """KPHX 33.434131,-111.987635: 15 m of road between his ramp and ours not laid."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _landings
+    top = Shape("pad", 1, 0, ((-20, 0), (20, 0), (20, 10), (-20, 10)), (100.0,) * 4)
+    ramp = Shape("floor", 1, 1, ((-20, -40), (20, -40), (20, 0), (-20, 0)),
+                 (96.0, 96.0, 100.0, 100.0))
+    ways = tuple(NS(id=k, kind="osm", points=((0.0, a), (0.0, b)), tags=t) for k, a, b, t in (
+        (1, 10, 60, {"highway": "service", "bridge": "yes"}), (2, 10, -55, {"highway": "service"})))
+    airport = NS(osm_ways=ways, dem=NS(z_many=lambda x, y: np.full(np.shape(x), 99.0)),
+                 frame=NS(transformers=lambda: (None, lambda x, y: (y, x))))
+    g = Ground("", "", "", (top, ramp), {}, outlines=())
+    law = Law.for_airport(ICAO)
+    got = _landings(g, airport, shapely.Polygon(), shapely.box(-3, -90, 3, -55), law, [])
+    (foot,) = [s for s in got.shapes if s.n in got.landings]
+    assert set(foot.z) == {96.0} and foot.polygon.bounds[1::2] == pytest.approx((-55.0, -40.0))
+    assert _landings(g, airport, shapely.Polygon(), shapely.Polygon(), law, []).landings == set()
+
+
+def test_a_road_bridge_s_end_lands_level_and_keeps_off_the_aircraft_pavement():
+    """KPHX 33.436260,-111.991679: the ground past the end 1 m over the deck, and 2.5 m2
+    of our pad for its foot a pit 6 m deep beside the corner."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _abutments, _pads_ended
+    end = Shape("bridge end", 1, 9, ((0.0, 0.0), (12.0, 0.0)), (6.0, 6.0), low="right",
+                meets="road")
+    foot = Shape("pad", 1, 0, ((5, -3), (13.4, -3), (13.4, 1), (5, 1)), (0.0,) * 4)
+    g = Ground("", "", "", (foot,), {}, outlines=(), added=frozenset({0}), bridge_ends=(end,))
+    g = _pads_ended(g, [], 0.5, 2.0)
+    assert not any(s.polygon.dwithin(shapely.Point(13.0, 0.0), 0.5) for s in g.ground())
+    got = _abutments(g, shapely.box(-5, 2.0, 6, 9), shapely.Polygon(), Law.for_airport(ICAO), [])
+    land = [s for s in got.shapes if s.n in got.landings]
+    assert {z for s in land for z in s.z} == {6.0}
+    whole = shapely.union_all([s.polygon for s in land])
+    assert whole.bounds == pytest.approx((0.0, 0.0, 12.0, 3.0), abs=0.05)
+    assert whole.distance(shapely.box(-5, 2.0, 6, 9)) > 0.5

@@ -499,12 +499,12 @@ class _Heights:
     (:data:`_COARSE_M`), where he drew one (MEASURED KPHX 33.436261,-111.991638: a
     road bridge 3 m over the pad it ends on, for the walls beside it)."""
 
-    def __init__(self, pack: _Pack, drawn: Ground, dem, votes: _t.Mapping, z, here,
-                 kept: _t.Callable, ends: _t.Callable, roads: _t.Callable,
+    def __init__(self, pack: _Pack, ground: Ground, dem, votes: _t.Mapping, z, here,
+                 ends: _t.Callable, roads: _t.Callable,
                  lone: _t.Iterable[int]) -> None:
         self.pack, self.votes, self.z, self.here = pack, votes, z.copy(), here
         self.over = np.where(pack.fixed, 0.0, pack.over)
-        self.kept, self.ends, self.roads = kept, ends, roads
+        self.ends, self.roads = ends, roads
         self.survey = lambda q: np.asarray(dem.z_many(*np.asarray(q, float).reshape(-1, 2).T),
                                            float)
         self.meet = {q: _bins(v[0]) / max(v[1], 1) for q, v in votes.items()}
@@ -513,7 +513,7 @@ class _Heights:
             self.beside.setdefault(a, []).append(b)
             self.beside.setdefault(b, []).append(a)
         self.off = np.linspace(-_OFF_M, _OFF_M, 101)
-        self.said, self.his = self._stated(drawn), drawn.height
+        self.said, self.his = self._stated(ground), ground.height
         # (one that meets none, most of it over his ground, is of that ground:
         # MEASURED KPHX 33.436280,-111.997980, a ramp's walls placed 0.2 m off it)
         for k in lone:
@@ -529,10 +529,10 @@ class _Heights:
         q = 2.0 * np.unique(np.round(0.5 * v[low if low.any() else slice(None), :2]), axis=0)
         return q[np.random.default_rng(0).permutation(len(q))[:200]]
 
-    def _stated(self, drawn: Ground) -> np.ndarray:
+    def _stated(self, ground: Ground) -> np.ndarray:
         """Row by row a height he states: east, north, height, our survey's
         least and most round there, how much it says of his ground."""
-        pack, on = self.pack, drawn.height(self.pack.xy)
+        pack, on = self.pack, ground.height(self.pack.xy)
         turn = np.arange(8) * np.pi / 4
         ring = _FOOT_ROUND_M * np.r_[[(0.0, 0.0)], np.c_[np.cos(turn), np.sin(turn)],
                                      0.5 * np.c_[np.cos(turn), np.sin(turn)]]
@@ -542,7 +542,7 @@ class _Heights:
             s = self.survey((q[:, None] + ring).reshape(-1, 2))
             rows.append((*pack.foot_xy[k], pack.over[k] + pack.foot[k], s.min(), s.max(),
                          0.1 if np.isfinite(on[k]) else 1.0))
-        for s in drawn.ground():
+        for s in ground.ground():
             if max(s.z) - min(s.z) < _BIN_M:
                 q = shapely.get_coordinates(shapely.segmentize(s.polygon.exterior, 20.0))
                 h = self.survey(q)
@@ -640,7 +640,7 @@ class _Heights:
     def _at_ends(self, of: list[int]) -> "float | None":
         """The zero of the models ``of`` at which the decks among them meet the
         ground at their ends (``None``: none is a bridge)."""
-        up = [z for k in of for z in [_met_ends(self.pack, k, self.kept, self.survey, self.ends)]
+        up = [z for k in of for z in [_met_ends(self.pack, k, self.his, self.survey, self.ends)]
               if z is not None]
         return round(float(np.median(up)), 3) if up else None
 
@@ -719,17 +719,15 @@ class _Heights:
 
 # ── a bridge at its ends ─────────────────────────────────────────────────
 
-def _met_ends(pack: _Pack, k: int, kept: _t.Callable, survey: _t.Callable,
+def _met_ends(pack: _Pack, k: int, his: _t.Callable, survey: _t.Callable,
               ends: _t.Callable) -> "float | None":
     """The zero at which the deck of the bridge ``k`` meets the ground at its
-    ends (``None``: it has none): his that we keep along most of one of them
-    (MEASURED KDFW: a pad of his we cut there lay 2.6 m over the taxiway), else
-    our survey there.  A start for the shift, which its two ends give it."""
+    ends (``None``: it has none): his along most of one of them, else our survey there.  A start for the shift, which its two ends give it."""
     dsf, rows, _file, _lat, _lon, at = pack.rows[k]
     got = ends(dsf, rows, at, float(pack.size[k]))
     said, ours = [], []
     for _low, xy, z, _ring in got:
-        h = kept(xy)
+        h = his(xy)
         own = np.isfinite(h).mean() > 0.5
         h = (h if own else survey(xy)) - z
         if np.isfinite(h).any():
@@ -828,24 +826,23 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
         n for n, k in enumerate(of) if k >= 0 and k not in plans and k not in led}))
 
 
-def _grouped(ground: Ground, drawn: Ground, pack: _Pack, stand: _Stand, dem, law, *,
+def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
              ends: _t.Callable = lambda *_model: (),
              roads: _t.Callable = lambda *_model: ()) -> tuple[Ground, tuple[str, ...]]:
-    """``(ground, log lines)``: ``ground`` (cut to his objects) with every
+    """``(ground, log lines)``: ``ground`` with every
     shape and row numbered by its COMPLEX (module doc), its models
     (:attr:`Ground.placed`), and the rows that were placed over the ground and
-    move with a complex now (:attr:`DsfRows.joined`).  ``drawn``: his ground
-    before the cut, whose heights his models were placed on.  ``ends``: the
+    move with a complex now (:attr:`DsfRows.joined`).  ``ends``: the
     ends of a model's decks that a taxiway crosses (``airport/
     authored_ground.deck_ends``); ``roads``: that a road does (``road_ends``), a
     witness of its height alone."""
     t1 = time.perf_counter()
-    his, kept = drawn.height, ground.height
+    his = ground.height
     at_his = his(pack.xy)
     known = pack.fixed | np.isfinite(at_his)
     z = np.where(pack.fixed, pack.over, at_his + pack.over)
     # (an unknown one is read as if his ground nearest to it lay under it)
-    here = np.where(known, z, _nearest(drawn, pack.xy, ~known) + pack.over)
+    here = np.where(known, z, _nearest(ground, pack.xy, ~known) + pack.over)
     solid = np.array([len(p) > 0 for p in pack.parts], bool)
     ask = solid & np.isfinite(here) & (known | (pack.size >= _MATCH_M))
     parts = _Parts(pack, np.flatnonzero(ask), here, his, law)
@@ -853,8 +850,8 @@ def _grouped(ground: Ground, drawn: Ground, pack: _Pack, stand: _Stand, dem, law
     votes = _votes(pack, {k: v for k, v in parts.near(big, np.inf).items()
                           if not known[list(k)].all()}, here)
     asked = np.unique([k for q in votes for k in q]).astype(int)
-    z, how, loops = _Heights(pack, drawn, dem, votes, np.where(known, z, np.nan), here, kept, ends,
-                             roads, np.unique(parts.owner[big & ~known[parts.owner]])).found()
+    z, how, loops = _Heights(pack, ground, dem, votes, np.where(known, z, np.nan), here, ends, roads,
+                             np.unique(parts.owner[big & ~known[parts.owner]])).found()
     found = np.isfinite(z)
     if how:
         parts = _Parts(pack, np.flatnonzero(solid & found), np.where(found, z, 0.0), his, law)
@@ -1010,10 +1007,10 @@ def _said(ground: Ground, pack: _Pack, alone: int, ours: _t.Sequence[float], loo
                    f"{pack.rows[k][4]:.6f}" for k in unknown[:40]),) if len(unknown) else ()))
 
 
-def _nearest(drawn: Ground, xy: np.ndarray, which: np.ndarray) -> np.ndarray:
+def _nearest(ground: Ground, xy: np.ndarray, which: np.ndarray) -> np.ndarray:
     """The height of his ground at its point nearest to each of ``xy`` (nan:
     not ``which``, or he shaped none)."""
-    out, own = np.full(len(xy), np.nan), drawn.ground()
+    out, own = np.full(len(xy), np.nan), ground.ground()
     k = np.flatnonzero(which)
     if len(k) and own:
         at, plans = shapely.points(xy[k]), np.array([s.polygon for s in own], object)
@@ -1101,47 +1098,47 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
             osm_ways, ways: _t.Sequence, law) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: the pack's authored ``ground`` as read made the one
     the build takes: what each of his shapes is, as he drew it (owner RULINGS
-    2026-12-22b), his ground at his standing objects (2026-12-21d), what of it
+    2026-12-22b), his ground wherever he shaped it (2026-12-25a), what of it
     moves together (:func:`_grouped`), and a pad of ours under the models he
     shaped no ground for, with what our ground stays under there (2026-12-21c).
     A function of :func:`reads`, the law and the survey ``dem`` alone, so a
     build keeps it (``airport/stage_cache``)."""
-    pad, ob = law.tables.structures.building_pad, law.tables.structures.tunnel.object
+    pad = law.tables.structures.building_pad
     laps = _clocks.Laps(announce=f"{icao} authored ground")
     laps.section("what his shapes are")
     models = _authored.Models(ground, root, texts, to_xy)
     roads = _authored.road_ends(models, osm_ways, law)
-    whole = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
-    drawn, over = _authored.stood_on(whole, models, dem, ways, law)
-    said = [over]
-
-    def at_his(aside: _t.Collection[int]) -> Ground:
-        got, held = _authored.at_standing_objects(
-            drawn, float(pad.author_object_pad_m), float(ob.wall_sample_m), aside, osm_ways)
-        got = _authored.walled(got, drawn, dem, law)
-        said.extend((held, _authored.shapes_line(got)))
-        return got
-    if whole.outlines is None:
-        ground = at_his(())
+    # (a face of a terrace MODEL is that model's, no ground of his: the simulator draws
+    # the model over the ground whatever we lay under it.  MEASURED KMRY
+    # 36.582611,-121.831465: a patchwork of trenches)
+    faces = [s.polygon for s in ground.shapes if s.model]
+    ground = _dc.replace(ground, shapes=tuple(s for s in ground.shapes if not s.model))
+    ground = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
+    ground = _dc.replace(ground, between=_authored.between_walls(ground, models, law))
+    said = []
+    if ground.outlines is None:
+        ground = _authored.walled(ground, None, dem, law)
+        said.append(_authored.shapes_line(ground))
     else:
         laps.section("what stands by itself")
         with _Pack(ground, root, texts, to_xy, law).at_work() as pack:
-            stand = _standing(pack, whole, _authored.outline_rises(drawn, models), law)
+            stand = _standing(pack, ground, _authored.outline_rises(ground, models), law)
             laps.section("what his shapes are")
-            ground = at_his(stand.aside)
+            ground, held = _authored.standing(ground, faces, stand.aside)
             # models near together move as one, with the ground they hold (2026-12-24a, 24c)
             laps.section("what is one complex")
             # (what may be a bridge is asked for its deck: those files at once)
             models.read(pack.rows[k][:2] for k in stand.plans if not pack.fixed[k])
-            ground, linked = _grouped(ground, drawn, pack, stand, dem, law,
+            ground, linked = _grouped(ground, pack, stand, dem, law,
                                      ends=_authored.deck_ends(models, ways, law), roads=roads)
-        said += linked
+            ground = _authored.walled(ground, models, dem, law)
+        said += [held, _authored.shapes_line(ground), *linked]
         laps.section("undersides")
         areas = _undersides.undersides_of(root, texts, ground, to_xy,
                                           float(pad.author_object_pad_m))
         laps.section("pads and bridges")
         ground = _authored.bridged(_undersides.with_pads(ground, areas, dem), models, ways, law,
-                                   _authored.landed(roads, drawn, dem, law))
+                                   _authored.landed(roads, ground, dem, law))
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
                sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),

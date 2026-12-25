@@ -123,9 +123,11 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
             # (the ground may lie under the author's edge as well as over it)
             rise = np.nanmax(abs(g[r] - crest[r]) if f.kind == AUTHORED else g[r] - crest[r]) \
                 if np.isfinite(g[r]).any() else 0.0
-            # (as wide as its author says, no wider than a toe is sought)
-            w = max(bank_width(max(0.0, float(rise)), law), min(
-                f.bank_m, float(law.tables.zones.adjacent_ground.fall_skirt_max_run_m)))
+            # (as wide as its author says (owner RULINGS 2026-12-25a), a bank's
+            # least width at least and no wider than a toe is sought)
+            w = bank_width(max(0.0, float(rise)), law) if not f.bank_m else min(
+                max(f.bank_m, bank_width(0.0, law)),
+                float(law.tables.zones.adjacent_ground.fall_skirt_max_run_m))
             # ... and an aircraft strip or a road beside it, on its own
             # height, stands half the bank's width off it at least
             least = 0.5 * w if f.kind in (AUTHORED, UNDER_ROAD) else 0.0

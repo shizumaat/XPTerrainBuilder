@@ -2664,6 +2664,21 @@ def refresh_approach_rings(root, lat, lon, prog) -> dict:
             "still_cold": problem[1] if problem else None}
 
 
+def refresh_sharp_ground(lat, lon, prog):
+    """The 1 m cells of the tile's sharp ground (``O4_Sharp_Ground.ensure``),
+    after the rings: it reads their 10 m cells (scope ``rings``) and writes
+    the coastline band's (scope ``dem``), so it needs both."""
+    import O4_Config_Utils as CFG
+    import O4_Sharp_Ground as SHARP
+
+    tile = CFG.Tile(int(lat), int(lon), "")
+    tile.read_from_config()
+    started = time.time()
+    cells = SHARP.ensure(tile)
+    prog.note(f"--refresh-data dem,rings: sharp ground in {cells} cell(s), "
+              f"{time.time() - started:.0f} s")
+
+
 def refetched_unchanged() -> list:
     """The shared-repo relpaths a re-fetch in this process found EQUAL to
     the cached raster and kept (#2050, ``elevation_access.raster_same``)
@@ -5785,6 +5800,8 @@ def main(argv=None) -> int:
             with guard:
                 rings_refresh_summary = refresh_approach_rings(
                     root, lat, lon, prog)
+                if "dem" in requested:
+                    refresh_sharp_ground(lat, lon, prog)
         # THE PACK DUMP DERIVATION runs AFTER the four passes above
         # (#206).  The step order osm_layers -> warm_insets -> shore ->
         # dem -> rings is law (RULINGS 2026-10-02e) and is untouched:

@@ -28,6 +28,7 @@ import O4_Elevation_Level as LEVEL
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
+from elevation_access.downloads import _write_refused_by_armed_guard
 
 __all__ = ["bake", "ensure", "ridges", "score_blocks", "sharp_layer"]
 
@@ -258,6 +259,10 @@ def ensure(tile):
             os.path.isfile(os.path.join(folder, name))
             for name in index["cells"]):
         return len(index["cells"])
+    if _write_refused_by_armed_guard(_index_path(tile)):
+        UI.vprint(1, "   Sharp ground: not picked yet, and this harness build"
+                     " may not fetch it (--refresh-data dem,rings).")
+        return 0
     scale = (GEO.lon_to_m(tile.lat + 0.5), GEO.lat_to_m)
     base = DEM.DEM(tile.lat, tile.lon, "", "to zero", info_only=False,
                    elevation_level=getattr(tile, "elevation_level", "auto"))

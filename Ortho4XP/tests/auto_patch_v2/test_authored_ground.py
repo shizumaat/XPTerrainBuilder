@@ -803,6 +803,14 @@ def test_the_ground_fit_reads_no_floor():
     law = ground_fit_figures(Law.for_airport(ICAO))
     fit = ground_fit(Ground("", "", "", shapes, {}), ground.dem, **law)
     assert fit == {1: (pytest.approx(1.0), pytest.approx(0.0))}
+    # KPHX 33.430726,-112.036644: a yard with a wall nearly all round and strips of
+    # the plain over it beside: the yard meets the terrain, not the strips
+    yard, strip = shapely.box(0, 0, 80, 80), shapely.box(80, 0, 90, 80)
+    shapes = (Shape("pad", 1, 0, ring(yard), (10.0,) * 4),
+              Shape("pad", 1, 1, ring(strip), (12.4,) * 4),
+              Shape("wall", 1, 2, ((80, 0), (80, 80), (0, 80), (0, 0), (60, 0)), (10.0,) * 5))
+    fit = ground_fit(Ground("", "", "", shapes, {}), ground.dem, **law)
+    assert fit[1][0] == pytest.approx(1.0)
 
 
 @pytest.mark.parametrize("slope,beside,seated", [

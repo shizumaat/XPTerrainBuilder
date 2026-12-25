@@ -1126,7 +1126,8 @@ def test_walls_that_end_by_one_another_make_one_line():
     z = (FIELD - 5.0,) * 4
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
-    g = N(added={3}, roads=(), outlines=(), on_road=lambda *_s: False, shut=None, between=(), retaining=tuple(
+    g = N(added={3}, roads=(), outlines=(), on_road=lambda *_s: False, shut=None, between=(),
+          retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
           of=lambda *k: of.get(k[0], []), shapes=(s, *of["contact"]), placed=(),
           bridges=(), moving=lambda: (1,))
@@ -1883,7 +1884,7 @@ def test_his_ramp_between_the_walls_of_a_riding_model_is_kept(tmp_path, walls, k
     dump = "\n".join(["OBJECT_DEF wall.obj", *(
         f"OBJECT 0 0 {n} 0" for n in walls)])
     models = AG.Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
-    between = AG.between_walls(ground, models, law)
+    between = AG._lies_between_walls(ground, models, law)
     assert between == (frozenset({1}) if kept else frozenset())
     got, _line = AG.at_standing_objects(dataclasses.replace(ground, between=between), 5.0, 2.0)
     assert bool(got.ground()) == kept

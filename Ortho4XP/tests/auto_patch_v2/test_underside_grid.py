@@ -396,7 +396,8 @@ def _trench(tmp_path, *shapes, ways=(), more=(), survey=106.0):
     model(tmp_path / "wall.obj", (-100, -0.5, 100, 0.5, 6.0, "walls"))
     model(tmp_path / "column.obj", (-1, -1, 1, 1, 6.0, "walls"))
     rows = [("wall", 0.0, 30.0), ("wall", 0.0, -30.0), *more]
-    names = ["wall", "column"]
+    model(tmp_path / "spur.obj", (-0.9, 0, 0.9, 60, 6.0, "walls"))
+    names = ["wall", "column", "spur"]
     dump = "\n".join([*(f"OBJECT_DEF {n}.obj" for n in names), *(
         f"OBJECT {names.index(n)} {e} {no} 0" for n, e, no in rows)])
     pad = Shape("pad", 1, 1, ((-90.0, -5.0), (90.0, -5.0), (90.0, 5.0), (-90.0, 5.0)),
@@ -419,8 +420,10 @@ ALONG = (((-300.0, 0.0), (300.0, 0.0)), {"highway": "service"})
 
 def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
     """RULINGS 2026-12-24b: flat to the foot of each wall at the pads' level,
-    nothing behind a wall, and a column in it hides no ground."""
-    g, _ways, line = _trench(tmp_path, ways=[ALONG], more=[("column", 0.0, 15.0)])
+    nothing behind a wall or between the two faces of one that runs off from it, and a
+    column in it hides no ground."""
+    g, _ways, line = _trench(tmp_path, ways=[ALONG], more=[
+        ("column", 0.0, 15.0), ("spur", 40.0, 26.0)])
     new = [s for s in g.ground() if s.n != 1]
     assert line and new and {z for s in g.ground() for z in s.z} == {100.0}
     assert {s.n for s in new} | {1} == g.roads == g.added
@@ -431,7 +434,8 @@ def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
 
 
 def test_no_mapped_road_or_rail_lies_in_a_trench(tmp_path):
-    """Each way ends at the trench and goes on past it; a bridge, a bore and what is no road or railway stay as they are."""
+    """Each way ends at the trench and goes on past it; a bridge, a bore and what is no
+    road or railway stay as they are."""
     across = ((0.0, -80.0), (0.0, 80.0))
     g, ways, _line = _trench(tmp_path, ways=[
         ALONG, (across, {"railway": "rail"}), (across, {"highway": "service", "bridge": "yes"}),

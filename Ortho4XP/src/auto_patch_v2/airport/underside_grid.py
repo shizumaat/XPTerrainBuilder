@@ -766,7 +766,8 @@ def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np
     og = law.tables.structures.outline_groups
     least, plan = float(og.wall_min_len_m), canonical_union([s.polygon for s in level.values()])
     lo = np.array(plan.bounds[:2]) - far - 2.0 * CELL_M
-    size = tuple(np.ceil((np.array(plan.bounds[2:]) + far + 2.0 * CELL_M - lo) / CELL_M).astype(int))
+    size = tuple(np.ceil((np.array(plan.bounds[2:]) + far + 2.0 * CELL_M - lo)
+                         / CELL_M).astype(int))
     x, y = (lo[k] + CELL_M * (np.arange(size[k]) + 0.5) for k in (0, 1))
     floor, shut = (shapely.contains_xy(q, *np.meshgrid(x, y, indexing="ij")) for q in (
         plan, canonical_union([s.polygon for s in ground.ground() if s.n not in level])))
@@ -782,8 +783,11 @@ def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np
     thick = ndimage.binary_dilation(wall)       # (a line aslant slips through one cell)
     whole = floor | _sight(floor, thick, shut, far)
     holes, n = ndimage.label(ndimage.binary_fill_holes(whole | wall) & ~whole)
-    # (not the hollow of a wall drawn as two faces, nor a court round other ground)
-    beside = np.unique(holes[ndimage.binary_dilation(whole, iterations=2)])
+    # (not the hollow of a wall drawn as two faces, narrower than a floor that sees:
+    # MEASURED KPHX 33.434740,-112.006600, two walls of a garage, 73 m of trench in
+    # each; nor a court round other ground)
+    beside = np.unique(holes[ndimage.binary_dilation(whole, iterations=2)
+                             & ndimage.binary_opening(holes > 0, np.ones((3, 3)))])
     whole |= np.isin(holes, np.setdiff1d(beside, np.r_[0, np.unique(holes[shut])]))
     # (as far as the wall itself: its thickness holds the step)
     whole |= thick & ~shut & ndimage.binary_dilation(whole)

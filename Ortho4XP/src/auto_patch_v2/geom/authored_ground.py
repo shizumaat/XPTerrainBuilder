@@ -395,7 +395,7 @@ class Ground:
     #: the walls such a level ends at, in plan: no road comes in through one
     shut: _t.Any = None
     #: his ramps, roads, banks and cuts between the walls of his models, by
-    #: :attr:`Shape.key` (``airport/authored_ground.between_walls``)
+    #: :attr:`Shape.key` (``airport/authored_ground._lies_between_walls``)
     between: frozenset = frozenset()
     #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
     pads: tuple = ()

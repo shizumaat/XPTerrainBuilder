@@ -495,7 +495,8 @@ def build_arrangement(airport: Airport, classification: Classification,
                 2.0 * input_quantum_m(law), float(law.tables.emit.design.edge_grid_m),
                 law, airside=air_cells,
                 claims=[Polygon(k) for k in classification.keepouts if len(k) >= 3],
-                streets=[ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport.osm_ways, law)],
+                streets=[ln.buffer(half, cap_style="flat")
+                         for ln, half in low_roads(airport.osm_ways, law)],
                 ribbons=[Polygon(c.ring, c.holes) for c in ribbon_cells],
                 notes=_pb_notes):
             regions.append(Region("graded_strip", ref, g, None, None,

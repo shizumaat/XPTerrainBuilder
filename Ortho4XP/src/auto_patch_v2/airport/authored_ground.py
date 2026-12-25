@@ -54,9 +54,9 @@ from .road_ways import road_ways
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
-           "bent_splits", "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
+           "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
            "named", "at_standing_objects", "walled", "Models", "outlined", "stood_on",
-           "outline_rises", "shapes_line", "bridged", "between_walls", "taxi_size_sources"]
+           "outline_rises", "shapes_line", "bridged", "taxi_size_sources"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -337,9 +337,9 @@ def _joined(ground: Ground, zone, roads: _t.Iterable, reach: float,
             walled: _t.Container[int] = ()) -> tuple[set, _t.Any]:
     """``(keys, joints)``: his ramps, roads, banks and cuts that stand in
     ``zone`` or between walls (``walled``, their keys), meet a pad or a lot of his
-    any of which does, or meet another one that is kept; and where they meet his pads and lots.  Two of his pieces
-    less than twice ``reach`` apart that one of the mapped ``roads`` runs on
-    between meet along it: the road there is one road."""
+    any of which does, or meet another one that is kept; and where they meet his pads and
+    lots.  Two of his pieces less than twice ``reach`` apart that one of the mapped
+    ``roads`` runs on between meet along it: the road there is one road."""
     whole, level = {}, {}
     for k, pieces in ground.drawn().items():
         (whole if pieces[0].cls in _WHOLE else level)[k] = shapely.union_all(
@@ -379,7 +379,7 @@ def at_standing_objects(ground: Ground, reach: float, step: float, low: float = 
     ground is ours -- but for his ramps, roads, banks and cuts (:func:`named`)
     that meet a kept pad, or one another there, edge to edge or along a mapped
     road (``ways``), or lie between his models' walls (``Ground.between``:
-    :func:`between_walls`): those stay whole, and so does a
+    :func:`_lies_between_walls`): those stay whole, and so does a
     pad's end they meet (owner RULINGS 2026-12-22b, 22e; :func:`_joined`).  A
     model the converter took ground from (most of a terrace-model floor within
     its outline) is that ground, no standing object, and what of it is
@@ -526,8 +526,8 @@ def stood_on(ground: Ground, models: "Models", survey, ways: _t.Iterable, law
     ``ways`` runs on his ground; with no such place nothing is cut.
     MEASURED KPHX (33.43520,-112.03460): one flat sheet 8 m over the survey, under
     a train on columns that crosses a street there.  With them, which of his ramps
-    lie between his models' walls (:func:`between_walls`)."""
-    ground = _dc.replace(ground, between=between_walls(ground, models, law))
+    lie between his models' walls (:func:`_lies_between_walls`)."""
+    ground = _dc.replace(ground, between=_lies_between_walls(ground, models, law))
     build = law.tables.structures.building_pad
     storey = float(build.low_level_min_step_m)
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
@@ -972,7 +972,7 @@ def _upright(v: np.ndarray, f: np.ndarray) -> np.ndarray:
     return np.c_[t[a, k][:, [0, 2]], t[a, k - 1][:, [0, 2]], t[:, :, 1].min(1), t[:, :, 1].max(1)]
 
 
-def between_walls(ground: Ground, models: "Models", law) -> frozenset[int]:
+def _lies_between_walls(ground: Ground, models: "Models", law) -> frozenset[int]:
     """His ramps, roads, banks and cuts (:attr:`Shape.key`) that lie BETWEEN THE WALLS of
     his models, a wall ``wall_min_h_m`` high on most of their edge, at most half a wall's
     thickness off it: the models ride on the ground, so the file outlines none, and it

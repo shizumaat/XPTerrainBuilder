@@ -1758,7 +1758,7 @@ def test_the_author_s_ground_holds_at_his_hangar_and_the_rest_is_ours():
     from types import SimpleNamespace as N
 
     from auto_patch_v2.classify.roles import Cell
-    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
     from auto_patch_v2.law import Law
     from auto_patch_v2.planar.author_pads import at_objects
     from auto_patch_v2.planar.object_floor_cells import _pads_on_one_level
@@ -1793,6 +1793,15 @@ def test_the_author_s_ground_holds_at_his_hangar_and_the_rest_is_ours():
     ours = at_objects(N(**{**vars(field), "authored_ground": dataclasses.replace(
         g, added=frozenset(got))}), cells, law, []).of("contact")
     assert ours and {s.meets for s in ours} == {"pad"}
+    # (and under a model alone only on the pavement: KPHX, a lot raised under parked cars)
+    bed, cars = (Placed("a", (k,), "bed.obj", 0.0, 0.0, at, 99.0, 0.0, 30.0, at, 0.0, True, 0.0,
+                        "fixed", k + 5) for k, at in enumerate(((95.0, 95.0), (300.0, 95.0))))
+    lone = [Shape("pad", k, 15 + k, tuple(shapely.box(x, 80, x + 30, 110).exterior.coords[:-1]),
+                  (99.0,) * 4) for k, x in ((5, 80), (6, 285))]
+    q = at_objects(N(**{**vars(field), "authored_ground": Ground(
+        "", "", "", tuple(lone), {}, outlines=(hall,), placed=(bed, cars),
+        added=frozenset({20, 21}))}), cells, law, [])
+    assert [s.n for s in q.ground()] == [20]
     g = at_objects(field, cells, law, [])
     met = shapely.union_all([s.line for s in g.of("contact") if s.meets == "airside"])
     assert met.length == pytest.approx(4 * 30.0 + 2 * np.pi * 5.0, rel=0.02)

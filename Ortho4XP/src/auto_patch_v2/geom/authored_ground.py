@@ -17,6 +17,7 @@ import dataclasses as _dc
 import functools as _ft
 import math
 import typing as _t
+from collections import Counter
 
 import numpy as np
 import shapely
@@ -668,6 +669,11 @@ class Ground:
                     out.append((e, s, *(float(np.median(q.at(p[on])))
                                         for q, p in ((e, np.array(e.pts)), (s, xy)))))
         return out
+
+    def alone(self) -> frozenset[int]:
+        """The complexes of one model alone, at a height of the file's."""
+        n = Counter(p.group for p in self.placed)
+        return frozenset(p.group for p in self.placed if p.fixed and n[p.group] == 1)
 
     def unstated(self) -> dict[int, float]:
         """The structures with no height of his at all: no ground of the file,

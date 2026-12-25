@@ -794,7 +794,8 @@ def _tracks(g: Ground, of: _t.Mapping[int, float], to_ll) -> list[dict]:
     there (``n``), its own and its riders' in ``models`` with the move of the lowest point
     of each (``own``), the ``moves_mm`` of its cells, its ``ends``, each ``[lat, lon, its
     shift]``, the ``grade`` it takes between them on top of its author's, and at its
-    ``joints`` with other models how far it stands off them there, ``[lat, lon, metres]``."""
+    ``joints`` with other models how far it stands off them there, ``[lat, lon, metres]``;
+    ``station``: where his ground was taken to its station's walls, and how far."""
     moves = [np.round(1000.0 * b.between(of)[0]).astype(int) for b in g.tracks]
     at = {b.model: (b, m / 1000.0) for b, m in zip(g.tracks, moves, strict=True)}
 
@@ -811,6 +812,7 @@ def _tracks(g: Ground, of: _t.Mapping[int, float], to_ll) -> list[dict]:
             [g.placed[k].foot_xy for k in on], m)], "moves_mm": moves[n].tolist(),
                     "grade": round(b.between(of)[1], 5),
                     "ends": [[*ll(x, y), of[k]] for x, y, k in b.ends],
+                    "station": [*ll(*b.station[:2]), b.station[2]] if b.station else [],
                     "joints": [[*ll(x, y), off(b, m, x, y, k)] for x, y, k in b.joints]})
     return out
 
@@ -900,6 +902,11 @@ def lines(rec: dict) -> list[str]:
             f"grade of {100.0 * q['grade']:.2f} % more than its author's between " + " and ".join(
                 "{:+.2f} m at {:.6f},{:.6f}".format(e[2], *e[:2]) for e in q["ends"])
             for q in rec.get("tracks", ())]
+    out += ["authored ground: authored_station_ground: his ground under the station of "
+            f"{rec['models'][q['models'][0]][0]} at {{:.6f}},{{:.6f}} is {{:+.2f}} m off where he "
+            "drew it, at the foot of the station's walls: the gap between them was his, the "
+            "ground there is ours".format(*q["station"]) for q in rec.get("tracks", ())
+            if q["station"]]
     return out + [f"authored ground: {name} lies under a runway: {m2:.0f} m2 at {lat:.6f},{lon:.6f}"
                   + (f", worst {dz:+.2f} m from the file" if dz is not None else "")
                   + "; the runway keeps its own law there"

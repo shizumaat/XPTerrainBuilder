@@ -516,3 +516,24 @@ def test_what_a_rail_track_may_not_take_is_left_to_the_end_no_aircraft_reaches(t
     assert k == east and m == pytest.approx(12.0 - 0.0125 * long, abs=1e-3)
     of, given = _within_grade(got, {west: 1.0, east: -11.0}, set(), 0.0125)
     assert of == {west: 1.0, east: -11.0} and given == []
+
+
+@pytest.mark.parametrize("walls, off", [("walls", 9.0), ("", None)])
+def test_the_ground_under_a_station_at_the_end_of_a_track_is_at_its_walls(tmp_path, walls, off):
+    """KPHX's rental car center, 33.430200,-112.044890: 7.5 ha of walls ended 9.23 m
+    over the pad the author cut to them, and hung as far over our survey.  A platform
+    with no walls down to one height keeps the gap he drew."""
+    hall = (600, -10, 636, 26, 8.0, *([walls] if walls else []))
+    got, _l, _t = world(
+        tmp_path, [("hall", 0, 25, 100.0, True), ("track", 20, 25, 100.0, True)],
+        [(0, -20.0, 100.0), (1, 618.0, 91.0)], rails=(RAIL,), hall=HALL,
+        track=[*track(600), hall])
+    west, own = groups(got)
+    (b,), pad_, = got.tracks, next(s for s in got.ground() if s.polygon.bounds[0] > 500.0)
+    assert own != west and pad_.structure == own
+    if off is None:
+        assert b.station == () and pad_.z[0] == 91.0
+    else:
+        assert b.station[2] == off and np.allclose(pad_.z, 100.0)
+        rec, = _tracks(got, {west: 0.0, own: -3.0}, lambda x, y: (y, x))
+        assert rec["station"][2] == off

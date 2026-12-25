@@ -930,8 +930,9 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
             raise RuntimeError(f"no DSF text dump of {name}")
         with open(dump, encoding="utf-8", errors="surrogateescape") as fh:
             seats = _authored.row_seats(dsf, name, fh.read())
-        by.update(((m.lat, m.lon, m.heading_deg, m.resource, m.index), s) for m in seats
-                  for a, b, s in (dsf["runs"] if tilts else ()) if a <= m.index <= b)
+        moves = _authored.moves_of(dsf) if tilts else {}
+        by.update(((m.lat, m.lon, m.heading_deg, m.resource, m.index), moves[m.index])
+                  for m in seats if tilts)
         return seats
     moving: dict = {}
     seats = path_seats(rows_of(name), target_root, lambda: [

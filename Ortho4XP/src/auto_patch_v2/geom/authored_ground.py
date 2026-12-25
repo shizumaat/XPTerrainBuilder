@@ -393,6 +393,9 @@ class Bend:
     riders: tuple[int, ...] = ()
     #: where it meets another model, ``(east, north, that one's number)``
     joints: tuple[tuple[float, float, int], ...] = ()
+    #: where, and by how much, his ground under its station was taken to the foot of the
+    #: station's walls: ``(east, north, metres)``
+    station: tuple[float, ...] = ()
 
     @property
     def at_xy(self) -> np.ndarray:

@@ -89,6 +89,8 @@ _STANDS_M = 1.0
 _FOOT_M = 0.3
 #: the grid a track's plan is read on (m)
 _CELL_M = 2.0
+#: how much of a station's outline has walls down to one height
+_ROUND_SHARE = 0.75
 #: the triangle pairs of two models that are tried
 _REST = 20_000
 
@@ -914,8 +916,10 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
                                           float(law.tables.structures.tunnel.object.wall_sample_m))
     if ground is not whole:
         group, piece, alone, _c, track, ends = numbered(ground)
-    ground = _moving(ground, pack, group, piece, z, how, his, dem)
-    ground = _dc.replace(ground, tracks=_bends(ground, pack, stand, group, track, ends))
+    ground, walls = _at_walls(ground, pack, stand, z, group, piece, ends, law)
+    ground = _moving(ground, pack, group, piece, z, how,
+                     ground.height if walls else his, dem)
+    ground = _dc.replace(ground, tracks=_bends(ground, pack, stand, group, track, ends, walls))
     ground = _dc.replace(ground, stood=_stood_walls(
         pack, ground.placed, law.tables.structures.outline_groups))
     return ground, (*((decks,) if decks else ()), *_said(ground, pack, alone, ours, loops, sorted(
@@ -997,8 +1001,54 @@ def _ends(ground: Ground, pack: _Pack, stand: _Stand,
     return out
 
 
+def _at_walls(ground: Ground, pack: _Pack, stand: _Stand, z: np.ndarray, group: np.ndarray,
+              piece: _t.Mapping[int, int], ends: _t.Mapping[int, tuple], law
+              ) -> tuple[Ground, dict[int, tuple[float, float, float]]]:
+    """``(ground, per track where and how far)``: HIS GROUND UNDER THE STATION AT THE END
+    OF A TRACK THAT TILTS (``ends``) at the foot of its outer walls, where he drew it more
+    than :data:`_STANDS_M` under them (walls let into it are a skirt or a cellar); the
+    two stay together from there on.  A station is all that stands in its complex, over
+    most of the ground it is on.  Walls: a storey
+    high, their feet at one height along :data:`_ROUND_SHARE` of the station's outline (a
+    guideway's corner has none).  MEASURED KPHX's rental car center, 33.430200,-112.044890:
+    he took the ground under 7.5 ha of building 9.23 m down, where none sees it, and stood
+    its walls on the simulator's own round it, which his file does not hold; with that pad
+    on our survey the building hung as far over it."""
+    shapes, moved = list(ground.shapes), {}
+    for k in (k for k, held in ends.items() if held and all(
+            q in ends for q in stand.plans if group[q] == group[k])):
+        t = pack.tris(k, pack.parts[k], float(z[k]))
+        n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        t = t[(np.abs(n[:, 2]) < 0.1 * np.linalg.norm(n, axis=1))
+              & (np.ptp(t[:, :, 2], axis=1) > storey_m(law))]
+        edge = np.concatenate([t[:, [a, b]] for a, b in ((0, 1), (1, 2), (2, 0))])
+        low = np.tile(t[:, :, 2].min(axis=1), 3)
+        on = edge[:, :, 2].max(axis=1) < low + _LEVEL_M
+        feet, low = shapely.linestrings(edge[on][:, :, :2]), low[on]
+        for i, s in enumerate(shapes):
+            if s.n not in piece or piece[s.n] != group[k] or s.cls == "cut":
+                continue
+            here = max(shapely.get_parts(stand.plans[k].buffer(_CELL_M).intersection(
+                s.polygon)), key=shapely.area, default=None)
+            near = shapely.dwithin(feet, here.exterior, 2.0 * _CELL_M) if (
+                here and 2.0 * here.area > s.polygon.area) else np.zeros(0, bool)
+            if not near.any():
+                continue
+            foot = np.average(low[near], weights=shapely.length(feet[near]) + 1e-6)
+            level = feet[near & (np.abs(low - foot) < _LEVEL_M)]
+            c = here.representative_point()
+            by = float(foot - s.at(np.array([(c.x, c.y)]))[0])
+            if by > _STANDS_M and here.exterior.intersection(shapely.union_all(
+                    shapely.buffer(level, 2.0 * _CELL_M))
+                    ).length >= _ROUND_SHARE * here.exterior.length:
+                shapes[i] = _dc.replace(s, z=tuple(v + by for v in s.z))
+                moved[k] = (c.x, c.y, round(by, 3))
+    return _dc.replace(ground, shapes=tuple(shapes)), moved
+
+
 def _bends(ground: Ground, pack: _Pack, stand: _Stand, group: np.ndarray,
-           track: _t.Mapping[int, _t.Mapping], ends: _t.Mapping[int, tuple]) -> tuple[Bend, ...]:
+           track: _t.Mapping[int, _t.Mapping], ends: _t.Mapping[int, tuple],
+           walls: _t.Mapping[int, tuple[float, float, float]]) -> tuple[Bend, ...]:
     """The tracks of ``ends`` (:func:`_ends`) that tilt, each on the grid of its plan."""
     row = {(q.dsf, q.rows[0]): n for n, q in enumerate(ground.placed)}
     at = {k: row[pack.rows[k][0], pack.rows[k][1][0]] for k in np.flatnonzero(group >= 0).tolist()}
@@ -1017,7 +1067,7 @@ def _bends(ground: Ground, pack: _Pack, stand: _Stand, group: np.ndarray,
                         tuple(map(float, pack.at[k])), held, tuple(
                             at[j] for j, on in zip(other, near, strict=True)
                             if on and j not in stand.plans and group[j] == group[k]),
-                        tuple((*xy, at[q]) for q, xy in track[k].items())))
+                        tuple((*xy, at[q]) for q, xy in track[k].items()), walls.get(k, ())))
     return tuple(out)
 
 

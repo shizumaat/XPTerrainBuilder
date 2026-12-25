@@ -55,7 +55,9 @@ Lines (hard unless marked):
   his height plus the one height change of its structure; a rail track that tilts
   between two (``authored_ground.tracks``, RULINGS 2026-12-25b), and what stands on it,
   off what its record says of its lowest point, and every joint of it with another model
-  that stands open by more than :data:`JOINT_M`.  A model's seat is the
+  that stands open by more than :data:`JOINT_M`; ``his_ground_moved_to_a_station``: where,
+  and how far, his ground was taken to the walls of such a track's station, a gap of his
+  that is not kept.  A model's seat is the
   row's as written (the tile's placement plan), else as the rebake plan states
   it; one the plan leaves over the ground stands on OUR SOLVED ground at its
   origin.  Runs on a replay's ``--emit`` folder.
@@ -404,6 +406,7 @@ def _g10_g11(pr: Products) -> tuple:
              "on_their_track": len(every) - len(models),
              "complexes": len({m["structure"] for m in models}),
              "tilted_tracks": len(tracks), "joints": len(joints),
+             "his_ground_moved_to_a_station": [q["station"] for q in tracks if q.get("station")],
              "worst": sorted(apart, key=lambda w: -abs(w["gap_m"]))},
             {"n": len(out), "measured": True, "feet": len(foot),
              "not_read": len(models) - len(foot),

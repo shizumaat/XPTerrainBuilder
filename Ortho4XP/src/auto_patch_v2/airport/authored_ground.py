@@ -62,8 +62,8 @@ from .road_ways import road_ways
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "check_dsfs", "other_file", "seat_rows", "row_seats",
-           "bent_splits", "log_line", "shift_digest", "SHIFT_RECORD", "paved", "recorded_shift",
-           "named", "cut_to_objects", "standing", "walled", "between_walls", "Models",
+           "bent_splits", "moves_of", "log_line", "shift_digest", "SHIFT_RECORD", "paved",
+           "recorded_shift", "named", "cut_to_objects", "standing", "walled", "between_walls", "Models",
            "outlined", "stood_on", "outline_rises", "shapes_line", "bridged", "taxi_size_sources"]
 
 #: the file a pack ships its authored ground in, at its root
@@ -1028,7 +1028,8 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
     rail track that tilts (``tracks``: that record's, its move per cell) the grid of its
     move, its rows and its axes there; such a row, and that of what stands on it, moves
     as the lowest point of the model does, the rest is in its file
-    (:func:`bent_splits`)."""
+    (:func:`bent_splits`).  ``moves``, with such a track: how far each row of ``joined``
+    stands off its author's height (:func:`moves_of`)."""
     said, shifts = shift_digest(shifts), {**shifts, **(alone or {})}
     # (dsf, row) -> its own move; per DSF the grids
     of: dict[tuple[str, int], float] = {}
@@ -1057,8 +1058,17 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
                               for q in runs(name, k, a, b)),
                "joined": sorted([r, round(h + of.get((name, r), float(shifts[k])), 4)]
                                 for k, rows in d.joined.items() for r, h in rows),
-               **({"bends": bends[name]} if name in bends else {})}
+               **({"moves": sorted([r, of.get((name, r), float(shifts[k]))]
+                                   for k, rows in d.joined.items() for r, _h in rows)}
+                  if tracks else {}), **({"bends": bends[name]} if name in bends else {})}
         for name, d in sorted(ground.objects.items())}}
+
+
+def moves_of(dsf: _t.Mapping[str, _t.Any]) -> dict[int, float]:
+    """How far each row that moves stands off its author's height (``dsf``: its entry of
+    :func:`seat_rows`, of an airport with a rail track that tilts)."""
+    return {int(r): s for r, s in dsf["moves"]} | {
+        r: s for a, b, s in dsf["runs"] for r in range(int(a), int(b) + 1)}
 
 
 def bent_splits(dsf: _t.Mapping[str, _t.Any], seats: _t.Sequence[MslSeat], pack_root: str

@@ -24,18 +24,19 @@ from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import Ground, Shape
+from ..geom.authored_ground import Ground, Shape, ground_fit
 from ..geom.fixed_overlay import canonical_union
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
-from ..law.tables import storey_m
+from ..law.tables import ground_fit_figures, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import placement_rows
 from .obj8 import parse_obj8, stand_in
 from .pool import map_files
 from .road_ways import low_roads, off_ground
 
-__all__ = ["Area", "among", "on_roads", "undersides_of", "ways_off", "with_pads"]
+__all__ = ["Area", "among", "on_roads", "under_tracks", "undersides_of", "ways_off",
+           "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0
@@ -732,6 +733,84 @@ def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
             np.mean(q.z) - np.mean(s.z)) <= level),
         *(s.n for s in ours for e in ground.bridge_ends if e.structure == s.structure and
           np.mean(e.z) - np.mean(s.z) >= storey)]))
+
+
+def under_tracks(ground: Ground, models, dem, law) -> tuple[Ground, str]:
+    """``(ground, its log line)``: OUR GROUND STAYS UNDER A RAIL TRACK THAT CAME DOWN
+    (owner RULINGS 2026-12-25b): one that tilts (:attr:`Ground.tracks`) or meets one that
+    does.  Where the lowest floor of its model lies in the survey at the height it will
+    stand at (``geom/authored_ground.ground_fit``), a cut of his at that floor, between
+    the model's own walls (:attr:`Ground.between`: walled as far as it is in the ground, no
+    mapped way in it).  Only what its complex takes a storey or more from where he drew
+    it: nearer, the ground beside it was shaped to it as drawn.  MEASURED KPHX 33.435300,
+    -112.028907 to 33.435786,-112.025968: he drew the rail in a walled trench with no
+    ground of his under it, on a plain 7 m over the survey; with its station down on the
+    ground 284 m of rail lay up to 4.2 m in ours."""
+    fit = {k: d for k, (d, spread) in (ground_fit(ground, dem, **ground_fit_figures(law))
+                                       if ground.tracks else {}).items() if np.isfinite(spread)}
+    far = {k for k, d in fit.items() if abs(d) >= storey_m(law)}
+    bends = {b.model: b for b in ground.tracks if all(e[2] in fit for e in b.ends)}
+    taken = canonical_union([s.polygon for s in ground.ground()])
+    n, new = max((s.n for s in ground.shapes), default=-1), []
+    for k in sorted({*bends, *(j for b in bends.values() for *_xy, j in b.joints)}):
+        p, bend = ground.placed[k], bends.get(k)
+        if bend is None and p.group not in far:
+            continue
+        lo, low = _lowest_floor(models.faces(p.dsf, r, p.z) for r in p.rows)
+        i, j = np.nonzero(np.isfinite(low))
+        xy, whose = lo + CELL_M * (np.c_[i, j] + 0.5), np.full(len(i), p.group)
+        move = np.full(len(i), fit.get(p.group, 0.0))
+        if bend is not None:
+            move = bend.at(xy, bend.between(fit)[0])
+            whose = np.array([e[2] for e in bend.ends])[np.argmin(
+                [np.hypot(*(xy - e[:2]).T) for e in bend.ends], axis=0)]
+        under = low[i, j] + move < dem.z_many(*xy.T)
+        for of in sorted(far.intersection(whose[under].tolist())):
+            # (his floor as it will stand, less the shift the solve gives the cut)
+            z, mask = np.full(low.shape, np.nan), np.zeros(low.shape, bool)
+            on = under & (whose == of)
+            mask[i[on], j[on]] = True
+            z[mask] = (low[i, j] - ON_LEVEL_M + move - fit[of])[on]
+            mask = ndimage.binary_closing(np.pad(mask, 2), iterations=2)[2:-2, 2:-2]
+            z = z[tuple(ndimage.distance_transform_edt(
+                np.isnan(z), return_distances=False, return_indices=True))]
+            plan = shapely.difference(_plan(mask, lo), taken)
+            for q in hole_free_parts(plan.buffer(-0.5 * CELL_M).buffer(
+                    0.5 * CELL_M, join_style="mitre"), LEAST_M2):
+                pts = shapely.get_coordinates(q.exterior.segmentize(SMALL_M))[:-1]
+                a, b = np.clip(((pts - lo) / CELL_M).astype(int).T, 0,
+                               np.array(low.shape)[:, None] - 1)
+                n += 1
+                new.append(Shape("floor", of, n, tuple(map(tuple, pts.tolist())), tuple(
+                    z[a, b].round(3).tolist()), cls="cut"))
+            taken = canonical_union([taken, *(s.polygon for s in new)])
+    if not new:
+        return ground, ""
+    return _dc.replace(ground, shapes=(*ground.shapes, *new), between=ground.between.union(
+        s.key for s in new)), (
+        f"authored_track_cut: {sum(s.polygon.area for s in new):.0f} m2 of our ground lie under "
+        f"the rail of {len({s.structure for s in new})} complex(es) that came down, between its "
+        f"own walls, in {len(new)} piece(s)")
+
+
+def _lowest_floor(faces: _t.Iterable) -> tuple[np.ndarray, np.ndarray]:
+    """``(corner, heights)``: per cell the lowest face seen from above (inf: none) of
+    ``faces`` (``Models.faces``)."""
+    p = [np.zeros((0, 3))]
+    for v, f in faces:
+        t = v[f]
+        up = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        # (a face drawn runs clockwise seen from its front, :func:`_points`)
+        t = t[-up[:, 2] > _LEVEL * np.maximum(np.linalg.norm(up, axis=1), 1e-9)]
+        p.append(_spread(t[:, :, [0, 2, 1]], _UP)[:, [0, 2, 1]])
+    q = np.concatenate(p)
+    if not len(q):
+        return np.zeros(2), np.full((1, 1), np.inf)
+    lo = np.floor(q[:, :2].min(0)) - 2.0 * CELL_M
+    i, j = ((q[:, :2] - lo) / CELL_M).astype(int).T
+    low = np.full((i.max() + 3, j.max() + 3), np.inf)
+    np.minimum.at(low, (i, j), q[:, 2])
+    return lo, low
 
 
 def _floors(ground: Ground, dem, law) -> list[tuple[float, dict[int, Shape]]]:

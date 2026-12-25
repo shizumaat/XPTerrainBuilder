@@ -24,6 +24,8 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.exact import hypot_array
+
 __all__ = ["sheet_pins"]
 
 #: passes :func:`_under` makes at most
@@ -88,7 +90,7 @@ def _under(planar: _t.Any, faces: _t.Sequence, y: dict[int, float], free: _t.Con
     low = np.flatnonzero(was - z > 1e-3)
     for i, v in enumerate(y):
         if v in free and len(low):
-            far = np.hypot(*(at[low] - at[i]).T)
+            far = hypot_array(*(at[low] - at[i]).T)
             y[v] = float(min(z[i], was[i] - np.max((was - z)[low] - grade * far)))
 
 

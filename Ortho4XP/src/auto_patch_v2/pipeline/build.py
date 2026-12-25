@@ -792,7 +792,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     # this build's own prefix, re-run on the classification without ribbons
     # (``pipeline/stage_one_map``).  It reads the main pass's decks and deck
     # anchors only, final once the target channels have run, so it starts in
-    # a worker THERE, beside the main pass's shapes and constraints (#2044,
+    # a worker after them, beside the main pass's constraints (#2044,
     # ``pipeline/stage_one_ahead``).  The heartbeat names THIS work, not the
     # inner planar build's last step; the re-runs go through the same
     # records, keyed by their own classification (stage-cache spec §4b.3).

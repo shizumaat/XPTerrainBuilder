@@ -1,7 +1,8 @@
 """THE BUILD'S PREFIX, ONE NAMED FUNCTION (stage-cache spec §4b.3, §10 step
-8): planar → flat site → the preferred road profile → the target channels
-→ the shape stage → the constraint generators → the jetway strips → the
-hold binding, for one classification.
+8): planar → flat site → the preferred road profile → the shifts of a pack's
+authored ground → the target channels and the shape stage (one record) → the
+constraint generators → the jetway strips → the hold binding, for one
+classification.
 
 The main pass runs it on the build's classification through the build's
 cache (``pipeline/front_cache.py``; the constraint and jetway-strip records

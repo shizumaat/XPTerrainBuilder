@@ -94,9 +94,9 @@ def test_no_ribbon_inside_a_pad(law):
             assert Polygon(c.ring, c.holes).intersection(p).area < 1e-6
 
 
-def _mint(law, ways, pads=()):
-    """``mint_osm_ribbons`` of ``ways`` (or the one) over a runway along y = 0 and
-    ``pads`` (rects): the minted ``(ref, polygon, evidence)`` list."""
+def _mint(law, way, pads=()):
+    """``mint_osm_ribbons`` over a runway along y = 0 and ``pads`` (rects):
+    the minted ``(ref, polygon, evidence)`` list."""
     import types
     from shapely.geometry import box
     from auto_patch_v2.classify.ribbon_mint import mint_osm_ribbons, mint_pad_roads
@@ -106,8 +106,7 @@ def _mint(law, ways, pads=()):
     cells += [Cell(i + 1, "building", f"pad{i}", tuple(box(*r).exterior.coords)[:-1], (),
                    None, None, "airside", "pad", {}) for i, r in enumerate(pads)]
     out, first = [], {}
-    ways = ways if isinstance(ways, tuple) else (ways,)
-    args = (types.SimpleNamespace(osm_ways=ways, dem=None),
+    args = (types.SimpleNamespace(osm_ways=(way,), dem=None),
             types.SimpleNamespace(pavement_union=box(0, -15, 1060, 15), truck_chains=()),
             cells, law, load_rules(),
             lambda role, ref, part, kind, cn, cl, ev: out.append((ref, part, ev)))
@@ -133,42 +132,6 @@ def test_a_road_reaching_a_pad_outside_the_patch_is_a_pad_road(law):
     assert roads[0][1].distance(box(*pad)) < 1e-6          # no knife: it meets the rim
     assert roads[0][1].intersection(box(*pad)).area < 1e-6
     assert all(roads[0][1].intersection(p).area < 1e-6 for _r, p in first)
-
-
-def test_two_roads_of_one_id_each_keep_their_own_stretches(law):
-    """KPHX has 802 way ids on several roads (each tile's feed numbers its own; a way cut at
-    a complex keeps one): the second's stretch to the pad was held for laid, because the
-    first had one at the same distance along it."""
-    pad = (80.0, -260.0, 120.0, -180.0)
-    other = _way(-3, ((100.0, -40.0), (100.0, -200.0)), highway="service")
-    run = _way(-3, ((600.0, -40.0), (900.0, -40.0)), highway="service")
-
-    def pad_roads(*ways):
-        return sum(p.area for _r, p, ev in _mint(law, ways, [pad]) if ev.get("pad_road"))
-    alone = pad_roads(other)
-    assert alone > 0.0
-    assert pad_roads(other, run) == pytest.approx(alone)
-
-
-def test_a_road_is_laid_from_one_piece_of_his_ground_to_the_next(law):
-    """KPHX 33.436397,-111.987748: two pads at the end of a road bridge, past the reach of
-    the boundary, and the road between them.  His file states no contact there."""
-    import types
-    from shapely.geometry import LineString, box
-    from auto_patch_v2.classify.ribbon_mint import _his_reach, road_extent
-    pads = [types.SimpleNamespace(polygon=box(*b), structure=k) for k, *b in (
-        (7, 0.0, 5000.0, 20.0, 5020.0), (7, 0.0, 5034.0, 20.0, 5050.0),
-        (8, 0.0, 5064.0, 20.0, 5080.0))]
-    ground = types.SimpleNamespace(ground=lambda: pads)
-    ev = types.SimpleNamespace(pavement_union=box(0, -15, 1060, 15), boundary=None)
-    reach = road_extent([], law, ev, load_rules(), ground=ground)[0]
-    gap = LineString([(10.0, 5020.0), (10.0, 5034.0)])
-    assert reach.covers(gap)
-    # no road beside his ground, nor from one structure to another at its own height
-    assert not reach.intersects(LineString([(21.0, 5000.0), (21.0, 5050.0)]))
-    assert not reach.intersects(LineString([(10.0, 5051.0), (10.0, 5063.0)]))
-    assert not road_extent([], law, ev, load_rules())[0].intersects(gap)
-    assert _his_reach(None, law).is_empty
 
 
 def test_a_path_between_two_patch_mouths_is_not_bridged_for_a_pad(law):

@@ -114,22 +114,13 @@ def agp_reach(groups, law: Law):
     return unary_union(parts) if parts else Polygon()
 
 
-def _his_reach(ground, law: Law):
-    """The ground between the pieces of a pack's authored ground (owner 2026-12-20): what
-    one structure's pads and floors enclose, open to each other or no farther apart than
-    ``complex_apart_m``: a road there runs on his level from one to the next, and is
-    ribboned however far from the aerodrome that is (MEASURED KPHX 33.436397,-111.987748:
-    a hole down to the survey between two pads at the end of the east road bridge).  Never
-    the ground round them: a road beside a lifted station keeps its terrain (33.4314,
-    -112.0366: ribboned 50 m round it, it climbed 5 m to it).  Empty without the file."""
-    if ground is None:
-        return Polygon()
-    r = 0.5 * float(law.tables.structures.building_pad.complex_apart_m)
-    of: dict[int, list] = {}
-    for s in ground.ground():
-        of.setdefault(s.structure, []).append(s.polygon)
-    return unary_union([Polygon(q.exterior) for v in of.values() for q in polygon_parts(
-        unary_union(v).buffer(r, join_style="mitre").buffer(-r, join_style="mitre"))])
+def contact_reach(ground):
+    """The contacts of a pack's authored ground (owner 2026-12-20): where a
+    road meets a structure it is ribboned however far from the aerodrome that
+    is (an airside contact our map has only a road at is a road's too).
+    Empty without the file."""
+    return unary_union([LineString(s.pts) for s in ground.of("contact")]) \
+        if ground is not None else Polygon()
 
 
 def road_extent(cells, law: Law, ev: Evidence, rules: Rules, runways=(), stacks=(),
@@ -148,16 +139,16 @@ def road_extent(cells, law: Law, ev: Evidence, rules: Rules, runways=(), stacks=
     reach_m = float(rules.osm_roads.boundary_reach_m)
     # #2065 A3 rule 7: a bridge's ring, aprons and banks, grown as the
     # boundary is (ONE site, 08-30l)
-    br = unary_union([g for g in (bridge_reach(stacks, law), agp_reach(groups, law))
-                      if not g.is_empty]) if groups else bridge_reach(stacks, law)
+    br = unary_union([g for g in (bridge_reach(stacks, law), agp_reach(groups, law),
+                                  contact_reach(ground)) if not g.is_empty]) \
+        if groups or ground is not None else bridge_reach(stacks, law)
     if not br.is_empty:
         br = br.buffer(max(reach_m, 0.0), join_style="mitre", mitre_limit=2.0)
-    more = [g for g in (br, _his_reach(ground, law)) if not g.is_empty]
     if boundary is None or boundary.is_empty or reach_m < 0.0:
-        return (unary_union([zone, *more]) if more else zone), zone
+        return (unary_union([zone, br]) if not br.is_empty else zone), zone
     grown = boundary.buffer(reach_m, join_style="mitre", mitre_limit=2.0) \
         if reach_m > 0.0 else boundary
-    return unary_union([g for g in (zone, grown, *more) if not g.is_empty]), zone
+    return unary_union([g for g in (zone, grown, br) if not g.is_empty]), zone
 
 
 def _way_intervals(line: LineString, inside) -> list[tuple[float, float]]:
@@ -390,11 +381,7 @@ def _interval_minus(spans: list[tuple[float, float]],
 
 
 def _ribbon_ways(airport: Airport, rules: Rules) -> list[tuple[object, LineString]]:
-    """The mapped at-grade roads of a ribbon class, in the mint's order.  A way's place
-    here is its key from pass to pass, never its id: each tile's feed numbers its own, and
-    a way cut at a complex keeps one for all its pieces (MEASURED KPHX 33.436397,
-    -111.987748: 802 ids on several roads, each of which held the others' stretches for
-    its own and left a hole in the bridge's approach)."""
+    """The mapped at-grade roads of a ribbon class, in the mint's order."""
     from ..airport.road_ways import road_ways
     orr = rules.osm_roads
     if not orr.enabled or not orr.ribbon_highways:
@@ -660,7 +647,8 @@ def _mint_pass(cx, inside, minus: dict | None, extra: dict, add,
     roads instead."""
     orr = cx.rules.osm_roads
     n, area = 0, 0.0
-    for key, (w, line) in enumerate(cx.ways):
+    for w, line in cx.ways:
+        key = (w.kind, w.id)
         spans = sorted(exit_reach(line, a, b, cx.dem, cx.airside, cx.cap_l, cx.hw,
                                   2.0 * cx.hw, near=cx.zone)
                        for a, b in bridge_gaps(_way_intervals(line, inside),
@@ -694,10 +682,10 @@ def _pad_road_spans(ways, cells, extent, gap_m: float, mine: dict) -> dict:
     pad_union = unary_union(pads)
     served = network_spans(ways, unary_union([extent, pad_union]), gap_m, serve=pad_union)
     out = {}
-    for key, spans in enumerate(served):
-        rest = _interval_minus(spans, bridge_gaps(mine.get(key, []), 1e-6))
+    for (w, _line), spans in zip(ways, served, strict=True):
+        rest = _interval_minus(spans, bridge_gaps(mine.get((w.kind, w.id), []), 1e-6))
         if rest:
-            out[key] = rest
+            out[(w.kind, w.id)] = rest
     return out
 
 
@@ -736,8 +724,8 @@ def mint_pad_roads(airport: Airport, ev: Evidence, cells: list, law: Law,
     # move none.  Owner question, not ruled.
     lots = lot_cells(cells)
     n, area = 0, 0.0
-    for key, ((w, line), spans) in enumerate(zip(ways, served, strict=True)):
-        mine = bridge_gaps(first["spans"].get(key, []), 1e-6)
+    for (w, line), spans in zip(ways, served):
+        mine = bridge_gaps(first["spans"].get((w.kind, w.id), []), 1e-6)
         spans = _interval_minus(spans, mine)
         if not spans:
             continue

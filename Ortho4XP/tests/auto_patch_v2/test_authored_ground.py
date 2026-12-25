@@ -958,6 +958,55 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled, model):
         assert low.area == pytest.approx(20.0, abs=1.5) and (model or low.bounds[0] > 18.5)
 
 
+@pytest.mark.parametrize("why, kept", [
+    ("two ramps and their landing", True), ("no wall along them", False),
+    ("one ramp alone", False), ("no landing drawn", False),
+    ("a mapped street across below", False), ("a mapped street across on a bridge", True),
+    ("a floor under the landing", False)])
+def test_our_ground_is_the_double_ramp_the_pack_draws_to_a_garage(why, kept):
+    """KPHX Terminal 3 ("crest at the garage's ground level, ramps down both ways", the
+    owner, 2026-12-23)."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+
+    def quad(x0, x1, z0, z1):
+        a, b, c, d = (x0, 0.0, z0), (x1, 0.0, z1), (x1, 8.0, z1), (x0, 8.0, z0)
+        return [(a, b, c), (a, c, d)]
+    faces = quad(0.0, 42.0, 0.0, 5.0)
+    faces += quad(42.0, 78.0, 5.0, 5.0) if "no landing" not in why else []
+    faces += quad(78.0, 120.0, 5.0, 0.0) if "alone" not in why else []
+    faces += quad(42.0, 78.0, 0.0, 0.0) if "floor under" in why else []
+    faces = np.array(faces)
+    walls = np.array([(0.0, y, 120.0, y, -1.0, 6.0) for y in (0.0, 8.0)] if "no wall" not in why
+                     else np.zeros((0, 6)))
+    models = N(read=lambda of: None, walls=lambda of, tall: walls, faces=lambda dsf, r, zero: (
+        faces.reshape(-1, 3), np.arange(faces.size // 3).reshape(-1, 3)))
+    pad = Shape("pad", 1, 7, ((-20.0, -20.0), (140.0, -20.0), (140.0, 30.0), (-20.0, 30.0)),
+                (0.0,) * 4)
+    limit = Shape("deck", 1, 8, ((0.0, 0.0), (42.0, 0.0), (42.0, 8.0), (0.0, 8.0)),
+                  (2.0,) * 4, (2.0,) * 4, derived=True)
+    g = Ground("", "", "", (pad, limit), {}, added=frozenset({7}), placed=(Placed(
+        "a", (0,), "garage.obj", 0.0, 0.0, (0.0, 0.0), 0.0, 0.0, 120.0, (0.0, 0.0), 0.0,
+        False, 0.0, "his ground", 1),))
+    ways = [OsmWay(1, "road", ((60.0, -30.0), (60.0, 40.0)), False, {
+        "highway": "service", **({"bridge": "yes", "layer": "1"} if "bridge" in why else {})})] \
+        if "street" in why else []
+    got, line = AG.on_ramps(g, models, ways, Law.for_airport(ICAO))
+    assert bool(line) == kept and (got is g) == (not kept)
+    if kept:
+        new = got.ground()[0]
+        assert new.cls == "ramp" and new.n not in got.added
+        assert new.at([(0.5, 4.0), (21.0, 4.0), (60.0, 4.0), (99.0, 4.0)]) == pytest.approx(
+            [0.01, 2.45, 4.95, 2.45], abs=0.05)
+        # (a band under the drawn ramp is left to the step down to the ground beside it)
+        assert new.polygon.area == pytest.approx(120.0 * 8.0 - 2.0 * 117.0, rel=0.02)
+        assert not new.polygon.intersects(shapely.LineString([(5.0, 0.5), (115.0, 0.5)]))
+        assert not got.limits()                 # (the surface is our ground now, no limit)
+
+
 @pytest.mark.parametrize("why, walled", [
     ("a storey down", 0.0), ("a storey down, a low road", 1.0), ("half a storey down", 0.0),
     ("a storey up", 0.0), ("a storey up, a low road", 1.0), ("his own", 0.0),

@@ -844,7 +844,8 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
 
     HIS GROUND JOINS NOTHING (owner RULINGS 2026-12-24c): a piece of it goes with
     the complex that holds it, else with the nearest (his ramp down from an apron,
-    the approach of a bridge); what is near none is open ground, and ours (-1).  Any other model is of what it touches, or
+    the approach of a bridge); what is near none is open ground, and ours (-1).
+    Any other model is of what it touches, or
     of the piece it stands on; past that a fixed one is alone, and one
     placed over the ground stays on it, as does a model nothing else is with."""
     ids = [k for k in stand.plans if pack.fixed[k] or stands[k]]

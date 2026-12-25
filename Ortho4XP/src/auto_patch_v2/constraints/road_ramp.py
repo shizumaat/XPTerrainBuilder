@@ -500,7 +500,7 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet,
     seated = _reseat_seats(planar, law, held)
     faces: dict[int, list] = {}
     beside = _ground_beside(planar, held, xy, ltree)
-    over_foot = _over_the_foot(planar, held, xy, ltree, pave)
+    over_foot = _over_the_foot(planar, held, xy, htree, pave)
     for v, (tz, ruling) in sorted(tops.items()):
         if v in beyond:
             continue
@@ -785,11 +785,10 @@ def _over_the_foot(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
     (``Ground.stated``) nobody states a height of either, and an apron solved off the
     survey would take the step with it (MEASURED KBIL 45.803677,-108.541235: 0.46 m of
     1.0).  ``beside``: the vertex's row to the ground on its own side, kept
-    with no airside at the foot and wherever it is one (not with all its feet nearer
-    the low face: a wall 1 m thick is passed round its end)."""
+    with no airside at the foot and wherever it is one (not where what it
+    reads is nearer the low face: a wall 1 m thick is passed round its end)."""
     from .wall_zone import carried, face_foot, face_top
-    own = getattr(planar, "authored_ground", None)
-    if own is None or own.stated:
+    if walls is None:
         return lambda v, top, src, beside: beside
     ends, edges = _edges_of(planar, xy, lambda f: f.role in pave)
 
@@ -798,10 +797,11 @@ def _over_the_foot(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
         w = next((w for w in held if face_top([w], xy[v]) is not None), None)
         if w is None or w.lower_face is None:
             return beside
-        if beside is not None and any(
-                w.upper_face.distance(p) <= w.lower_face.distance(p) for u, _c in beside.terms
-                if u != v for p in [shapely.Point(planar.vertices[u].xy)]):
-            return beside
+        if beside is not None:
+            read = shapely.Point(-sum(c * np.array(planar.vertices[u].xy)
+                                      for u, c in beside.terms if u != v))
+            if w.upper_face.distance(read) <= w.lower_face.distance(read):
+                return beside
         s_ = w.lower_face.project(shapely.Point(xy[v]))
         at = w.lower_face.interpolate(s_).coords[0]
         foot = face_foot([w], at)

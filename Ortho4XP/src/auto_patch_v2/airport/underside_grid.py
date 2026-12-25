@@ -701,13 +701,15 @@ def ways_off(ground: Ground, osm_ways) -> tuple:
     between walls (``Ground.between``).  Away from those the street beside, and the
     one over his ground at the survey, keeps the ground (``planar/author_pads``).
     MEASURED KPHX: a kilometre of flat floor between the terminals' walls, seven
-    mapped roads in it from 1.5 m under to 4.7 m over it."""
+    mapped roads in it from 1.5 m under to 4.7 m over it; 33.434605,-112.006138, the
+    street up to a bridge over his ramp opened his wall beside it, a step of 1 m."""
     here = ground.ground()
     floors = shapely.union_all([s.polygon for s in here if s.n in ground.levels])
     shapely.prepare(floors)
     return off_ground(osm_ways, shapely.union_all([floors, *(
         s.polygon for s in here if s.key in ground.between or s.n not in ground.added
-        and ground.on_road(s) and floors.dwithin(s.polygon, 0.5 * CELL_M))]), ground.shut)
+        and ground.on_road(s) and floors.dwithin(s.polygon, 0.5 * CELL_M))]),
+        shapely.union_all([ground.shut, *(s.line for s in ground.of("wall"))]))
 
 
 def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
@@ -722,7 +724,7 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
     level, and the station at 24th Street 8 m up: owner RULINGS 2026-12-24c)."""
     if not (floors := _floors(ground, dem, law)):
         return ground, ""
-    n, shut = max(s.n for s in ground.shapes), []
+    n, shut, hidden = max(s.n for s in ground.shapes), [], set()
     models.read((p.dsf, p.rows) for p in ground.placed)
     walls = models.walls(((p.dsf, r, p.z) for p in ground.placed for r in p.rows), ON_LEVEL_M)
     taken = canonical_union([s.polygon for s in ground.ground()])
@@ -740,15 +742,48 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
             new.append(Shape("pad", of, n + len(new) + 1, pts, (round(z, 3),) * len(pts)))
         taken = canonical_union([taken, more])
         shut.append(barred)
+        hidden |= _behind(ground, of, z, taken, barred, law)
     if not levels:
         return ground, ""
     mine = frozenset(s.n for s in new)
-    return _dc.replace(ground, shapes=(*ground.shapes, *new), added=ground.added | mine,
+    return _dc.replace(ground, shapes=(*(s for s in ground.shapes if s.n not in hidden), *new),
+                       added=ground.added | mine,
                        roads=ground.roads | mine, levels=mine.union(*(q for _z, q in levels)),
                        shut=shapely.union_all(shut)), (
         f"{sum(s.polygon.area for s in new):.0f} m2 among the objects of a complex are at "
         f"their level, in {len(new)} pad(s), at {len(levels)} level(s) a storey under the survey "
         f"({', '.join(f'{z:.2f}' for z, _q in levels)})")
+
+
+def _behind(ground: Ground, of: int, z: float, floor, barred, law) -> set[int]:
+    """The drawn surfaces of the structure ``of`` (``Ground.limits``) that run on from the
+    trench ``floor`` at ``z`` past a wall it ends at (``barred``), nowhere else out of it,
+    and climb no storey there (each cut from its surface within ``ON_LEVEL_M``): they lead
+    to no ground, so they lie in it and are no limit for it (MEASURED KPHX
+    33.434733,-112.007094: a slab under a garage's bridge deck, 5 m past the wall, drew the
+    apron and a street down 3.6 m to it; the deck's own ramps, 33.434874,-112.006283, go
+    on up from the trench to it)."""
+    drawn = [(s, q) for s in ground.limits() if s.structure == of
+             for q in polygon_parts_with_area(shapely.difference(s.polygon, floor))
+             if q.area > _SPECK_M2]
+    if not drawn:
+        return set()
+    plans = [q for _s, q in drawn]
+    i, j = shapely.STRtree(plans).query(plans, predicate="dwithin", distance=ON_LEVEL_M)
+    low, high = (np.array([f(s.z2) for s, _q in drawn]) for f in (min, max))
+    on = np.maximum(low[i], low[j]) - np.minimum(high[i], high[j]) <= 2.0 * ON_LEVEL_M
+    lab = connected_components(sparse.coo_matrix(
+        (np.ones(on.sum()), (i[on], j[on])), (len(drawn),) * 2), directed=False)[1]
+    # (not the last of the floor, along the wall's own far face)
+    open_ = shapely.difference(floor, barred).buffer(-CELL_M).buffer(CELL_M)
+    out, stay = set(), set()
+    for run in (np.flatnonzero(lab == k) for k in np.unique(lab)):
+        past = canonical_union([plans[n] for n in run])
+        behind = high[run].max() < z + storey_m(law) and past.dwithin(
+            barred, 0.5 * CELL_M) and not shapely.difference(past, barred).dwithin(
+            open_, 0.5 * CELL_M)
+        (out if behind else stay).update(drawn[n][0].n for n in run)
+    return out - stay
 
 
 def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np.ndarray, law):

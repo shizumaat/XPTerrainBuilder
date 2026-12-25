@@ -461,6 +461,33 @@ def test_a_mapped_road_over_the_wall_of_a_trench_takes_nothing_from_it(tmp_path)
     assert inside[-1] == pytest.approx([1.0, 1.0], abs=0.2) and max(inside[-2]) < 0.2
 
 
+@pytest.mark.parametrize("walled", [True, False])
+def test_a_street_up_to_his_wall_beside_a_ramp_does_not_open_it(tmp_path, walled):
+    """KPHX 33.434605,-112.006138: the street to a bridge over his ramp ran one station in
+    through his wall, and the wall stood open there, a step of 1 m in the road."""
+    ramp = Shape("floor", 1, 2, ((0.0, 60.0), (50.0, 60.0), (50.0, 70.0), (0.0, 70.0)),
+                 (100.0, 106.0, 106.0, 100.0), cls="ramp", author_shape=2)
+    wall = Shape("wall", 1, 3, ((0.0, 70.0), (50.0, 70.0)), (106.0,) * 2, z2=(100.0,) * 2)
+    g, _ways, _line = _trench(tmp_path, ramp, *[wall][:walled], ways=[ALONG])
+    from auto_patch_v2.model.airport import OsmWay
+    street = OsmWay(-9, "airport_small_roads", ((25.0, 120.0), (25.0, 65.0)), False,
+                    {"highway": "service"})
+    (got,) = ways_off(dataclasses.replace(g, between=frozenset({ramp.key})), (street,))
+    assert (shapely.LineString(got.points).intersection(ramp.polygon).length > 0.5) is not walled
+
+
+def test_a_slab_of_his_past_the_wall_of_a_trench_is_no_limit_for_the_ground_there(tmp_path):
+    """KPHX 33.434733,-112.007094: the foot of a garage's bridge deck, past the wall, drew
+    the apron down 3.6 m; a slope of his past a wall that climbs a storey keeps its own."""
+    def deck(n, x, y, z):
+        pts = ((x, y), (x + 10.0, y), (x + 10.0, y + 6.0), (x, y + 6.0))
+        return Shape("deck", 1, n, pts, (z + 0.3,) * 4, z2=(z,) * 4, derived=True)
+    slope = [deck(20 + k, 50.0, 28.0 + 6.0 * k, 100.5 + 0.5 * k)
+             for k in range(8)]
+    g, _ways, _line = _trench(tmp_path, deck(10, 0.0, 30.0, 100.5), *slope, ways=[ALONG])
+    assert {s.n for s in g.limits()} == {s.n for s in slope}
+
+
 def test_his_ramp_in_a_trench_keeps_its_slope_and_ground_at_the_survey_is_no_trench(tmp_path):
     """What he drew is never floor of ours; a level less than a storey under the
     survey has none round it (KMRY's terminal; KPHX's station 8 m over it)."""

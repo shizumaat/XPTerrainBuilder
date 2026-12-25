@@ -455,10 +455,8 @@ def test_a_mapped_road_over_the_wall_of_a_trench_takes_nothing_from_it(tmp_path)
     g, ways, _line = _trench(tmp_path, ways=[
         ALONG, (((0.0, -80.0), (0.0, 80.0)), {"highway": "service"})])
     floor = shapely.union_all([s.polygon for s in g.ground()])
-    inside = {}
-    for w in ways:
-        inside.setdefault(w.id, []).append(shapely.LineString(w.points).intersection(floor).length)
-    assert inside[-1] == pytest.approx([1.0, 1.0], abs=0.2) and max(inside[-2]) < 0.2
+    inside = [shapely.LineString(w.points).intersection(floor).length for w in ways]
+    assert inside[:2] == pytest.approx([1.0, 1.0], abs=0.2) and max(inside[2:]) < 0.2
 
 
 @pytest.mark.parametrize("walled", [True, False])

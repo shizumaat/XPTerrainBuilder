@@ -1078,7 +1078,7 @@ def _run(args, sites, tool: str, work: str) -> dict:
         report["sites"].append(measure_site(Site("objects: " + label, p0.lat, p0.lon, 0.0),
                                             named, mesh, args.clearance_only))
     if getattr(args, "roads", False):
-        _road_layer(args, sites, picked, mesh, report, tool, work)
+        _road_layer(args, sites, picked, mesh, report)
     ends = plan_end_lines(args.end_lines) if args.end_lines else None
     for s in report["sites"]:
         s["objects"] = object_bars(s["components"], args.tol, GROUND_BAR_M, PRINT_RUN_M,
@@ -1088,7 +1088,7 @@ def _run(args, sites, tool: str, work: str) -> dict:
     return report
 
 
-def _road_layer(args, sites, picked, mesh, report, tool: str, work: str) -> None:
+def _road_layer(args, sites, picked, mesh, report) -> None:
     """``--roads`` (spec 2123 A6 / B5, ``drawn_site_roads``): every drawn
     road sample at each site, with the hard object surface over it."""
     from drawn_site_roads import network_dsfs, road_samples
@@ -1108,7 +1108,7 @@ def _road_layer(args, sites, picked, mesh, report, tool: str, work: str) -> None
             return _h.excluding(None, None)(np.asarray(e), np.asarray(n))
         rec["roads"] = road_samples(s, network_dsfs(args.custom_scenery,
                                                     tile_of(s.lat, s.lon), args.pack),
-                                    tool, work, mesh, over)
+                                    mesh, over)
 
 
 def parse_point(text: str) -> tuple[str, float, float, float | None]:

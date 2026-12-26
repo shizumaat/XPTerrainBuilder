@@ -709,8 +709,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     # the pavement sources -- read once, before the stage cache keys them
     from ..planar.road_bridge_gen import attach_road_bridges
     _rb_notes: list[str] = []
-    airport = attach_road_bridges(airport, law, _rb_notes, pack_objects, ocache,
-                                  inputs.mod_cache_root)
+    airport = attach_road_bridges(airport, law, _rb_notes, pack_objects, ocache)
     for _n in _rb_notes:
         if "GENERATED" in _n or "REFUSED" in _n:
             _say(f"[{icao}] {_n}", out)

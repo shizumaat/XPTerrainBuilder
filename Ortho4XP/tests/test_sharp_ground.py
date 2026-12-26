@@ -45,6 +45,35 @@ def test_a_mesas_rim_comes_before_a_mountainside():
     assert edges(lambda x: 1.5 * x) == 0.0
 
 
+def test_a_rock_that_stands_alone_comes_before_a_mountainside():
+    """Pilot Rock (+42-123): a small rock with no gentle ground at its foot
+    against a mountainside of steeper blocks, one of them over the border
+    of its cell."""
+    (rock, side, beyond) = numpy.zeros((3, SHARP.BLOCKS, SHARP.BLOCKS))
+    rock[20, 20] = SHARP.STEEP_M2 + 1
+    side[10, 30:] = 9000.0
+    beyond[10, 0] = 9000.0
+    none = numpy.zeros(rock.shape)
+    found = SHARP._in_order(
+        {(1, 1): (none, rock), (5, 5): (none, side), (6, 5): (none, beyond)},
+        [])
+    assert found[0] == (1, 1, 20, 20)
+    assert len(found) == 12
+    assert (6, 5, 10, 0) in found
+
+
+def test_a_rocks_blunt_top_does_not_cost_it_its_walls():
+    """The top falls away on every side but is not itself steep: only steep
+    ground is taken off a block's steep ground."""
+    side = 4 * 24
+    east = (numpy.arange(side) - side / 2) * POSTING
+    away = numpy.hypot(*numpy.meshgrid(east, east))
+    rock = numpy.interp(away, [0.0, 60.0, 80.0, 400.0],
+                        [300.0, 255.0, 222.0, 60.0])
+    (_edges, steep) = SHARP.score_blocks(rock, (POSTING, POSTING), 4)
+    assert steep[1:3, 1:3].min() > SHARP.STEEP_M2
+
+
 def test_a_rough_cell_is_named_by_its_place_in_the_tile():
     """The base raster reaches past the tile on every side."""
     heights = numpy.zeros((1021, 1021))

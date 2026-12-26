@@ -8,9 +8,9 @@ The base elevation (90 m) says which 0.1 degree cells hold steep ground at
 all; those are read at 10 m, and the blocks of about 250 m whose 10 m ground
 is steep become the areas to fetch at 1 m, at most :data:`MOST_BLOCKS` a
 tile: first near an airport, where it is seen from low down, and there first
-where the steep ground starts at gentle ground (a mesa's rim, a gully), then
-plain steep mountainsides.  Knife-edge ridges count against a block: finer
-data makes them look worse, not better (owner 2026-12-24, Na Pali).
+where the steep ground starts at gentle ground (a mesa's rim, a gully) or
+stands alone (a rock on a hill), then plain steep mountainsides.  Knife-edge
+ridges do not count: finer data makes them look worse, not better (owner 2026-12-24, Na Pali).
 
 This module only PICKS.  The cells are the coastline band's and the approach
 rings' own (:mod:`O4_Elevation_Level`): same files, same fetch, same record
@@ -48,6 +48,11 @@ STEEP_M2 = 1000.0
 #: nearly all, left out Upper Table Rock (2026-12-25).
 GENTLE_DEG = 15.0
 EDGE_M = 30.0
+#: Steep ground stands alone when this share of all of it within ``[1]``
+#: blocks lies within ``[0]``: Pilot Rock, no gentle ground at its foot, came
+#: after 255 pieces of long mountainsides (2026-12-25).
+ALONE_WITHIN = (1, 4)
+ALONE_SHARE = 0.9
 #: Blocks of one 0.1 degree cell a side; the most a tile takes.
 BLOCKS = 40
 MOST_BLOCKS = 250
@@ -87,6 +92,7 @@ def _near_airports(tile, dico_airports):
 def _rule(tile, near):
     """What the pick depends on: another rule picks again."""
     return repr((ROUGH_DEG, ROUGH_M2, STEEP_DEG, STEEP_M2, GENTLE_DEG, EDGE_M,
+                 ALONE_WITHIN, ALONE_SHARE,
                  BLOCKS, MOST_BLOCKS, MARGIN_M, COARSEST_FINE_M, near,
                  getattr(tile, "airport_elevation_providers", "auto")))
 
@@ -158,8 +164,7 @@ def score_blocks(z, step, blocks=BLOCKS):
     and all of it."""
     from scipy.ndimage import distance_transform_edt, gaussian_filter
 
-    ridge = ridges(z, step[0]) > 0
-    steep = _steep_area(z, step, STEEP_DEG) - ridge * (step[0] * step[1])
+    steep = _steep_area(z, step, STEEP_DEG) * (ridges(z, step[0]) <= 0)
     # a patch of gentle ground, not a single flat posting
     gentle = gaussian_filter(
         (_steep_area(z, step, GENTLE_DEG) == 0).astype(float),
@@ -167,6 +172,30 @@ def score_blocks(z, step, blocks=BLOCKS):
     near = (distance_transform_edt(~gentle, sampling=step) <= EDGE_M
             if gentle.any() else gentle)
     return _per_block(steep * near, blocks), _per_block(steep, blocks)
+
+
+def _in_order(looks, near):
+    """Every block with enough steep ground, the most worth 1 m data first,
+    as ``(column, row, block row, block column)``.  ``looks``: each looked-at
+    cell's :func:`score_blocks`; ``near``: the cells by an airport."""
+    from scipy.ndimage import uniform_filter
+
+    (edges, steep) = numpy.zeros((2, 10 * BLOCKS, 10 * BLOCKS))
+    first = numpy.zeros(steep.shape, bool)
+    for (column, row), look in looks.items():
+        place = numpy.s_[(9 - row) * BLOCKS:(10 - row) * BLOCKS,
+                         column * BLOCKS:(column + 1) * BLOCKS]
+        (edges[place], steep[place]) = look
+        first[place] = (column, row) in near
+    (around, wide) = (
+        uniform_filter(steep, 2 * reach + 1, mode="constant")
+        * (2 * reach + 1) ** 2 for reach in ALONE_WITHIN)
+    shows = numpy.where(around >= ALONE_SHARE * wide, steep, edges)
+    at = numpy.nonzero(steep >= STEEP_M2)
+    order = numpy.lexsort((-steep[at], -shows[at], ~first[at]))
+    return [(int(x // BLOCKS), int(9 - y // BLOCKS), int(y % BLOCKS),
+             int(x % BLOCKS))
+            for (y, x) in numpy.transpose(at)[order]]
 
 
 def _rough_cells(dem, scale):
@@ -310,12 +339,10 @@ def ensure(tile, dico_airports):
     with ThreadPoolExecutor(_WORKERS) as pool:
         looks = list(pool.map(
             lambda cell: _look(tile, *cell, scale, outcomes, failed), rough))
-        found = sorted((
-            (cell not in near, -look[0][at], -look[1][at], *cell, *at)
-            for (cell, look) in zip(rough, looks, strict=True)
-            if look is not None
-            for at in zip(*numpy.nonzero(look[1] >= STEEP_M2), strict=True)))
-        picked = [entry[3:] for entry in found[:MOST_BLOCKS]]
+        found = _in_order({
+            cell: look for (cell, look) in zip(rough, looks, strict=True)
+            if look is not None}, near)
+        picked = found[:MOST_BLOCKS]
         area = _areas(tile, picked, scale)
         wanted = [(column, row, part) for column in range(10)
                   for row in range(10)

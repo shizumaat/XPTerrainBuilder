@@ -65,8 +65,8 @@ rock should get it around those cliff edges".
 - The 90 m base only says which 0.1 degree cells hold any steep ground (5 ha
   over 20 degrees); it flattens a cliff too much to say more. Those cells are
   read at 10 m, the approach rings' own files.
-- Blocks of 250 m with 1,000 m2 over 50 degrees in the 10 m data, less their
-  knife edges (the ridge rule above), are fetched at 1 m with 100 m around
+- Blocks of 250 m with 1,000 m2 over 50 degrees in the 10 m data, knife edges
+  (the ridge rule above) not counted, are fetched at 1 m with 100 m around
   them, at most 250 a tile. The log says how many were left out.
 - First come the blocks in the 0.1 degree cells the approach rings read at 10 m
   (within 10 km of an airport), where cliffs are seen from low down: on the
@@ -77,6 +77,10 @@ rock should get it around those cliff edges".
   1,316 steep blocks, nearly all mountainsides; by steepness alone Table Rocks
   got 4 of their 25, by this 22. It orders and does not refuse: as a refusal
   it would drop 15 of the 26 blocks of the Billings rims by the airport.
+- Steep ground that stands alone (nine tenths of all within 1 km lies within
+  the block and its neighbours) ranks as if it were all at gentle ground:
+  Pilot Rock has none at its foot and came 256th, after pieces of long
+  mountainsides; by this 46th, and Table Rocks and the rims keep every block.
 - The 1 m cells are the coastline band's own files, holding only the area
   asked for. A source is used only if it can read a part of a cell.
 - Laid into the working raster over the rings, and fitted inside the area like

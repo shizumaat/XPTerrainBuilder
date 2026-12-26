@@ -2327,14 +2327,18 @@ def _under_a_bridge(world, *shapes):
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Deck, Ground, Shape
+    from auto_patch_v2.model.airport import Startup
     ends = tuple(Shape("bridge end", 7, n, ((0.0, y), (40.0, y)), (56.0, 56.0), low=low)
                  for n, y, low in ((90, 0.0, "left"), (91, 60.0, "right")))
     return dataclasses.replace(
         world.airport, osm_ways=(), runways=(), taxi_nodes={}, taxi_edges=(), pavements=(),
+        startups=tuple(Startup(f"s{y:.0f}", (20.0, y), 0.0, "tie_down") for y in (-30.0, 90.0)),
         buildings=(), dem=N(z=lambda x, y: 50.0, z_many=lambda x, y: np.full(np.shape(x), 50.0),
                             bounds=lambda: (-5e3, -5e3, 5e3, 5e3), provenance={}),
-        authored_ground=Ground("", "g", "", shapes, {}, outlines=(), bridge_ends=ends,
-                               decks=(Deck((90, 91), _box(0, 0, 40, 60), np.zeros((0, 3))),)))
+        authored_ground=Ground(
+            "", "g", "", shapes, {}, outlines=(shapely.box(0, 0, 40, 60),),
+            outline_rows=(("a.dsf", (0,)),), bridge_ends=ends,
+            decks=(Deck((90, 91), _box(0, 0, 40, 60), np.zeros((0, 3))),)))
 
 
 def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
@@ -2364,8 +2368,10 @@ def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
     with from_full(full), stage_one():
         pm, _stats = planar_build(ap, cl, law)
         cs, _counts, _walls = generate(pm, law, ap)
-    assert any(FILL_MARK in f.ref for f in pm.faces.values())
-    assert stage_one_entry(pm, cs, law, airside_stage_vertices(pm, law)) == []
+    air = airside_stage_vertices(pm, law)
+    assert any(FILL_MARK in f.ref and set(pm.ring_vertices(f.ring)) <= air
+               for f in pm.faces.values())
+    assert stage_one_entry(pm, cs, law, air) == []
 
 
 def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it():

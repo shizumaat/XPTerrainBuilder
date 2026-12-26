@@ -53,11 +53,11 @@ from ..airport.deck_signature import is_bridge_way
 from ..geom.carve_profile import PathFrame, floor_profile, smoothed
 from ..geom.exact import hypot
 from ..geom.fixed_overlay import canonical_union, fixed_difference
-from ..geom.parts import densified_parts, polygon_parts_with_area
+from ..geom.parts import areal_part, densified_parts, polygon_parts_with_area
 from ..model.deck_bank import bank_past_m, deck_bank_slope
 from ..model.deck_carve import CARVE_REF, CarvePath, DeckCarve, floor_band
 from ..model.road_clearance import carriageway_width_m, design_clearance_m
-from ..model.structures import is_carved
+from ..model.structures import AUTHOR_WITNESS, is_carved
 
 __all__ = ["deck_carve", "end_walls"]
 
@@ -845,6 +845,12 @@ def deck_carve(classification, decks, airport, law, tunnels=()
                 banks.append(b)
         ground = unary_union([deck_polygon(d)] + [Polygon(q).buffer(0.0) for q in d.approach
                                                   if len(q) >= 3]).buffer(past, join_style="mitre")
+        if d.witness == AUTHOR_WITNESS:
+            # (past a bridge he drew the ground is his or the survey's, owner RULINGS
+            # 2026-12-25a.  MEASURED KPHX 33.436134,-111.991657: the floor 24 m past its
+            # side, and a road beside it 3.6 m down at one corner)
+            floors, banks = ([areal_part(g.intersection(ground)) for g in q if g is not None]
+                             for q in (floors, banks))
         regions += [(d.object_id, "floor", unary_union(floors) if floors else None),
                     (d.object_id, "bank", unary_union(banks) if banks else None),
                     (d.object_id, "ground", ground)]

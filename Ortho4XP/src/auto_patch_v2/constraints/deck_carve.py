@@ -53,6 +53,7 @@ import numpy as np
 from ..geom.carve_profile import PathFrame, floor_profile, lateral, ramp_lengths, smoothed
 from ..model.deck_bank import deck_bank_slope
 from ..model.deck_carve import CARVE_REF, floor_band
+from ..model.structures import AUTHOR_WITNESS
 
 __all__ = ["carve_levels", "in_slab"]
 
@@ -706,6 +707,7 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     dug, drawn = np.zeros((2, len(vids)), dtype=bool)
     along = np.zeros((len(vids), 2))
     bank_of: dict[int, tuple] = {}
+    authors = {d.object_id for d in decks if d.witness == AUTHOR_WITNESS}
     for p_, frame, s, z, (lo, hi) in profs:
         # every point of the path, both ends (a path may run either way:
         # KPHX 1.0.565 ``-4247`` ran west, and the bounds of its segment
@@ -731,7 +733,9 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         # lies: MEASURED KDFW, a rail's floor as wide as its bridge, 95 m on
         # across three roads, 5 m into them)
         his = any(oid in below.drawn for _a, _b, oid in p_.stretches)
-        dug[m] = np.where(side < t[m], not his and (
+        # (... and past any he drew nothing is cut: ``planar/deck_carve.deck_carve``)
+        dug[m] = np.where(side < t[m], not his and not all(
+            oid in authors for _a, _b, oid in p_.stretches) and (
             np.interp(sv, s, _path_stations(p_)[1]) > fz + _UNDER_M), dug[m])
         drawn[m] = np.where(side < t[m], his, drawn[m])
         at = np.nonzero(m)[0]

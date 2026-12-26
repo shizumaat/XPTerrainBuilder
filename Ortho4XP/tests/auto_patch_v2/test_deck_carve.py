@@ -629,3 +629,32 @@ def test_between_two_spans_of_a_bridge_he_drew_the_ground_stays_under_its_deck()
     assert lid[:2] == pytest.approx([99.95, 100.95])        # just under the nearer span's end
     assert 102.0 < lid[2] < 105.0 and lid[3] > 300.0        # beside it a bank up
     assert np.isinf(_between_spans(pm, spans[:1], tops, Law.load(), xy)).all()
+
+
+def test_past_a_bridge_he_drew_no_cell_of_ours_is_cut():
+    """KPHX 33.436134,-111.991657: the cut of a bridge the author drew ran 24 m past its
+    side, and pulled a road beside it 3.6 m down.  His ends with his own ground: only
+    past a bridge of ours does the cut's floor run on to the daylight line."""
+    import dataclasses
+
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.deck_bank import bank_past_m
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS, GENERATED_WITNESS
+    from auto_patch_v2.planar.deck_carve import deck_carve
+    from shapely.geometry import Polygon
+    law = Law.load()
+
+    @dataclasses.dataclass
+    class Classes:
+        cells: tuple = ()
+    airport = types.SimpleNamespace(dem=types.SimpleNamespace(z=lambda _x, _y: 173.0),
+                                    osm_roads=(), osm_ways=(), authored_ground=None)
+    past = {}
+    for witness in (AUTHOR_WITNESS, GENERATED_WITNESS):
+        d = dataclasses.replace(_deck(), witness=witness, carve=None)
+        got, _decks, _notes = deck_carve(Classes(), [d], airport, law)
+        cut = [Polygon(c.ring, c.holes) for c in got.cells if c.ref.startswith("deck_carve:")]
+        assert any(p.intersects(Polygon(d.ring)) for p in cut)
+        ring = Polygon(d.ring).buffer(bank_past_m(law) + 0.01, join_style="mitre")
+        past[witness] = sum(p.difference(ring).area for p in cut)
+    assert past[AUTHOR_WITNESS] < 0.5 < 100.0 < past[GENERATED_WITNESS], past

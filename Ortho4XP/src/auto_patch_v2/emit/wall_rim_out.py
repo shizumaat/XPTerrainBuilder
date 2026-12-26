@@ -166,6 +166,11 @@ class _Strip:
     faces: list[CutFace] = _dc.field(default_factory=list)
 
 
+def _along(part, plan) -> float:
+    """How far ``part`` runs along ``plan``: a slanted edge cut on the grid is a cell off it."""
+    return part.boundary.intersection(plan.buffer(2.0 * _GRID_M)).length
+
+
 class StepAtWall:
     """One surface's strips drawn at the walls (module doc)."""
 
@@ -381,8 +386,11 @@ class StepAtWall:
         done = False
         for part in polygon_parts_with_area(self._opened(_less(room, _area(
                 keep, strip.plan, *others, *taken)))):
-            if part.intersection(strip.plan.boundary).length < 0.2:
+            if _along(part, strip.plan) < 0.2:
                 continue
+            # (with no crack of a cell between it and the strip)
+            part = _both(part.buffer(2.0 * _GRID_M, join_style="mitre"), _area(
+                strip.plan, part, *(self.plan[f] for f in upper)))
             # (what it would leave of a face or a strip as crumbs goes too)
             for g in (*(self.plan[f] for f in upper), *(q.plan for q in give)):
                 left = sorted(polygon_parts_with_area(_less(g, part)),
@@ -405,7 +413,7 @@ class StepAtWall:
     def _floor_on(self, strip: _Strip, floors: _t.Sequence[int], room) -> bool:
         """The lower level's faces ``floors`` grow over the strip as far as ``room``, two
         cells short of the strip's far side."""
-        edge = shapely.union_all([self.plan[f].boundary for f in floors]).buffer(_GRID_M)
+        edge = shapely.union_all([self.plan[f].boundary for f in floors]).buffer(2.0 * _GRID_M)
         far = strip.plan.boundary.difference(edge).buffer(2.0 * self.s, join_style="mitre")
         done = False
         for f in floors:
@@ -416,7 +424,7 @@ class StepAtWall:
             grown = _both(_area(*(q.buffer(self.thick, cap_style="flat", join_style="mitre")
                                   for q in along)), strip.plan)
             for part in polygon_parts_with_area(self._opened(_less(_both(grown, room), far))):
-                if part.intersection(self.plan[f]).length < 0.2:
+                if _along(part, self.plan[f]) < 0.2:
                     continue
                 part = self._with_crumbs(self.plan[f], part)
                 new = _area(self.plan[f], part)

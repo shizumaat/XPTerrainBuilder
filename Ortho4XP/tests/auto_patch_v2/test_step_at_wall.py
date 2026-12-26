@@ -22,6 +22,7 @@ from auto_patch_v2.emit.surface import (
 from auto_patch_v2.geom.dsf_cell import cell_diagonal_m
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.frame import Frame
+from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
@@ -122,6 +123,24 @@ def test_the_rim_goes_behind_a_wall_that_stands_in_the_higher_ground():
     assert -_reach(Polygon([(x, -y) for x, y in plans[1].exterior.coords]), 20.0) \
         == pytest.approx(1.6 + 3.0 * S, abs=2e-3)
     assert plans["rim"].distance(Point(20.0, 1.6 + 3.0 * S)) < 2e-3
+
+
+def test_a_ragged_edge_of_the_higher_ground_gives_way_whole():
+    """KPHX 33.436908,-112.010627: each slanted tooth of a road in front of the wall was a
+    grid cell off the strip, so it stayed, or left a slit in the floor."""
+    def turned(g):
+        return affinity.rotate(g, 31.0, origin=(0, 0))
+    teeth = [(0.0, 1.6)] + [(1.137 + 2.713 * k, 0.6027 if k % 2 else 1.6013)
+                            for k in range(14)] + [(40.0, 1.6)]
+    surf = _surface(
+        [("object_pad", FLOOR, turned(box(0, -20, 40, 0)), 0.0),
+         ("service_road", "pav1", turned(Polygon([*teeth, (40, 20), (0, 20)])), 4.0)],
+        [(WALL, turned(LineString([(0, 0), *teeth, (40, 0)])).coords, 4.0)])
+    _got, plans, _said = _drawn(surf, _building(turned(box(-5, 1.2, 45, 30)), -1.0, 9.0))
+    # (all but what no DSF cell tells from a line)
+    bare = turned(box(1, 0, 39, 1.2)).difference(plans[0]).buffer(-S / 2.0)
+    assert bare.is_empty, bare.wkt[:300]
+    assert plans[1].distance(turned(LineString([(1, 1.2), (39, 1.2)]))) > 2.0 * S
 
 
 def test_at_a_walls_end_the_strip_goes_on_as_it_was():

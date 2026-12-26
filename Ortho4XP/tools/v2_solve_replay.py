@@ -3335,7 +3335,8 @@ def say_levels(icao: str, levels: dict, z, law, pm, airport) -> int:
     faults.  ``levels``: the solve report's ``levels``, the solved pickle's."""
     from auto_patch_v2.solve.design_stage import level_lines, levels_off
     off = levels_off(levels["rows"], z, law, levels["gives"])
-    for ln in level_lines(off, len(levels["rows"]), pm, airport.frame.transformers()[1]):
+    for ln in level_lines(off, len(levels["rows"]), pm, airport.frame.transformers()[1],
+                          on_fill=levels.get("on_fill", ())):
         print(f"[{icao}] {ln}")
     return sum(o.fault for o in off)
 

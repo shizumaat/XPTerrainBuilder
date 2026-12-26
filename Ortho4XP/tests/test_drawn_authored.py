@@ -217,6 +217,26 @@ def test_under_deck_a_cliff_is_a_step_and_no_deck_is_nothing():
     assert DA.under_deck(scene(mesh, shapes=DECK[:2]))["verdict"] == DA.NOTHING
 
 
+@pytest.mark.parametrize("floor,role,off,air", [
+    (102.0, None, 0, 0), (104.0, None, 640, 0), (104.0, "stub", 0, 1)])
+def test_deck_floors_his_floor_under_his_bridge(floor, role, off, air):
+    """His bridge from the west to the east pad at 110 over his floor at 100, all of it
+    2 m up: our bank on the floor is off, his pads at the deck are its landings."""
+    def end(x, out):
+        ring = [FRAME.leave(*q) for q in ((x, -16), (x, 16), (x + out, 16), (x + out, -16))]
+        return {"kind": "end", "structure": 3, "z": 112.0, "ring_ll": [list(q) for q in ring]}
+    his = (Shape("floor", 1, 0, box(-20, -16, 20, 16), (100.0,) * 4),
+           Shape("pad", 1, 1, box(-40, -16, -20, 16), (110.0,) * 4))
+    s = scene([quad(-90, -90, 0, 90, 102.0), quad(0, -90, 90, 90, floor)], shapes=his,
+              ends=[end(-20, -2), end(20, 2)], shifts={"3": 2.0},
+              roles=[(role, shapely.box(0, -90, 90, 90))] if role else ())
+    r = DA.deck_floors(s)
+    assert r["verdict"] == ("FAIL" if off else "PASS") and r["read_m2"] == 1280
+    assert r["off_m2"] == off and len(r["airside_sites"]) == air
+    s.ends = s.ends[:1]
+    assert DA.deck_floors(s)["verdict"] == DA.NOTHING
+
+
 PAD = Shape("pad", 1, 0, box(-60, -60, -40, -40), (100.0,) * 4)
 ROAD = {"road": model(quad(-30, -4, 30, 4, 0.0))}
 

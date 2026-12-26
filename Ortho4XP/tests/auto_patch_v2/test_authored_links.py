@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -228,6 +229,21 @@ def test_a_sheet_of_his_ground_joins_nothing(tmp_path):
     assert west != east and touching == west
     (a, lot, b) = (s.structure for s in sorted(got.ground(), key=lambda s: s.pts[0]))
     assert (a, b) == (west, east) and {lot} == {*cars, wall} < {west, east}
+
+
+def test_a_wall_off_the_ground_we_keep_is_alone():
+    """KPHX 33.430900,-112.035956: of three walls that go with one they touch, the one
+    whose foot stood on ground of his we do not keep stands by itself; one on ground we
+    keep, and one that stood on none of his, go on with it."""
+    kept, gone = pad(0, 0.0, 100.0), pad(1, 80.0, 103.0)
+    whole = Ground("", "f", "", (kept, gone), {})
+    pack = SimpleNamespace(foot_xy=np.array([[20.0, 20.0], [90.0, 20.0], [90.0, 20.0], [5.0, 5.0]]),
+                           over=np.array([100.0, 103.0, 109.0, 100.0]), foot=np.zeros(4),
+                           fixed=np.ones(4, bool))
+    got = AL._off_what_is_not_kept(
+        whole, dataclasses.replace(whole, shapes=(kept,)), pack,
+        SimpleNamespace(lead={1: 0, 2: 0, 3: 0}), np.zeros(4, int), {0: 0})
+    assert got.tolist() == [0, 1, 0, 0]
 
 
 def test_his_ramp_goes_with_the_ground_it_is_near_and_cars_with_their_garage(tmp_path):

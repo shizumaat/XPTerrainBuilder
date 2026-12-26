@@ -1084,6 +1084,21 @@ def _divisions(rows: list[list[str]]) -> int | None:
     return None
 
 
+def with_pool_cut(text: str, dsf_path: str) -> str:
+    """``text``, a dump of ``dsf_path``, with its ``DIVISIONS`` row raised
+    to the cut the FILE's pools carry (#2357).
+
+    DSFTool never prints more than ``DIVISIONS 32`` (measured, 2.4.0-b1: a
+    file of 1/1024 degree pools dumps 32), so a pack exported with finer
+    pools was encoded on 5 cm steps and every point of it moved."""
+    from O4_DSF_Header import dsf_bytes
+    cut = _cmds.finest_cut(dsf_bytes(dsf_path) or b"")
+    row = re.search(rf"^{DIVISIONS_KEYWORD} (\d+)", text, re.MULTILINE)
+    if cut is None or row is None or cut <= int(row[1]):
+        return text
+    return text[:row.start(1)] + str(cut) + text[row.end(1):]
+
+
 def _divisions_reconciled(sa: list[list[str]], sb: list[list[str]]
                           ) -> tuple[list[list[str]], list[list[str]]]:
     """``(expected rows, actual rows)`` with the ``DIVISIONS`` operand
@@ -1619,7 +1634,7 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
     # the edit starts from the row the FILE gives — a rerun of one plan
     # writes the same bytes.  The sibling records (#25) key the dump with
     # that row excluded (``dsf_dump_key``, #1584).
-    pinned = _dh.pin_heights(text)
+    pinned = with_pool_cut(_dh.pin_heights(text), backup)
     prior_entry = _bs.dsf_entry(_bs.read_record(dsf_path), base)
     backup_sha = sha256_file(backup)
     # a re-applied record keeps the rules it was written under; only a

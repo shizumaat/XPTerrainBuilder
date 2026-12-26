@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 import struct
 
-__all__ = ["atoms", "header_properties", "object_pool_boxes",
+__all__ = ["atoms", "finest_cut", "header_properties", "object_pool_boxes",
            "select_pool_first"]
 
 _COOKIE = b"XPLNEDSF"
@@ -196,6 +196,20 @@ def _pools(buf: bytes, top: list[tuple[bytes, int, int]]
                     n = (klen - 8) // 4
                     scales.append(struct.unpack_from(f"<{n}f", buf, koff + 8))
     return [(p, scales[k] if k < len(scales) else ()) for k, p in enumerate(planes)]
+
+
+def finest_cut(buf: bytes) -> int | None:
+    """How many parts of a degree the finest 16-bit point pool of a DSF
+    spans one of (1024: pools 1/1024 degree wide); ``None`` when ``buf`` is
+    not a DSF this reads or has no such pool."""
+    if buf[:8] != _COOKIE or len(buf) < 12 + _FOOTER:
+        return None
+    try:
+        pools = _pools(buf, atoms(buf, 12, len(buf) - _FOOTER))
+    except (ValueError, IndexError, struct.error):
+        return None
+    spans = [s for _planes, sc in pools if len(sc) >= 4 for s in (sc[0], sc[2]) if s > 0]
+    return round(1.0 / min(spans)) if spans else None
 
 
 def object_pool_boxes(buf: bytes, min_planes: int = 0

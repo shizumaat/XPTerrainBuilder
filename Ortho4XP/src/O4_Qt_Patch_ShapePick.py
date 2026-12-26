@@ -50,6 +50,7 @@ class ShapeStats(_t.NamedTuple):
     max_alt: float | None
     nodes_without_elevation: int
     neighbours: int                # other ways sharing at least one node
+    holes: int = 0                 # its gap_interior_ring / nested holes (#2222)
 
 
 def click_target(node: int | None, on_handle: bool, on_edge: bool):
@@ -80,11 +81,25 @@ def pointer(target, panning: bool = False, rotate: bool = False) -> str:
 def _plan_area(doc: PE.PatchDoc, way: PE.Way, frame: LocalFrame) -> float:
     if not way.closed:
         return 0.0
+    return _ring_m2(doc, way.refs[:-1], frame)
+
+
+def _ring_m2(doc: PE.PatchDoc, ids, frame: LocalFrame) -> float:
+    """Plan area of an open ring of node ids, m²."""
     # the engine's shoelace (lazy: the engine package is not app start-up's)
     from auto_patch_v2.geom.pad_evidence import ring_area
     ring = [(doc.nodes[r][1] - frame.origin_lat, doc.nodes[r][2] - frame.origin_lon)
-            for r in way.refs[:-1] if r in doc.nodes]
+            for r in ids if r in doc.nodes]
     return ring_area(ring, METRES_PER_DEG_LAT, frame.m_per_deg_lon)
+
+
+def _holes(doc: PE.PatchDoc, way: PE.Way, frame: LocalFrame) -> tuple:
+    """The holes the built ground leaves in ``way`` (``O4_Qt_Preview3D_Shapes
+    .assemble``: its paired gap rings and nested surfaces), as open rings."""
+    import O4_Qt_Preview3D_Shapes as SHAPES
+    if not SHAPES.is_surface(way):
+        return ()
+    return next((s.holes for s in SHAPES.assemble(doc, frame, near=way) if s.way_id == way.id), ())
 
 
 def shapes_on_edge(doc: PE.PatchDoc, a: int, b: int,
@@ -140,6 +155,9 @@ def shape_stats(doc: PE.PatchDoc, way_id: int, frame: LocalFrame | None = None) 
     alts = [doc.nodes[i][3] for i in ids if doc.nodes[i][3] is not None]
     mine = set(ids)
     neighbours = sum(1 for w in doc.ways if w.id != way_id and mine.intersection(w.refs))
-    return ShapeStats(len(ids), _plan_area(doc, way, frame), perimeter,
+    # the net area: the face minus its holes, as built (#2222)
+    holes = _holes(doc, way, frame)
+    area = _plan_area(doc, way, frame) - sum(_ring_m2(doc, h, frame) for h in holes)
+    return ShapeStats(len(ids), max(area, 0.0), perimeter,
                       min(alts) if alts else None, max(alts) if alts else None,
-                      len(ids) - len(alts), neighbours)
+                      len(ids) - len(alts), neighbours, len(holes))

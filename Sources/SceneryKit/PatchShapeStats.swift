@@ -5,8 +5,10 @@ import Foundation
 /// and how many other shapes share its nodes.
 public struct PatchShapeStats: Equatable, Sendable {
     public let nodeCount: Int
-    /// m²; 0 for an open way.
+    /// m², net of its holes; 0 for an open way.
     public let area: Double
+    /// The holes the built ground leaves in it (`PatchShapeAssembly`).
+    public let holes: Int
     /// Metres along the refs (a closed way's refs include the closing edge).
     public let perimeter: Double
     public let minAlt: Double?
@@ -19,7 +21,9 @@ public struct PatchShapeStats: Equatable, Sendable {
     public init(way: PatchWay, in doc: PatchDocument) {
         let ids = Array(Set(way.refs))
         nodeCount = ids.count
-        area = PatchShapeStats.planArea(of: way, in: doc)
+        let net = PatchShapeStats.netArea(of: way, in: doc)
+        area = net.area
+        holes = net.holes
         let points = way.refs.compactMap { doc.nodes[$0] }.map { doc.frame.metres(lat: $0.lat, lon: $0.lon) }
         perimeter = zip(points, points.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
         let alts = ids.compactMap { doc.nodes[$0]?.alt }
@@ -33,9 +37,23 @@ public struct PatchShapeStats: Equatable, Sendable {
     /// |signed area| of a closed way in m² (`PatchTriangulator.signedArea`);
     /// 0 for an open way.
     public static func planArea(of way: PatchWay, in doc: PatchDocument) -> Double {
-        guard way.isClosed else { return 0 }
+        way.isClosed ? ringArea(Array(way.refs.dropLast()), in: doc) : 0
+    }
+
+    /// The plan area of a way minus its holes, and how many it has (#2222).
+    static func netArea(of way: PatchWay, in doc: PatchDocument) -> (area: Double, holes: Int) {
+        let whole = planArea(of: way, in: doc)
+        guard PatchShapeAssembly.isSurface(way),
+              let shape = PatchShapeAssembly.shapes(of: doc, near: way).first(where: { $0.wayID == way.id })
+        else { return (whole, 0) }
+        let cut = shape.holes.reduce(0) { $0 + ringArea($1, in: doc) }
+        return (max(whole - cut, 0), shape.holes.count)
+    }
+
+    /// |signed area| of an open ring of node ids, m².
+    private static func ringArea(_ ids: [Int64], in doc: PatchDocument) -> Double {
         var xy: [Double] = []
-        for id in way.refs.dropLast() {
+        for id in ids {
             guard let n = doc.nodes[id] else { continue }
             let p = doc.frame.metres(lat: n.lat, lon: n.lon)
             xy += [p.x, p.y]

@@ -67,7 +67,10 @@ rock should get it around those cliff edges".
   read at 10 m, the approach rings' own files.
 - Blocks of 250 m with 1,000 m2 over 50 degrees in the 10 m data, knife edges
   (the ridge rule above) not counted, are fetched at 1 m with 100 m around
-  them, at most 250 a tile. The log says how many were left out.
+  them, at most 400 a tile. The log says how many were left out. At 250, which it
+  was until 2026-12-26, the lone rocks and blunt tops below cost the Monterey
+  tile 51 blocks within 1 km of the sea; at 400 five measured tiles keep all
+  but one of the blocks they had.
 - First come the blocks in the 0.1 degree cells the approach rings read at 10 m
   (within 10 km of an airport), where cliffs are seen from low down: on the
   Billings tile the canyon at the south edge took all 250 places and the 55

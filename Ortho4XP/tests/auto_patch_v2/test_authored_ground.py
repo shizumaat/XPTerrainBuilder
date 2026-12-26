@@ -2317,6 +2317,57 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     assert set(stands.feet) == {(20.0, 30.0), (1.0, 0.5)}
 
 
+def _box(x0, y0, x1, y1):
+    return ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+
+
+def _under_a_bridge(world, *shapes):
+    """``world``'s airport with ``shapes`` for its ground, 50 m in level ground, and a
+    taxiway's bridge its author drew over it, 40 m by 60 m, its deck at 56."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Deck, Ground, Shape
+    ends = tuple(Shape("bridge end", 7, n, ((0.0, y), (40.0, y)), (56.0, 56.0), low=low)
+                 for n, y, low in ((90, 0.0, "left"), (91, 60.0, "right")))
+    return dataclasses.replace(
+        world.airport, osm_ways=(), runways=(), taxi_nodes={}, taxi_edges=(), pavements=(),
+        buildings=(), dem=N(z=lambda x, y: 50.0, z_many=lambda x, y: np.full(np.shape(x), 50.0),
+                            bounds=lambda: (-5e3, -5e3, 5e3, 5e3), provenance={}),
+        authored_ground=Ground("", "g", "", shapes, {}, outlines=(), bridge_ends=ends,
+                               decks=(Deck((90, 91), _box(0, 0, 40, 60), np.zeros((0, 3))),)))
+
+
+def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
+    """The first solve has no bridge: pavement stands in for it.  The ground he drew
+    under it goes past its sides (MEASURED KPHX: 12 points of the pavement held 5.9 m
+    down), and no height of it is stated there; the two ends are."""
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.constraints import generate
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.stage_one import from_full, stage_one
+    from auto_patch_v2.planar.build import build as planar_build
+    from auto_patch_v2.solve.design_roles import airside_stage_vertices
+    from auto_patch_v2.solve.design_stage import FILL_MARK, stage_one_entry
+    law = Law.for_airport(ICAO)
+    ap = _under_a_bridge(world, Shape("pad", 7, 0, _box(-4, 5, 44, 15), (50.0,) * 4,
+                                      cls="level pad"))
+    cl = Classification((
+        Cell(0, "primary_parallel", "A", _box(0, -60, 40, 120), (), 3, "D", "airside",
+             "taxiway", {}),
+        Cell(1, "groundside_pavement", "lot", _box(-60, -60, 0, 120), (), None, None,
+             "groundside", "pavement", {}),
+        Cell(2, "groundside_pavement", "lot2", _box(40, -60, 100, 120), (), None, None,
+             "groundside", "pavement", {})), (), {}, ())
+    full, _stats = planar_build(ap, cl, law)
+    with from_full(full), stage_one():
+        pm, _stats = planar_build(ap, cl, law)
+        cs, _counts, _walls = generate(pm, law, ap)
+    assert any(FILL_MARK in f.ref for f in pm.faces.values())
+    assert stage_one_entry(pm, cs, law, airside_stage_vertices(pm, law)) == []
+
+
 def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it():
     """KDFW: a hair of a gap at the end and an edge our pad shares with the
     pavement are an area and a line, which the next overlay refused."""

@@ -9,7 +9,14 @@ from auto_patch_v2 import constraints
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import level_rank, standing_levels
 from auto_patch_v2.model.constraints import Band, ConstraintSet, Flat, Pin, Source
-from auto_patch_v2.solve.design_stage import held_as, levels_off, stage_two_levels
+from auto_patch_v2.solve.design_stage import (
+    held_as,
+    level_lines,
+    levels_off,
+    stage_one_entry,
+    stage_split,
+    stage_two_levels,
+)
 from auto_patch_v2.solve.rows import _reduce
 
 
@@ -149,3 +156,43 @@ def test_a_rewrite_moves_the_lock_by_at_most_its_give(law):
     got = stage_two_levels({0: 10.0, 1: 10.0, 2: 10.0},
                            {"stage2_fixed": {0: 13.0, 1: 10.2, 3: 7.0}, "stage2_free": [2]}, law)
     assert got == {0: 10.5, 1: 10.2, 3: 7.0}
+
+
+# ── what may state a level in the first solve (``stage_one_entry``) ──────
+
+@pytest.fixture(scope="module")
+def flat_field():
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.planar.build import build
+    from test_v2staged import _airport, _cells
+    lw = Law.for_airport("ZZZZ")
+    return build(_airport(lw), Classification(tuple(_cells()), (), {}, ()), lw)[0]
+
+
+def test_a_level_of_another_tier_on_the_airside_stops_stage_one(law, flat_field):
+    """Nothing is locked yet: the pavement bent to such a level (KPHX, 6 m)."""
+    from auto_patch_v2.solve.design_roles import airside_stage_vertices
+    air = airside_stage_vertices(flat_field, law)
+    v, off = min(air), min(set(range(len(flat_field.vertices))) - air)
+    ok = (Pin(off, 90.0, CUT), Pin(v, 100.0, SEAM), Pin(v, 100.0, HIS), Pin(v, 100.0, OURS),
+          Pin(v, 100.0, Source("eat_anchor_rect", "RULINGS 2026-10-16d (x)", ())))
+    stage_split(flat_field, ConstraintSet(pins=ok), law)
+    with pytest.raises(ValueError, match=rf"'cut' on the airside at vertex {v} .*deck.cut"):
+        stage_split(flat_field, ConstraintSet(pins=(*ok, Pin(v, 90.0, CUT))), law)
+
+
+def test_the_first_solves_tiers_are_tiers(law):
+    d = law.tables.emit.design
+    assert set(d.stage1_fill_tiers) < set(d.stage1_level_tiers) < set(d.level_tiers)
+
+
+def test_a_level_on_a_bridges_fill_is_counted_but_its_ends(law):
+    ring = NS(ring="r", holes=(), ref="taxiwayA#deck_fill:author7.0.0", role="primary_parallel")
+    pm = NS(faces={0: ring}, ring_vertices=lambda _r: [0, 1],
+            vertices=[NS(xy=(1.0, 2.0), incident_faces=(0,))] * 3)
+    end = Source("deck_anchor", "structures.deck end line anchor", ())
+    cs = ConstraintSet(pins=(Pin(0, 6.0, end), Pin(1, 0.0, HIS), Pin(2, 6.0, HIS)))
+    got = stage_one_entry(pm, cs, law, {0, 1, 2})
+    assert got == [("authored_ground.level object_floor:ag1.2", (1.0, 2.0))]
+    assert level_lines([], 0, pm, lambda x, y: (x, y), on_fill=got)[-1].startswith(
+        "stage 1: 1 level(s)")

@@ -416,6 +416,33 @@ def test_shape_pick_rules_are_pure():
     assert PICK.shape_stats(doc, -103).area_m2 == 0.0
 
 
+def test_a_face_with_holes_reports_its_net_area():
+    """#2222: a gap ring and a nested face are not the face's ground; a
+    face beside it changes nothing."""
+    import O4_Qt_Patch_ShapePick as PICK
+    import O4_Qt_Preview3D_Shapes as SHAPES
+    nodes, ways = [], []
+
+    def square(wid, lat, lon, size, **tags):
+        at = [(0, 0), (0, size), (size, size), (size, 0)]
+        ids = [wid * 10 - k for k in range(4)]
+        nodes.extend([i, lat + a, lon + b, 100.0] for i, (a, b) in zip(ids, at, strict=True))
+        ways.append({"id": wid, "refs": [*ids, ids[0]], "tags": tags})
+
+    square(-1, 30.1, 31.4, 0.004, role="service_road", shapeID="7")
+    square(-2, 30.101, 31.401, 0.001, o4_feature="gap_interior_ring", shapeID="7")
+    square(-3, 30.1025, 31.4025, 0.001, role="building", shapeID="8")
+    square(-4, 30.11, 31.41, 0.001, role="building", shapeID="9")
+    doc = PE.PatchDoc.from_wire(nodes, ways)
+    face, hole = (PICK.shape_stats(doc, w) for w in (-1, -2))
+    assert (face.holes, hole.holes) == (2, 0)
+    assert face.area_m2 == pytest.approx(14 * hole.area_m2, rel=1e-3)
+    whole = {s.way_id: s for s in SHAPES.assemble(doc)}
+    for way in (w for w in doc.ways if w.id in whole):
+        near = {s.way_id: s for s in SHAPES.assemble(doc, near=way)}
+        assert near[way.id] == whole[way.id]
+
+
 _TRIANGLE = '  <way id="-12"><nd ref="-2"/><nd ref="-3"/><nd ref="-5"/><nd ref="-2"/>' \
             '<tag k="building" v="yes"/><tag k="role" v="building"/></way>\n</osm>'
 

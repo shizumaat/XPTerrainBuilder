@@ -112,6 +112,58 @@
     ]
    },
    "expected": "Shape reference (XPTerrainBuilder)\nTile: -34-059\nAirport: SABE\nPatch file: SABE_edited.patch.osm\nEngine: 1.50.1874\nWay: -7\nrole: graded_strip\nCentroid: -34.559066667, -58.415533333\nVertices: 3\nArea: 25.0 m²\nElevation: from the mesh\nFirst vertices:\n-34.559100000, -58.415600000\n-34.559100000, -58.415500000\n-34.559000000, -58.415500000"
+  },
+  {
+   "name": "a face with a hole: the net area, the holes counted",
+   "input": {
+    "tile": "+33-085",
+    "icao": "KATL",
+    "patch_file": "KATL_edited.patch.osm",
+    "engine_version": "1.50.1874",
+    "way_id": -1234,
+    "tags": {
+     "aeroway": "apron",
+     "role": "apron",
+     "ref": "pav3#plateau:building26/b0",
+     "name": "North apron"
+    },
+    "closed": true,
+    "area_m2": 1234.5678,
+    "vertices": [
+     [
+      33.6401,
+      -84.4271,
+      300.125
+     ],
+     [
+      33.6402,
+      -84.4271,
+      300.5
+     ],
+     [
+      33.64025,
+      -84.42705,
+      301.0
+     ],
+     [
+      33.6403,
+      -84.427,
+      301.5
+     ],
+     [
+      33.6402,
+      -84.4269,
+      300.75
+     ],
+     [
+      33.6401,
+      -84.4269,
+      300.25
+     ]
+    ],
+    "holes": 1
+   },
+   "expected": "Shape reference (XPTerrainBuilder)\nTile: +33-085\nAirport: KATL\nPatch file: KATL_edited.patch.osm\nEngine: 1.50.1874\nWay: -1234\nref: pav3#plateau:building26/b0\nrole: apron\nname: North apron\nCentroid: 33.640191667, -84.427008333\nVertices: 6\nArea: 1234.6 m²\nHoles: 1\nElevation: 300.12 – 301.50 m\nFirst vertices:\n33.640100000, -84.427100000\n33.640200000, -84.427100000\n33.640250000, -84.427050000\n33.640300000, -84.427000000\n33.640200000, -84.426900000"
   }
  ]
 }

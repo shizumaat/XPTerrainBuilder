@@ -110,7 +110,8 @@ _LAG_OFF = 1.0e9
 from .design_ground import ground_datum_vertices, ground_rim_vertices, ground_roles  # noqa: E402
 from .design_stage import stage_split  # noqa: E402  (re-export: the §20b split)
 from .design_stage import (  # noqa: E402
-    _groundside_minter, _welded_faces, held_as, level_rows, stage_two_levels, stage_one_on)
+    _groundside_minter, _welded_faces, held_as, level_rows, stage_one_entry, stage_one_on,
+    stage_two_levels)
 from .design_roles import (  # noqa: E402  (re-export)
     airside_stage_roles, airside_stage_vertices, conforming_rulings, groundside_pin_rulings, bend_roles, pavement_roles, bend_class, apron_roles, taxi_body_roles, datum_roles, one_way_rulings, foot_row_rulings, pad_flat_rulings, pad_level_rulings, hard_rulings, ruling_head, is_hard)
 
@@ -426,6 +427,8 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     rep2.stages["stage0"] = first.bend(levels if stage1 is None else levels1)
     if stage1 is not None:
         rep2.stages["stage1_map"] = dict(stage1.report)   # #100 option (c)
+    pm1 = planar if stage1 is None else stage1.pm
+    on_fill = stage_one_entry(pm1, s1_cs, law, airside_stage_vertices(pm1, law))
     # THE ORDER'S BAR (docs/SEATING-CONTRACT.md; ``design_stage.levels_off``): every
     # level as generated, before a rewrite moved it, a bridge's own, and the lock's
     rep2.levels = {
@@ -436,7 +439,9 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
                                   "a road keeps its level beside a building that came down"),
                   **dict.fromkeys(rose, "a wall-enclosed apron meets its door (12-09n)"),
                   **{int(r["v"]): f"gives way, named: {r.get('ruling') or 'its own rows'}"
-                     for r in rep2.pin_yield}}}
+                     for r in rep2.pin_yield}},
+        "on_fill": on_fill}
+    rep2.stages["stage1"]["levels_on_fill"] = len(on_fill)
     rep2.stages["stage1"]["hard_feasibility"] = publish_stages(rep1, rep2, pass1a=pass1a, law=law)
     rep2.hard_conflict = shipped_conflicts(rep1, rep2)
     # THE HARD SET IS THE COMBINATION (§20b's census table): an airside hard

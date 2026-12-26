@@ -1071,6 +1071,14 @@ hard_conflict_ranks = [
 level_tiers = ["water", "seam", "threshold", "touch", "lock", "author",
                "structure", "cut", "mapped", "pit", "pad", "join", "rim", "eat"]
 level_carves = ["cut", "pad"]
+# WHAT MAY STATE A LEVEL ON THE AIRSIDE IN THE FIRST SOLVE (``solve/design_stage.
+# stage_one_entry``; docs/SEATING-CONTRACT.md: thresholds and touch points set it, all
+# else conforms): water, the tile seam, a threshold, a bridge end, the author where his
+# ground meets the pavement, and an end-around taxiway's own level (RULINGS 2026-10-16d);
+# a level of another tier stops the build.  On the stand-in pavement of a bridge its two
+# ends alone (counted).
+stage1_level_tiers = ["water", "seam", "threshold", "touch", "author", "pad", "eat"]
+stage1_fill_tiers = ["water", "seam", "threshold", "touch"]
 level_ranks = [
   ["water"],
   ["seams"],

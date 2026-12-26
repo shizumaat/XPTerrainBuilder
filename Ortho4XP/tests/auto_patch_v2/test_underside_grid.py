@@ -585,3 +585,22 @@ def test_our_ground_stays_under_a_track_that_came_down(tmp_path, plain, cut):
     s, = (s for s in under_tracks(ground, models, Dem(), law, [lot, short])[0].shapes if s.n != 1)
     assert s.polygon.intersection(shapely.Polygon(lot.outer)).area < 1e-3
     assert under_tracks(dataclasses.replace(ground, tracks=()), models, Dem(), law)[1] == ""
+
+
+def test_a_line_of_fences_alone_is_no_area_and_beside_a_body_it_changes_nothing(tmp_path):
+    """KPHX 33.436725,-112.005223: barriers beside his ground, 2 m lower, had a pad at it;
+    a line that closes on a hall stays on the hall's patch, its level and plan as they were."""
+    model(tmp_path / "wall.obj", (0, 0, 17, 0.3, 0.8, "walls"))
+    model(tmp_path / "hall.obj", *HALL)
+    dump = "\n".join(["OBJECT_DEF wall.obj", "OBJECT_DEF hall.obj", "OBJECT 1 100 0 0"]
+                     + [f"OBJECT 0 {e} {2 * k} 0" for e in (0, 141) for k in range(12)])
+    his = tuple(shapely.box(-10, -30, 17, -1).exterior.coords)[:-1]
+    ground = Ground("", "", "", (Shape("pad", 2, 1, his, (98.0,) * 4),), {})
+
+    def at(rows):
+        return sorted(undersides_of(str(tmp_path), {"a": dump}, ground, lambda a, b: (a, b), 5.0,
+                                    {("a", k) for k in rows}), key=lambda a: a.origins[:, 0].min())
+    pit, hall = at(())
+    assert (pit.level, len(pit.origins), len(hall.origins)) == (98.0, 12, 13)
+    got, = at(range(1, 25))
+    assert repr(got) == repr(hall) and repr(at(range(13, 25))) == repr([pit, hall])

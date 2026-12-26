@@ -32,7 +32,7 @@ from shapely.strtree import STRtree
 from ..model.frame import XY
 from . import obj8 as _obj8
 
-__all__ = ["FaceHit", "cut_triangles", "read_outline"]
+__all__ = ["FaceHit", "cut_triangles", "read_outline", "shown_face"]
 
 #: two drawn edges this close are one edge (OBJ text precision, T-cracks)
 TOUCH_M = 0.01
@@ -325,6 +325,40 @@ def _skin(sec: _Section, columns, head: float, mid: float, depth_m: float, cap: 
             nxt = (min(at), bool((sec.out[here] > 0.0).all()), float(sec.segs[col, 1, 1].max()))
     return (max(nxt[0], cap), nxt[2]) if nxt and nxt[1] \
         and nxt[0] - head <= depth_m + TOUCH_M else (cap, -math.inf)
+
+
+def shown_face(tris: _CutTriangles, p, n, low: float, high: float, reach: float
+               ) -> "tuple[XY, float, XY, tuple[XY, ...]] | None":
+    """The wall a step from ``low`` up to ``high`` at the plan point ``p`` stands at, as
+    whoever stands below sees it (``n`` points up the step): ``(foot, lean, tangent,
+    span)`` of :class:`FaceHit`.  Of the faces drawn toward the low side within ``reach``
+    it is the nearest that covers nearly as much of the step as any, and at least half."""
+    sec = tris.section(p, n, -reach, reach, high)
+    k = np.flatnonzero(sec.wall & (sec.out < 0.0) & (np.abs(sec.segs[:, 0, 0]) <= reach)
+                       & (sec.segs[:, 1, 1] > low + TOUCH_M) & (sec.segs[:, 0, 1] < high - TOUCH_M))
+    if not len(k):
+        return None
+    k = k[np.argsort(sec.segs[k, 0, 0], kind="stable")]
+    faces = []
+    for col in np.split(k, np.flatnonzero(np.diff(sec.segs[k, 0, 0]) > 3.0 * TOUCH_M) + 1):
+        covers, top = 0.0, low
+        for a, b in sorted(sec.segs[col, :, 1].tolist()):
+            covers += max(0.0, min(b, high) - max(a, top))
+            top = max(top, min(b, high))
+        faces.append((covers, col))
+    most = max(c for c, _col in faces)
+    if most < 0.5 * (high - low):
+        return None
+    col = next(col for c, col in faces if c >= 0.8 * most)
+    seg = sec.segs[col]
+    front = tris.front[sec.ids[col[np.argmax(seg[:, 1, 1] - seg[:, 0, 1])]]]
+    tangent = np.array([-front[1], front[0]]) / math.hypot(front[0], front[1])
+    if tangent @ np.array([-n[1], n[0]]) < 0.0:
+        tangent = -tangent
+    foot, back = float(seg[0, 0, 0]), float(np.ptp(seg[:, :, 0]))
+    span = tris.tris[sec.ids[col]][:, :, :2].reshape(-1, 2)
+    return (tuple(np.asarray(p) + np.asarray(n) * foot), back if back < 0.5 * reach else 0.0,
+            tuple(tangent), tuple(map(tuple, span)))
 
 
 def _outline_stations(ring: _t.Sequence[XY], step_m: float):

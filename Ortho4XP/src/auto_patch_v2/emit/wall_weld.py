@@ -49,7 +49,7 @@ from .ring_fold import refuse_moves_that_fold, ring_is_simple, written_at
 from .surface import GradedSurface, SurfaceVertex
 from .wall_jogs import RingJogs
 from .wall_line import Line, Outline, rises_of, short_of
-from .wall_rim_out import RimOffFloor
+from .wall_rim_out import RimOffFloor, StepAtWall
 
 __all__ = ["WALLED_KEY", "wall_welded"]
 
@@ -987,15 +987,23 @@ def _relocated(v, moves: _t.Mapping):
 
 def wall_welded(surface: GradedSurface, planar, airport, law: Law,
                 out: _t.Callable[[str], None]) -> _Walled:
-    """``surface`` welded to the walls of the map's cuts (the same object,
-    and nothing said, where none has a face)."""
+    """``surface`` welded to the walls of the map's cuts, then the steps of a pack's own
+    ground drawn at the walls of its models (``emit/wall_rim_out.StepAtWall``); the same
+    object, and nothing said, where there is neither."""
     cuts = [c for c in (*planar.basins, *(getattr(planar, "walled_cuts", ()) or ()))
             if getattr(c, "faces", ())]
-    if not cuts:
+    walls = getattr(getattr(planar, "authored_ground", None), "walls", None)
+    if not cuts and walls is None:
         return _Walled(surface, [], {})
-    rep = _WeldReport()
-    done = _weld_to_walls(surface, cuts, law, rep)
-    out(rep.line(airport.icao))
+    rep, done, at_wall = _WeldReport(), surface, []
+    if cuts:
+        done = _weld_to_walls(surface, cuts, law, rep)
+        out(rep.line(airport.icao))
+    if walls is not None and len(walls[0]):
+        step = StepAtWall(done, walls, planar.authored_shift, law)
+        done, at_wall = step.drawn(), step.cuts
+        out(step.line(airport.icao))
+        rep.gone.update(step.gone)
     now = {v.id: v.ll for v in done.vertices}
 
     def at(i: int):
@@ -1005,5 +1013,6 @@ def wall_welded(surface: GradedSurface, planar, airport, law: Law,
         return now.get(i)
     moves = {(round(v.ll[0], _PUB_DP), round(v.ll[1], _PUB_DP)): at(v.id)
              for v in surface.vertices if at(v.id) not in (None, v.ll)}
-    return _Walled(done, _wall_lines(cuts, airport.frame.transformers()[1], rep.lined, rep.flush),
-                   moves)
+    to_ll = airport.frame.transformers()[1]
+    return _Walled(done, [*_wall_lines(cuts, to_ll, rep.lined, rep.flush),
+                          *_wall_lines(at_wall, to_ll)], moves)

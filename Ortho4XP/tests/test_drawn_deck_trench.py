@@ -10,6 +10,7 @@ import sys
 import types
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -439,3 +440,16 @@ def test_c4_reads_the_ground_at_every_landing_of_a_pack_that_ships_its_own():
     assert hump["verdict"] == "FAIL" and hump["delta"] == pytest.approx(-0.9)
     DT.print_row(hump)
     assert DT.landing_rows(side, lambda la, lo: None) == []      # the neighbour tile's
+
+
+@pytest.mark.parametrize("ground,his,verdict", [
+    (99.88, 87.88, "PASS"), (100.0, 87.88, "FAIL"),     # his pad 0.12 m under his deck
+    (100.0, math.nan, "PASS"), (100.0, 82.0, "PASS"),   # none of his, or his trench's floor
+    (94.0, 82.0, "FAIL")])
+def test_c4_at_an_end_on_the_authors_own_pad_is_his_offset(ground, his, verdict):
+    ring = [list(_ll(x, z)) for x, z in ((0, 0), (12, 0), (12, 2), (0, 2))]
+    side = {"authored_ground": {"shifts": {"7": 12.0}, "landings": [
+        {"kind": "end", "structure": 7, "z": 100.0, "ring_ll": ring}]}}
+    row, = DT.landing_rows(side, lambda la, lo: ground,
+                           (lambda at: np.full(len(at), his), 0.5))
+    assert row["verdict"] == verdict

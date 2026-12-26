@@ -213,7 +213,7 @@ def floor_pads(floors: _t.Sequence[tuple[_t.Any, float]], feet: np.ndarray) -> l
 
 
 def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, to_xy,
-                  reach: float) -> tuple[Area, ...]:
+                  reach: float, thin: _t.Collection = ()) -> tuple[Area, ...]:
     """The areas of the pack's DSF dumps ``texts`` (by DSF) outside ``ground``.  Models
     are one area where they stand on one patch of ground; what only passes
     overhead joins nothing (MEASURED KPHX: the elevated track made one area of
@@ -224,17 +224,21 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     was found off that one's level: MEASURED KPHX's fire station, found 4.7 m
     over the road level, stood on the pad of the garages there), else his
     ground within ``reach``
-    (the object pad) of its faces at the level."""
+    (the object pad) of its faces at the level.  A patch of fences and free walls
+    alone (``thin``: their rows, ``airport/authored_links``) is no area: they follow
+    our ground.  MEASURED KPHX 33.436725,-112.005223: 23 concrete barriers in a
+    line had a pad 2.4 m under the ground beside it."""
     own = ground.plan
     shapely.prepare(own)
     free = {k for k, apart in ground.unstated().items() if apart <= ON_LEVEL_M}
     alone = ground.alone()
     # (of a pack that ships no ground what stands on floors of its own, for what of it
     # hangs over ours: a wall has its two sides, and the rest lies on the ground)
-    pts, origins, of, held = _placed(pack_root, texts, own if ground.stated else None, to_xy, {
+    his = own if ground.stated else None
+    pts, origins, of, held, line = _placed(pack_root, texts, his, to_xy, {
         (p.dsf, r): (p.z, p.group) for p in ground.placed if (
             ground.stated or p.over < np.inf) and (
-            not p.fixed or p.group in alone) for r in p.rows})
+            not p.fixed or p.group in alone) for r in p.rows}, thin)
     if not len(pts):
         return ()
     hung = np.isfinite(held[:, 0])
@@ -284,7 +288,7 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
         z = _held_down(pts[mine], a - box[0].start, b - box[1].start, here.shape,
                        level[box]) if len(mine) else np.full(here.shape, np.inf)
         z[~ours[box]] = np.inf
-        if (here | np.isfinite(z)).sum() * CELL_M ** 2 < LEAST_M2:
+        if line[models].all() or (here | np.isfinite(z)).sum() * CELL_M ** 2 < LEAST_M2:
             continue
         corner = lo + CELL_M * np.array([p.start for p in box])
         step = np.floor(z / _SLICE_M)
@@ -655,14 +659,15 @@ def _clashes(new: list[Shape], pads: list[dict]) -> None:
             p["clash"] = max(p["clash"], round(abs(a.z[0] - b.z[0]), 3))
 
 
-def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
-            ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """``(points, origins, of, held)``: the points of the large models over
+def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping, thin: _t.Collection
+            ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """``(points, origins, of, held, line)``: the points of the large models over
     ground of ours, east, north, over their origin's ground, their kind and how
     far down their faces run (:func:`_points`);
-    the origins, and each point's among them; and per origin the level its
+    the origins, and each point's among them; per origin the level its
     model moves at with a structure and which (``group``: his height of the
-    model's zero and the structure, per row; nan: none).  A model at a
+    model's zero and the structure, per row; nan: none), and whether its row is
+    one of ``thin``.  A model at a
     height of the file's is read where nothing else moves with it (its complex holds
     it up otherwise), at the level it stands on (:func:`_floor_of`)."""
     rows = []
@@ -678,7 +683,7 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
             at = anchor_at(to_xy, float(t[3]), float(t[2]))
             hdg, over = (t[4], 0.0) if t[0] == KIND_ON_GROUND else (t[5], float(t[4]))
             rows.append((name, at, float(hdg), None if t[0] == KIND_MSL else over,
-                         with_ or (np.nan, _NONE)))
+                         with_ or (np.nan, _NONE), (dsf, _o) in thin))
     if own is not None:
         on_his = shapely.contains_xy(own, np.array([at for _n, at, *_row in rows], float
                                                    ).reshape(-1, 2))
@@ -687,13 +692,13 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
     models = dict(zip(files, map_files(_points, [
         os.path.join(pack_root, *f.split("/")) for f in files],
         what="authored ground: undersides"), strict=True))
-    pts, origins, held = [], [], []
+    pts, origins, held, line = [], [], [], []
     drawn: dict = {}
-    for name, at, _hdg, over, _with in rows:
+    for name, at, _hdg, over, *_row in rows:
         if over is None and models[name] is not None:
             drawn.setdefault(at, {})[name] = models[name]
     floor = {at: _floor_of(np.concatenate(list(files.values()))) for at, files in drawn.items()}
-    for name, at, hdg, over, (z, whose) in rows:
+    for name, at, hdg, over, (z, whose), row_thin in rows:
         m = models[name]
         if m is not None and over is None:
             if floor[at] is None:
@@ -705,9 +710,11 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping
         pts.append(np.c_[e, n, m[:, 1] + over, m[:, 3], m[:, 4] + over])
         origins.append(tuple(at))
         held.append((z - over, whose))
+        line.append(row_thin)
     of = np.repeat(np.arange(len(pts)), [len(p) for p in pts])
     return (np.concatenate(pts) if pts else np.zeros((0, 5)),
-            np.array(origins, float).reshape(-1, 2), of, np.array(held, float).reshape(-1, 2))
+            np.array(origins, float).reshape(-1, 2), of, np.array(held, float).reshape(-1, 2),
+            np.array(line, bool))
 
 
 def _floor_of(m: np.ndarray) -> "float | None":

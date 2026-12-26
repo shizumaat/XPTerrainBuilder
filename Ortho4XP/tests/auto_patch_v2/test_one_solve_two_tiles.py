@@ -288,7 +288,7 @@ def _keep(root: Path, **changed) -> str:
     frame = changed.get("frame", Frame("TEST", (10.0, 20.0), 9))
     to_xy = frame.transformers()[0]
     dem = AW.Dem(AW.box(to_xy), tilt=changed.get("tilt", (0.0, 0.0)))
-    texts = {str(AW.DSF): (root / "dump").read_text(encoding="utf-8")}
+    texts = {AW.DSF.as_posix(): (root / "dump").read_text(encoding="utf-8")}
     ways, taxi = changed.get("ways", ()), changed.get("taxi", ())
     ground = AG.read(str(p), to_xy)
     law = Law.for_airport("TEST")

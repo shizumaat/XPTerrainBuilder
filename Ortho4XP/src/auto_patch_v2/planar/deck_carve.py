@@ -59,7 +59,7 @@ from ..model.deck_carve import CARVE_REF, CarvePath, DeckCarve, floor_band
 from ..model.road_clearance import carriageway_width_m, design_clearance_m
 from ..model.structures import is_carved
 
-__all__ = ["deck_carve"]
+__all__ = ["deck_carve", "end_walls"]
 
 #: the wall under the end of a deck on supports: from the pavement's crest to
 #: the floor at their foot in one step of the map
@@ -783,6 +783,16 @@ def _ring_dense(cells, rings, law) -> tuple[list, int]:
         n += 1
         out.append(_dcl.replace(c, ring=ring, holes=holes))
     return out, n
+
+
+def end_walls(db):
+    """The plan of the walls at the two ends of ``db``, a bridge the pack's author drew,
+    :data:`ABUTMENT_M` inside it: its deck's height at the end line, the floor under it
+    on the other side (owner RULINGS 2026-12-25a: vertical where no slope fits)."""
+    from .deck_bridge import deck_polygon
+    return deck_polygon(db).intersection(unary_union([LineString(e).buffer(
+        ABUTMENT_M, cap_style="square", join_style="mitre") for e in (db.seats_a, db.seats_b)
+        if len(e) >= 2]))
 
 
 def deck_carve(classification, decks, airport, law, tunnels=()

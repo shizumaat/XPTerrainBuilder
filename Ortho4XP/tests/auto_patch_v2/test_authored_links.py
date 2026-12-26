@@ -246,6 +246,24 @@ def test_a_wall_off_the_ground_we_keep_is_alone():
     assert got.tolist() == [0, 1, 0, 0]
 
 
+def test_only_fences_and_free_walls_are_thin(tmp_path):
+    """KPHX 33.436725,-112.005223: a barrier of four blocks, a gap between each, and a
+    free wall are lines; a train, a row of cars and a hall are none, a wall in the air
+    is not on the ground."""
+    names = {
+        "barrier": [(x, 0, x + 4, 0.3, 0.8, "walls") for x in (0, 4.2, 8.4, 12.6)],
+        "wall": [(0, 0, 30, 0.4, 1.8, "walls")], "train": [(0, 0, 60, 2.9, 3.6, "walls")],
+        "cars": [(x, 0, x + 1.8, 4.5, 1.5, "walls") for x in range(0, 30, 3)], "hall": HALL}
+    for name, slabs in names.items():
+        model(tmp_path / f"{name}.obj", *slabs)
+    text = "\n".join([f"OBJECT_DEF {n}.obj" for n in names] + [
+        f"OBJECT {k} 0 {50 * k} 0" for k in range(5)] + ["OBJECT_AGL 1 0 300 6 0"])
+    ground = Ground("", "f", "", (), {NAME: DsfRows("s", 6, 0, {})}, outlines=())
+    pack = AL._Pack(ground, str(tmp_path), {NAME: text}, lambda lon, lat: (lon, lat), LAW, 1)
+    with pack.at_work(1):
+        assert AL._standing(pack, ground, np.zeros(0), LAW).thin == {(NAME, 0), (NAME, 1)}
+
+
 def test_his_ramp_goes_with_the_ground_it_is_near_and_cars_with_their_garage(tmp_path):
     """A ramp of his down from the ground a hall stands on is of that hall, and so
     are the approach across the gap of a bridge (KPHX 33.43777,-112.03251, 14 m) and

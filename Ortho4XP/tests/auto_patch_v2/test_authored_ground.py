@@ -2380,6 +2380,129 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     assert set(stands.feet) == {(20.0, 30.0), (1.0, 0.5)}
 
 
+def _box(x0, y0, x1, y1):
+    return ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+
+
+def _under_a_bridge(world, *shapes):
+    """``world``'s airport with ``shapes`` for its ground, 50 m in level ground, and a
+    taxiway's bridge its author drew over it, 40 m by 60 m, its deck at 56."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Deck, Ground, Shape
+    from auto_patch_v2.model.airport import Startup
+    ends = tuple(Shape("bridge end", 7, n, ((0.0, y), (40.0, y)), (56.0, 56.0), low=low)
+                 for n, y, low in ((90, 0.0, "left"), (91, 60.0, "right")))
+    return dataclasses.replace(
+        world.airport, osm_ways=(), runways=(), taxi_nodes={}, taxi_edges=(), pavements=(),
+        startups=tuple(Startup(f"s{y:.0f}", (20.0, y), 0.0, "tie_down") for y in (-30.0, 90.0)),
+        buildings=(), dem=N(z=lambda x, y: 50.0, z_many=lambda x, y: np.full(np.shape(x), 50.0),
+                            bounds=lambda: (-5e3, -5e3, 5e3, 5e3), provenance={}),
+        authored_ground=Ground(
+            "", "g", "", shapes, {}, outlines=(shapely.box(0, 0, 40, 60),),
+            outline_rows=(("a.dsf", (0,)),), bridge_ends=ends,
+            decks=(Deck((90, 91), _box(0, 0, 40, 60), np.zeros((0, 3))),)))
+
+
+def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
+    """The first solve has no bridge: pavement stands in for it.  The ground he drew
+    under it goes past its sides (MEASURED KPHX: 12 points of the pavement held 5.9 m
+    down), and no height of it is stated there; the two ends are."""
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.constraints import generate
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.stage_one import from_full, stage_one
+    from auto_patch_v2.planar.build import build as planar_build
+    from auto_patch_v2.solve.design_roles import airside_stage_vertices
+    from auto_patch_v2.solve.design_stage import FILL_MARK, stage_one_entry
+    law = Law.for_airport(ICAO)
+    ap = _under_a_bridge(world, Shape("pad", 7, 0, _box(-4, 5, 44, 15), (50.0,) * 4,
+                                      cls="level pad"))
+    cl = Classification((
+        Cell(0, "primary_parallel", "A", _box(0, -60, 40, 120), (), 3, "D", "airside",
+             "taxiway", {}),
+        Cell(1, "groundside_pavement", "lot", _box(-60, -60, 0, 120), (), None, None,
+             "groundside", "pavement", {}),
+        Cell(2, "groundside_pavement", "lot2", _box(40, -60, 100, 120), (), None, None,
+             "groundside", "pavement", {})), (), {}, ())
+    full, _stats = planar_build(ap, cl, law)
+    with from_full(full), stage_one():
+        pm, _stats = planar_build(ap, cl, law)
+        cs, _counts, _walls = generate(pm, law, ap)
+    air = airside_stage_vertices(pm, law)
+    assert any(FILL_MARK in f.ref and set(pm.ring_vertices(f.ring)) <= air
+               for f in pm.faces.values())
+    assert stage_one_entry(pm, cs, law, air) == []
+
+
+def _cut_under_a_bridge(world, *shapes, bridges=None):
+    """His cells and floors on the full map of :func:`_under_a_bridge` in one lot:
+    ``(the bridges, [(ref, role, plan)], {ref: his floor})``."""
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.deck_generated import author_decks
+    from auto_patch_v2.planar.object_floor_cells import authored_ground_cells
+    law, ap = Law.for_airport(ICAO), _under_a_bridge(world, *shapes)
+    bridges = author_decks(ap, law)[0] if bridges is None else bridges
+    lot = Cell(0, "groundside_pavement", "lot", _box(-60, -60, 100, 120), (), None, None,
+               "groundside", "pavement", {})
+    got, floors, _walls = authored_ground_cells(ap, Classification((lot,), (), {}, ()), law, [],
+                                                bridges)
+    return bridges, [(c.ref, c.role, shapely.Polygon(c.ring, c.holes)) for c in got.cells], {
+        f.id: f for f in floors}
+
+
+def test_under_a_bridge_he_drew_his_floor_is_the_ground(world):
+    """Owner RULINGS 2026-12-25a: "following the authors ground everywhere they shaped
+    it".  His floor runs on under his deck at his height, off the walls at its two ends;
+    a slab of his in the deck does not (KDFW 32.89389,-97.01576: his pad 4.9 m over the
+    road), and stays past its end."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.planar.deck_carve import ABUTMENT_M
+    floor = Shape("pad", 7, 0, _box(-30, -5, 70, 20), (50.0,) * 4, cls="level pad")
+    slab = Shape("pad", 7, 1, _box(10, 50, 30, 80), (55.8,) * 4, cls="level pad")
+    (deck,), cells, floors = _cut_under_a_bridge(world, floor, slab)
+    ring = shapely.Polygon(deck.ring)
+
+    def under(n):
+        return [(r, p) for r, _role, p in cells if r.startswith(f"object_floor:ag7.{n}")
+                and p.representative_point().within(ring)]
+    assert sum(p.area for _r, p in under(0)) == pytest.approx(40 * (20 - ABUTMENT_M), abs=1.0)
+    for r, p in under(0):
+        assert set(np.asarray(floors[r].faces)[..., 2].ravel()) == {50.0}
+        for end in (deck.seats_a, deck.seats_b):
+            assert p.distance(shapely.LineString(end)) >= ABUTMENT_M - 1e-6
+    assert not under(1)
+    out = [p for r, _role, p in cells if r.startswith("object_floor:ag7.1")]
+    assert sum(p.area for p in out) == pytest.approx(18 * 18, abs=2.0)    # (less the walls)
+
+
+def test_two_floors_of_his_that_meet_in_a_line_and_an_area(world):
+    """MEASURED KDFW: under a deck the strip along an edge met the higher of the two in
+    an area and a line, which the next overlay refused."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.law import Law
+    band = 0.5 * Law.for_airport(ICAO).tables.structures.tunnel.object.wall_face_max_thickness_m
+    high = Shape("pad", 7, 0, ((15, 10), (30, 10), (30, 30), (20, 30), (20, 15), (20 - band, 15),
+                               (20 - band, 30), (15, 30)), (52.0,) * 8, cls="level pad")
+    low = Shape("pad", 7, 1, _box(20 - 0.4 * band, 17, 20, 28), (50.0,) * 4, cls="level pad")
+    _decks, cells, _floors = _cut_under_a_bridge(world, high, low)
+    assert any(r.startswith("object_floor:ag7.0") for r, _role, _p in cells)
+
+
+def test_a_bridge_elsewhere_changes_nothing_of_his_ground(world):
+    from auto_patch_v2.geom.authored_ground import Shape
+    floor = Shape("pad", 7, 0, _box(45, -5, 70, 20), (50.0,) * 4, cls="level pad")
+    _d, with_it, _f = _cut_under_a_bridge(world, floor)
+    _d, without, _f = _cut_under_a_bridge(world, floor, bridges=())
+    his = [[(r, role, p.wkt) for r, role, p in q if r.startswith("object_floor")]
+           for q in (with_it, without)]
+    assert his[0] == his[1] != []
+
+
 def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it():
     """KDFW: a hair of a gap at the end and an edge our pad shares with the
     pavement are an area and a line, which the next overlay refused."""
@@ -2856,3 +2979,28 @@ def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():
     got, fixed, rep = lot_follow_rewrite(pm, cs, z, law, {7: -1.1})
     assert sorted(fixed) == [4, 5, 6, 7] and rep["restood"] == {7: -1.1}
     assert [p.z for p in got.pins] == [pytest.approx(8.9)] * 4
+
+
+@pytest.mark.parametrize("far", [(), (((900, 900), (910, 900), (910, 910), (900, 910)),)])
+def test_the_knife_of_his_ground_is_the_ground_he_drew(world, far):
+    """KPHX: ``buffer(0.0)`` of a valid union filled holes that touch its shell, which ones
+    by the order of its rings: a shape far away took up to 474 m2 of roads and pavement."""
+    import dataclasses as dc
+
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import authored_ground_cells
+    his = [*(_box(40, y, 50, y + 10) for y in (30, 40, 50)), ((21, 69), (22, 54), (50, 29)),
+           ((41, 16), (70, 58), (62, 56)), ((10, 39), (58, 63), (28, 58)), *far]
+    ap = dc.replace(world.airport, osm_ways=(), authored_ground=Ground("", "g", "", tuple(
+        Shape("deck", 7, k, q, (50.0,) * len(q), (49.0,) * len(q)) for k, q in enumerate(his)),
+        {}, outlines=()))
+    lot = Cell(0, "groundside_pavement", "lot", _box(-50, -50, 1000, 1000), (), None, None,
+               "groundside", "pavement", {})
+    got = authored_ground_cells(ap, Classification((lot,), (), {}, ()),
+                                Law.for_airport(ICAO), [])[0].cells
+    left = sum(shapely.Polygon(c.ring, c.holes).area for c in got if c.ref.startswith("lot"))
+    plan = shapely.union_all([shapely.Polygon(q) for q in his])
+    assert left == pytest.approx(1050.0 ** 2 - plan.area, abs=0.5)

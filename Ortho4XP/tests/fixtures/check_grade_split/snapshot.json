@@ -101,6 +101,11 @@
    "within"
   ],
   [
+   "airside_touch_point",
+   "AIRSIDE TOUCH POINT off the height the author's model needs there (SEATING-CONTRACT C8)",
+   "within"
+  ],
+  [
    "hard_conflict",
    "HARD law row the pre-solve feasibility LP relaxed (a conflict between laws)",
    "within"
@@ -168,6 +173,11 @@
   [
    "deck_floor_pinch",
    "TRENCH FLOOR vertex pinched to a DECK's pavement (airside or end-edge weld)",
+   "within"
+  ],
+  [
+   "way_step",
+   "STEP ALONG A MAPPED ROAD OR RAIL (SEATING-CONTRACT C9)",
    "within"
   ],
   [
@@ -908,6 +918,14 @@
    0,
    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   ],
+  "sea_wall": [
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  ],
+  "road_coverage_join": [
+   1,
+   "a42c17c065dae17c3e34dcb02ed74a8f2feb841635be892fb2fe4354845dc305"
+  ],
   "deck_end_flush": [
    0,
    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -920,17 +938,13 @@
    0,
    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   ],
+  "way_step": [
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  ],
   "wall_face_step": [
    0,
    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-  ],
-  "sea_wall": [
-   0,
-   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-  ],
-  "road_coverage_join": [
-   1,
-   "a42c17c065dae17c3e34dcb02ed74a8f2feb841635be892fb2fe4354845dc305"
   ],
   "pad_airside_renode": [
    3,
@@ -939,6 +953,10 @@
   "jetway_strip": [
    4,
    "101ace05626a6b05d446c3bd88ab79fe97d1d395048316572f16a141664c0826"
+  ],
+  "frontage_level": [
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   ],
   "platform_rim_relief": [
    1,
@@ -957,6 +975,10 @@
    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   ],
   "author_pad_off_survey": [
+   0,
+   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  ],
+  "airside_touch_point": [
    0,
    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   ],
@@ -1105,10 +1127,6 @@
    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   ],
   "runway_step": [
-   0,
-   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-  ],
-  "frontage_level": [
    0,
    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   ]

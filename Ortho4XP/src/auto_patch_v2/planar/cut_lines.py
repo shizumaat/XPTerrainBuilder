@@ -25,11 +25,18 @@ from shapely.geometry import LineString, Point
 from shapely.geometry.polygon import orient
 from shapely.ops import substring
 
-from ..airport.cut_faces import TOUCH_M, FaceHit, cut_triangles, read_outline
+from ..airport.cut_faces import (
+    TOUCH_M,
+    FaceHit,
+    _outline_stations,
+    cut_triangles,
+    read_outline,
+    shown_face,
+)
 from ..geom.dsf_cell import cell_diagonal_m
 from ..model.structures import CutFace
 
-__all__ = ["cut_faces", "note"]
+__all__ = ["cut_faces", "note", "strip_faces"]
 
 
 @_dc.dataclass
@@ -440,6 +447,32 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     s = cell_diagonal_m(float(airport.frame.origin[0]))
     return outline, _face_chains(outline, hits, s, depth, least_m, bare_m)
 
+
+def strip_faces(ring: _t.Sequence, upper: _t.Sequence, lower: _t.Callable, tris, s: float,
+                step_m: float, thick_m: float, rise_m: float
+                ) -> tuple[list[CutFace], list[tuple]]:
+    """``(the walls along the ground left open between two levels, per station the way from
+    that ground to its wall)``: ``ring`` its outline
+    (open; the levels on its RIGHT), ``upper`` per edge the two heights of the higher
+    level there (``None``: the lower one's own edge), ``lower`` that one's height beside a
+    point; ``tris`` the upright faces the models draw (``airport/cut_faces``), looked for
+    half a wall ``thick_m`` and a lattice step either way."""
+    hits: list = []
+    ways: list[tuple] = []
+    for k, t, p, _n in _outline_stations(ring, step_m):
+        got = None
+        if upper[k] is not None:
+            a, b = np.asarray(ring[k]), np.asarray(ring[(k + 1) % len(ring)])
+            size = math.dist(a, b)
+            high = float(np.interp(math.dist(p, a), (0.0, size), upper[k]))
+            low = lower(p)
+            if high - low > rise_m:
+                got = shown_face(tris, p, np.array([b[1] - a[1], a[0] - b[0]]) / size, low, high,
+                                 0.5 * thick_m + step_m / math.sqrt(2.0))
+        hits.append(got and FaceHit(t, k, got[0], got[0], *got[1:], 0.0, 0.0))
+        if got:
+            ways.append((tuple(p), got[0]))
+    return _face_chains(ring, hits, s, 0.5 * thick_m) if ways else [], ways
 
 def note(faces: _t.Sequence[CutFace]) -> str:
     """The basin record's line on its faces."""

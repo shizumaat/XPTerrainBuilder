@@ -252,7 +252,8 @@ def test_the_write_adds_the_boxes_never_twice_and_never_to_the_backup(world):
     with open(dsf, "rb") as fh:
         author = fh.read()
     first = _write(scenery, dsf)
-    assert _net_rows(dsf) == pytest.approx(_boxes(scenery, dsf))
+    want = _boxes(scenery, dsf)
+    assert want and np.array(_net_rows(dsf)) == pytest.approx(np.array(want))
     assert _write(scenery, dsf) == first
     with open(dsf + BACKUP_SUFFIX, "rb") as fh:
         assert fh.read() == author

@@ -997,7 +997,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     for _line in level_lines(levels_off(design_rep.levels["rows"], sol.z, law,
                                         design_rep.levels["gives"]) if design_rep.levels else (),
                              len(design_rep.levels.get("rows", ())), pm,
-                             airport.frame.transformers()[1]):
+                             airport.frame.transformers()[1],
+                             on_fill=design_rep.levels.get("on_fill", ())):
         _say(f"[{icao}] {_line}", out)
     # #798 round 3 (D3): a door line §5a relaxed is NAMED
     from ..constraints.door_pad import door_line_failures

@@ -106,6 +106,10 @@ class Design:
     level_give_m: tuple[float, ...]
     #: the tier that only carves, and the one it takes down by its give at most
     level_carves: tuple[str, str]
+    #: the tiers that may state a level on the airside in stage 1, and on a
+    #: withheld deck's fill there (``solve.design_stage.stage_one_entry``)
+    stage1_level_tiers: tuple[str, ...]
+    stage1_fill_tiers: tuple[str, ...]
     #: the elastic LP's price ratio between adjacent tiers
     hard_conflict_tier_ratio: float
     #: 11-05a: hard heads priced under the last tier (they yield first;
@@ -581,6 +585,9 @@ def check_design(d: Design, err: type[Exception],
                   f"level_tiers {list(d.level_tiers)}")
     if len(d.level_carves) != 2 or not set(d.level_carves) <= set(d.level_tiers):
         raise err(f"emit.design.level_carves {d.level_carves}: two tiers of level_tiers")
+    if not set(d.stage1_fill_tiers) <= set(d.stage1_level_tiers) <= set(d.level_tiers):
+        raise err(f"emit.design.stage1_fill_tiers {list(d.stage1_fill_tiers)}: tiers of "
+                  f"stage1_level_tiers {list(d.stage1_level_tiers)}, tiers of level_tiers")
     ranked_levels = [h for tier in d.level_ranks for h in tier]
     dup = sorted({h for h in ranked_levels if ranked_levels.count(h) > 1})
     if dup:

@@ -48,7 +48,7 @@ from .contact import _point_tri_dist2_rows
 from .deck_signature import bridge_lines, bridge_plans
 from .dsf_rows import placement_rows
 from .file_readings import file_shas
-from .line_object import is_line_shaped
+from .line_object import is_line_outline, is_line_shaped, line_law
 from .obj8 import parse_obj8, solid_components, stand_in
 from .obj8_split import has_motion
 from .outline_walls import is_wall
@@ -324,12 +324,13 @@ class _Pack:
                 x, _y, w = flat[least[p[int(lo[p, 1].argmin())]]]
                 a = self.at[k]
                 self.foot_xy[k] = a[0] + a[2] * x + a[3] * w, a[1] + a[4] * x + a[5] * w
+        self.high = (box[:, 1] - box[:, 0])[:, 1]
         self.size = np.hypot(*(box[:, 1] - box[:, 0])[:, [0, 2]].T)
         # (what the pack stands over the ground, up to a truck's or a lamp's
         # size, is loose at any height.  MEASURED KDFW: 1,836 fence panels,
         # posts and trucks, their rows beside a hall carried up to 4 m under;
         # and a model of many items is as large as the largest: a line of cars)
-        stood = ~self.fixed & (np.abs(self.over + self.foot) < _FOOT_M)
+        self.stood = stood = ~self.fixed & (np.abs(self.over + self.foot) < _FOOT_M)
         item: dict[tuple, tuple] = {}
         for (_d, _r, fs, *_), p in zip(self.rows, self.parts, strict=True):
             if tuple(fs) not in item:
@@ -801,12 +802,15 @@ def _models_of(pack: _Pack, ground: Ground) -> list[int]:
 class _Stand(_t.NamedTuple):
     """What stands by itself (:func:`_standing`): per such model its plan, per
     model that goes with one it touches that one, the file's outlines that
-    hold none of his ground, and per model that is furniture what it covers."""
+    hold none of his ground, per model that is furniture what it covers, and the rows
+    of the fences and free walls the pack stands on the ground (alone they get no
+    pad of ours: ``airport/underside_grid``)."""
 
     plans: dict[int, _t.Any]
     lead: dict[int, int]
     aside: frozenset[int]
     flat: dict[int, _t.Any]
+    thin: frozenset[tuple[str, int]]
 
 
 def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
@@ -841,9 +845,14 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
     for k, rings in mine.items():
         big = [] if pack.loose[k] else [q for q in rings if not thin(q)]
         (plans if big else small)[k] = shapely.union_all(big or rings)
-    over = np.flatnonzero(~pack.fixed & ~pack.loose & (pack.size >= _MATCH_M)).tolist()
+    by = ~pack.fixed & ~pack.loose & (pack.size >= _MATCH_M)
+    over = np.flatnonzero(by | pack.stood & (pack.size >= _undersides.SMALL_M)).tolist()
+    free, line = set(), line_law(law)
     for k, q in zip(over, _plans(pack, over), strict=True):
-        (small if thin(q) else plans)[k] = q
+        if by[k]:
+            (small if thin(q) else plans)[k] = q
+        if pack.stood[k] and thin(q) and is_line_outline(q, pack.high[k], line):
+            free |= {(pack.rows[k][0], r) for r in pack.rows[k][1]}
     ids = [*plans, *small]
     lead = np.array([k if k in plans else -1 for k in ids], int)
     geoms = np.array([*plans.values(), *small.values()], object)
@@ -853,7 +862,7 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
     led = {k: int(m) for k, m in zip(ids, lead, strict=True) if k in small and m >= 0}
     return _Stand(plans, led, frozenset(low | {
         n for n, k in enumerate(of) if k >= 0 and k not in plans and k not in led}),
-        {k: shapely.union_all(q) for k, q in flat.items()})
+        {k: shapely.union_all(q) for k, q in flat.items()}, frozenset(free))
 
 
 def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
@@ -1517,7 +1526,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     ground = _dc.replace(ground, shapes=tuple(s for s in ground.shapes if not s.model))
     ground = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
     ground = _dc.replace(ground, between=_authored.between_walls(ground, models, law))
-    said = []
+    said, thin = [], ()
     if not ground.stated:
         laps.section("what stands where")
         with _Pack(ground, root, texts, to_xy, law).at_work() as pack:
@@ -1530,6 +1539,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
         laps.section("what stands by itself")
         with _Pack(ground, root, texts, to_xy, law).at_work() as pack:
             stand = _standing(pack, ground, _authored.outline_rises(ground, models), law)
+            thin = stand.thin
             laps.section("what his shapes are")
             ground, held = _authored.standing(ground, faces, stand.aside)
             # models near together move as one, with the ground they hold (2026-12-24a, 24c)
@@ -1548,7 +1558,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     if ground.outlines is not None:
         laps.section("undersides")
         areas = _undersides.undersides_of(root, texts, ground, to_xy,
-                                          float(pad.author_object_pad_m))
+                                          float(pad.author_object_pad_m), thin)
         laps.section("pads and bridges")
         ground = _authored.bridged(_undersides.with_pads(ground, areas, dem), models, ways, law,
                                    _authored.landed(roads, ground, dem, law))

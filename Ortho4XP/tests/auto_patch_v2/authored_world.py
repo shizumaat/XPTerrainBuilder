@@ -94,7 +94,7 @@ def outlined() -> dict:
     for k, f in enumerate(doc["features"]):
         f["properties"]["author_shape"] = k
     w, s, e, n = 20.0002, 10.0001, 20.0008, 10.0005
-    doc["model_outlines"] = [{"tile": str(DSF), "rows": [1, 1], "outline": [
+    doc["model_outlines"] = [{"tile": DSF.as_posix(), "rows": [1, 1], "outline": [
         [[w, s], [e, s], [e, n], [w, n], [w, s]]]}]
     return doc
 

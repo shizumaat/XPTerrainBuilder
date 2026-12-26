@@ -102,6 +102,33 @@ def test_texture_only_change_reuses_vector_mesh_and_masks(tile):
     assert _reasons(tile) == {"vector": None, "mesh": None, "masks": None}
 
 
+def test_a_cliffs_elevation_that_did_not_answer_reruns_the_vector_step(
+        tile, monkeypatch, tmp_path):
+    """The tile at The Dalles, 2026-12-25: the network dropped, and a
+    reused vector step would never have asked for Rowena Crest again."""
+    import O4_Sharp_Ground as SHARP
+
+    def pick(rule):
+        path = SHARP.index_path(tile)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write('{"rule": %s, "cells": []}' % rule)
+
+    monkeypatch.setattr(FNAMES, "Elevation_dir", str(tmp_path))
+    monkeypatch.setattr(SHARP, "_enabled", lambda tile: True)
+    _write_outputs(tile)
+    _complete_build(tile)            # a tile without sharp ground
+    assert REUSE.stale_reason(tile, "vector") is None
+    pick("null")
+    assert "cliffs" in REUSE.stale_reason(tile, "vector")
+    # it answers: the vector step ran and wrote the same, yet the mesh,
+    # which bakes this ground, runs again as well
+    pick('"as asked"')
+    REUSE.record(tile, "vector")
+    assert REUSE.stale_reason(tile, "vector") is None
+    assert REUSE.stale_reason(tile, "mesh") is not None
+
+
 @pytest.mark.parametrize("code, reruns", [
     ("airport_elevation_missing", True),     # a cold cache: build again
     ("airport_elevation_offline", True),     # a failed download

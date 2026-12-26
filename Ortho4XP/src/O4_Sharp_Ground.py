@@ -32,7 +32,8 @@ import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 from elevation_access.downloads import _write_refused_by_armed_guard
 
-__all__ = ["bake", "ensure", "ridges", "score_blocks", "sharp_layer"]
+__all__ = ["bake", "ensure", "index_path", "ridges", "score_blocks", "sharp_layer",
+           "unanswered"]
 
 #: A cell of the base elevation is read at 10 m when this much of it (m2)
 #: is steeper than this (degrees).  Low on purpose: 90 m data flattens a
@@ -69,7 +70,7 @@ READS_A_PART = frozenset((
 _WORKERS = 4
 
 
-def _index_path(tile):
+def index_path(tile):
     return os.path.join(FNAMES.coastline_band_directory(tile.lat, tile.lon),
                         "sharp_ground.json")
 
@@ -265,10 +266,17 @@ def _areas(tile, picked, scale):
 
 def _read_index(tile):
     try:
-        with open(_index_path(tile), encoding="utf-8") as handle:
+        with open(index_path(tile), encoding="utf-8") as handle:
             return json.load(handle)
     except (OSError, ValueError):
         return {}
+
+
+def unanswered(tile):
+    """A source of the tile's sharp ground did not answer the last build:
+    the vector step runs again and :func:`ensure` asks again."""
+    index = _read_index(tile)
+    return bool(index) and index.get("rule") is None and _enabled(tile)
 
 
 def ensure(tile, dico_airports):
@@ -286,7 +294,7 @@ def ensure(tile, dico_airports):
             os.path.isfile(os.path.join(folder, name))
             for name in index["cells"]):
         return len(index["cells"])
-    if _write_refused_by_armed_guard(_index_path(tile)):
+    if _write_refused_by_armed_guard(index_path(tile)):
         UI.vprint(1, "   Sharp ground: not picked yet, and this harness build"
                      " may not fetch it (--refresh-data dem,rings).")
         return 0
@@ -331,7 +339,7 @@ def ensure(tile, dico_airports):
         UI.vprint(1, "   WARNING: %d elevation source(s) of the sharp ground"
                      " did not answer; the next build asks again."
                   % len(failed))
-    with open(_index_path(tile), "w", encoding="utf-8", newline="\n") as out:
+    with open(index_path(tile), "w", encoding="utf-8", newline="\n") as out:
         json.dump({
             "rule": None if failed else _rule(tile, near), "area": area.wkt,
             "cells": [os.path.basename(path) for path in held],

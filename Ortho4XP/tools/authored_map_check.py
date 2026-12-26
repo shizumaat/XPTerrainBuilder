@@ -99,8 +99,8 @@ def asked_twice(faces, strips, grid: float, near_m: float, limit) -> list[dict]:
 
 def levels(cap: dict, stage: int, walls: list) -> tuple[list[dict], list[str], object]:
     """:func:`asked_twice` of the capture ``cap`` on stage ``stage``'s map, the notes of the
-    pass that drew it and its classification.  ``walls`` takes the full map's strips: stage 1's map is empty
-    there."""
+    pass that drew it and its classification.  ``walls`` takes the full map's strips:
+    stage 1's map is empty there."""
     import importlib
 
     import shapely
@@ -284,7 +284,8 @@ def say_map(faces, control, airside, at, to_ll, top: int) -> int:
     new, old = plan_of(faces, airside), plan_of(control, airside)
     for k, rows in plan_changes(new, old).items():
         bad += len(rows)
-        print(f"stage 1 airside plan {k}: {sum(m for m, _p in rows):.1f} m2 in {len(rows)} place(s)")
+        print(f"stage 1 airside plan {k}: {sum(m for m, _p in rows):.1f} m2 "
+              f"in {len(rows)} place(s)")
         for m, p in rows[:top]:
             print(f"  {m:.1f} m2 at {place(p)}")
     got = contact_changes(contacts(plan_of(faces, airside, his=True), new),

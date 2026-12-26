@@ -258,6 +258,13 @@ def test_where_no_wall_stands_nothing_is_drawn_and_it_is_said():
     assert got.surface is surf and "0 of 1 strip(s)" in said and "no wall stands there 1" in said
 
 
+def test_an_airport_with_no_rim_has_no_step():
+    """(No floor, no rim: nothing to read, and the build goes on.)"""
+    surf = _surface([("apron", "pav1", box(0, 0, 40, 30), 4.0)], [])
+    got, _plans_, _said = _drawn(surf, _building(box(5, 5, 20, 20), 0.0, 9.0))
+    assert got.surface is surf
+
+
 def test_the_walls_kept_are_the_upright_faces_where_a_level_ends():
     """``airport/authored_ground.with_walls``: a face inside a level is no step's."""
     tris = np.array([*_wall((0, 0.5), (40, 0.5), -1.0, 9.0), *_wall((0, 9), (40, 9), -1, 9),

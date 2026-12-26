@@ -236,6 +236,8 @@ class StepAtWall:
         edges = {(min(e), max(e)) for r in [
             *(_closed(q) for f in self.ids for q in self.rings[f]),
             *(zip(v, v[1:], strict=False) for v in self.rims.values())] for e in r if e[0] != e[1]}
+        if not edges:                       # an airport with no rim and nothing beside one
+            return []
         lines = shapely.linestrings([[self.xy[a], self.xy[b]] for a, b in sorted(edges)])
         cells = [_gridded(c) for c in shapely.get_parts(shapely.polygonize(
             shapely.get_parts(shapely.union_all(lines, grid_size=_GRID_M))))]

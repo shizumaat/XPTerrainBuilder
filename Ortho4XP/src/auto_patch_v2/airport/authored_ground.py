@@ -46,7 +46,7 @@ from ..geom.authored_ground import (
     on_triangles,
 )
 from ..geom.deck_end_edge import end_edge
-from ..geom.parts import hole_free_parts, polygon_parts_with_area
+from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rectangle_axes
 from ..law.tables import ground_fit_figures, storey_m
@@ -502,14 +502,8 @@ def walled(ground: Ground, models: "Models | None", survey, law) -> Ground:
             by = np.zeros(len(mid), bool)
             by[i[up >= 0.5 * abs(e.rise[i])]] = True
             on &= by
-        side = np.sign(e.rise)
-        next_ = np.r_[on[1:] & on[:-1] & (side[1:] == side[:-1]) & (np.hypot(
-            *(e.ends[1:, 0] - e.ends[:-1, 1]).T) < 1e-6), False]
-        first = np.flatnonzero(on & ~np.r_[False, next_[:-1]])
-        for i in first:
-            j = i
-            while next_[j]:
-                j += 1
+        side = np.where(on, np.sign(e.rise), 0.0)
+        for i, j in _runs(side, e.ends):
             pts = np.r_[e.ends[i:j + 1, 0], e.ends[j:j + 1, 1]]
             near = np.r_[i:j + 1, j]
             his, far = e.his[near], e.his[near] + e.rise[near]
@@ -1098,36 +1092,66 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
     underside (a deck has one; a slope inside a garage has a floor over it), whose upper
     edge lies on the survey at the height the complex will stand at and whose foot does
     not: the side of a cut. Our ground there is that surface, ``STEP_M`` under it, but
-    where he shaped it himself. A heap or a roof has no such edge. MEASURED KPHX
-    33.435580,-112.026070: with no ground of his under
-    it, the lot ran down over the bank to the road in the trench, 3.26 m under it."""
-    his = {s.structure for s in ground.ground() if s.n not in ground.added}
-    fit = {k: d for k, (d, spread) in ground_fit(
-        ground, dem, **ground_fit_figures(law)).items() if k in his and np.isfinite(spread)}
-    own = canonical_union([s.polygon for s in ground.ground() if s.n not in ground.added])
-    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
-    band = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    where he shaped it himself, and ends at the wall his model has at the foot
+    (:func:`_foot_walls`). A heap or a roof has no such edge. MEASURED KPHX
+    33.435580,-112.026070: with no ground of his under it, the lot ran down over the bank
+    to the road in the trench, 3.26 m under it."""
+    his = [s for s in ground.ground() if s.n not in ground.added]
+    fit = {k: d for k, (d, spread) in ground_fit(ground, dem, **ground_fit_figures(
+        law)).items() if k in {s.structure for s in his} and np.isfinite(spread)}
+    own, laid = canonical_union([s.polygon for s in his]), shapely.Polygon()
+    ob = law.tables.structures.tunnel.object
+    level, band = float(ob.shell_rim_ground_m), 0.5 * float(ob.wall_face_max_thickness_m)
+    tall = float(law.tables.structures.outline_groups.wall_min_h_m)
     models.read((p.dsf, p.rows) for p in ground.placed)
-    new, n = [], max((s.n for s in ground.shapes), default=0)
+    new: list[Shape] = []
     for p in (p for p in ground.placed if p.group in fit):
+        def survey(xy, up=fit[p.group]):
+            return dem.z_many(*xy.T) - up
         t, up = _drawn(models, p)
         for q in _joined(t[(up > SQUARE) & (up < _EVEN)]):
             if np.ptp(q[..., 0]) * np.ptp(q[..., 1]) < _RAMP_M2 or not _is_bank(
                     q, plan := _plan_of(q), t[abs(up) > SQUARE], up[abs(up) > SQUARE],
-                    lambda xy, up=fit[p.group]: dem.z_many(*xy.T) - up, level):
+                    survey, level):
                 continue
-            for part in hole_free_parts(shapely.difference(plan, own), 1.0):
-                for floor in hole_free_parts(_off_low_ground(
-                        part, q, ground.ground(), band), 1.0):
-                    n += 1
-                    new.append(_on_faces(Shape(
-                        "floor", p.group, n, (), cls="bank", model=True), floor, q))
-            own = canonical_union([own, plan])
+            # (his ground no farther in than a wall is wide runs on under its foot alone)
+            under = areal_part(plan.intersection(own)).buffer(-0.5 * band).buffer(0.5 * band)
+            walls = models.walls(((p.dsf, r, p.z) for r in p.rows), tall)
+            for part in hole_free_parts(plan.difference(shapely.union(under, laid)), 1.0):
+                bank = _on_faces(Shape("floor", p.group, 0, (), cls="bank"), part, q)
+                new += [bank, *_foot_walls(bank, q, walls, own, survey, level, band)]
+            laid = canonical_union([laid, plan])
     if not new:
         return ground, ""
-    return _dc.replace(ground, shapes=(*new, *ground.shapes)), (
-        f"authored_bank: {sum(s.polygon.area for s in new):.0f} m2 of our ground lie under "
-        f"the banks his models draw, in {len(new)} piece(s)")
+    floors, foot = ([s for s in new if s.kind == k] for k in ("floor", "wall"))
+    return _dc.replace(ground, banks=tuple(new)), (
+        f"authored_bank: {sum(s.polygon.area for s in floors):.0f} m2 of our ground lie under "
+        f"the banks his models draw, in {len(floors)} piece(s), "
+        f"{sum(s.line.length for s in foot):.0f} m of their foot at a wall of his")
+
+
+def _foot_walls(bank: Shape, q: np.ndarray, walls: np.ndarray, own, survey: _t.Callable,
+                level: float, band: float) -> list[Shape]:
+    """The walls at the foot of ``bank``, laid under the faces ``q``: its lower edge where
+    an upright face of its model (``walls``, :meth:`Models.walls`) within ``band`` of it
+    goes down from it by more than ``level``, in the file's own form; apart where his
+    ground (``own``) lies before it, whose edge then takes the step, and where ours does."""
+    a, b, out = _rim(bank.polygon)
+    mid = 0.5 * (a + b)
+    z, held = bank.at(mid), np.zeros(len(mid), bool)
+    i, k = shapely.STRtree(shapely.linestrings(walls[:, :4].reshape(-1, 2, 2))).query(
+        shapely.points(mid), "dwithin", distance=band)
+    held[i[(walls[k, 4] < z[i] - level) & (walls[k, 5] > z[i] - level)]] = True
+    before = shapely.intersects(own, shapely.points(mid + 0.5 * band * out))
+    side = np.where(held & (_climbs(q, mid, out) < 0.0), 1 + before, 0)
+    new = []
+    for i, j in _runs(side, np.stack([a, b], axis=1)):
+        pts = np.r_[a[i:j + 1], b[j:j + 1]]
+        top = bank.at(pts)
+        new.append(Shape("wall", bank.structure, 0, tuple(map(tuple, pts.tolist())),
+                         tuple(top.tolist()), tuple(np.fmin(top, survey(pts)).tolist()),
+                         low="right"))          # (the outer edge runs with its inside left)
+    return new
 
 
 def _is_bank(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray, survey: _t.Callable,
@@ -1146,13 +1170,28 @@ def _is_bank(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray, survey: _t.
         return False
     a, b, out = _rim(plan)
     mid, long = 0.5 * (a + b), np.hypot(*(b - a).T)
-    n = _normals(q)[shapely.STRtree(shapely.polygons(q[:, :, :2])).nearest(shapely.points(mid))]
-    rises = -(np.sign(n[:, 2:]) * n[:, :2] * out).sum(1) / np.maximum(np.hypot(*n[:, :2].T), 1e-9)
+    rises = _climbs(q, mid, out)
     on = abs(survey(mid) - on_triangles(q, mid)) <= level
     top, foot = rises > SQUARE, rises < -SQUARE
     return bool(2.0 * long[top].sum() > rectangle_axes(plan)[1]
                 and 2.0 * long[top & on].sum() > long[top].sum()
                 and 2.0 * long[foot & on].sum() < long[foot].sum())
+
+
+def _climbs(q: np.ndarray, xy: np.ndarray, way: np.ndarray) -> np.ndarray:
+    """How straight the faces ``q`` climb the ``way`` at each of ``xy``: 1 up it, -1 down."""
+    n = _normals(q)[shapely.STRtree(shapely.polygons(q[:, :, :2])).nearest(shapely.points(xy))]
+    return -(np.sign(n[:, 2:]) * n[:, :2] * way).sum(1) / np.maximum(np.hypot(*n[:, :2].T), 1e-9)
+
+
+def _runs(side: np.ndarray, ends: np.ndarray) -> list[tuple[int, int]]:
+    """``(first, last)`` of the edges ``ends`` that follow one another on one ``side``
+    (0: none)."""
+    next_ = np.r_[(side[1:] == side[:-1]) & (np.hypot(
+        *(ends[1:, 0] - ends[:-1, 1]).T) < 1e-6), False]
+    first = np.flatnonzero((side != 0) & ~np.r_[False, next_[:-1]])
+    last = np.flatnonzero((side != 0) & ~next_)
+    return list(zip(first.tolist(), last.tolist(), strict=True))
 
 
 def _drawn(models: "Models", p) -> tuple[np.ndarray, np.ndarray]:

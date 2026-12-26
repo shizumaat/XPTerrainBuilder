@@ -1008,7 +1008,8 @@ def test_our_ground_is_the_double_ramp_the_pack_draws_to_a_garage(why, kept):
 
 
 @pytest.mark.parametrize("why, bank", [
-    ("a wedge beside his floor", True), ("his own ground under it", False),
+    ("a wedge beside his floor", True), ("a wedge, a wall at its foot", True),
+    ("his own ground under it", False),
     ("an underside", False), ("a floor of the garage over it", False),
     ("a roof, no edge on the ground", False),
     ("a heap, its foot on the ground", False), ("no ground of his in the complex", False),
@@ -1034,7 +1035,9 @@ def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank
     if "garage" in why:
         faces += quad(5.0, 30.0, 3.0, 3.0)
     faces = np.array(faces)
-    models = N(read=lambda of: None, faces=lambda dsf, r, zero: (
+    foot = np.array([(0.0, 9.9, 60.0, 9.9, FIELD + 7.0 + low, FIELD + 7.0 - 1.9)
+                     for low in ([-6.0] if "wall" in why else [])]).reshape(-1, 6)
+    models = N(read=lambda of: None, walls=lambda of, tall: foot, faces=lambda dsf, r, zero: (
         faces.reshape(-1, 3) + [0.0, 0.0, zero], np.arange(faces.size // 3).reshape(-1, 3)))
 
     def box(n, y0, y1, z, cls):
@@ -1049,11 +1052,19 @@ def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank
     got, line = AG.on_banks(g, models, survey, law)
     assert bool(line) == bank and (got is g) == (not bank)
     if bank:
-        s, = (s for s in got.ground() if s.n not in (1, 2))
+        assert got.shapes == g.shapes           # (nothing before the full map sees one)
+        got = got.banked()
+        s, *walls = got.shapes[:-2]
         assert (s.kind, s.cls, s.structure, got.on_road(s)) == ("floor", "bank", 1, True)
         assert s.at([(30.0, 11.0), (30.0, 14.0), (30.0, 17.9)]) == pytest.approx(
             FIELD + 7.0 - 0.05 + np.array([-1.75, -1.0, -0.025]), abs=0.02)
         assert s.polygon.area == pytest.approx(60.0 * 8.0, rel=0.02)
+        assert [w.kind for w in walls] == ["wall"] * ("wall" in why)
+        for w in walls:                         # (its low side is the trench's)
+            assert w.line.length == pytest.approx(60.0, abs=0.5)
+            assert np.array(w.z) == pytest.approx(FIELD + 5.0 - 0.05, abs=0.02)
+            assert np.array(w.z2) == pytest.approx(w.z, abs=0.02)
+            assert w.low_strip(1.0).centroid.y == pytest.approx(9.45, abs=0.1)
         # (what the complex stands at is found without it)
         figures = ground_fit_figures(law)
         assert ground_fit(got, survey, **figures) == ground_fit(g, survey, **figures)
@@ -1260,14 +1271,13 @@ def test_what_a_wall_leaves_of_the_low_level_behind_it_is_the_upper_side_s():
 
 
 @pytest.mark.parametrize("why, top", [("planted", 10.0), ("a road along it", 13.0),
-                                      ("no wall", 13.0), ("his model draws it", 13.0)])
+                                      ("no wall", 13.0)])
 def test_a_bank_up_the_foot_of_a_wall_is_flat_unless_a_road_runs_along_it(why, top):
     """KPHX 33.436132,-111.993478: planted slopes he drew up the foot of the walls of
     the road trench; inside a complex the ground is flat to the wall's foot."""
     from types import SimpleNamespace as N
     way = N(id=1, tags={"highway": "service"}, points=((25.0, -5.0), (25.0, 35.0)))
-    bank = _box_shape(5, 22.5, 0.0, 27.5, 30.0, (10.0, 13.0, 13.0, 10.0), kind="floor", cls="bank",
-                      model="model" in why)
+    bank = _box_shape(5, 22.5, 0.0, 27.5, 30.0, (10.0, 13.0, 13.0, 10.0), kind="floor", cls="bank")
     got, notes = _walled(
         [_box_shape(3, 0.0, 0.0, 22.5, 30.0), bank], {3},
         [shapely.box(27.5, -1.0, 28.5, 31.0) if why != "no wall" else shapely.box(80, 0, 81, 30)],

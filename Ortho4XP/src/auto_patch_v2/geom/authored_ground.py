@@ -127,8 +127,7 @@ class Shape:
     #: alone (:meth:`Ground.limits`), never his ground, deck or wall
     derived: bool = False
     #: a floor the converter took from a model the pack draws as ground (a
-    #: terrace; ``source: "model"``), or we did (``airport/authored_ground.on_banks``),
-    #: not a shape the author made
+    #: terrace; ``source: "model"``), not a shape the author made
     model: bool = False
     #: the tool he drew it with (``flatten`` one level, ``ribbon`` a line with
     #: a width and a height per point, ``heightmap`` a grid along a line), the
@@ -490,6 +489,9 @@ class Ground:
     #: the ground of ours at the ends of a road's bridges, at the deck's or his level
     #: (``planar/author_pads``), by number
     landings: frozenset = frozenset()
+    #: the banks his models draw and the walls at their foot (``airport/authored_ground.
+    #: on_banks``): ground of his on the full map alone (:meth:`banked`)
+    banks: tuple[Shape, ...] = ()
     #: where the package records bare soil or a decal and no pavement (``None``:
     #: a file that lists no records)
     bare: _t.Any = None
@@ -642,6 +644,14 @@ class Ground:
         own = [s for s in self.ground() if s.n not in self.added]
         return own, shapely.STRtree([s.polygon for s in own])
 
+    def banked(self) -> "Ground":
+        """With :attr:`banks` among the shapes, the first of them: the ground there.  Laid
+        when all else is (``planar/build``): none holds the airside or meets a road, so no
+        mapped way takes a level from one."""
+        n = max((s.n for s in self.shapes), default=-1)
+        banks = tuple(_dc.replace(s, n=n + i) for i, s in enumerate(self.banks, 1))
+        return _dc.replace(self, shapes=(*banks, *self.shapes), banks=banks)
+
     def limits(self) -> tuple[Shape, ...]:
         """The drawn road surfaces our ground stays under (:attr:`Shape.derived`),
         lowest first."""
@@ -764,13 +774,14 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     What meets the airside is read there alone: the touch points set the height.
     A bridge: where its ends meet the survey (:func:`_ends_terrain`).  Never a
     landing of ours: it takes his height, and would hide the edge it is laid at
-    (MEASURED KPHX: the whole east bridge 0.35 m lower); nor what a model of his draws
-    (:attr:`Shape.model`): that was found by this fit.
+    (MEASURED KPHX: the whole east bridge 0.35 m lower); nor a bank (:attr:`Ground.banks`),
+    which this fit found.
     The spread is infinite where nothing could be read.  The figures are the law's
     (``law.tables.ground_fit_figures``)."""
     by: dict[int, list] = {}
+    ours = g.landings.union(s.n for s in g.banks)
     for s in g.shapes:
-        if s.z and not s.derived and not s.model and s.n not in g.landings:
+        if s.z and not s.derived and s.n not in ours:
             by.setdefault(s.structure, []).append(s)
     out = {}
 

@@ -4,6 +4,7 @@
 corner, three levels, and a wall with aircraft pavement over it."""
 from __future__ import annotations
 
+import dataclasses as dc
 import math
 from types import SimpleNamespace as NS
 
@@ -177,6 +178,46 @@ def test_the_step_goes_on_into_the_open_ground_of_the_higher_level():
     rims = unary_union([LineString([xy[i] for i in b.vertices]) for b in got.surface.breaklines])
     assert rims.intersection(LineString([(20, 0.5), (20, 1.9)])).y == pytest.approx(
         1.6 + 3.0 * S, abs=2e-3)
+
+
+def _at(surf, ref, x):
+    """The heights of the corners of ``ref`` near ``x``, lowest y first."""
+    xyz = {v.id: (*TO_XY(v.ll[1], v.ll[0]), v.z) for v in surf.vertices}
+    f = next(f for f in surf.faces if f.ref == ref)
+    return [z for _y, z in sorted((xyz[i][1], xyz[i][2]) for i in f.ring
+                                  if abs(xyz[i][0] - x) < 0.01)]
+
+
+def test_a_level_that_bends_keeps_its_heights_as_far_as_it_goes_on():
+    """KPHX 33.436303,-111.998064: a ramp's edge had a point every two metres; drawn at the
+    wall it was straight from end to end, and stood 0.08 m high."""
+    ramp = Polygon([(0, -20), (40, -20), (40, 0), (20, 0), (0, 0)])
+    surf = _surface([("object_pad", FLOOR, ramp, 0.0),
+                     ("object_pad", "object_floor:ag1.2", box(0, 1, 40, 20), 4.0)],
+                    [(WALL, [(0, 0), (0, 1), (40, 1), (40, 0)], 4.0)])
+    mid = next(v.id for v in surf.vertices if math.dist(TO_XY(v.ll[1], v.ll[0]), (20, 0)) < 0.01)
+    surf = dc.replace(surf, vertices=tuple(
+        dc.replace(v, z=-0.5) if v.id == mid else v for v in surf.vertices))
+    got, plans, _said = _drawn(surf, _building(box(-5, 0.4, 45, 40), -1.0, 9.0))
+    assert _reach(plans[0], 20.0) == pytest.approx(0.4 + S, abs=2e-3)
+    assert _at(got.surface, FLOOR, 20.0) == pytest.approx([-0.5])
+
+
+def test_a_level_that_gives_way_keeps_its_slope():
+    """KPHX 33.434815,-111.993945: a floor that slopes to its far side took its edge's
+    height where it was cut back, and 229 m2 of it stood up to 0.49 m high."""
+    up = "object_floor:ag1.2"
+    surf = _surface([("object_pad", FLOOR, box(0, -20, 40, 0), 0.0),
+                     ("object_pad", up, box(0, 1, 40, 21), 4.0)],
+                    [(WALL, [(0, 0), (0, 1), (40, 1), (40, 0)], 4.0)])
+    surf = dc.replace(surf, vertices=tuple(
+        dc.replace(v, z=6.0) if TO_XY(v.ll[1], v.ll[0])[1] > 20.0 else v for v in surf.vertices))
+    got, plans, _said = _drawn(surf, _building(box(-5, 1.6, 45, 30), -1.0, 9.0))
+    y = plans[1].bounds[1]
+    assert y > 1.5
+    xyz = [(*TO_XY(v.ll[1], v.ll[0]), v.z) for v in got.surface.vertices]
+    assert [z for _x, q, z in xyz if abs(q - y) < 0.01] == pytest.approx(
+        [4.0 + 0.1 * (y - 1.0)] * 2, abs=2e-3)
 
 
 @pytest.mark.parametrize("role", ["apron", "graded_strip"])

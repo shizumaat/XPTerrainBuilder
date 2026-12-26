@@ -452,36 +452,78 @@ class StepAtWall:
                      for k, s in enumerate(drawn)]
         return self._result(drawn) if drawn else self.surface
 
-    def _ids(self, ring, runs: _t.Sequence[_t.Sequence[int]]) -> list[int]:
-        """The vertices of the plan ``ring``, a new one at the height of ``runs`` there."""
+    def _carried(self, plan, was, rings: _t.Sequence[_t.Sequence[int]]) -> list[list[tuple]]:
+        """The rings of ``plan`` through the foot of each vertex of ``rings`` (those of the
+        plan ``was``) left behind where it grew or gave way:
+        a level that is no plane keeps its shape as far as it goes on (MEASURED KPHX
+        33.436303,-111.998064: a ramp drawn straight from end to end stood 0.08 m high)."""
+        corners = shapely.MultiPoint(shapely.get_coordinates(plan.boundary))
+        ids = [i for q in rings for i in q]
+        at = shapely.points([self.xy[i] for i in ids])
+        far = shapely.distance(at, plan.boundary)
+        ways = [shapely.shortest_line(p, plan.boundary) for p in at[
+            (far > 2.0 * _GRID_M) & (far < 2.0 * self.thick)]]
+        foot = shapely.set_precision([shapely.get_point(w, 1) for w in ways if plan.intersects(
+            mid := w.interpolate(0.5, normalized=True)) != was.intersects(mid)], _GRID_M)
+        foot = [p for p in foot if not p.dwithin(corners, self.step)]
         out = []
-        for p in list(ring.coords)[:-1]:
+        for q in (plan.exterior, *plan.interiors):
+            pts = list(q.coords)[:-1]
+            along = {q.project(Point(p)): p for p in pts}
+            for p in foot:
+                t = q.project(p)
+                if p.dwithin(q, 1.5 * _GRID_M) and min(abs(t - k) for k in along) > self.step:
+                    along[t] = (p.x, p.y)
+            out.append([along[t] for t in sorted(along)])
+        return out
+
+    def _ids(self, ring, runs: _t.Sequence[_t.Sequence[int]], was=None) -> list[int]:
+        """The vertices at the corners ``ring``, a new one at the height of ``runs`` there,
+        or on the face of the plan ``was`` they bound where that has ground."""
+        out = []
+        for p in ring:
             i = self.at.get(self._cell(p))
             if i is None:
                 i, self.next_id = self.next_id, self.next_id + 1
                 self.at[self._cell(p)], self.xy[i] = i, p
-                self.z[i] = self._height(runs, p)
+                self.z[i] = self._height(runs, p) if was is None or not was.contains(
+                    Point(p)) or was.boundary.dwithin(Point(p), 2.0 * _GRID_M) else (
+                    self._on_face(runs, p))
             out.append(i)
         return out
 
+    def _on_face(self, rings: _t.Sequence[_t.Sequence[int]], p) -> float:
+        """The height at ``p`` of the face with the closed ``rings``, as it is drawn."""
+        z = {self.xy[i]: self.z[i] for q in rings for i in q}
+        tris = shapely.get_parts(shapely.constrained_delaunay_triangles(
+            Polygon(self._line(rings[0]), [self._line(q) for q in rings[1:]])))
+        a, b, c = list(tris[int(np.argmin(shapely.distance(tris, Point(p))))].exterior.coords)[:3]
+        u, v = np.linalg.solve([[b[0] - a[0], c[0] - a[0]], [b[1] - a[1], c[1] - a[1]]],
+                               [p[0] - a[0], p[1] - a[1]])
+        return float(z[a] + u * (z[b] - z[a]) + v * (z[c] - z[a]))
+
     def _cornered(self, ids: _t.Sequence[int]) -> list[int]:
-        """The ring ``ids`` without the new vertices it runs straight on through."""
+        """The ring ``ids`` without the new vertices it runs straight on through, in height
+        too."""
         out = list(ids)
         for i in [i for i in ids if i >= self.first]:
             k = out.index(i)
-            if len(out) > 3 and self._line((out[k - 1], out[(k + 1) % len(out)])).dwithin(
-                    Point(self.xy[i]), 1.5 * _GRID_M):
+            ends, p = (out[k - 1], out[(k + 1) % len(out)]), Point(self.xy[i])
+            if len(out) > 3 and self._line(ends).dwithin(p, 1.5 * _GRID_M) and abs(
+                    self._height([ends], p) - self.z[i]) < _GRID_M:
                 out.pop(k)
         return out
 
-    def _level_with_still(self, fresh: _t.Iterable[int]) -> None:
-        """A new vertex on an edge of ground that stays is at that edge's height."""
-        edges = [e for f in self.ids if f in self.still for q in self.rings[f] for e in _closed(q)]
+    def _level_with_still(self, fresh: _t.Iterable[int], new: _t.Collection[int]) -> None:
+        """A new vertex on an edge there was is at that edge's height: of ground that stays,
+        then of a face as it was, then of the changed ones ``new``."""
+        edges = [e for f in sorted(self.ids, key=lambda f: (f not in self.still, f in new))
+                 for q in self.rings[f] for e in _closed(q)]
         tree = shapely.STRtree([self._line(e) for e in edges])
         for i in fresh:
             on = tree.query(Point(self.xy[i]), "dwithin", distance=2.0 * _GRID_M)
             if len(on):
-                self.z[i] = self._height([edges[int(on[0])]], self.xy[i])
+                self.z[i] = self._height([edges[int(min(on))]], self.xy[i])
 
     def _through(self, ids: _t.Sequence[int], fresh: list[int], tree) -> list[int]:
         """The ring ``ids`` through every new vertex on its edges."""
@@ -497,16 +539,17 @@ class StepAtWall:
 
     def _result(self, drawn: _t.Sequence[_Strip]):
         old = {f: self.rings[f] for f in self.ids}
-        new = {f: [self._ids(q, [[*r, r[0]] for r in old[f]]) for q in (g.exterior, *g.interiors)]
+        new = {f: [self._ids(q, [[*r, r[0]] for r in old[f]], self.was[f])
+                   for q in self._carried(g, self.was[f], old[f])]
                for f, g in self.plan.items() if not g.equals(self.was[f])}
-        bounds = {k: [self._ids(q, [self.rims[b] for b in s.rims])
+        bounds = {k: [self._ids(list(q.coords)[:-1], [self.rims[b] for b in s.rims])
                       for p in polygon_parts_with_area(s.plan) for q in (p.exterior, *p.interiors)]
                   for k, s in enumerate(drawn) if s.rims}
         new = {f: [self._cornered(q) for q in v] for f, v in new.items()}
         bounds = {k: [self._cornered(q) for q in v] for k, v in bounds.items()}
         fresh = sorted({i for v in (*new.values(), *bounds.values()) for q in v for i in q
                         if i >= self.first})
-        self._level_with_still(fresh)
+        self._level_with_still(fresh, new)
         tree = shapely.STRtree([Point(self.xy[i]) for i in fresh])
         for f in self.ids:
             rings = new.get(f, old[f])

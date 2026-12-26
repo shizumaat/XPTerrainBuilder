@@ -53,9 +53,10 @@ EDGE_M = 30.0
 #: after 255 pieces of long mountainsides (2026-12-25).
 ALONE_WITHIN = (1, 4)
 ALONE_SHARE = 0.9
-#: Blocks of one 0.1 degree cell a side; the most a tile takes.
+#: Blocks of one 0.1 degree cell a side; the most a tile takes (at 250
+#: Pilot Rock's rule took half of Big Sur's sea cliffs off the Monterey tile).
 BLOCKS = 40
-MOST_BLOCKS = 250
+MOST_BLOCKS = 400
 #: The fetched area reaches this far past its blocks.
 MARGIN_M = 100.0
 #: The classes asked for: 10 m to look, 1 m to build, never coarser than

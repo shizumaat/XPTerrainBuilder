@@ -21,6 +21,7 @@ import dataclasses as _dc
 import types
 
 import numpy as np
+import pytest
 
 from auto_patch_v2.constraints.road_ramp import (GEN, JOIN_RULING, airside_joins,
                                                  road_join_rows)
@@ -67,14 +68,12 @@ def test_a_join_on_an_apron_vertex_is_withheld_and_the_apron_holds_its_cap(
     on_v = ConstraintSet.from_rows([r for r in cs.rows()
                                     if v in _vertices(r)])
     assert not hard_violated(on_v, sol.z, hard_rulings(lw), tol)
-    # the counterfactual: the same join PINNED is in conflict with the
-    # apron's own rows, so it YIELDS by that conflict (issue #778) — it no
-    # longer drags the vertex the 5 m down to the ribbon, settled or not
+    # the counterfactual: the same join PINNED is no level the first solve may
+    # read on the airside (docs/SEATING-CONTRACT.md, "The order"): refused, by name
     pinned = ConstraintSet.from_rows(
         [*cs.rows(), Pin(v, z_road, Source(GEN, JOIN_RULING, (f"vertex:{v}",)))])
-    sol_p, rep_p = solve_design(pm_j, pinned, lw)
-    assert abs(float(sol_p.z[v]) - z_road) > tol
-    assert v in {int(r["v"]) for r in rep_p.pin_yield}
+    with pytest.raises(ValueError, match="a level of tier 'join' on the airside"):
+        solve_design(pm_j, pinned, lw)
     # the ribbon yields to the airside's level (the sidecar's road_join_yield)
     out = with_pin_yield(pm_j, [], 0.01, withheld=airside_joins(pm_j, lw),
                          z=sol.z)

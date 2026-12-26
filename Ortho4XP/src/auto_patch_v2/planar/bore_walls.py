@@ -9,7 +9,7 @@ stands in front of them.
 
 :func:`read` walks the bore's axis (``[tunnel.object] wall_sample_m``) and
 reads the nearest face outward of the road's edge on each side
-(``airport/cut_faces``).  The first face of a run stands within the bore's
+(``geom/cut_faces``).  The first face of a run stands within the bore's
 own band plus a wall's greatest thickness of that edge -- under a pack deck,
 within the deck's sides -- and each next one continues it along the road.  A run with faces
 on both sides for ``hull_min_length_m`` is the cut there: its FLOOR is the
@@ -35,8 +35,8 @@ import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-from ..airport.cut_faces import TOUCH_M, _read_face, cut_triangles
 from ..airport.object_cut import largest_polygon
+from ..geom.cut_faces import TOUCH_M, _read_face, cut_triangles
 
 __all__ = ["BoreWalls", "read", "to_deck", "under_deck", "widened"]
 

@@ -17,7 +17,7 @@ of each wall; #2356).  Where a pack ships its ground, the map leaves a strip bet
 level and the higher one beside it, and the mesh fills it: the step is drawn wherever the
 strip lies, up to a metre in FRONT of the wall (MEASURED KPHX: 2,663 m2 of steep ground in
 front of walls).  :class:`StepAtWall` draws the strip at the face his model shows to the
-low side (``planar/cut_lines.strip_faces`` over ``Ground.walls``: a wall that is part of a
+low side (``geom/cut_lines.strip_faces`` over ``Ground.walls``: a wall that is part of a
 terminal too): the lower level grows to LOW, a DSF cell behind the face, and the strip,
 with its rim, runs on to HIGH where the higher level lies in front of it.  Only plan
 moves: a new corner takes the height of the edge it is on.  No aircraft pavement and no
@@ -36,15 +36,15 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, MultiLineString, Point, Polygon
 
-from ..airport.cut_faces import _CutTriangles
-from ..airport.object_floor import FLOOR_REF, FLOOR_WALL_REF
 from ..geom.authored_ground import STEP_RISE_M
+from ..geom.cut_faces import _CutTriangles
+from ..geom.cut_lines import strip_faces
 from ..geom.dsf_cell import cell_diagonal_m
 from ..geom.parts import line_parts, polygon_parts_with_area
+from ..geom.wall_lines import CutFace
 from ..law.tables import pavement_roles, role_side
 from ..model.frame import Frame
-from ..model.structures import CutFace, WalledCut
-from ..planar.cut_lines import strip_faces
+from ..model.structures import OBJECT_FLOOR_REF, OBJECT_FLOOR_WALL_REF, WalledCut
 from .graded import RIM_KIND
 from .ring_fold import ring_is_simple, written_at
 from .surface import SurfaceVertex
@@ -185,7 +185,7 @@ class StepAtWall:
         rims = [b for b in surface.breaklines if b.kind == RIM_KIND and len(b.vertices) > 1]
         self.rims = {b.id: list(b.vertices) for b in rims}
         self.rim_ref = {b.id: b.ref.split("#")[0].split("@")[0].replace(
-            FLOOR_WALL_REF, FLOOR_REF, 1) for b in rims}
+            OBJECT_FLOOR_WALL_REF, OBJECT_FLOOR_REF, 1) for b in rims}
         still = {*(r for r in pavement_roles(law) if role_side(law, r) == "airside"),
                  "graded_strip"}
         self.still = {f.id for f in surface.faces if f.role in still}
@@ -253,7 +253,8 @@ class StepAtWall:
                 cell.boundary).length > _TOUCH_M]
             refs = {self.rim_ref[b] for b in own} & {self.ref[f] for f in by}
             if not own and len(by) > 1 and self._slim(cell):
-                z = {f: self._level([f], cell) for f in by if self.ref[f].startswith(FLOOR_REF)}
+                z = {f: self._level([f], cell) for f in by
+                     if self.ref[f].startswith(OBJECT_FLOOR_REF)}
                 refs = {self.ref[min(z, key=z.get)]} if z else set()
             out += [_Strip(cell, ref, [b for b in own if self.rim_ref[b] == ref], cell)
                     for ref in sorted(refs)]
@@ -280,7 +281,7 @@ class StepAtWall:
     def _walls(self, strip: _Strip, floors: _t.Sequence[int]
                ) -> tuple[list[CutFace], list[LineString], _t.Any]:
         """``(the faces the models show along strip, the ways to them, what lies up the step
-        from the strip's edge there)`` (``planar/cut_lines.strip_faces``)."""
+        from the strip's edge there)`` (``geom/cut_lines.strip_faces``)."""
         ends = np.array([e for f in floors for q in self.rings[f] for e in _closed(q)])
         lines = shapely.linestrings([[self.xy[a], self.xy[b]] for a, b in ends.tolist()])
         near = shapely.dwithin(lines, strip.plan, self.thick)
@@ -457,7 +458,8 @@ class StepAtWall:
         for k in range(len(self.strips)):
             self._draw(k)
         drawn = [s for s in self.strips if s.faces]
-        self.cuts = [WalledCut(f"{s.ref}@{k}", s.ref, FLOOR_WALL_REF + s.ref[len(FLOOR_REF):],
+        self.cuts = [WalledCut(f"{s.ref}@{k}", s.ref,
+                               OBJECT_FLOOR_WALL_REF + s.ref[len(OBJECT_FLOOR_REF):],
                                tuple(s.was.exterior.coords)[:-1], tuple(s.faces))
                      for k, s in enumerate(drawn)]
         return self._result(drawn) if drawn else self.surface

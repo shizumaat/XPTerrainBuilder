@@ -1,6 +1,6 @@
 """Twin for the wall-cut law in the basin class (#2356; spec
-``wall-cut-20261201.md`` section 3): the wall reader (``airport/cut_faces``),
-the true lines (``planar/cut_lines``), the emit wall weld and the rows off a
+``wall-cut-20261201.md`` section 3): the wall reader (``geom/cut_faces``),
+the true lines (``geom/cut_lines``), the emit wall weld and the rows off a
 rise; and a sample of the spec's synthetic matrix through Triangle4XP and
 the tile DSF (``tools/harness/wall_matrix.py``, which runs all of it)."""
 from __future__ import annotations
@@ -20,9 +20,9 @@ sys.path[:0] = [str(O4 / "tools" / "harness"), str(O4 / "tools")]
 import drawn_walls  # noqa: E402
 import wall_matrix as WM  # noqa: E402
 from auto_patch_v2.airport import cut_rise  # noqa: E402
-from auto_patch_v2.airport.cut_faces import _CutTriangles, _read_face  # noqa: E402
 from auto_patch_v2.airport.terrain_cut import projector  # noqa: E402
 from auto_patch_v2.emit import wall_weld as WW  # noqa: E402
+from auto_patch_v2.geom.cut_faces import _CutTriangles, _read_face  # noqa: E402
 from auto_patch_v2.geom.deck_plan import safe_band  # noqa: E402
 from auto_patch_v2.geom.dsf_cell import cell_diagonal_m  # noqa: E402
 from auto_patch_v2.geom.place_matrix import OBJECT_METRES, place  # noqa: E402
@@ -563,7 +563,7 @@ def test_the_outer_top_edge_is_where_xplane_draws_it():
     400.35 frame metres north (1.9 m off)."""
     from types import SimpleNamespace
 
-    from auto_patch_v2.airport import cut_faces as CF
+    from auto_patch_v2.geom import cut_faces as CF
     from auto_patch_v2.geom.place_matrix import authored_ll
     from shapely.geometry import box
     lat0, lon0 = 22.0, 55.0

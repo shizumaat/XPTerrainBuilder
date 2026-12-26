@@ -129,7 +129,8 @@ def test_the_shipped_keys_change_no_question_already_answered():
     plain = _definition()
     plain.pop("catalog_query_url")
     assert (recheck.provider_version(plain)
-            == recheck.provider_version(_definition(outage_code="X")))
+            == recheck.provider_version(_definition(outage_code="X",
+                                                  block_files="10|x")))
 
 
 def test_two_definitions_of_one_service_share_its_outage(net):
@@ -284,3 +285,82 @@ def test_a_cog_is_read_from_its_overview(tmp_path, wrapper):
     assert warp_vsicurl_sources_to_geotiff(
         [wrapper % path], (0, 0, 0.1, 0.1), 0.1 / 256 * 111120, out)
     assert gdal.Open(out).ReadAsArray()[100, 100] in (51.0, 52.0)
+
+
+_BLOCKS = "https://store.test/13/{block}/USGS_13_{block}.tif"
+
+
+@pytest.fixture
+def store(net, monkeypatch):
+    """The file store: every block but the ones in ``absent`` is there."""
+    from elevation_access.strategies.degree_named_cog import (
+        DegreeNamedCogStrategy,
+    )
+
+    monkeypatch.setattr(DegreeNamedCogStrategy, "_cell_exists_by_url", {})
+    answers = types.SimpleNamespace(absent=(), asked=[])
+
+    def head(url, **_options):
+        answers.asked.append(url)
+        gone = any(block in url for block in answers.absent)
+        return types.SimpleNamespace(status_code=404 if gone else 200)
+    monkeypatch.setattr(requests, "head", head)
+    return answers
+
+
+def _rung(native, **more):
+    return _definition(native_resolution_m=native,
+                       block_files="10|" + _BLOCKS, **more)
+
+
+@pytest.mark.parametrize("box, blocks", [
+    ((-104.75, 38.75, -104.65, 38.85), ["n39w105"]),          # KCOS
+    ((144.7, 13.4, 144.9, 13.5), ["n14e144"]),                # Guam
+    ((-170.8, -14.4, -170.6, -14.3), ["s14w171"]),            # Pago Pago
+    ((-105.1, 38.9, -104.9, 39.1), ["n39w106", "n39w105",
+                                    "n40w106", "n40w105"])])
+def test_the_files_are_read_when_search_and_catalog_are_down(
+        net, store, box, blocks):
+    net.catalog = 504
+    with pytest.raises(OUTAGE.ProviderOutage):      # the 1 m rung, first
+        INSETS.discover_inset(_rung(1.0), box)
+    assert store.asked == []
+    for _airport in range(2):
+        sources = INSETS.discover_inset(_rung(10.0), box)
+        assert [source["download_url"] for source in sources] == [
+            _BLOCKS.replace("{block}", block) for block in blocks]
+    assert (net.count("search.test"), net.count("catalog.test")) == (3, 1)
+
+
+def test_the_files_are_not_asked_while_a_listing_answers(net, store):
+    assert INSETS.discover_inset(_rung(10.0), _BOX)
+    assert store.asked == []
+
+
+def test_a_store_without_the_block_is_no_coverage_answer(net, store):
+    net.catalog = 504
+    store.absent = ("n34w119",)
+    with pytest.raises(OUTAGE.ProviderOutage):
+        INSETS.discover_inset(_rung(10.0), _BOX)
+
+
+def test_a_search_whose_host_is_not_found_is_stood_in_for(
+        net, store, monkeypatch):
+    """#2493: 16 requests failed to resolve the search's host name."""
+    def get(url, **_options):
+        raise requests.ConnectionError("failed to resolve")
+    monkeypatch.setattr(requests, "get", get)
+    assert INSETS.discover_inset(_rung(10.0), _BOX)
+    # with nothing to stand in, it stays a failure worth asking again
+    with pytest.raises(INSETS.TransientFetchError) as raised:
+        INSETS.discover_inset(_rung(1.0), _BOX)
+    assert not isinstance(raised.value, OUTAGE.ProviderOutage)
+
+
+def test_the_shipped_ladder_names_its_ten_metre_files(net, store):
+    registry = INSETS.initialize_elevation_providers_dict(_SHIPPED)
+    net.catalog = 504
+    (_label, rung) = INSETS._ladder_rung_definitions(registry["USGS3DEP"])[-1]
+    sources = INSETS.discover_inset(rung, (-104.75, 38.75, -104.65, 38.85))
+    assert [source["source_id"] for source in sources] == [
+        "USGS_13_n39w105.tif"]

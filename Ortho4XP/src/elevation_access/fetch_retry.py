@@ -52,8 +52,8 @@ RETRY_DELAYS_S = (60.0, 180.0, 300.0)
 #: that met an outage (a 5xx, a timeout), before the outage is declared.
 #: Seconds, not minutes: TNM's gateway answers intermittently (#2306,
 #: 2026-11-29: of 3 identical PHNL queries one answered 200 after 20.8 s,
-#: two 504 after 29 s).
-OUTAGE_RETRY_DELAYS_S = (5.0, 15.0)
+#: two 504 after 29 s; 2026-12-26, #2493: two of four, the others in 1 s).
+OUTAGE_RETRY_DELAYS_S = (5.0, 15.0, 30.0)
 
 
 def _is_transient_fetch_error(error) -> bool:

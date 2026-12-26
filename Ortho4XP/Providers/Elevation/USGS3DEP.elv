@@ -25,6 +25,12 @@ discovery_url_template=https://tnmaccess.nationalmap.gov/api/v1/products?dataset
 # once when the TNM search above is in an outage (#2325), never otherwise.
 catalog_query_url=https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/query
 
+# The 1/3 arc-second rung's files have addresses the grid gives: {block} is
+# the 1-degree block's north-west corner.  Read straight from the file store
+# when neither the search nor the catalog lists anything (#2493), never
+# otherwise.  <native metres of the rung>|<URL template>
+block_files=10|https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/{block}/USGS_13_{block}.tif
+
 # Native ground resolution of the source rasters, in metres.
 native_resolution_m=1
 

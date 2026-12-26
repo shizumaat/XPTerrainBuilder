@@ -1093,13 +1093,16 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
     edge lies on the survey at the height the complex will stand at and whose foot does
     not: the side of a cut. Our ground there is that surface, ``STEP_M`` under it, but
     where he shaped it himself, and ends at the wall his model has at the foot
-    (:func:`_foot_walls`). A heap or a roof has no such edge. MEASURED KPHX
+    (:func:`_foot_walls`). A heap or a roof has no such edge, and what he draws as a road
+    (:meth:`Ground.limits`) is that (MEASURED KPHX 33.435553,-111.991828: the ramp beside
+    the east bridge). MEASURED KPHX
     33.435580,-112.026070: with no ground of his under it, the lot ran down over the bank
     to the road in the trench, 3.26 m under it."""
     his = [s for s in ground.ground() if s.n not in ground.added]
     fit = {k: d for k, (d, spread) in ground_fit(ground, dem, **ground_fit_figures(
         law)).items() if k in {s.structure for s in his} and np.isfinite(spread)}
     own, laid = canonical_union([s.polygon for s in his]), shapely.Polygon()
+    roads = canonical_union([s.polygon for s in ground.limits()])
     ob = law.tables.structures.tunnel.object
     level, band = float(ob.shell_rim_ground_m), 0.5 * float(ob.wall_face_max_thickness_m)
     tall = float(law.tables.structures.outline_groups.wall_min_h_m)
@@ -1112,12 +1115,17 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
         for q in _joined(t[(up > SQUARE) & (up < _EVEN)]):
             if np.ptp(q[..., 0]) * np.ptp(q[..., 1]) < _RAMP_M2 or not _is_bank(
                     q, plan := _plan_of(q), t[abs(up) > SQUARE], up[abs(up) > SQUARE],
-                    survey, level):
+                    survey, level) or 2.0 * plan.intersection(roads).area > plan.area:
                 continue
             # (his ground no farther in than a wall is wide runs on under its foot alone)
             under = areal_part(plan.intersection(own)).buffer(-0.5 * band).buffer(0.5 * band)
             walls = models.walls(((p.dsf, r, p.z) for r in p.rows), tall)
-            for part in hole_free_parts(plan.difference(shapely.union(under, laid)), 1.0):
+            # (without the points that stand out where the seams of its faces are closed)
+            even = plan.buffer(-2.0 * STEP_M).buffer(2.0 * STEP_M, join_style="mitre").simplify(
+                STEP_M)
+            for part in hole_free_parts(even.difference(shapely.union(under, laid)), 1.0):
+                if part.buffer(-0.5 * band).is_empty:
+                    continue
                 bank = _on_faces(Shape("floor", p.group, 0, (), cls="bank"), part, q)
                 new += [bank, *_foot_walls(bank, q, walls, own, survey, level, band)]
             laid = canonical_union([laid, plan])
@@ -1143,13 +1151,16 @@ def _foot_walls(bank: Shape, q: np.ndarray, walls: np.ndarray, own, survey: _t.C
         shapely.points(mid), "dwithin", distance=band)
     held[i[(walls[k, 4] < z[i] - level) & (walls[k, 5] > z[i] - level)]] = True
     before = shapely.intersects(own, shapely.points(mid + 0.5 * band * out))
-    side = np.where(held & (_climbs(q, mid, out) < 0.0), 1 + before, 0)
+    side = np.where(held & (_climbs(q, mid, out) < -SQUARE), 1 + before, 0)
     new = []
     for i, j in _runs(side, np.stack([a, b], axis=1)):
         pts = np.r_[a[i:j + 1], b[j:j + 1]]
-        top = bank.at(pts)
+        top, below = bank.at(pts), survey(pts)
+        # (ground that meets it at the same level just joins)
+        if shapely.LineString(pts).length <= band or not (abs(top - below) > level).any():
+            continue
         new.append(Shape("wall", bank.structure, 0, tuple(map(tuple, pts.tolist())),
-                         tuple(top.tolist()), tuple(np.fmin(top, survey(pts)).tolist()),
+                         tuple(top.tolist()), tuple(np.fmin(top, below).tolist()),
                          low="right"))          # (the outer edge runs with its inside left)
     return new
 

@@ -1306,13 +1306,15 @@ def test_a_pad_of_ours_ends_at_the_lower_road_its_model_stands_over(road, east):
     assert bool(notes) == (road < 10.0)
 
 
-@pytest.mark.parametrize("out, up, moves, walled", [
-    (1.5, 5.0, 0.0, 1.0), (30.0, 5.0, 0.0, 0.0), (1.5, 1.5, 0.0, 0.0), (1.5, 2.3, 1.2, 1.0)])
+@pytest.mark.parametrize("out, up, moves, walled, slopes", [
+    (1.5, 5.0, 0.0, 1.0, 0.0), (30.0, 5.0, 0.0, 0.0, 0.0), (1.5, 1.5, 0.0, 0.0, 0.0),
+    (1.5, 2.3, 1.2, 1.0, 0.0), (1.5, 2.3, 0.0, 0.0, 0.0), (1.5, 2.3, 0.0, 1.0, 0.05)])
 def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
-        out, up, moves, walled):
+        out, up, moves, walled, slopes):
     """KPHX 33.433922,-111.982963: the bank of a garage's pad buried the street 2 m
     off it by up to 3.2 m; no pavement is drawn there.  The storey is the one there will
-    be: its ground moves 1.4 m up to the apron."""
+    be: its ground moves 1.4 m up to the apron.  Pieces that join at one height are one pad
+    (33.434775,-111.982348: the corner piece was 2.5 m up, and its bank took the roads)."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.geom.authored_ground import Shape
@@ -1320,19 +1322,23 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
     from auto_patch_v2.model.airport import OsmWay
     from auto_patch_v2.planar.object_floor_cells import _storey_edges
     s = Shape("pad", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), (FIELD + up,) * 4)
+    # (the piece it joins, over ground that falls away under it)
+    t = Shape("pad", 1, 5, ((-30.0, 0.0), (0.0, 0.0), (0.0, 20.0), (-30.0, 20.0)),
+              (FIELD + up,) * 4)
     met = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (FIELD - moves,) * 2,
                 meets="airside")
     of = {"contact": [met]}
-    g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), between=(), on_road=lambda *_s: False,
-          shut=None, retaining=(), of=lambda *k: of.get(k[0], []), shapes=(s, met), placed=(),
-          bridges=(),
-          moving=lambda: (1,))
+    g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), between=(), shut=None,
+          on_road=lambda *_s: False, retaining=(), of=lambda *k: of.get(k[0], []),
+          shapes=(s, t, met), placed=(), bridges=(), moving=lambda: (1,))
+    dem = Dem()
+    dem.z_many = lambda x, y: FIELD + slopes * np.minimum(np.asarray(x, float), 0.0)
     way = OsmWay(-7, "airport_small_roads", ((40.0 + out, -60.0), (40.0 + out, 80.0)), False,
                  {"highway": "service"})
-    void, = _storey_edges(N(dem=Dem(), osm_ways=(way,)), g, [(s, 0, s.polygon)],
-                          (shapely.box(500, 0, 540, 20), shapely.Polygon()),
-                          Law.for_airport(ICAO), 1.0, [],
-                          lambda *p: p)
+    void, _t = _storey_edges(N(dem=dem, osm_ways=(way,)), g,
+                             [(s, 0, s.polygon), (t, 0, t.polygon)],
+                             (shapely.box(500, 0, 540, 20), shapely.Polygon()),
+                             Law.for_airport(ICAO), 1.0, [], lambda *p: p)
     face = shapely.LineString(s.pts[1:3])
     assert shapely.union_all(void).buffer(0.01).intersection(face).length == pytest.approx(
         20.0 * walled, abs=0.5)

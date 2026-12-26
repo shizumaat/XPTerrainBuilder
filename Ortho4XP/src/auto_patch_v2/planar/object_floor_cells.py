@@ -722,6 +722,11 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     ways = [(w, ln) for w, ln in road_ways(airport.osm_ways) if not is_covered(w.tags)]
     tree = shapely.STRtree([ln for _w, ln in ways])
     streets = low_roads(airport.osm_ways, law)
+    joined: dict = {}
+    for s, _k, p in plans:
+        if s.n in g.added:
+            joined.setdefault((s.structure, frozenset(s.z)), []).append(p.buffer(_SAME_M))
+    joined = {k: shapely.get_parts(unary_union(v)) for k, v in joined.items()}
     down = shapely.STRtree([ln.buffer(half, cap_style="flat") for ln, half in streets])
     ends_at = unary_union([] if g.shut is None else [g.shut.buffer(band)])
     stood = unary_union([ends_at, *(w.poly.buffer(_SAME_M) for w in g.retaining)])
@@ -752,8 +757,11 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         """The open ground beside a level ``s`` where the bank to the roads and lots
         ``cells`` and the mapped roads by it has no room (``pit_bank``: it stands
         half its width off them), and those cells.  A road's side may lie on a pad of ours
-        (it is a guess's edge), its middle not."""
-        xy = shapely.get_coordinates(p.exterior.segmentize(past_m))
+        (it is a guess's edge), its middle not.  (Pads of ours that join at one height are
+        one level: MEASURED 33.434775,-111.982348, a corner piece 2.5 m up had a bank.)"""
+        whole = next((q for q in joined.get((s.structure, frozenset(s.z)), ())
+                      if q.intersects(p)), p) if s.n in g.added else p
+        xy = shapely.get_coordinates(whole.exterior.segmentize(past_m))
         up = float(np.nanmax(s.at(xy) + lies - airport.dem.z_many(*xy.T)))
         if up < storey_m(law):
             return cells

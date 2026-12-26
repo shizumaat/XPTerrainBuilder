@@ -23,6 +23,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
+from ..geom.wall_lines import CutFace
 from .frame import XY
 
 __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "ChannelWall",
@@ -932,33 +933,6 @@ class Channel:
 
 
 @_dc.dataclass(frozen=True)
-class CutFace:
-    """A stretch of a cut's outline along which the pack draws a face (#2356;
-    ``planar/cut_lines``): the outline places ``t0`` .. ``t1`` of its first
-    and last station (counter-clockwise; past the start when ``t1 < t0``),
-    ``closed`` the whole way round; the lines ``face``, ``low`` and ``high``
-    (frame metres, the wall on their RIGHT; a closed line repeats its first
-    point); the wall's least and median thickness (0 a single face), and how
-    far its top stops under the ground at worst."""
-
-    t0: float
-    t1: float
-    closed: bool
-    face: tuple[XY, ...]
-    low: tuple[XY, ...]
-    high: tuple[XY, ...]
-    thickness_min_m: float = 0.0
-    thickness_m: float = 0.0
-    uncovered_m: float = 0.0
-    #: a walled cut's: the parts of ``high`` along which the wall's top reaches
-    #: the ground, ``(t0, t1, line)`` each; the rim goes onto no other part
-    flush: tuple[tuple[float, float, tuple[XY, ...]], ...] | None = None
-    #: the wall's outer top edge, ``(x, y, z)`` in order; none where a station
-    #: has none (a solid) or a building's rim stays
-    crest: tuple[tuple[float, float, float], ...] = ()
-
-
-@_dc.dataclass(frozen=True)
 class WalledCut:
     """A cut of another class than the basins along whose edges the pack
     draws faces (#2356 L4; ``planar/walled_cuts``): the refs of its floor and
@@ -1080,7 +1054,7 @@ class Basin:
     #: the outer rings (frame) of the car park in front of its upper walls,
     #: void faces of ``wall_ref`` whose bare vertices stand at the upper floor
     forecourt: tuple[tuple[XY, ...], ...] = ()
-    #: THE FACES THE PACK DRAWS ALONG THE CUT (#2356, ``planar/cut_lines``),
+    #: THE FACES THE PACK DRAWS ALONG THE CUT (#2356, ``geom/cut_lines``),
     #: and the outline (frame, counter-clockwise) their places run along
     faces: tuple[CutFace, ...] = ()
     outline: tuple[XY, ...] = ()

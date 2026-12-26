@@ -1,6 +1,6 @@
 """Twin for the step drawn at the walls of the pack's models (#2356; owner RULINGS
 2026-12-24b; ``emit/wall_rim_out.StepAtWall`` over ``Ground.walls``, read by
-``planar/cut_lines.strip_faces``): a wall that is part of a larger model, a wall's end, a
+``geom/cut_lines.strip_faces``): a wall that is part of a larger model, a wall's end, a
 corner, three levels, and a wall with aircraft pavement over it."""
 from __future__ import annotations
 

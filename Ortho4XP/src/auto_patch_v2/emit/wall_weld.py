@@ -1,6 +1,6 @@
 """THE WALL WELD (#2356; spec ``wall-cut-20261201.md`` section 4, owner
 RULINGS 2026-12-01b): the emitted rings of a cut go onto the lines the pack's
-own walls give them (``planar/cut_lines``).
+own walls give them (``geom/cut_lines``).
 
 The arrangement keeps its rings: lattice, at least ``ring_floor_m`` apart,
 topology only.  After the solve and after ``merge_sub_spacing`` (which would

@@ -53,7 +53,7 @@ Predicate everywhere: `airport.authored_ground is not None` (field exists, `mode
 | 25 | drawn gate authored layer | `tools/harness/drawn_authored.py` | REWRITTEN for schema 2 (§6) |
 
 Emittability: every authored face is a plane with its corners only (`planar/object_floor_cells.py:123-166`), which
-the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diagonal apart (`planar/cut_lines.py:1-16`).
+the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diagonal apart (`geom/cut_lines.py:1-16`).
 
 ## 2. The shift
 
@@ -139,7 +139,7 @@ the mesh reproduces exactly; walls need LOW and HIGH at least one DSF cell diago
 A floor edge that steps more than 0.05 m to what lies beside it and has no wall in the file (the made-up cut
 has none; so has the strip under a deck between the deck's edge and the floor's) is counted
 `authored_edge_no_wall` and closed by what exists: under a deck a `CutFace` on the floor's edge (vertical), in
-the open the cut's own bank (`planar/cut_lines.py:11-13`). The count is reported per airport.
+the open the cut's own bank (`geom/cut_lines.py:11-13`). The count is reported per airport.
 A wall that turns back on itself within its own thickness (no LOW line can be drawn) is counted
 `authored_wall_folded` with its place and stays the floor's edge.
 An airside contact with only road or groundside pavement at it in our map is a road contact

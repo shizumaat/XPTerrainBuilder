@@ -4515,7 +4515,7 @@ for _stages, _names in (
 for _stages, _names in (
         ("classify planar road_profile channels shapes jetway_strip constraints.assembly "
          "late_cut solve emit late_solve verify", "airport.cut_rise geom.dsf_cell"),
-        ("planar late_cut solve emit late_solve", "airport.cut_faces planar.cut_lines"),
+        ("planar late_cut solve emit late_solve", "geom.cut_faces geom.cut_lines"),
         ("planar late_cut solve late_solve",
          "planar.bore_walls planar.cut_feet planar.walled_cuts"),
         ("emit", "emit.wall_jogs emit.wall_line emit.wall_rim_out emit.wall_weld")):
@@ -4883,3 +4883,8 @@ CODE_MODULES["constraints.object_floor"] = tuple(sorted({
 for _stage in ("road_profile", "classify", "jetway_strip", "verify"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "geom.authored_ground geom.exact geom.fixed_overlay")}))
+
+# a cut's walls (#2356): model/structures takes its record from geom/wall_lines
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.model.structures" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.wall_lines")}))

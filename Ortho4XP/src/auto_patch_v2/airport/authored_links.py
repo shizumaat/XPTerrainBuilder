@@ -919,6 +919,7 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
                                           float(law.tables.structures.tunnel.object.wall_sample_m))
     if ground is not whole:
         group, piece, alone, _c, track, ends = numbered(ground)
+    group = _off_what_is_not_kept(whole, ground, pack, stand, group, piece)
     ground, walls = _at_walls(ground, pack, stand, z, group, piece, ends, law)
     ground = _moving(ground, pack, group, piece, z, how,
                      ground.height if walls else his, dem)
@@ -928,6 +929,26 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     return ground, (*((decks,) if decks else ()), *_said(ground, pack, alone, ours, loops, sorted(
         asked[np.isnan(z[asked])], key=lambda k: -pack.size[k]), law,
         (pack.took, time.perf_counter() - t1)))
+
+
+def _off_what_is_not_kept(whole: Ground, ground: Ground, pack: _Pack, stand: _Stand,
+                          group: np.ndarray, piece: _t.Mapping[int, int]) -> np.ndarray:
+    """``group`` without the fences, walls and cars (``stand.lead``) whose foot stood on
+    ground of his (``whole``) that is not kept there (``ground``, ``piece``): what one
+    touches moves by the height of other ground.  A fixed one is a complex of its own,
+    which stands on ours (``constraints/authored_ground``: ``alone``).  MEASURED KPHX
+    33.430900,-112.035956: a wall on his plain at 343.2, touching those of the lot at
+    340.8, hung 2.3 m over our ground."""
+    led = np.array([k for k in stand.lead if group[k] >= 0], int)
+    if not len(led):
+        return group
+    xy, foot = pack.foot_xy[led], (np.where(pack.fixed, pack.over, np.nan) + pack.foot)[led]
+    kept = _dc.replace(ground, shapes=tuple(
+        s for s in ground.shapes if piece.get(s.n, 0) >= 0))
+    off = led[(np.abs(foot - whole.height(xy)) <= _FOOT_M) & np.isnan(kept.height(xy))]
+    group = group.copy()
+    group[off] = group.max() + 1 + np.arange(len(off))
+    return group
 
 
 def _tracks(pack: _Pack, stand: _Stand, stands: np.ndarray, rails: _t.Sequence, law

@@ -544,7 +544,17 @@ def _place_objects(plan_, law, mesh_sample, tile, patch_dir: str,
     if half is None:
         return {}
     return _write_half(half, law, tile, patch_dir, write_enabled, measure_only,
-                       omit=omit, plan_key=plan_key)
+                       omit=omit, plan_key=plan_key,
+                       mesh_path=getattr(mesh_sample, "mesh_path", ""))
+
+
+def _ground_opener(mesh_path: str):
+    """The write's ``ground`` (``airport/exclusion.road_boxes``): the built
+    mesh, read over a box only when a road under the pack is asked about."""
+    def opened(*box: float):
+        return mesh_placement_sampler(mesh_path, box).many
+    opened.mesh_path = mesh_path
+    return opened if mesh_path else None
 
 
 @_dc.dataclass
@@ -981,9 +991,10 @@ def _object_defs_line(plan: _t.Any, icao: str) -> None:
 
 def _write_half(half: _PlanHalf, law, tile, patch_dir: str, write_enabled: bool,
                 measure_only: bool, *, omit: _t.Sequence = (),
-                plan_key: str = "") -> dict:
+                plan_key: str = "", mesh_path: str = "") -> dict:
     """:func:`_place_objects`' writing half: the pack (and its sibling and
-    overlay packs) written from ``half``; returns the counts."""
+    overlay packs) written from ``half``, over the built ``mesh_path``;
+    returns the counts."""
     import O4_UI_Utils as UI
     from auto_patch_v2.airport import placement_write as _pw
 
@@ -1024,7 +1035,8 @@ def _write_half(half: _PlanHalf, law, tile, patch_dir: str, write_enabled: bool,
             engine_version=_engine_version(), law_digest=digest, omit=omit,
             plan_key=plan_key, seats=_hand.file_seats(patch_dir, plan.icao, plan_key),
             # (a pack that ships its authored ground takes none of ours)
-            gen_recipe={} if plan.rows_only else gen, guest_ground=_guest_mark(half, tile))
+            gen_recipe={} if plan.rows_only else gen, guest_ground=_guest_mark(half, tile),
+            ground=_ground_opener(mesh_path))
     except (BackupUnproven, TimeoutError, _pa.PackReadOnlyError) as exc:
         # TimeoutError: another write of the pack held its lock (``pack_lock``);
         # PackReadOnlyError: its folders are read-only (#2174), said at once
@@ -1953,12 +1965,13 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
                         half = _authored_half(plan_, tile)
                         return {} if half is None else _write_half(
                             half, law, tile, patch_dir, write_enabled, measure_only,
-                            omit=omit, plan_key=key)
+                            omit=omit, plan_key=key, mesh_path=mesh_path)
                     half = ahead.take(plan_path, plan_, key, foreign,
                                       write_enabled, measure_only)
                     if half is not None:
                         return _write_half(half, law, tile, patch_dir, write_enabled,
-                                           measure_only, omit=omit, plan_key=key)
+                                           measure_only, omit=omit, plan_key=key,
+                                           mesh_path=mesh_path)
                     return _place_objects(
                         plan_, law,
                         mesh_placement_sampler(mesh_path,

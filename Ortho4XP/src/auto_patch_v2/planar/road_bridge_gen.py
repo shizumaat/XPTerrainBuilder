@@ -119,8 +119,7 @@ def _cut_region(dem, line: LineString, reach: float, levels: tuple[float, float]
     return unary_union(parts).intersection(zone) if parts else None
 
 
-def _bridges(airport, law, objects=(), cache=None, mod_cache_root=None
-             ) -> tuple[list[dict], list[str]]:
+def _bridges(airport, law, objects=(), cache=None) -> tuple[list[dict], list[str]]:
     rg = law.tables.structures.road_gen
     ways = [w for w in getattr(airport, "osm_ways", ()) or () if len(w.points) >= 2]
     # #2169: an airport over two tiles reads a way once per tile's extract
@@ -144,7 +143,7 @@ def _bridges(airport, law, objects=(), cache=None, mod_cache_root=None
     aero = [(LineString(a.points), carriageway_width_m(a.tags, law) / 2.0)
             for a in aeroway_decks(airport, law)]
     run = _approach_run_m(law)
-    roads = PackRoads(airport, mod_cache_root)
+    roads = PackRoads(airport)
     _to_xy, to_ll = airport.frame.transformers()
     out: list[dict] = []
     notes: list[str] = []
@@ -236,7 +235,7 @@ def _bridges(airport, law, objects=(), cache=None, mod_cache_root=None
     return out, notes
 
 
-def _road_bridges(airport, law, objects=(), cache=None, mod_cache_root=None
+def _road_bridges(airport, law, objects=(), cache=None
                   ) -> tuple[tuple[dict, ...], list[str]]:
     """``(the generated road bridges as plain records, notes)`` (module
     doc): each ``{"id", "highway", "line", "span_wkt", "junctions",
@@ -244,7 +243,7 @@ def _road_bridges(airport, law, objects=(), cache=None, mod_cache_root=None
     ``[lon, lat, level]``: level 0 at the mapped ends, level 1 at
     ``level1_inset_m`` inside each."""
     rg = law.tables.structures.road_gen
-    bs, notes = _bridges(airport, law, objects, cache, mod_cache_root)
+    bs, notes = _bridges(airport, law, objects, cache)
     if not bs:
         return (), notes
     _to_xy, to_ll = airport.frame.transformers()
@@ -279,15 +278,15 @@ def _road_bridges(airport, law, objects=(), cache=None, mod_cache_root=None
 
 
 def attach_road_bridges(airport, law, notes: "list[str] | None" = None, objects=(),
-                        cache=None, mod_cache_root: "str | None" = None):
+                        cache=None):
     """``airport`` with its generated road bridges read ONCE
     (:func:`_road_bridges`, on the pavement as loaded; ``objects`` /
-    ``cache`` the pack read and ``mod_cache_root`` its DSF dumps, which
-    refuse a bridge the pack draws itself, B1 (c)).  A second call is a
+    ``cache`` the pack read, which with the pack's own road network refuses
+    a bridge the pack draws itself, B1 (c)).  A second call is a
     no-op."""
     if getattr(airport, "road_bridges", ()):
         return airport
-    bs, bnotes = _road_bridges(airport, law, objects, cache, mod_cache_root)
+    bs, bnotes = _road_bridges(airport, law, objects, cache)
     if notes is not None:
         notes.extend(bnotes)
     if not bs:

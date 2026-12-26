@@ -99,19 +99,19 @@ def tile(monkeypatch, tmp_path):
     score[0, 0] = 5000.0            # the north-west corner of the cell
     score[20, 20:23] = (3000.0, 2000.0, 10.0)
     monkeypatch.setattr(SHARP, "_look", lambda *a: (score, score))
-    asked = []
+    walked = []
 
     def walk(tile, column, row, _rung, _level, _path, outcomes, failed,
-             area=None):
-        asked.append((column, row, area))
+             area=None, asked=None):
+        walked.append((column, row, area))
         path = LEVEL.FNAMES.coastline_band_cell_dem(
             tile.lat, tile.lon, column, row, "X", 1.0)
         open(path, "w", encoding="utf-8", newline="\n").close()
         failed.extend(tile.fails)
-        return path
+        return [path]
 
     monkeypatch.setattr(SHARP, "_walk", walk)
-    return types.SimpleNamespace(lat=40, lon=-110, asked=asked, fails=[])
+    return types.SimpleNamespace(lat=40, lon=-110, asked=walked, fails=[])
 
 
 def test_only_the_sharp_blocks_are_fetched_and_only_once(tile):

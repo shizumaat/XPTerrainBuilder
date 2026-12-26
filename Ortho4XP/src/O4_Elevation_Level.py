@@ -1128,14 +1128,15 @@ def ensure_coastline_band(tile, dico_airports):
     return vrt_path
 
 
-def _fill_band_cells(tile, cells, outcomes, asked):
+def _fill_band_cells(tile, cells, outcomes, asked, sea=None,
+                     label="Coastline band"):
     """Complete every answered band cell its source covers only in part
-    (:mod:`O4_Coastline_Band_Fill`)."""
+    (:mod:`O4_Coastline_Band_Fill`).  ``sea``: ground that needs no data
+    (default the tile's sea, once its coastline is on disk)."""
     import O4_Airport_Elevation_Insets as INSETS
     from shapely import wkt as shapely_wkt
     from shapely.geometry import box as shapely_box
 
-    sea = None
     for cell in cells:
         if cell.get("needed_area") is None:
             continue
@@ -1151,7 +1152,7 @@ def _fill_band_cells(tile, cells, outcomes, asked):
                     source, dict(cell, needed_area=hole), tile.lat, tile.lon,
                     answers, lambda _path, stem: answers.update(
                         {stem: INSETS.NO_COVERAGE}),
-                    label="Coastline band fill"):
+                    label=label + " fill"):
                 return True
             return False if answers else None
 
@@ -1161,8 +1162,8 @@ def _fill_band_cells(tile, cells, outcomes, asked):
             or _recorded_negative(outcomes, source["stem"]), asked)
         for fill in cell.get("fills", []):
             outcomes[fill["stem"]] = _CELL_OK
-            UI.vprint(1, "   INFO: coastline band cell", cell["stem"],
-                      "covers its shore only in part;", fill["stem"],
+            UI.vprint(1, "   INFO:", label.lower(), "cell", cell["stem"],
+                      "covers its area only in part;", fill["stem"],
                       "fills what is missing.")
 
 

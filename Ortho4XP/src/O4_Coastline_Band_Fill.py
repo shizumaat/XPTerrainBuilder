@@ -147,7 +147,8 @@ def complete_cell(cell, box, land, ask, passed_over, asked):
     Sets ``cell["fills"]`` (the sources, first one uppermost, each with
     its ``cut``) and
     ``cell["parts"]`` (``{stem: the strip's part it answers}``, the first
-    source included); neither for a cell that lacks nothing."""
+    source included); neither for a cell that lacks nothing.
+    ``cell["unheard"]``: the stems of the sources that failed."""
     needed = cell.get("needed_area")
     if needed is None or needed.is_empty:
         return
@@ -169,6 +170,8 @@ def complete_cell(cell, box, land, ask, passed_over, asked):
         answer = ask(source, hole)
         if answer is False:
             asked[stem] = the_hole
+        if answer is None:
+            cell.setdefault("unheard", []).append(stem)
         if not answer or not os.path.isfile(source["path"]):
             continue
         cut = _cut_to_hole(source["path"], hole)

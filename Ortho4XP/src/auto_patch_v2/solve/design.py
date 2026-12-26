@@ -65,6 +65,7 @@ from ..model import clocks as _clocks
 from ..model.constraints import (Band, ConstraintSet, Diff, Flat, Linear, Offset,
                                  Pin, Row)
 from ..model.planar import PlanarMap
+from ..model.structures import with_structures_moved
 from .api import Options, Solution, Status
 from .linear import (DEFAULT_LOW_RANK, DEFAULT_METHOD, LOW_RANK_MODES,
                      METHODS, _linear_solve, _objective, _term_energies)
@@ -108,7 +109,9 @@ _LAG_OFF = 1.0e9
 # ── role / ruling readers: ``solve/design_roles`` (the 1,000-line file law) ──
 from .design_ground import ground_datum_vertices, ground_rim_vertices, ground_roles  # noqa: E402
 from .design_stage import stage_split  # noqa: E402  (re-export: the §20b split)
-from .design_stage import _groundside_minter, _welded_faces, stage_one_on  # noqa: E402
+from .design_stage import (  # noqa: E402
+    _groundside_minter, _welded_faces, held_as, level_rows, stage_one_entry, stage_one_on,
+    stage_two_levels)
 from .design_roles import (  # noqa: E402  (re-export)
     airside_stage_roles, airside_stage_vertices, conforming_rulings, groundside_pin_rulings, bend_roles, pavement_roles, bend_class, apron_roles, taxi_body_roles, datum_roles, one_way_rulings, foot_row_rulings, pad_flat_rulings, pad_level_rulings, hard_rulings, ruling_head, is_hard)
 
@@ -135,7 +138,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
                      [PlanarMap, _t.Mapping[int, float]],
                      _t.Mapping[int, float] | None] | None = None,
                  follow_rewrite: _t.Callable[
-                     [ConstraintSet, _t.Sequence[float]],
+                     [ConstraintSet, _t.Sequence[float], "_t.Mapping[int, float] | None"],
                      tuple[ConstraintSet, dict[int, float], dict] | None] | None = None,
                  hold_rewrite: _t.Callable[
                      [PlanarMap, _t.Mapping[int, float]],
@@ -174,7 +177,9 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     single solve.
 
     ``follow_rewrite`` (#359): the caller's FOLLOWER PASS after stage 2
-    (``pipeline/lot_follow``), solved once by ``solve/follow_stage``.
+    (``pipeline/lot_follow``), solved once by ``solve/follow_stage``; its third
+    argument is what ``stage2_rewrite`` moved the pack's buildings by (``restood``),
+    and what they came down by after it is added there.
 
     ``hold_rewrite`` (issue #517): the caller's ceiling of those targets
     from a LATER stage-1 solve's levels (pass 1b: the hold rows in) —
@@ -218,8 +223,8 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     retarget: dict = {}
     # one QP-budget memo for every stage-1 pass (``project_runway``, #994)
     budget_memo: dict = {}
-    # one first-QP seed per stage (``solve/warm_seed``, RULINGS 2026-10-19am (a))
-    seed1, seed2 = WarmSeed(), WarmSeed()
+    # stage 1's first-QP seed (``solve/warm_seed``, RULINGS 2026-10-19am (a))
+    seed1 = WarmSeed()
     # #2206 step 4: one §5a LP memo for every stage-1 pass (a retarget moves
     # trend targets, never a hard row; ``feasibility.LpMemo``)
     lp_memo1 = LpMemo()
@@ -276,12 +281,17 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         (sol1, rep1, drop, foreign, levels1, size1), pass1a, yielded1, levels, \
             s1_read, strip_rep = stage_one_on(stage1, law, _s1, yield_heads)
         planar, hold, strips = stage1.planar_of_full(planar), stage1.hold, None
+        # what the full map's own pads close off to aircraft is groundside there:
+        # no airside meets it, and stage 1's apron under them locks nothing
+        air = airside_stage_vertices(planar, law)
+        levels = {v: z for v, z in levels.items() if v in air}
     else:
         # issue #87's stage-1 pin yield runs INSIDE each pass (``flex.stage_one``)
         planar, cs, (sol1, rep1, drop, foreign, levels, size1), pass1a, yielded1 = \
             stage_one(planar, cs, law, hold, _s1)
         s1_read = (stage1_read_pins(cs, yield_heads, drop) | {int(r["v"]) for r in yielded1}
                    if yield_heads else frozenset())
+        air = airside_stage_vertices(planar, law)
     w1 = time.perf_counter() - t1
     # THE JETWAY STRIP (owner RULINGS 2026-09-18t Q3; jetway-strip spec §2
     # (4)): a PROJECTION of stage 1's airside answer, applied before stage
@@ -296,30 +306,46 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
                                    cs.flats)
     seed_rep: dict = {}
     planar2 = planar
-    fixed2, free2, follow2 = levels, frozenset(), frozenset()
+    # THE LOCK (docs/SEATING-CONTRACT.md, order 4): what stage 1 decided on
+    # the airside is a constant of every later stage, its PINS (thresholds,
+    # touch points, bridge ends) too -- stage 2 releases a yielding pin of its
+    # own, never the value the airside was solved with
+    to, s1_cs, let = ((stage1.to_full, stage1.cs, {r["v_stage1"] for r in yielded1})
+                      if stage1 is not None else (int, cs, {r["v"] for r in yielded1}))
+    locked = {j: float(p.z) for p in s1_cs.pins if p.v not in drop and p.v not in let
+              and (j := to(p.v)) in air}
+    locked.update(levels)
+    if stage1 is not None:
+        # ... and one the full map alone carries lies on stage 1's surface or on
+        # its edge; the count of what is left to stage 2 is reported.  (Not on the
+        # fill where the full map has a deck: the road's levels under it are on its
+        # ring.  MEASURED KPHX: an apron corner beside it locked 2.95 m down)
+        from ..geom.triangulate import stage_surface
+        from ..model.deck_withheld import FILL_MARK
+        new = sorted(air - locked.keys())
+        paved = airside_stage_roles(law)
+        on = stage_surface(stage1, [planar.vertices[v].xy for v in new],
+                           lambda f: f.role in paved and FILL_MARK not in f.ref,
+                           float(law.tables.emit.identity.weld_spacing_m))
+        locked.update((v, float(z)) for v, z in zip(new, on, strict=True) if z == z)
+        stage1.report["airside_unlocked"] = len(air - locked.keys())
+    cs_gen, fixed2, free2, follow2 = cs, dict(locked), frozenset(), frozenset()
     if stage2_rewrite is not None:
         cs, seed_rep = stage2_rewrite(levels)
-        # #798 round 3: the airside give's stage-1 levels, STAGE 2's targets
+        # the lots' own levels, STAGE 2's targets (``pipeline/connected_pavement``)
         extra = seed_rep.pop("preferred_z", None)
         if extra:
             planar2 = _dc.replace(planar, preferred_z={**planar.preferred_z, **extra})
         # #1302: the vertices the rewrite names as STAGE 2'S (a generated
         # deck's carve, ``constraints/deck_floor_follow``) are no stage-1
         # constants and carry no stage-1 hold row (below)
+        fixed2 = stage_two_levels(locked, seed_rep, law)
         free2 = frozenset(seed_rep.pop("stage2_free", None) or ())
-        if free2:
-            fixed2 = {v: z for v, z in levels.items() if v not in free2}
+        rose = frozenset(seed_rep.pop("stage2_fixed", None) or ()) & locked.keys()
         # RULINGS 2026-12-12k: a free pad its roads serve has no level of its own
         follow2 = frozenset(seed_rep.pop("stage2_follow", None) or ())
-        # RULINGS 2026-11-19s (1): the airside vertices round a generated deck
-        # the coordinate join left without a stage-1 level take the no-bridge
-        # surface there (``constraints/deck_floor_follow``)
-        extra2 = seed_rep.pop("stage2_fixed", None)
-        if extra2:
-            fixed2 = {**fixed2, **{int(v): float(z) for v, z in extra2.items()}}
-        shadow = seed_rep.pop("stage2_shadow", None)
     else:
-        shadow = None
+        rose = frozenset()
 
     def _stage2_set(cs_x: ConstraintSet, free_x) -> ConstraintSet:
         # the caller's rewrite re-reads the set it was BOUND to (the un-
@@ -328,7 +354,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         # level the sidecar told the core ribbon to take)
         if yielded1 and (stage2_rewrite is not None or (stage1 is not None and yield_heads)):
             from .pin_yield import release_pins
-            cs_x = release_pins(cs_x, {int(r["v"]) for r in yielded1}, yield_heads)
+            cs_x = release_pins(cs_x, {int(r["v"]) for r in yielded1}, yield_heads, law)
         if stage1 is not None:
             # pass 1b's hold law, carried by the join (never onto stage 2's own)
             return stage1.apply_full(cs_x, free_x) if free_x else stage1.apply_full(cs_x)
@@ -337,14 +363,6 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         return cs_x
     cs_rw, cs = cs, _stage2_set(cs, free2)
     t2 = time.perf_counter()
-    if shadow is not None:
-        # RULINGS 2026-11-19s (1): the stage-2 airside a generated deck's cut
-        # must not move, held at the surface solved without the cut
-        from .stage_shadow import held_levels
-        fixed2 = held_levels(
-            shadow, cs_rw, levels, fixed2, _stage2_set, lambda cs_x, fx: _solve_stage(
-                planar2, cs_x, law, options, method=method, low_rank=low_rank, fixed=fx,
-                seed=seed2, label="stage2/shadow"), seed_rep)
     # STAGE 2 IS SOLVED ONCE (#2206, owner RULINGS 2026-11-21a: "what can
     # produce a very similar result ... with no grade violations in the
     # shortest time"): its yielding pins released up front as design targets
@@ -358,15 +376,19 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         planar2, cs, law, {p.v for p in cs.pins} - set(s1_read) if yield_heads else set(),
         lambda cs_x: _solve_stage(planar2, cs_x, law, options, size_out=size_out,
                                   method=method, low_rank=low_rank, fixed=fixed2,
-                                  seed=seed2, label="stage2", follow=follow2))
+                                  label="stage2", follow=follow2))
     for r in yielded:
         r["stage"] = 2
     if follow_rewrite is not None and sol2.z:
         from .follow_stage import solve_follow
         sol2, rep2.follow_stage = solve_follow(
-            cs2_used, sol2, follow_rewrite, lambda cs_f, fx: _solve_stage(
+            cs2_used, sol2, lambda cs_x, z: follow_rewrite(cs_x, z, seed_rep.get("restood")),
+            lambda cs_f, fx: _solve_stage(
                 planar2, cs_f, law, options, method=method, low_rank=low_rank,
                 fixed=fx, label="follow", lot_datum=True))
+        if down := rep2.follow_stage.get("kept") and rep2.follow_stage.get("restood"):
+            on = seed_rep.get("restood") or {}
+            seed_rep["restood"] = {**on, **{k: on.get(k, 0.0) + d for k, d in down.items()}}
     rep2.reach_seed = seed_rep
     # issue #143: the §37 (9) joins the rewrite released because their road
     # row is welded to a stage-1 constant (``road_ramp.welded_join_release``)
@@ -405,6 +427,21 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     rep2.stages["stage0"] = first.bend(levels if stage1 is None else levels1)
     if stage1 is not None:
         rep2.stages["stage1_map"] = dict(stage1.report)   # #100 option (c)
+    pm1 = planar if stage1 is None else stage1.pm
+    on_fill = stage_one_entry(pm1, s1_cs, law, airside_stage_vertices(pm1, law))
+    # THE ORDER'S BAR (docs/SEATING-CONTRACT.md; ``design_stage.levels_off``): every
+    # level as generated, before a rewrite moved it, a bridge's own, and the lock's
+    rep2.levels = {
+        "rows": [*with_structures_moved(level_rows(cs_gen, law), seed_rep.get("restood") or {}),
+                 *(p for p in cs_rw.pins if p.source.generator == "deck_floor_follow"),
+                 *held_as({v: h for v, h in {**fixed2, **locked}.items() if v not in free2})],
+        "gives": {**dict.fromkeys(rep2.follow_stage.get("road_keeps") or (),
+                                  "a road keeps its level beside a building that came down"),
+                  **dict.fromkeys(rose, "a wall-enclosed apron meets its door (12-09n)"),
+                  **{int(r["v"]): f"gives way, named: {r.get('ruling') or 'its own rows'}"
+                     for r in rep2.pin_yield}},
+        "on_fill": on_fill}
+    rep2.stages["stage1"]["levels_on_fill"] = len(on_fill)
     rep2.stages["stage1"]["hard_feasibility"] = publish_stages(rep1, rep2, pass1a=pass1a, law=law)
     rep2.hard_conflict = shipped_conflicts(rep1, rep2)
     # THE HARD SET IS THE COMBINATION (§20b's census table): an airside hard
@@ -438,7 +475,6 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     rep2.ground_datum_rows += rep1.ground_datum_rows
     rep2.level_belt_rows += rep1.level_belt_rows
     rep2.foot_rows += rep1.foot_rows
-    rep2.bank_rows += rep1.bank_rows
     rep2.one_way_rows += rep1.one_way_rows
     rep2.rounds += rep1.rounds
     rep2.detached += rep1.detached
@@ -509,9 +545,8 @@ def solve_late_stage(planar: PlanarMap, cs: ConstraintSet, law: Law,
                      method: str = DEFAULT_METHOD,
                      low_rank: str = DEFAULT_LOW_RANK
                      ) -> tuple[Solution, DesignReport]:
-    """THE LAST STAGE (spec §53 (9)): the full map with every level the
-    earlier stages gave substituted as a constant — ``fixed``, the caller's
-    coordinate join (``pipeline/stage_one_map.late_fixed``) — so only the
+    """THE LAST STAGE (spec §53 (9)): the solved map with its new faces, every level
+    the earlier stages gave substituted as a constant (``fixed``), so only the
     followers are unknowns and every row between a follower and a leader has
     a constant on the leader's side: one-way by construction."""
     return published(*_solve_stage(planar, cs, law, options, size_out=size_out,

@@ -107,16 +107,16 @@ from ..model.planar import (  # 30e (6): the ribbon ref; §52, §53
     is_late_ref, is_osm_ribbon_ref, pad_base_ref)
 from .airside_edge import airside_edge_flip
 from .apt_shoulder import mint_apt_shoulders, taxiway_entrances
-from .blast_pad import blast_pad_end
+from .blast_pad import PAGE_PIECE_KEY, blast_pad_end, page_pieces, pads_of
 from .end_pad import end_pad_split, taxi_reaches_end, widened
-from .wrap_page import wide_on_wrapping_page
+from .wrap_page import narrow_along, wide_on_wrapping_page
 from .gap_stands import holds_stand as _holds_startup   # the one 1300-containment read
 from .gap_stands import startup_tree
 from ..model.helipad import helipad_rings
 from .island_spurs import island_spurs
 from .storey_edge import ARM_PAD_KEY, STOREY_Y_KEY
 from .evidence import Chain, Evidence, build_evidence, polygon_parts
-from .neck import cover_arms, necks_of, road_arms, split_at_necks
+from .neck import cover_arms, free_road_parts, necks_of, road_arms, split_at_necks
 from .neck_road import road_beyond_routes
 from .lot_evidence import LotCars, cars_evidence, class_gap_pieces
 from .open_default import (DEFAULT_ROAD_KEY, apron_witness, narrow_road, open_pavement_role,
@@ -130,7 +130,7 @@ from .rules import Rules, load_rules
 from .taxi_letter import letter_faces_by_neighbour, strongest_letter
 from .throat import split_throats
 from .sources import (SourceRecord, aircraft_ground, apron_union, classify_sources, network_ways,
-                      object_body_cuts)
+                      object_body_cuts, off_the_banks)
 from ..geom.parts import line_parts
 
 __all__ = ["Cell", "CutLine", "Classification", "classify", "SHOULDER_KIND",
@@ -215,6 +215,9 @@ class Classification:
     #: ``cells``' pads (``pipeline/stage_one_map.base_pad_map``).  ``None``
     #: where the witness changed no pad.
     base_pads: tuple[Cell, ...] | None = None
+    #: The pads stage 1's map carries MAIN'S in place of: buildings that part
+    #: the pavement there too (``planar/reach_after_pads``).  Empty on the full map.
+    unborne_pads: tuple[Cell, ...] = ()
     #: THE JETWAY GROUND (#802, ``Evidence.jetway_ground``): exterior rings
     #: of the pavement a terminal pad took in over its jetways.
     jetway_ground: tuple[tuple[XY, ...], ...] = ()
@@ -241,6 +244,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     """:func:`classify`'s body, ``laps.section`` at each section."""
     pad_min = law.tables.structures.building_pad.min_area_m2
     laps.section("evidence")
+    airport = off_the_banks(airport, law)
     ev = build_evidence(airport, rules, pad_min, law, cache)
     laps.section("sources")
     sources, cut_polys = classify_sources(airport, ev, rules, law)
@@ -334,7 +338,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     # it is its own face and is kinded by evidence — never dissolved into
     # the page it merely touches (``sources.object_body_cuts``).
     obj_cuts = object_body_cuts(ev, region)
-    src_cuts = src_cuts + obj_cuts
+    src_cuts = src_cuts + obj_cuts + line_parts(ev.under_bridges.boundary.intersection(region))
     stats["object_body_cuts"] = len(obj_cuts)
     faces = _slice(region, taxi_parts, truck_parts, spurs + src_cuts, rules)
     stats["slice_faces"] = len(faces)
@@ -348,6 +352,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     pav_tree = STRtree([g for _i, g in ev.pavement_polys])
     pav_of = dict(ev.pavement_polys)
     start_tree = startup_tree(airport)     # 1300 startups + helipads (#2324)
+    stand_tree = startup_tree(airport, mapped=True)     # what a road never holds
     scored: list[tuple[Polygon, str, str, str | None, dict, bool]] = []
     through = _through_routes(ev, rules) if prox is not None else []
     corridors = _route_corridors(through, ev, rules) if prox is not None else None
@@ -359,6 +364,10 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     from .ribbon_mint import _ribbon_ways  # lazy: it imports this module
     road_lines += [ln for _w, ln in _ribbon_ways(airport, rules)]
     road_tree = STRtree(road_lines) if road_lines else None
+    route_tree = STRtree([c.line for c in ev.taxi_chains]) if ev.taxi_chains else None
+    public = frozenset(law.tables.emit.road_profile.public_classes)
+    public_tree = STRtree([LineString(w.points) for w in airport.osm_ways
+                           if w.tags.get("highway") in public and len(w.points) > 1])
     shoulders: list[tuple[Polygon, _t.Any, float, str]] = []
     # §43 AN APRON ENDS AT ITS MOUTH: a WORKLIST, not a plain loop — an
     # apron-candidate face that turns out to hold a neck is cut at the
@@ -384,6 +393,30 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
             _ends.update(end_area_lengths(airport, law))
         rw = next(r for r in airport.runways if r.id == bp[0])
         return _ends.get(rw.id, (0.0, 0.0))[0 if rw.ends[0].name == bp[1] else 1]
+
+    def _blast_pad(face: Polygon, bp: tuple[str, str]) -> None:
+        """``face`` past runway end ``bp``: no cell, or the end's turn pad."""
+        # #2286: at an end no taxiway reaches, within its end area
+        # it is a turn pad, the runway's
+        rw = next(r for r in airport.runways if r.id == bp[0])
+        turn = not taxi_reaches_end(rw, bp[1], [c.line for c in ev.taxi_chains])
+        pads, rest = end_pad_split(face, rw, bp[1], _end_len(bp) if turn else 0.0,
+                                   rules.cells.min_area_m2,
+                                   turn and widened(face, rw, rules.cells.on_tol_m))
+        shoulders.extend((p, rw, 0.0, _ref_for(p, pav_tree, ev)) for p in pads)
+        stats["end_pads"] = stats.get("end_pads", 0) + len(pads)
+        if rest:
+            stats["blast_pads"] = stats.get("blast_pads", 0) + 1
+            notes.append(f"blast pad past {bp[0]} end {bp[1]}: "
+                         f"{sum(q.area for q in rest):.0f} m2 follows the DEM (#1332)")
+
+    def _roads_in(face: Polygon):
+        """The mapped roads' own ground in ``face``."""
+        return unary_union([road_lines[int(j)].buffer(
+            0.5 * rules.service.road_width_m, cap_style="flat") for j in (
+                () if road_tree is None else road_tree.query(face, predicate="intersects"))])
+
+    taxiways = unary_union([f for f in faces if _touching(f, taxi_tree, taxi_parts, rules)])
     stats["apron_necks"] = 0
     qi = 0
     while qi < len(queue):
@@ -391,23 +424,22 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         qi += 1
         # #1332 (owner 2026-11-04): pavement past a runway end with no
         # declared overrun is a blast pad that follows the DEM — no cell
-        if not neck_ev and not _touching(face, taxi_tree, taxi_parts, rules) \
-                and not _touching(face, truck_tree, truck_parts, rules):
-            bp = blast_pad_end(face, airport.runways, law, rules.cells.on_tol_m)
+        if not neck_ev and not _touching(face, taxi_tree, taxi_parts, rules):
+            bp = None if _touching(face, truck_tree, truck_parts, rules) else \
+                blast_pad_end(face, airport.runways, law, rules.cells.on_tol_m)
             if bp is not None:
-                # #2286: at an end no taxiway reaches, within its end area
-                # it is a turn pad, the runway's
-                rw = next(r for r in airport.runways if r.id == bp[0])
-                turn = not taxi_reaches_end(rw, bp[1], [c.line for c in ev.taxi_chains])
-                pads, rest = end_pad_split(face, rw, bp[1], _end_len(bp) if turn else 0.0,
-                                           rules.cells.min_area_m2,
-                                           turn and widened(face, rw, rules.cells.on_tol_m))
-                shoulders += [(p, rw, 0.0, _ref_for(p, pav_tree, ev)) for p in pads]
-                stats["end_pads"] = stats.get("end_pads", 0) + len(pads)
-                if rest:
-                    stats["blast_pads"] = stats.get("blast_pads", 0) + 1
-                    notes.append(f"blast pad past {bp[0]} end {bp[1]}: "
-                                 f"{sum(q.area for q in rest):.0f} m2 follows the DEM (#1332)")
+                _blast_pad(face, bp)
+                continue
+            # ... and one on a page that runs on as shoulder strips: each
+            # piece is judged on its own, a narrow one as a strip
+            narrow = rules.lot.narrow_road_width_m
+            cut = pads_of(face, airport.runways, law, rules.cells.on_tol_m, narrow, taxiways)
+            for q, pad_bp in cut:
+                _blast_pad(q, pad_bp)
+            if cut:
+                rest = face.difference(unary_union([q for q, _bp in cut]))
+                queue.extend((p, {PAGE_PIECE_KEY: float(k)}) for p, k in page_pieces(
+                    rest, narrow, rules.cells.min_area_m2))
                 continue
         # §40 (1): pavement running along a runway ring IS the runway's
         # shoulder — decided before every other rung, and out of the
@@ -456,6 +488,13 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                 shoulders.append((face, sh[0], sh[1],
                                   _ref_for(face, pav_tree, ev)))
                 continue
+            strip = _source_for(face, cut_tree, cut_ids, cut_polys, src_of)
+            if strip is not None and strip.cls == "strip":
+                # a road-narrow page goes on round the infield and its
+                # taxiways: the runway's is what runs along the runway
+                slab = next(p for r, p, _b in rw_edges if r is sh[0])
+                band = band.intersection(slab.buffer(rules.lot.narrow_road_width_m,
+                                                     join_style="mitre"))
             inside = face.intersection(band)
             outside = face.difference(band)
             # §40 (6) (2) THE SHOULDER STOPS AT A TAXIWAY ENTRANCE (owner
@@ -491,9 +530,18 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                 stats["shoulder_band_beyond_m2"] = \
                     stats.get("shoulder_band_beyond_m2", 0.0) \
                     + sum(p.area for p in beyond)
-                for p in beyond:
+                # (a page a runway's shoulder is on is no road page: its rest
+                # is judged piece by piece -- KPHX ``pav213``, 42,068 m2: the
+                # paved shoulder inside a taxiway's curve and, on the same
+                # page, the perimeter road)
+                pieces = [(p, {}) for p in beyond] if strip is None or strip.cls != "strip" \
+                    or not kept else [(p, {PAGE_PIECE_KEY: float(k)}) for q in beyond
+                                      for p, k in page_pieces(
+                                          q, rules.lot.narrow_road_width_m,
+                                          rules.cells.min_area_m2, _roads_in(q))]
+                for p, mark in pieces:
                     queue.append((p, dict(neck_ev, shoulder_beyond_band=1.0,
-                                          shoulder_band_of=sh[0].id)))
+                                          shoulder_band_of=sh[0].id, **mark)))
                 continue
             # NOTHING of the cell is inside the band: it was never the
             # runway's at all.  The whole face goes back on the worklist
@@ -508,11 +556,13 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         if src is not None:
             # A STRIP is the road, a LOT the lot (owner 2026-09-04j): its
             # own face, cut at its boundary, no chain question to ask.
-            evid = {"area_m2": face.area, "n_taxi": 0, "kind": src.cls}
+            narrow_piece = neck_ev.get(PAGE_PIECE_KEY)
+            cls = src.cls if narrow_piece is None else "strip" if narrow_piece else "lot"
+            evid = {"area_m2": face.area, "n_taxi": 0, "kind": cls}
             evid.update(src.as_evidence())
             evid.update(neck_ev)       # a §43 piece keeps its mark here too
             role = "service_road"
-            if src.cls != "strip":
+            if cls != "strip":
                 # a LOT only on evidence, else the default road (owner
                 # 2026-11-26T23:48Z; ``classify/lot_evidence``)
                 role, why = unclassified_groundside_role(
@@ -607,14 +657,26 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         # A §43 ARM piece the ladder reads as a corridor is offered once
         # too (#1900, RULINGS 2026-11-11d/e: the road leg of a taxiway arm
         # is the road only beside its road); a road-arm product never is
-        offered = not neck_ev or (neck_ev.get("neck_cut")
-                                  and neck_ev.get("neck_kind") == "arm"
-                                  and not neck_ev.get("corridor_road_arm")
-                                  and not neck_ev.get("corridor_road_arm_parent"))
-        if kind == "corridor" and not apron_refused and offered \
-                and road_tree is not None:
-            near = [road_lines[int(j)] for j in road_tree.query(face)]
-            arms = road_arms(face, [c.line for c in taxi], near, rules) \
+        # RULINGS 2026-11-10l at KDFW (2026-12-23m): every page is offered
+        # once, a neck piece and one no taxi centreline touches included, for
+        # its road runs; the whole-piece verdicts stay a corridor page's
+        offered = not neck_ev.get("corridor_road_arm") \
+            and not neck_ev.get("corridor_road_arm_parent")
+        # (and the pavement under a taxiway bridge: no taxiway, no apron)
+        below = ev.under_bridges.contains(face.representative_point())
+        if (is_neck or below or kind in ("corridor", "junction")) and not apron_refused \
+                and offered and road_tree is not None:
+            near = [road_lines[int(j)] for j in road_tree.query(
+                face.buffer(rules.apron.arm_road_max_width_m / 2.0))]
+            arms = road_arms(
+                face, [c.line for c in taxi], near, rules,
+                pavement=ev.pavement_union,
+                routes=[ev.taxi_chains[int(j)].line for j in route_tree.query(
+                    face, predicate="dwithin",
+                    distance=rules.junction.route_territory_half_width_m)]
+                if route_tree is not None else [],
+                runs_only=kind != "corridor" or bool(
+                    neck_ev and neck_ev.get("neck_kind") != "arm")) \
                 if near else []
             pieces = split_at_necks(face, arms, rules) if arms else []
             if len(pieces) > 1:
@@ -622,14 +684,25 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                     stats.get("corridor_road_arms", 0) + len(arms)
                 stats["corridor_road_necks"] = stats.get(
                     "corridor_road_necks", 0) + sum(a.kind == "neck" for a in arms)
+                # what an all-road neck leaves between and beside its runs is
+                # that road's too: no taxi centreline within the route
+                # territory, no stand (RULINGS 2026-11-10l)
+                left_road = {"corridor_road_arm": 1.0, "neck_road_beside": 1.0}
+                near_route = rules.junction.route_territory_half_width_m
                 for p, arm in pieces:
-                    n = max(arms, key=lambda q: q.polygon.intersection(p).area)
-                    queue.append((p, {
-                        "neck_cut": 1.0, "neck_kind": n.kind,
-                        "neck_width_m": n.width_m, "neck_length_m": n.length_m,
-                        "corridor_road_arm": 1.0,
-                        **({"neck_road_beside": 1.0} if n.road_beside else {})}
-                        if arm else dict(neck_ev, corridor_road_arm_parent=1.0)))
+                    if arm:
+                        n = max(arms, key=lambda q: q.polygon.intersection(p).area)
+                        queue.append((p, {
+                            "neck_cut": 1.0, "neck_kind": n.kind,
+                            "neck_width_m": n.width_m, "neck_length_m": n.length_m,
+                            "corridor_road_arm": 1.0,
+                            **({"neck_road_beside": 1.0} if n.road_beside else {})}))
+                    elif is_neck and not _holds_startup(p, start_tree) and (
+                            route_tree is None or not len(route_tree.query(
+                                p, predicate="dwithin", distance=near_route))):
+                        queue.append((p, dict(neck_ev, **left_road)))
+                    else:
+                        queue.append((p, dict(neck_ev, corridor_road_arm_parent=1.0)))
                 continue
         already_cut = bool(neck_ev.get("neck_cut")
                            or neck_ev.get("neck_new_apron"))
@@ -654,7 +727,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
             evid = dict(evid, **neck_ev, kind=kind, neck_apron_cover=cover)
         elif neck_ev:
             evid = dict(evid, **neck_ev)
-        if kind == "apron" and not taxi and truck and not _holds_startup(face, start_tree):
+        if kind == "apron" and not taxi and (truck or below) \
+                and not _holds_startup(face, start_tree):
             kind = "service"           # a stand (1300) makes it apron, not service territory
         if kind == "service":
             role = "service_junction"
@@ -676,10 +750,18 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         # read against the free-road width, not the 12 m cap (`_road_wide`)
         if is_neck and (neck_ev.get("neck_kind") == "arm"
                         or neck_ev.get("corridor_road_arm")) and not taxi \
-                and not _holds_startup(face, start_tree) and \
+                and not _holds_startup(face, stand_tree) and \
                 _road_wide(neck_ev, rules):
             role = "service_road"
             evid = dict(evid, arm_road=1.0)
+            stats["arm_roads"] = stats.get("arm_roads", 0) + 1
+        elif role == "junction" and not taxi and not _holds_startup(
+                face, stand_tree) and _carries_public_road(face, public_tree, route_tree, rules):
+            # a public road is one whatever its width: a toll plaza (KDFW
+            # 32.86628, -97.04004: 12 lanes, 907 m from a taxi route)
+            role = "service_road"
+            evid = dict(evid, arm_road=1.0, corridor_road_arm=1.0, neck_road_beside=1.0,
+                        public_road=1.0)
             stats["arm_roads"] = stats.get("arm_roads", 0) + 1
         letter = None
         if role in TAXI_FAMILY:
@@ -756,12 +838,20 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                     scored.append((part, rest, ref, None,
                                    dict(tev, near_route=0.0), net))
             continue
-        if role == "junction" and is_neck and prox is not None:
+        neck = role == "junction" and is_neck
+        if (neck or role in TAXI_FAMILY and taxi
+                and not evid.get("shoulder_beyond_band")) and prox is not None:
             # owner sim read 2026-11-19 (ELLX pav47): a neck's road leg
             # beyond its taxi routes' territory is the road (``neck_road``)
-            territory = _route_territory(face, prox, corridors, rules)[0]
+            # (and an arm of a corridor's page, past every taxi centreline;
+            # what a runway's shoulder band leaves is no arm)
+            territory = _route_territory(face, prox, corridors, rules)[0] \
+                if neck else unary_union([c.line for c in taxi]).buffer(
+                    rules.junction.route_territory_half_width_m)
+            # (a stand lane is no through route: what it runs on is no road)
             keep, roads = road_beyond_routes(
-                face, territory, rules, lambda p: _holds_startup(p, start_tree))
+                face, territory, rules, lambda p: _holds_startup(p, stand_tree) or bool(
+                    _touching(p, taxi_tree, taxi_parts, rules)), not neck)
             if roads:
                 stats["neck_roads"] = stats.get("neck_roads", 0) + len(roads)
                 for part, w in roads:
@@ -939,7 +1029,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         rejoin_unsplit,
         split_at_fences,
     )
-    from .storey_edge import arm_storeys, knife_storeys, storey_band
+    from .storey_edge import OwnGround, arm_storeys, knife_storeys, storey_band
     fences = fence_lines(airport, rules)
     fence_cut = split_at_fences(final, fences, EDGE_CANDIDATES, rules,
                                 born_airside_pages(final, law))
@@ -956,7 +1046,9 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                           to_xy=None if airport.frame is None else airport.frame.entry(),
                           fences=fence_band(fences, rules), stands=stands,
                           access_cuts=access_cuts,
-                          taxi_routes=[c.line for c in ev.taxi_chains])
+                          taxi_routes=[c.line for c in ev.taxi_chains],
+                          ground=OwnGround(airport, law), ways=road_lines,
+                          buildings=[p for _r, p in ev.pads])
     stats["storey_lots"] = knife_storeys(final, storey_cuts, law,
                                          rules.cells.min_area_m2, band)
     # RULINGS 2026-11-13aa (1): a pad under an upper storey keeps its road
@@ -964,7 +1056,14 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     stats["fence_split_faces"] = rejoin_unsplit(final, fence_cut, {**storey_cuts, **access_cuts})
     laps.section("reachability")
     # ── 19ag: pavement aircraft cannot reach is groundside (#808) ───
-    from .reachability import unreachable_aprons
+    from .car_lot import structures
+    from .reachability import Bounds, unreachable_aprons
+    bounds = Bounds(road_lines, [c.line for c in ev.road_chains if c.aisle],
+                    [p for _i, p in ev.parking_polys],
+                    polygon_parts(unary_union([p for _r, p in ev.pads] + [
+                        structures(airport), *(getattr(getattr(
+                            airport, "authored_ground", None), "outlines", None) or ())])),
+                    [ln.buffer(rules.cells.on_tol_m) for _i, ln in fences])
     stats.update(unreachable_aprons(final, [p for _rw, p in ev.runway_polys], law,
                                     rules, [s.xy for s in airport.startups],
                                     helipads=helipad_rings(airport), slice_beyond=True,
@@ -972,7 +1071,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                                            if c.side == "airside" and c.role != "building"],
                                     letters=[c.code_letter for c in cells
                                              if c.role in TAXI_FAMILY],
-                                    ground=aircraft_ground(airport, law)))
+                                    ground=aircraft_ground(airport, law), bounds=bounds,
+                                    surface=OwnGround(airport, law)))
     # ── the taxiway letter where the 1202 route states none: the chains
     # were lettered by ``build_evidence``; a face no
     # lettered chain reaches takes its lettered neighbours' (master
@@ -1089,13 +1189,15 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     # Q269 (a) (issue #1633, RULINGS 2026-10-28t): EVERY road-family cell
     # is CUT BACK at a retaining wall's faces, here, once — the footprint
     # and the far side are never its (``classify/wall_cutback``)
-    from ..law.tables import road_family_roles
+    from ..law.tables import family, road_family_roles
     from ..airport.walled_plate import body_plan
     from .wall_cutback import cut_lines_at_walls, cut_roads_at_walls
     _walls = tuple(getattr(airport, "retaining_walls", ()) or ())
     cells, _wstats = cut_roads_at_walls(cells, frozenset(road_family_roles(law)),
                                         _walls, rules.cells.min_area_m2,
-                                        snap_margin_m(law), body_plan(airport))
+                                        snap_margin_m(law), body_plan(airport),
+                                        frozenset(road_family_roles(law)).difference(
+                                            family(law, "road_cross_section").roles))
     stats.update(_wstats)
     # RULINGS 2026-12-09g: a groundside page between the airside and a portal
     # in a cut is the tunnel's deck; it ends at the portal's back face
@@ -1540,7 +1642,7 @@ def _cut_lines(ev: Evidence, region, rules: Rules,
             src_cuts += line_parts(LineString(ring.coords).intersection(near))
     truck_parts = []
     for c in ev.truck_chains:
-        for ln in _free_road_parts(c.line, ev.pavement_union, rules):
+        for ln in free_road_parts(c.line, ev.pavement_union, rules):
             g = ln.intersection(region)
             if not src_u.is_empty:
                 g = g.difference(src_u)
@@ -1570,54 +1672,17 @@ def _road_wide(neck_ev, rules: Rules) -> bool:
     return w <= rules.apron.arm_road_max_width_m
 
 
-def _free_road_parts(line: LineString, pavement_union, rules: Rules
-                     ) -> list[LineString]:
-    """The sub-segments of a ground route that are COMPLETELY FREE
-    (owner ruling 2026-07-27): stations where the pavement cross-section
-    is at most ``free_max_width_m`` wide (the pavement IS the road) or
-    absent.  A station inside wider pavement is the apron's road and
-    never cuts (v1 ``free_road_subsegments``, width-only fallback)."""
-    sv = rules.service
-    if line.length < sv.sample_step_m:
-        return [line]
-    half = sv.free_max_width_m
-    # the cross-sections reach ``half``: the airport's whole pavement is
-    # overlaid once per road, never once per station
-    beside = pavement_union.intersection(line.buffer(half + 1.0))
-    n = max(2, int(line.length // sv.sample_step_m) + 1)
-    ds = [line.length * k / (n - 1) for k in range(n)]
-    free: list[bool] = []
-    for d in ds:
-        p = line.interpolate(d)
-        q = line.interpolate(min(line.length, d + 0.5))
-        r = line.interpolate(max(0.0, d - 0.5))
-        dx, dy = q.x - r.x, q.y - r.y
-        L = math.hypot(dx, dy) or 1.0
-        nx, ny = -dy / L * half, dx / L * half
-        xs = LineString([(p.x - nx, p.y - ny), (p.x + nx, p.y + ny)]
-                        ).intersection(beside)
-        if xs.is_empty:
-            free.append(True)
-            continue
-        piece = 0.0
-        for g in (xs.geoms if hasattr(xs, "geoms") else [xs]):
-            if g.geom_type == "LineString" and g.distance(p) < 0.6:
-                piece = max(piece, g.length)
-        free.append(piece < 2 * half - 1e-6 and piece <= sv.free_max_width_m)
-    out: list[LineString] = []
-    k = 0
-    while k < n:
-        if not free[k]:
-            k += 1
-            continue
-        j = k
-        while j + 1 < n and free[j + 1]:
-            j += 1
-        a, b = ds[k], ds[j]
-        if b - a >= sv.min_run_m:
-            out.append(shapely.ops.substring(line, a, b))
-        k = j + 1
-    return out
+def _carries_public_road(face: Polygon, public: STRtree, routes: STRtree | None,
+                         rules: Rules) -> bool:
+    """Whether ``face`` is a mapped public road's pavement: one runs through it
+    (``[lot] through_min_fraction`` of its half-perimeter) and no taxi route
+    comes within the route territory of it."""
+    if routes is not None and len(routes.query(
+            face, predicate="dwithin", distance=rules.junction.route_territory_half_width_m)):
+        return False
+    return sum(public.geometries[int(j)].intersection(face).length
+               for j in public.query(face, predicate="intersects")
+               ) >= rules.lot.through_min_fraction * 0.5 * face.length
 
 
 def _through_routes(ev: Evidence, rules: Rules) -> list[Chain]:
@@ -1927,15 +1992,19 @@ def _runway_shoulder(face: Polygon, rw_edges, rules: Rules):
         # own ground falls — LERM aborted the +40-004 tile with 43
         # `runway_transverse` rows at the shoulder cap.  MEASURED: HECA
         # and VHHH shoulders wrap 0.01-0.55 of their runway's ring,
-        # LERM's false one 1.00.
+        # LERM's false one 1.00.  A NARROW ring is one (#2281,
+        # ``classify/wrap_page``: no deeper than half the slab's width;
+        # KDFW ``pav1246``, an 8 m strip all round 13L/31R).
         ring = poly.exterior.length
-        if wrap_max > 0.0 and ring > 0.0 and shared > wrap_max * ring:
+        if wrap_max > 0.0 and ring > 0.0 and shared > wrap_max * ring \
+                and not narrow_along(face, poly, float(rw.width_m), shared):
             continue
         # THE SHOULDER IS A RIBBON (`runway_shoulder_max_depth_m`): mean
         # depth off the runway edge = area / shared length, the corridor
         # width test re-anchored on the runway ring.  A big page welded
         # to a runway for 100 m is not a shoulder.
-        if depth_max > 0.0 and face.area > depth_max * shared:
+        if depth_max > 0.0 and face.area > depth_max * shared \
+                and not narrow_along(face, poly, float(rw.width_m), shared):
             continue
         if best is None or shared > best[1]:
             best = (rw, shared)
@@ -2005,7 +2074,7 @@ def _kind(face: Polygon, taxi: list[Chain], rules: Rules
     evid["width_m"] = width
     if width <= rules.corridor.max_width_m:
         evid["kind"] = "corridor"
-        return "corridor", max(taxi, key=lambda c: c.line.length), evid
+        return "corridor", max(taxi, key=lambda c: c.whole.length), evid
     if face.area <= rules.junction.max_area_m2:
         evid["kind"] = "junction"
         return "junction", None, evid
@@ -2023,7 +2092,7 @@ def _kind(face: Polygon, taxi: list[Chain], rules: Rules
 def _subrole(axis: Chain, ev: Evidence, rules: Rules) -> str:
     """Corridor sub-role from the axis' geometry against the runways."""
     ts = rules.taxi_subrole
-    (ax, ay), (bx, by) = axis.line.coords[0], axis.line.coords[-1]
+    (ax, ay), (bx, by) = axis.whole.coords[0], axis.whole.coords[-1]
     L = math.hypot(bx - ax, by - ay)
     if L < 1e-6:
         return "cross_connector"

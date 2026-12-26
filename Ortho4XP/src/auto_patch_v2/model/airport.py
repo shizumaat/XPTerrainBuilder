@@ -202,6 +202,9 @@ class TaxiEdge:
     one_way: bool
     is_runway: bool
     width_class: str | None
+    #: ``""`` the pack's author, ``"global"`` X-Plane's own version of the
+    #: airport (``airport/borrow.taxi_sizes``)
+    size_source: str = ""
 
 
 @_dc.dataclass(frozen=True)
@@ -388,6 +391,9 @@ class SceneryPack:
     #: serving a Global Airports block, ``airport/object_pack``, #1630);
     #: ``""`` = the folder two levels above ``apt_dat_path``
     root: str = ""
+    #: what the taxiway sizes read of X-Plane's own airport
+    #: (``airport/borrow.size_stamp``; ``""``: the pack states every size)
+    taxi_size_stamp: str = ""
 
     @property
     def pack_root(self) -> str:

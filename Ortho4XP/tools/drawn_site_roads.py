@@ -5,8 +5,8 @@ bars A-2 / A-3 / B-3 / B-4): THE ROADS X-PLANE DRAWS at a site.
 road NETWORK, in X-Plane's load order (``scenery_packs.ini``, highest
 first; the X-Plane global scenery last), with the airport pack read from
 the ``--pack`` folder given (the copy a lane wrote), and drops a pack's
-segments where a HIGHER pack's ``sim/exclude_net`` box covers them (what
-X-Plane does).  Each segment within a site's radius is sampled every
+segment with a point in a HIGHER pack's ``sim/exclude_net`` box (what
+Laminar documents: ``airport/exclusion``).  Each segment within a site's radius is sampled every
 :data:`STEP_M` metres:
 
 * its LEVEL (the junction stacking level, X-Plane's "0 on the ground, 1,
@@ -22,12 +22,14 @@ near a generated chain.  Nothing is written.
 """
 from __future__ import annotations
 
-import glob
 import math
 import os
 
 import numpy as np
-from auto_patch_v2.airport.dsf_segments import read_segments
+import O4_DSF_Header as DSFH
+import O4_Overlay_Pack as OP
+from auto_patch_v2.airport.dsf_segments import network_dsfs, read_segments
+from auto_patch_v2.airport.exclusion import boxed
 
 __all__ = ["STEP_M", "network_dsfs", "read_segments", "road_samples", "print_roads"]
 
@@ -36,48 +38,23 @@ STEP_M = 2.0
 _K_LAT = 111320.0
 
 
-def network_dsfs(custom_scenery: str, tile: str, packs=()) -> list[tuple[str, str]]:
-    """``(pack name, DSF)`` of every enabled pack with a DSF on ``tile``,
-    load order, the global scenery last; a pack named in ``packs`` (a
-    folder: the lane's written copy) is read from there."""
-    import O4_Scenery_Packs as SP
-    over = {os.path.basename(p.rstrip("/")): p for p in packs}
-    out = []
-    for name in SP.load_order(custom_scenery):
-        root = over.get(name, os.path.join(custom_scenery, name))
-        got = sorted(glob.glob(os.path.join(root, "Earth nav data", "*", f"{tile}.dsf")))
-        if got:
-            out.append((name, got[0]))
-    xp = os.path.dirname(custom_scenery.rstrip("/"))
-    for g in sorted(glob.glob(os.path.join(xp, "Global Scenery", "*", "Earth nav data", "*",
-                                           f"{tile}.dsf"))):
-        out.append((os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(g)))), g))
-    return out
-
-
-def _inside(lon: float, lat: float, boxes) -> bool:
-    return any(b[0] <= lon <= b[2] and b[1] <= lat <= b[3] for b in boxes)
-
-
-def road_samples(site, dsfs, tool: str, work: str, mesh, over=None) -> list[dict]:
+def road_samples(site, dsfs, mesh, over=None) -> list[dict]:
     """Every drawn road sample within ``site``'s radius (module doc);
     ``over(lats, lons)`` the highest hard object surface there (``nan``
     for none)."""
-    from auto_patch_v2.airport.dsf_write import dump
     kx = _K_LAT * math.cos(math.radians(site.lat))
     r = max(site.radius_m, 1.0)
     box = (site.lon - r / kx, site.lat - r / _K_LAT, site.lon + r / kx, site.lat + r / _K_LAT)
     higher: list = []
     out: list[dict] = []
     for name, dsf in dsfs:
-        txt = os.path.join(work, f"roads_{abs(hash(dsf))}.txt")
-        if not os.path.isfile(txt):
-            try:
-                dump(dsf, txt, tool)
-            except Exception:                        # an unreadable DSF draws nothing
-                continue
-        segs, excl = read_segments(txt, box)
+        try:
+            segs = read_segments(dsf, box)
+        except (OSError, ValueError):                # an unreadable DSF draws nothing
+            continue
         for net, sub, pts in segs:
+            if boxed(np.array([q[:2] for q in pts]), higher).any():
+                continue
             lv = max(pts[0][2] or 0.0, pts[-1][2] or 0.0)
             for (lo0, la0, _a), (lo1, la1, _b) in zip(pts[:-1], pts[1:], strict=True):
                 d = math.hypot((lo1 - lo0) * kx, (la1 - la0) * _K_LAT)
@@ -86,11 +63,9 @@ def road_samples(site, dsfs, tool: str, work: str, mesh, over=None) -> list[dict
                     lo, la = lo0 + f * (lo1 - lo0), la0 + f * (la1 - la0)
                     if math.hypot((lo - site.lon) * kx, (la - site.lat) * _K_LAT) > r:
                         continue
-                    if _inside(lo, la, higher):
-                        continue
                     out.append({"pack": name, "net": os.path.basename(net), "subtype": sub,
                                 "level": int(lv), "lat": round(la, 7), "lon": round(lo, 7)})
-        higher += excl
+        higher += OP.exclusion_boxes(DSFH.dsf_property_pairs(dsf), "sim/exclude_net")
     if out:
         lats = np.array([q["lat"] for q in out])
         lons = np.array([q["lon"] for q in out])

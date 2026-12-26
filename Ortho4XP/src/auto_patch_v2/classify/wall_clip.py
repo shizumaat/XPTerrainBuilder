@@ -15,13 +15,13 @@ pavement's edge, the sliver stayed at the upper level and an 8.13 m
 WHICH WALLS: the wall-class components that RETAIN THEIR OWN HEIGHT
 (``airport/wall_class``: slender, standing on the ground, the ground
 stepping across them by their height) and retain more than
-``[service] retaining_wall_clear_step_m`` — the owner's clear elevation
-step, "more than 2 m of elevation change in less than 3 m" (20ba): the
-wall itself is the change, a vertical one.  A wall-shaped part with no
-step across it does not cut (20ax's same-elevation case: no witness in
-the geometry tells a retaining wall standing on level ground from any
-other wall-shaped part, and cutting every facade would split every
-apron a building fronts).
+``[service] retaining_wall_level_m`` — the owner's noticeable elevation
+difference (20ax: "treat it as a retaining wall and the pavement on
+either side should be at different levels"): the wall itself is the
+change, a vertical one.  A wall-shaped part with no step across it does
+not cut (20ax's same-elevation case: no witness in the geometry tells a
+retaining wall standing on level ground from any other wall-shaped part, and
+cutting every facade would split every apron a building fronts).
 
 WHICH PAVEMENT: every source polygon, the pack's own and the borrowed
 alike (20ax supersedes the spec's "borrowed only" default).  Called from
@@ -57,13 +57,11 @@ import typing as _t
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+from ..airport.wall_sides import overhang
 from ..geom.parts import polygon_parts_with_area
 
 __all__ = ["CuttingWall", "clip_at_walls", "cutting_walls"]
 
-#: the last metre of a side band: pavement reaching into it runs on past
-#: the band (it is not an overhang)
-_OUTER_M = 1.0
 _EPS_M2 = 1e-6
 
 
@@ -81,7 +79,7 @@ def cutting_walls(airport, walls: _t.Iterable, cfg) -> list[CuttingWall]:
     """Every wall that cuts pavement (module doc, WHICH WALLS) with its
     side bands; ``cfg`` is ``classify/rules.toml``'s ``[service]``."""
     from ..airport.wall_class import retaining_sides
-    step = float(cfg.retaining_wall_clear_step_m)
+    step = float(cfg.retaining_wall_level_m)
     out = []
     for w in walls:
         held = float(getattr(w, "retained_m", 0.0) or w.height_m)
@@ -93,29 +91,6 @@ def cutting_walls(airport, walls: _t.Iterable, cfg) -> list[CuttingWall]:
             airport, w, cfg, float(cfg.retaining_wall_step_min_fraction) * held)
         out.append(CuttingWall(unary_union(w.pieces), up, lo, ring))
     return out
-
-
-def _overhang(g, cw: CuttingWall):
-    """The part of ``g`` (the footprint already out) that is an overhang
-    across ``cw`` (module doc, step 2), or ``None`` for a two-level
-    polygon; an empty Polygon when nothing overhangs."""
-    outer = cw.poly.buffer(cw.ring).difference(cw.poly.buffer(cw.ring - _OUTER_M))
-    parts = []
-    for band in (cw.upper, cw.lower):
-        if band.is_empty or not g.intersects(band):
-            parts.append((Polygon(), False))
-            continue
-        on = g.intersection(band)
-        runs_on = g.intersection(band.intersection(outer)).area > _EPS_M2
-        parts.append((on, runs_on))
-    (up, up_on), (lo, lo_on) = parts
-    if up_on and lo_on:
-        return None
-    if up_on:
-        return lo
-    if lo_on:
-        return up
-    return up if up.area < lo.area else lo
 
 
 def clip_at_walls(polys: _t.Sequence[tuple[str, Polygon]],
@@ -141,7 +116,7 @@ def clip_at_walls(polys: _t.Sequence[tuple[str, Polygon]],
                 continue
             hit = True
             cut_g = cut_g.difference(cw.poly)
-            over = _overhang(cut_g, cw)
+            over = overhang(cut_g, cw, cw.ring)
             if over is None:
                 stats["wall_clip_two_level"] += 1
             elif over.area > _EPS_M2:

@@ -29,11 +29,11 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "ChannelRamp",
            "profile_z", "deck_z_on_faces", "deck_reach", "deck_floor_z", "DECK_GROUND_REF",
            "DECK_APRON_REF", "is_deck_apron_ref",
-           "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "is_generated",
+           "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "AUTHOR_WITNESS", "is_generated", "is_carved",
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
-           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_DECK", "UNDER_ROAD",
-           "AUTHORED_CONTACT",
-           "authored_floor_of"]
+           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_ROAD",
+           "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BRIDGE_GEN", "MODELS_CONTACT",
+           "authored_floor_of", "on_pack_ground"]
 
 #: §45 (8) EMISSION: the channel's floor faces carry ``tunnel_trench``
 #: (already an ``emit/graded.FLOOR_ROLES`` member) and its banks the VOID
@@ -179,6 +179,10 @@ SKIRT_ROLE = "object_pad"
 #: them, ``constraints/object_floor`` pins them (#1903).
 OBJECT_FLOOR_REF = "object_floor:"
 OBJECT_FLOOR_WALL_REF = "object_floor_wall:"
+#: the generator of the levels a bridge's crest and cut state between the stages
+#: (``constraints/deck_floor_follow``), and the ruling of a level of the author's
+BRIDGE_GEN = "deck_floor_follow"
+AUTHORED_LEVEL = "authored_ground.level (RULINGS 2026-12-20b)"
 #: ... and what follows either on a face of a pack's authored ground
 #: (``airport/authored_ground``): the structure's number comes next.
 AUTHORED_MARK = "ag"
@@ -187,14 +191,33 @@ AUTHORED_MARK = "ag"
 #: (``[design] hard_conflict_ranks``), so the law conflicts §5a names relax it
 #: and nothing else does (msfs-terrain-schema2 §3)
 AUTHORED_CONTACT = "authored_ground.contact meets the pavement (msfs-terrain-schema2 §3)"
+#: ... and of a building of a pack that ships no ground (``Ground.stated``): it
+#: yields before every airside law, and the building follows
+#: (``constraints/agp_level.restand``)
+MODELS_CONTACT = "authored_ground.contact of a building read from its model"
 #: the kinds of its floors (``ObjectFloor.kind``): one pad or floor of it
-#: (``planar/object_floor_cells.authored_ground_cells``), and the ground
-#: under its deck where no floor of the file lies (a ceiling, never a fill)
+#: (``planar/object_floor_cells.authored_ground_cells``)
 AUTHORED = "authored"
-UNDER_DECK = "under_deck"
 #: ... and our ground under a road surface the pack draws, at its limit
-#: (``geom.authored_ground.Ground.limits``)
+#: (``geom.authored_ground.Ground.limits``): a road of OURS, graded as any other,
+#: so its ref carries this and never the author's mark
 UNDER_ROAD = "under_road"
+
+
+def structure_said(row) -> "int | None":
+    """The structure of a pack's ground a level row (``Pin`` | ``Band``) speaks for."""
+    of = row.source.inputs[:1]
+    return int(of[0][len(OBJECT_FLOOR_REF + AUTHORED_MARK):].split(".")[0]) if of and of[
+        0].startswith(OBJECT_FLOOR_REF + AUTHORED_MARK) else None
+
+
+def with_structures_moved(rows: _t.Iterable, by: _t.Mapping[int, float]) -> tuple:
+    """The level rows ``rows``, those of a structure ``by`` moves by its metres."""
+    def moved(r, d):
+        return _dc.replace(r, z=r.z + d) if hasattr(r, "z") else _dc.replace(
+            r, lo=None if r.lo is None else r.lo + d, hi=None if r.hi is None else r.hi + d)
+    return tuple(r if (d := by.get(structure_said(r), 0.0)) == 0.0 else moved(r, d)
+                 for r in rows)
 
 
 def authored_floor_of(ref: str) -> "str | None":
@@ -204,6 +227,12 @@ def authored_floor_of(ref: str) -> "str | None":
         if ref.startswith(head + AUTHORED_MARK):
             return OBJECT_FLOOR_REF + ref[len(head):].split("#")[0]
     return None
+
+
+def on_pack_ground(ref: str) -> bool:
+    """Is the face ``ref`` the author's (:func:`authored_floor_of`), or ours under
+    a road surface the pack draws: cut whole by the map, whatever law grades it?"""
+    return authored_floor_of(ref) is not None or ref.startswith(OBJECT_FLOOR_REF + UNDER_ROAD)
 
 
 @_dc.dataclass(frozen=True)
@@ -664,6 +693,28 @@ class DeckBridge:
     #: object stage seats a wing at the mouth's zero plus the mouth's floor y
     #: (``airport/mouth_group``), so a reader of its walls reads it there
     wings: tuple = ()
+    #: where the supports of an AUTHOR's bridge stand (``planar/deck_generated.
+    #: author_decks``), and the height of the highest of their feet over the zero
+    #: ``bottom_y``, the lowest's, is over (:meth:`foot_level`)
+    feet: tuple = ()
+    foot_y: float = 0.0
+    #: ... and the mean of its ends' heights in the file with the structure they
+    #: move with (``PlanarMap.authored_shift``): ``top_a`` / ``top_b`` are over it
+    datum: tuple = ()
+
+    @property
+    def stated(self) -> bool:
+        """Its own supports state the ground under it."""
+        return not self.floor_min_m
+
+    def foot_level(self, top: float, road: float) -> float:
+        """The floor under a deck on supports whose ends stand at ``top``: the
+        ``road``'s own as surveyed there, between the lowest of their feet and the
+        highest.  Where they reach to more than one depth the deeper are footings,
+        in the ground
+        (MEASURED KDFW: piers 2 m under the walls' foot, the survey's road at
+        the walls'), and none hangs over it."""
+        return min(max(road, top - self.depth_m), top + self.foot_y)
 
     @property
     def depth_a(self) -> float:
@@ -1077,4 +1128,16 @@ GENERATED_WITNESS = "generated"
 def is_generated(db) -> bool:
     """A deck ``planar/deck_generated`` generated (no pack placement stands behind it)."""
     return getattr(db, "witness", "") == GENERATED_WITNESS
+
+
+#: ``DeckBridge.witness`` of a bridge the author of a pack's ground drew as a
+#: model (``geom/authored_ground.Ground.decks``)
+AUTHOR_WITNESS = "author"
+
+
+def is_carved(db) -> bool:
+    """A deck stage 1 solves its ends for as pavement and the carve then cuts
+    the ground under (``planar/deck_carve``): one of ours, or one of the author
+    of a pack's ground, whose two ends his model states."""
+    return getattr(db, "witness", "") in (GENERATED_WITNESS, AUTHOR_WITNESS)
 

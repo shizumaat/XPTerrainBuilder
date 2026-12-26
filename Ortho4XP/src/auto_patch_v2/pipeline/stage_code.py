@@ -22,9 +22,9 @@ The stage cache (#843, ``pipeline/front_cache.py``) reads them through
 :func:`runtime_digests`.  ``channels`` is the build's TARGET CHANNELS
 (``pipeline/prefix.py`` between the road profile and the shape stage: the
 runway chord, the taxi and apron trends, the EAT reach, the road ramps and
-the coverage join).  They are not cached — they run on every build — but
-the shape stage's record is keyed on what they are handed, so their code
-is part of the shape record's key.
+the coverage join) and the shifts of a pack's authored ground they start
+from.  The channels run inside the shape stage's record, whose key carries
+their code; the record named ``channels`` holds the shifts.
 
 THE BACK HALF (spec §4b.1, §4b.2; #843 step 9): one entry per constraint
 generator, ``constraints.<generator>``, entered at the generator's own
@@ -63,6 +63,7 @@ CLOSURE_PREFIXES: tuple[str, ...] = ("auto_patch_v2",)
 #: ``classify/__init__``), ``planar.build.build``, ``flat_site_read.verdict_for_build``,
 #: ``road_profile.preferred_road_z``, ``shapes.shape_stage``.
 ENTRY_MODULES: dict[str, tuple[str, ...]] = {
+    "authored_ground": ("auto_patch_v2.airport.authored_links",),
     "classify": ("auto_patch_v2.classify.roles", "auto_patch_v2.classify.rules"),
     "planar": ("auto_patch_v2.planar.build",),
     "flat_site": ("auto_patch_v2.airport.flat_site_read",),
@@ -1240,6 +1241,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.airport.shell_seat",
         "auto_patch_v2.airport.terrain_fill",
         "auto_patch_v2.geom.memo_scope",
+        "auto_patch_v2.geom.ramp_grade",
         "auto_patch_v2.geom.water_level",
         "auto_patch_v2.airport.tilt_float",
         "auto_patch_v2.airport.topology_cache",
@@ -3264,7 +3266,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     constraints.helipad model.helipad
     pipeline.registry_writes
     geom.deck_spans planar.deck_span_cut planar.route_lines
-    pipeline.late_view
+    pipeline.late_append
     geom.channel_declared planar.channel_ramp
     airport.cut_portal airport.cut_portal_seat
     airport.hung_wall_seat airport.wall_top
@@ -4210,9 +4212,15 @@ for _stage, _names in _GROWN_BRIDGES.items():
 _GROWN_CARVE = "geom.carve_profile model.deck_carve planar.deck_carve"
 for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_GROWN_CARVE)}))
-# lcarve2: the stage-2 airside held at the surface solved without the cut
-for _stage in ("solve", "late_cut", "late_solve", "emit"):
-    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("solve.stage_shadow")}))
+
+# ltaxisize (RULINGS 2026-12-23l): a taxiway's strip reads the survey's banks
+for _stage in ("planar", "solve", "late_cut", "late_solve"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("airport.lidar_breaks")}))
+
+# lbridgeend (2026-12-25): what counts as level ground at the end of his bridge
+for _stage in ("planar", "solve", "late_cut", "late_solve"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "airport.dsf_rows airport.underside_grid")}))
 
 # lcross20 (2026-11-20, one decision per crossing): the deck frame moved
 # into geom, the road decks' spans read by the planar cut, the pack bridge
@@ -4248,8 +4256,10 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage],
                                              *_mods("planar.frontage_roads")}))
     if "auto_patch_v2.airport.road_ways" in _mods_of:
-        # its carriageway corridors (``road_corridors``) read valid areas
-        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("geom.valid_area")}))
+        # its carriageway corridors (``road_corridors``) read valid areas, its
+        # pieces of a cut way take their numbers from the feeds' reader
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage],
+                                             *_mods("airport.osm geom.valid_area")}))
     if "auto_patch_v2.constraints.road_ramp" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage],
                                              *_mods("constraints.frontage_ramp "
@@ -4691,7 +4701,7 @@ for _stages, _names in (
         ("classify shapes constraints.assembly verify",
          "airport.road_descent geom.item_memo"),
         ("classify",
-         "geom.pad_base_slope geom.ramp_grade"),
+         "geom.pad_base_slope"),
         ("classify shapes constraints.assembly emit verify",
          "geom.pad_front geom.proportions"),
 ):
@@ -4718,12 +4728,13 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 # lane lretwall (RULINGS 2026-12-18c): ``constraints/road_ramp.wall_release``
 # bounds the rows through a structure's own wall (constraints/
 # structure_wall_step, which joins the walls to their tunnels through
-# constraints/structures)
+# constraints/structures) and levels a strip by constraints/pad_road_reach
 for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.constraints.road_ramp" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
             "constraints.structure_wall_step constraints.structures constraints.airside_floor "
-            "constraints.entrance_skirt constraints.survey_floor constraints.viaduct_floor")}))
+            "constraints.entrance_skirt constraints.survey_floor constraints.viaduct_floor "
+            "constraints.pad_road_reach constraints.gap_follow")}))
 # (found by lane lretwall: stale since the 12-18a S2 bridge rows) the
 # structure rows' reader and the records it reads; (1.0.630 landing) the
 # group identity merge the outline groups read (RULINGS 2026-12-18b (3),
@@ -4739,17 +4750,136 @@ for _stage in ("road_profile", "channels", "classify", "shapes", "planar", "jetw
 
 #: a pack's authored ground at its standing objects (``planar/author_pads``),
 #: read by the planar stage; the object floors' rows read its triangles
-#: (``geom/authored_ground``), a bent file (``airport/obj8_warp``) its links
+#: (``geom/authored_ground``)
 for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "planar.author_pads classify.sources")}))
-for _stage in ("shapes", "constraints.object_floor", "constraints.assembly", "road_profile",
-               "classify", "verify", "jetway_strip"):
+for _stage in ("shapes", "constraints.object_floor", "constraints.assembly"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
-        "geom.authored_ground geom.union_find")}))
+        "geom.authored_ground geom.exact geom.fixed_overlay geom.parts")}))
+CODE_MODULES["channels"] = tuple(sorted({*CODE_MODULES["channels"], *_mods("geom.fixed_overlay")}))
+for _stage in ("road_profile", "verify", "jetway_strip"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "geom.exact geom.parts geom.union_find")}))
+CODE_MODULES["classify"] = tuple(sorted({*CODE_MODULES["classify"], *_mods(
+    "geom.parts geom.union_find")}))
 
 # lspeed (2026-12-23): an apron's chords are judged once per face content
 # (``constraints/apron`` reads ``geom/item_memo``), wherever apron is read
 for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.constraints.apron" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.item_memo")}))
+
+# lcarve2a (2026-12-23): the steps along roads and rails (``verify/way_step``); his
+# pinned levels in the road network (``pipeline/connected_pavement`` reads
+# ``constraints/object_floor``)
+for _stage in ("verify", "emit"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "verify.way_step planar.grade_separation model.grade_separation")}))
+CODE_MODULES["solve"] = tuple(sorted({*CODE_MODULES["solve"], *_mods("constraints.object_floor")}))
+# ljoin (2026-12-23): the one cut path of every pack (``planar/build._pack_cuts``)
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(
+    "airport.entrance_front airport.hung_face airport.trench_objects "
+    "model.deck_withheld planar.deck_airside planar.deck_takeover")}))
+# lanchor2 (2026-12-23): his floor is pinned at the height of his contact with aircraft
+# pavement (``constraints/object_floor`` reads ``constraints/water_deck``)
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.constraints.object_floor" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
+            "constraints.geometry constraints.water_deck geom.exact")}))
+# the survey at many points has one reader (``geom.trend.dem_many``), which ``airport.dem`` uses
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.airport.dem" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.trend")}))
+
+# lloadonce (2026-12-24, #2487): the ground derived from a pack's file and models
+# (``airport/authored_links.derived``), entered by ``airport/load`` before the airport is
+CODE_MODULES["authored_ground"] = _mods("""
+    geom.fixed_overlay
+    airport airport.adapted_riders airport.agp_pieces airport.airside_deck_seat
+    airport.airside_floor airport.airside_group_seat airport.anchor_rule airport.apt_dat
+    airport.apt_edit airport.apt_flatten airport.authored_ground airport.authored_landing
+    airport.authored_links airport.authored_seat airport.backup_state airport.basin_ring
+    airport.basin_witness airport.below_grade_witness airport.borrow airport.bridge_approach
+    airport.bridge_axis airport.bridge_family airport.bridge_witness airport.bridged_ground
+    airport.bulk_geos airport.cluster_profile airport.connector_track airport.connector_warp
+    airport.contact airport.cut_deck_seat airport.cut_portal_seat airport.cut_rise
+    airport.deck_carry airport.deck_end_read airport.deck_family_contact
+    airport.deck_plane_ring airport.deck_plates airport.deck_profile airport.deck_riders
+    airport.deck_signature airport.deck_surface airport.deck_touch airport.deck_track_bend
+    airport.dem airport.dem_witness airport.drawn_anchor airport.dsf airport.dsf_rows
+    airport.entrance_seat airport.extension_cache airport.facade airport.file_hash
+    airport.file_readings airport.file_readings_code airport.file_verdict airport.flat_pack
+    airport.floor_rim airport.floor_split airport.footprint_carry
+    airport.footprint_connector airport.footprint_seats airport.footprint_unit
+    airport.footprint_view airport.frame_entry airport.free_bridge_seat airport.free_column
+    airport.free_line airport.ground_shell airport.group_identity airport.hanging_objects
+    airport.hung_rows airport.hung_wall_seat airport.interior_deck airport.isolated_seat
+    airport.level_base airport.line_bend airport.line_node_seat airport.line_object
+    airport.line_solidity airport.msl_feet airport.obj8 airport.obj8_band airport.obj8_clip
+    airport.obj8_drape airport.obj8_grade airport.obj8_memo airport.obj8_rest
+    airport.obj8_roof airport.obj8_split airport.obj8_warp airport.object_cut
+    airport.object_floor airport.object_pack airport.one_building airport.one_zero
+    airport.open_frame_seat airport.osm airport.outline_decks airport.outline_groups
+    airport.outline_links airport.outline_nodes airport.outline_support
+    airport.outline_track airport.outline_walls airport.own_ground_coarsen airport.pack
+    airport.pack_art airport.pack_choice airport.pack_ground airport.pack_health
+    airport.pack_health.light_records airport.pack_local airport.pack_partition
+    airport.pack_patch_witness airport.pack_terrain airport.pack_work airport.pad_block_seat
+    airport.part_readings airport.partition_cache airport.partition_code
+    airport.pavement_end_plate airport.pier_line airport.pit_decks airport.pit_frame
+    airport.placement_atom airport.placement_body airport.placement_boxes
+    airport.placement_carrier airport.placement_census airport.placement_cockpit
+    airport.placement_contact airport.placement_cut airport.placement_deck
+    airport.placement_family airport.placement_file airport.placement_geom
+    airport.placement_leaves airport.placement_motion airport.placement_plan
+    airport.placement_read airport.placement_record airport.placement_seams
+    airport.placement_seat_tilt airport.placement_targets airport.pool airport.pool_memory
+    airport.pool_slots airport.rebake_plan airport.relief_skin airport.ring_contact_batch
+    airport.road_ways airport.rock_witness airport.scatter airport.shell_ground
+    airport.shell_seat airport.skirt airport.slab_faces airport.slab_plates
+    airport.soft_group airport.soft_join airport.split_bar airport.split_guard
+    airport.stage_cache airport.stand_floor airport.structure_rows airport.sunk_frame
+    airport.sunken_ramp airport.terrain_base airport.terrain_cut airport.terrain_feature
+    airport.terrain_fill airport.terrain_model airport.terrain_rock airport.terrain_shaped
+    airport.terrain_shell airport.tilt_float airport.topology_cache airport.touch_graph
+    airport.touch_seat airport.trench_bands airport.underside_grid airport.wall_class
+    airport.wall_geometry airport.wall_sheets airport.wall_sides airport.wall_top
+    airport.walled_pit airport.walled_plate airport.written_group airport.written_pieces
+    airport.zero_level_seat geom geom.author_ground geom.authored_ground geom.base_slab
+    geom.centreline geom.cluster_outline geom.deck_end_edge geom.deg_metres geom.diameter
+    geom.dsf_cell geom.exact geom.foot_planes geom.grid_pickle geom.line_walk
+    geom.lowest_face geom.memo_scope geom.outline_pads geom.pad_evidence geom.parts
+    geom.place_matrix geom.plane_groups geom.plate_bands geom.plate_cells
+    geom.point_triangle
+    geom.fixed_overlay geom.ramp_grade geom.rotated_rect geom.shape_class geom.sunk_cluster
+    geom.terrain_deck geom.trend geom.union_find geom.valid_area geom.vector
+    geom.water_level law law.agp_schema law.airports_schema law.base_profile_schema
+    law.basin_schema law.cockpit_schema law.cutout_schema law.deck_gen_schema
+    law.design_schema law.eat_schema law.flat_pack_schema law.flat_site_schema
+    law.inset_class law.model law.model_types law.outline_groups_schema law.rebake_schema
+    law.reference_code law.role_cap_schema law.runway_ends_schema law.tables
+    law.terrace_schema law.terrain_witness_schema law.tunnel_object_schema law.units
+    law.walled_plate_schema law.witness model model.airport model.clocks model.deck_piece
+    model.deck_stack model.floor_ground model.foot_seat model.frame model.free_bridge
+    model.group_record model.placement model.planar model.pulse model.rebake
+    model.registries model.road_clearance model.speed_cuts model.structures model.wall_reach
+    model.walled_plate""")
+
+# llast (2026-12-24): the last stages add their faces to the solved map
+# (``pipeline/late_append``): the road channels of the new faces alone
+for _stage in ("late_cut", "late_solve"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "airport.band_run airport.bridge_span airport.lot_level airport.public_road "
+        "airport.riser_wall airport.road_joint airport.road_ramp emit.road_join")}))
+
+# lfloat (2026-12-25): a pad's pins read which junction a taxi route runs on
+# (``constraints/unrouted_pavement``): what the taxi chain reads
+CODE_MODULES["constraints.object_floor"] = tuple(sorted({
+    *CODE_MODULES["constraints.object_floor"], *CODE_MODULES["constraints.taxi_chain"]}))
+
+# lrailtilt (2026-12-25): a bent file (``airport/obj8_warp``) reads the grid of the
+# rail track that tilts (``geom/authored_ground``)
+for _stage in ("road_profile", "classify", "jetway_strip", "verify"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "geom.authored_ground geom.exact geom.fixed_overlay")}))

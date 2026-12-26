@@ -48,6 +48,9 @@ def is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
     h = hi - lo
     if h < float(og.wall_min_h_m) or lo > base_m or not len(tri):
         return False
+    most = max(float(og.wall_max_w_m), float(og.wall_w_per_h) * h)
+    if thick > most:                    # (a whole track's plan took minutes to join)
+        return False
     e = tri[:, 0::2].max() - tri[:, 0::2].min()
     n = tri[:, 1::2].max() - tri[:, 1::2].min()
     if math.hypot(float(e), float(n)) < float(og.wall_min_len_m):
@@ -57,8 +60,7 @@ def is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
     half = shapely.length(shapely.get_exterior_ring(plan)) / 2.0 \
         if plan.geom_type == "Polygon" else float(shapely.length(plan)) / 2.0
     wide = max(float(plan.area) / max(half, 1e-9), thick)
-    return (half >= float(og.wall_min_len_m)
-            and wide <= max(float(og.wall_max_w_m), float(og.wall_w_per_h) * h))
+    return half >= float(og.wall_min_len_m) and wide <= most
 
 
 def wall_file(shape: _t.Any, og: _t.Any, base_m: float) -> bool:

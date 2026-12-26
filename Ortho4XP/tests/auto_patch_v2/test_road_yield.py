@@ -106,3 +106,27 @@ def test_an_invalid_envelope_never_aborts_the_road_cut():
     assert not bow.is_valid
     pieces = road_cut_pieces([(LineString([(-5, 5), (15, 5)]), 3.0)], bow, 1.0)
     assert pieces and all(not g.is_empty for _a, _h, g in pieces)
+
+
+def _past(law, lot_y: float):
+    """A code F taxiway's strip beside a 4 m lot along the middle of its reach,
+    from ``-lot_y`` to ``lot_y``: ``(the strip on the lot's near side, past it)``."""
+    x = 0.5 * zone_edge_offset_m(law, "junction", None, "F")
+    ring = ((x - 2, -lot_y), (x + 2, -lot_y), (x + 2, lot_y), (x - 2, lot_y))
+    cells = (Cell(0, "junction", "T", PAV, (), None, "F", "airside", "junction", {}),
+             Cell(1, "groundside_pavement", "lot", ring, (), None, None, "groundside",
+                  "groundside_pavement", {}))
+    strip = unary_union([r.polygon for r in zone_regions(cells, law)])
+    return (strip.intersection(box(0.0, -50.0, x, 50.0)).area,
+            strip.intersection(box(x, -50.0, 99.0, 50.0)).area)
+
+
+def test_the_strip_ends_at_the_lot_that_parts_it_from_its_taxiway(law):
+    # RULINGS 2026-12-23k: the ground past it is the survey's
+    near, past = _past(law, 500.0)
+    assert near > 100.0 and past == 0.0
+
+
+def test_a_strip_that_runs_round_a_lot_is_kept(law):
+    near, past = _past(law, 100.0)
+    assert near > 100.0 and past > 100.0

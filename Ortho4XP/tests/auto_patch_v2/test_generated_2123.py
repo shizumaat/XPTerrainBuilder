@@ -1,9 +1,8 @@
 """Twins of spec 2123 rounds A/B in the app pipeline (RULINGS 2026-11-16y):
 the one apt.dat writer (``apt_flatten.write_regions``), the object-stage
 recipe (``airport/generated_pack``), the paint table (``deck_paint``), the
-road-bridge span clip (``planar/road_bridge_gen.clip_spans``), the tunnel
-grouping of ``planar/deck_generated`` and the ``drawn_site --roads``
-reader (``tools/drawn_site_roads``).  Headless: ``tmp_path``, no X-Plane."""
+road-bridge span clip (``planar/road_bridge_gen.clip_spans``) and the tunnel
+grouping of ``planar/deck_generated``.  Headless: ``tmp_path``, no X-Plane."""
 from __future__ import annotations
 
 import dataclasses as dc
@@ -155,21 +154,3 @@ def test_tunnel_ways_join_end_to_end():
     ws = [W("a", ((0, 0), (10, 0))), W("b", ((10, 0), (20, 0))), W("c", ((50, 0), (60, 0)))]
     groups = sorted(sorted(w.id for w in g) for g in _connected(ws))
     assert groups == [["a", "b"], ["c"]]
-
-
-def test_drawn_roads_reads_segments_levels_and_exclusions(tmp_path):
-    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools"))
-    from drawn_site_roads import read_segments
-    p = tmp_path / "d.txt"
-    p.write_text("\n".join([
-        "PROPERTY sim/exclude_net 17.0/59.0/17.1/59.1",
-        "NETWORK_DEF lib/g10/roads_EU.net",
-        "BEGIN_SEGMENT 0 50 1 17.01 59.01 0.0",
-        "SHAPE_POINT 17.02 59.01 0",
-        "END_SEGMENT 2 17.03 59.01 1.0",
-        "BEGIN_SEGMENT 0 50 3 18.01 59.01 0.0",
-        "END_SEGMENT 4 18.03 59.01 0.0", ""]), encoding="utf-8", newline="\n")
-    segs, excl = read_segments(str(p), (17.0, 59.0, 17.05, 59.05))
-    assert excl == [(17.0, 59.0, 17.1, 59.1)]
-    (net, sub, pts), = segs
-    assert net.endswith("roads_EU.net") and sub == 50 and pts[-1][2] == 1.0

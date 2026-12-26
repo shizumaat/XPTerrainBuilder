@@ -38,7 +38,13 @@ import shapely.prepared
 from shapely.geometry import LineString, Point
 
 from ..airport.runway_strip import strip_band
-from ..geom.fixed_overlay import OVERLAY_GRID_M, canonical_union, fixed_difference
+from ..geom.fixed_overlay import (
+    OVERLAY_GRID_M,
+    canonical_union,
+    fixed_difference,
+    is_hairline,
+)
+from ..law.tables import storey_m
 from ..model.end_area import end_area_lengths
 from ..model.floor_ground import banked_floors, crest_band_m
 from ..model.planar import PIT_BANK_PREFIX
@@ -64,13 +70,19 @@ def _runs(T: np.ndarray, step: float) -> list[np.ndarray]:
 
 def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.Sequence,
                     cut_m: float, hairline_m: float, vertex_m: float, law, airside=(),
-                    ribbons: _t.Sequence = (), notes: "list | None" = None
+                    ribbons: _t.Sequence = (), notes: "list | None" = None,
+                    streets: _t.Sequence = (), claims: _t.Sequence = ()
                     ) -> list[tuple[str, _t.Any]]:
     """``(ref, polygon)`` per pit-bank piece (module doc): ``taken`` the
-    zone bands (welded), ``apart`` every other cell / ribbon / keep-out
-    (stood off by ``cut_m``), ``airside`` the airside cells, ``ribbons``
-    the road ribbons (a bank they cut is listed); any of them inside a
-    banked floor's void band is the pit's own and is met, not stood off."""
+    zone bands (welded), ``apart`` every other cell / ribbon
+    (stood off by ``cut_m``), ``claims`` the keep-outs, likewise, ``airside``
+    the airside cells, ``ribbons`` the road ribbons (a bank they cut is
+    listed); any of them inside a banked floor's void band is the pit's own
+    and is met, not stood off.
+    ``streets``: the mapped roads on the ground, drawn or not: one beside a bank
+    of a storey stays at its foot, the bank as far off it as off a drawn one, and
+    where none is left the edge is a wall (MEASURED KPHX 33.434351,-112.036367: a
+    road 9.5 m off a track 8.7 m up ran 4 m up its bank)."""
     from ..airport.dem import dem_z_many
     banked = banked_floors(floors)
     if not banked:
@@ -78,20 +90,29 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     own = shapely.union_all([f.footprint.buffer(crest_band_m(f, law), join_style="mitre")
                              for f in banked])
+    # (a keep-out mostly in it is the one round his ground, all of it his: the
+    # strips of his walls, the slots between his pads)
+    his_own = [g for g in claims if 2.0 * g.intersection(own).area > g.area]
+    apart = [*apart, *(g for g in claims if not any(g is q for q in his_own))]
+    own = shapely.union_all([own, *his_own])
     mine = shapely.prepared.prep(own)
 
     def _not_own(gs) -> list:
         # inside a banked pit's void band everything is the pit's own (its
         # trench faces are airside; its keep-out, a frame's claim) and the
-        # bank meets it; only what stands outside the band is stood off
+        # bank meets it; only what stands outside the band is stood off, and
+        # the rounding of a cell of the pit's own along its edge is not (MEASURED
+        # KPHX 33.4335,-112.0360: a line of no width kept the bank of a track
+        # 8 m up 14 m off it, ground dropped straight between them)
         out = []
         for g in gs:
             if g is None or g.is_empty or not mine.intersects(g):
                 out.append(g)
-            elif not (rest := _areal(g.difference(own))).is_empty:
-                out.append(rest)
+            elif rest := [q for q in shapely.get_parts(_areal(g.difference(own)))
+                          if not is_hairline(q, hairline_m)]:
+                out.append(shapely.union_all(rest))
         return out
-    plan, rims = [], []
+    plan, kinds, rims = [], [], []
     for n, f in enumerate(banked):
         T = np.asarray(f.rim_tops, float)
         dem = getattr(airport, "dem", None)
@@ -102,17 +123,25 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
             # (the ground may lie under the author's edge as well as over it)
             rise = np.nanmax(abs(g[r] - crest[r]) if f.kind == AUTHORED else g[r] - crest[r]) \
                 if np.isfinite(g[r]).any() else 0.0
-            # (as wide as its author says, no wider than a toe is sought)
-            w = max(bank_width(max(0.0, float(rise)), law), min(
-                f.bank_m, float(law.tables.zones.adjacent_ground.fall_skirt_max_run_m)))
+            # (as wide as its author says (owner RULINGS 2026-12-25a), a bank's
+            # least width at least and no wider than a toe is sought)
+            asks = w = bank_width(max(0.0, float(rise)), law)
+            if f.bank_m:
+                w = min(max(f.bank_m, bank_width(0.0, law)),
+                        float(law.tables.zones.adjacent_ground.fall_skirt_max_run_m))
             # ... and an aircraft strip or a road beside it, on its own
-            # height, stands half the bank's width off it at least
-            least = 0.5 * w if f.kind in (AUTHORED, UNDER_ROAD) else 0.0
+            # height, stands half the bank's width off it at least: the width its
+            # rise asks, where he blends it wider (MEASURED KMRY 36.5863,-121.8478: 17 m
+            # from his car park's edge to an apron, 20 m of blend, and no bank)
+            least = 0.5 * min(w, asks) if f.kind in (AUTHORED, UNDER_ROAD) else 0.0
             axis = LineString(T[r, :2]) if len(r) > 1 else Point(T[r[0], :2])
+            kinds.append(f.kind)
             plan.append((f"{PIT_BANK_PREFIX}{f.id}:{k}", axis, w, float(rise), least))
     reach = shapely.union_all([a.buffer(w + least) for _r, a, w, _z, least in plan])
     knife, rib = knives(reach, _not_own(taken), _not_own(apart), _not_own(airside),
                         _not_own(ribbons), cut_m, law)
+    foot = shapely.STRtree(list(streets))
+    ways = {base for (base, *_p), kind in zip(plan, kinds, strict=True) if kind == UNDER_ROAD}
     # a runway's strip keeps the runway's own law, zoned there or not: his
     # edge inside one takes no bank.  The strip as it is graded: past the top
     # of a drop beyond an end the ground is no strip (RULINGS 2026-10-15g (C);
@@ -130,6 +159,7 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         return len(set(r[:, 3])) > 1 and float(np.ptp(r[:, 2])) <= level
     out: list[tuple[str, _t.Any]] = []
     his: list[tuple[str, float, _t.Any]] = []
+    high: list[bool] = []
     claimed = own
     for base, axis, w, rise, least in sorted(plan, key=lambda p: p[4] > 0.0):
         # round at the run's ends: the bank wraps a convex corner (a gore's
@@ -142,8 +172,15 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
             reach = w + 2.0 * least + 1.0
             x0, y0, x1, y1 = axis.bounds
             here = shapely.box(x0 - reach, y0 - reach, x1 + reach, y1 + reach)
-            bank = fixed_difference(fixed_difference(bank, strips), _areal(
-                knife.intersection(here)).buffer(least, join_style="mitre", mitre_limit=2.0))
+            by = [q for i in foot.query(here) for q in shapely.get_parts(
+                foot.geometries[i].intersection(here))]
+            # (the way on out of a road he draws is that road's own: it runs
+            # out to the survey at a road's grade, never over a bank)
+            near = [_areal(q.difference(own)) for q in by] if base in ways else [
+                q for q in by if not mine.intersects(q)] if rise >= storey_m(law) else []
+            bank = fixed_difference(fixed_difference(bank, strips), _areal(shapely.union_all(
+                [knife.intersection(here), *near])).buffer(
+                    least, join_style="mitre", mitre_limit=2.0))
         bank = _areal(bank)
         if bank.is_empty:
             continue
@@ -153,7 +190,8 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
                 notes.append(f"pit_bank_clipped: {base} {gap:.1f} m wide against {w:.1f} m "
                              f"(rise {rise:.2f} m, grade {rise / max(gap, 0.1):.2f})")
         if least:
-            his.append((base, least, bank))
+            his.append((base, 0.5 * w, bank))
+            high.append(rise >= storey_m(law))
             continue
         claimed = claimed.union(bank)
         out.extend((f"{base}#{j}", q) for j, q in enumerate(pieces(bank, knife, hairline_m,
@@ -162,18 +200,22 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
     # line between two would be a step of its own to every later reader
     whole = []
     near = shapely.STRtree([b for _r, _w, b in his])
-    for _r, _w, bank in his:
+    for (_r, _w, bank), tall in zip(his, high, strict=True):
         # ... and no slot narrower than half the narrowest of them is left
         # between two of his edges on two levels; between edges on one level
         # the ground runs from the one to the other (KMRY: a trench 4 m wide
-        # between two pads)
+        # between two pads).  Beside the edge of a level a storey up that is no
+        # slot: a road stands off it, and nearer yet the edge is a wall
+        # (``object_floor_cells._storey_edges``; MEASURED KPHX 33.434050,
+        # -112.035970: 73 m of a pad 7.9 m up had neither)
         meet = near.query(bank, predicate="intersects")
         half = 0.5 * min(his[j][1] for j in meet)
         wide = _areal(shapely.intersection(bank, canonical_union([his[j][2] for j in meet]).buffer(
             -half, join_style="mitre").buffer(half, join_style="mitre", mitre_limit=2.0),
             grid_size=OVERLAY_GRID_M))
         whole += [wide, *(q for q in shapely.get_parts(_areal(fixed_difference(bank, wide)))
-                          if _joins(q))]
+                          if _joins(q) or tall and sum(his[j][2].intersection(q).area
+                                                       for j in meet) < 1.5 * q.area)]
     for q in pieces(canonical_union(whole), shapely.Polygon(), hairline_m, vertex_m):
         base = next(r for r, _w, b in his if b.intersection(q).area > 0.0)
         out.append((f"{base}#{sum(r.startswith(base + '#') for r, _q in out)}", q))

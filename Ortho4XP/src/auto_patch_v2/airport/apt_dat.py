@@ -184,6 +184,10 @@ class AptTaxiEdge:
     one_way: bool
     kind: str
     name: str
+    #: where a taxiway's size letter comes from: ``""`` the row's own word,
+    #: ``"global"`` X-Plane's own version of the airport (``airport/borrow.
+    #: taxi_sizes``)
+    size_source: str = ""
 
 
 @_dc.dataclass(frozen=True)

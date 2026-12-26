@@ -11870,3 +11870,133 @@ RULE. The order: (1) the path for packs with the author's outlines is right at K
 Owner (Noah), verbatim, 2026-12-22T23:15Z: "I thought this session just started, are you getting way too much context in the handover, how are you running out already?" ; 23:17Z, asked whether to change the rule so a master hands over only when it starts losing track of details, not automatically at the second summary: "Yes, thanks".
 
 RULE. No count of summaries and no age starts a handover; losing track of details does. The hook that counted summaries is deleted. A master keeps its handoff short and current, and prints extracts, not whole logs or files.
+
+## 2026-12-23a — OWNER: A CONNECTED COMPLEX STANDS IN ONE PIECE AT ONE LEVEL, THE ONE THAT PULLS LEAST ON THE RUNWAYS (narrows 2026-12-22e: bending rail and roads is a later feature)
+
+Owner (Noah), verbatim, 2026-12-23T04:11Z: "OK, we've been trying to solve this for a very long time, so I worry we are overcomplicating it. I don't think it should be this hard, or you're chasing perfection. The instruction was to find the level for the connected complex that minimizes drag on the runways, and allows a legal airside solve connecting them. If the author did not follow the real terrain with their object layout, then it's likely neither can we. We can work on modifications like the skewed rail as a new feature, once we have a solution that can solve any airport to be flyable, plausible, and doesn't leave object buried or floating. Have we drifted from this goal?"
+
+RULE. No body of a connected complex bends. It gets one level. The bar is flyable, plausible, nothing large buried or floating; not perfection.
+
+## 2026-12-23b — OWNER: A WALL MODEL WITH A CLEAR DIFFERENCE IN LEVEL IS A RETAINING WALL, THE GROUND FLUSH AT EACH LEVEL; A LOW ROAD WITH NO MODELLED WALL AND NO ROOM FOR A BANK GETS A VERTICAL WALL
+
+Owner (Noah), verbatim, 2026-12-23T04:58Z: "If we know there's a wall model, and there's a clear difference in elevation on either side, why wouldn't we make it a retaining wall and assume flush ground at the two levels on either side of the wall?" 2026-12-23T05:49Z, asked whether we may put a vertical wall where a real road runs well below the apron, nobody modelled a wall and no bank fits: "1. Yes".
+
+RULE. An upright face of any model with different ground levels on its two sides is a retaining wall; with the same level on both sides it is a support and makes no step. Where a real road runs well below the apron with no modelled wall, a bank is used where it fits, else a vertical wall (second part not built yet).
+
+## 2026-12-23c — OWNER: LOOK AT SATELLITE AND GOOGLE 3D IMAGERY BEFORE ASKING
+
+Owner (Noah), verbatim, 2026-12-23T05:19Z: "When you ask for clarification, often the answer is to look at the satellite imagery and/or google 3D map view to identify what is happening at a particular location. Given the authors models, height map, and those two things, I think we should be able to get things 99% accurate."
+
+RULE. A site question goes to the models, the height map and the imagery first; the owner is asked only what those leave open. Imagery is for understanding a place by eye, never an input of the build.
+
+## 2026-12-23d — OWNER: NO AREA IS SOLVED ALONE; EVERY AIRSIDE EDGE OF THE SET COMPLEX IS AN ANCHOR LIKE A RUNWAY THRESHOLD, AND EVERY TOUCH POINT IS SMOOTH (restates 2026-12-20a/b; with 2026-12-23a)
+
+Owner (Noah), verbatim, 2026-12-23T13:10Z: "We have had working bridges weeks ago, did you use that, or try to rewrite a new system? I don’t think any area can be solved in isolation, the whole network must be solved, that’s why we defined “anchors” and that that at KPHX for example the whole central complex is set, then all its north and south edges are treated like runway thresholds and the airside solve grades everything in between so every airside touch point should be smooth."
+
+RULE. The connected complex is set first. Then every airside edge of it, bridge ends included, is a fixed height in ONE airside solve with the runway thresholds. No bridge and no site is seated by itself. Master's reading, not the owner's words: an edge no legal grade reaches changes the complex's level, then the thresholds (2026-12-20a), and is otherwise a named fault; it never becomes a wall where no real wall stands.
+
+## 2026-12-23e — OWNER: EVERY TAXI NETWORK IS SOLVABLE; AN ANCHOR THAT CANNOT BE MET IS A WRONG ANCHOR (amends the master's reading in 2026-12-23d); EXISTING CODE IS EXTENDED BEFORE ANY NEW CODE (restates 2026-12-16d, 2026-12-22a)
+
+Owner (Noah), verbatim, 2026-12-23T13:18Z: "It’s supposed to be in memory and hard rules you can’t break: you always look for existing modules, functions, or code that does what you need or relates closely to it, and use or extend that before writing new code!" and "As we have also established, every airport is solvable, there is no taxi netwrok that can’t meet every touch point within grade, because at the extreme you could pull the runways to be perfectly flat and level with all the anchors. If you can’t do that then one of the anchors must be wrong."
+
+RULE. (1) An edge the solve cannot reach is never dropped, walled or accepted as a fault: the wrong anchor is found and corrected. (2) A code brief names, for each job, the existing function it extends; new code carries the written reason why nothing existing fits.
+
+## 2026-12-23f — OWNER: REFINE THE EXISTING ORDER, DO NOT START OVER: ROUTE NETWORK SETS THE FEASIBLE HEIGHTS, THEY SET OBJECTS AND COMPLEX, AIRSIDE IS SOLVED, THEN WE CUT (restates 2026-09-04o, 2026-11-19s, 2026-12-04a; with 2026-12-23d/e)
+
+Owner (Noah), verbatim, 2026-12-23T13:26Z: "What was working before, and I think we should be simple refining, not starting over, was creating the taxiroute network which determines what elevations are feasible for every object touching airside by finding the shorted route between it and a runway threshold. That then sets the objects and the whole complex heights. Once airside is solved, then we cut under bridges, up to retaining walls, etc. please look at the code both to find the existing system and to explain where and why we deviated from that"
+
+RULE. One order for every pack, with or without a ground file: (1) the taxi route network gives the feasible heights of every airside touch point; (2) they set the complex; (3) the airside is solved; (4) only then cuts, bridge openings and walls. No cut or wall shapes the airside solve.
+
+## 2026-12-23g — OWNER: THE AUTHOR'S HEIGHT MAP IS A SHORTCUT TO THE UNDERSIDE MAP: RELATIVE LEVELS ONLY; ROUTES AND AIRSIDE SET THE HEIGHTS, THEN ALL THAT IS LOCKED AND WE ONLY CARVE; NO STEP IN A ROAD OR RAIL (joins 2026-12-20a, 12-21a/b/c, 12-22h, 12-23d/e/f in one rule)
+
+Owner (Noah), verbatim, 2026-12-23T13:40Z: "When we have an authors height map, via geojson, I see it as a shortcut to help us identify the underside map we also already have code for, the actual elevations are set by the feasible route then we only need to create the various levels relative the starting point defined by the airside solve. That should then create all the cuts, and ramps, without moving all the bridge ends, objects and complexes that already meet airside within grade. That’s all set and locked, and we then just carve away anything that’s covered to match the authors levels or the underside map, and where roads and rails touch a pad/level they have to always stay within grade, so you never have a step in the middle of a road or rail."
+
+And 13:54Z, verbatim: "With the airside solved, and the complex anchored by the edges of models that touch airside, which includes walls, bridges, and buildings, then the underside map solves most of it, for bridges we solve the ends, then if the bridge has a support structure we cut based on that, if it’s only a deck then we already have the code to cut from each end down with an embankment and clear the ground across to the other side. Grading all the roads should solve most of the rest."
+
+RULE. (1) The file gives which levels exist and their differences, never an elevation. (2) Elevations come from the feasible routes and the airside solve. (3) What touches airside is then locked: pavement, bridge ends, objects, complexes. (4) After that we only carve covered ground, to the author's level or the underside map, by ONE path. (5) A road or rail stays within its grade through every pad and level it touches; a step in one is a failure.
+
+## 2026-12-23h — OWNER: THE JOINED GRADING RULES ARE APPROVED AND REPLACE THE DESIGN PART OF THE SEATING CONTRACT
+
+Master sent the one-page draft joining the rulings since 2026-11-01 and asked (13:52Z): "Should this page replace the design section of the seating contract?" Owner (Noah), verbatim, 2026-12-23T13:56Z: "Your simplified restated ruleset looks correct, 👍"
+
+RULE. `docs/SEATING-CONTRACT.md` holds the grading, seating, bridge, cut, wall, road and rail rules. Where an older ruling differs from that page, the page wins; the master writes a new ruling only for something the page does not cover.
+
+## 2026-12-23i — OWNER: TAXIWAY, APRON AND ROAD EDGES SLOPE DOWN TO THE REAL GROUND WITH THE 1:4 FALL-AWAY SKIRT (extends 2026-12-11b; amends 2026-10-15g (B) for these edges)
+
+Master asked (14:19Z), recommending the 2026-12-11b slope at every airport, drawn after the solve and stopping at walls, buildings and other roads: "Should taxiway, apron and road edges slope down to the real ground like that?" Owner (Noah), verbatim, 2026-12-23T14:21Z: "Yes, start with that, I can review once we have have a working solve"
+
+RULE. Where a taxiway, apron or road edge stands above the real ground it falls away at the skirt's slope to a toe on that ground, drawn after the solve and never moving pavement. A first version: the owner reviews it on a working solve.
+
+## 2026-12-23j — OWNER: THE AIRSIDE LAW IS LEGAL GRADES; UP TO 0.5 m OF GIVE THAT SOLVES SOMETHING ELSE AND BREAKS NO LAW IS FINE (confirms 2026-10-19ac)
+
+Told that the October 0.5 m give had been removed to make the lock exact, owner (Noah), verbatim, 2026-12-23T15:09Z: "You could also relax the test a little the point of the October rule was that the law is that airside grading is legal, if it helps solve something else, have it move 0.5m *as long as it doesn't violate any laws* is not a problem."
+
+RULE. After the solve, airside pavement may still move up to 0.5 m where that solves something else and every airside grade stays legal; each move is named in the log with its reason. Master's reading, told to him: what touches that pavement moves with it, so the join stays within 5 cm.
+
+## 2026-12-23k — OWNER: WHERE OUR EDGE IS BELOW THE REAL GROUND THE GROUND SLOPES UP TO IT AT 1:4 (extends 2026-12-23i); THE GROUND IS NOT SHAPED AWAY FROM THE SURVEY WITHOUT A REASON
+
+Master asked (15:21Z): "Should the ground also slope up at 1:4 where our edge is below it?" Owner (Noah), verbatim, 2026-12-23T15:24Z: "That seems reasonable, although for the diagram, why are we shaping the ground so far from the real surveyed ground? Is there something that requires the taxiway to be above it at the top? Does taxiway edge grading require the ground to be lifted out to the "0" point?"
+
+RULE. A taxiway, apron or road edge below the real ground gets the mirror of the fall-away skirt: ground rising at 1:4 to the survey, with the same stops. His questions are answered in the thread; whether the survey may end a taxiway's graded strip sooner than the stated size is asked, not ruled.
+
+## 2026-12-23l — OWNER: A CLEAR BANK IN 1 m OR BETTER LIDAR IS EVIDENCE FOR A TAXIWAY'S SIZE AND MAY OVERRIDE THE STATED ONE (amends 2026-12-12r)
+
+Asked whether the survey should decide where a taxiway's graded strip ends when the real bank starts sooner than the size would need (KDFW taxiway Q; the converter's size F is a default, never stated). Owner (Noah), verbatim, 2026-12-23T15:58Z: "With a few caveats, I would say yes. If we have 1m or better lidar data, and there's a clear bank, then we could use that as a indicator for the taxiway size. I think XPAirportBuilder should add more accurate size classes, I will ask it to look into that, but we still might need to override when we have strong evidence like this."
+
+RULE. With 1 m or better lidar and a clear bank along a taxiway, the graded strip ends where the bank starts, even against a stated size. A size letter written by the MSFS converter as a default counts as not stated. Master's reading, told to him: the bank must be continuous; it never widens a strip and never takes the size below what the pavement width shows; without it: a really stated size, then X-Plane's own airport, then the pavement width.
+
+## 2026-12-23m — OWNER: A TAXIWAY MAY SIT ON THE REAL GROUND, ITS EDGES INCLUDED (amends 2026-10-09e: a taxiway's edge no longer takes its centreline's level)
+
+About the ground held up beside a KDFW taxiway: "If the rest of the solve would allow it, it seems like the taxiway could sit on the ground at the -30 point, then follow the real terrain, but the elevation data may not be perfect, and there are requirements about how quickly ground can fall away next to a taxiway, but those are not nearly as strict as a runway..." (Noah, 2026-12-23T15:26:08Z). Told at 16:50Z that edges will tilt with the ground within the legal cross-slope, he answered "Good findings" (17:38Z).
+
+RULE. A taxiway's edge follows the ground's own sideways fall, never steeper than the legal cross-slope. Only the sideways difference is read from the survey, averaged over a small area, never a level. The pavement at that KDFW place is a service road; RULINGS 2026-11-10l already makes it a road.
+
+## 2026-12-23n — OWNER: THE ANCHOR FARTHER FROM THE SURVEY IS THE WRONG ONE; A FAULT IS A MISREADING UNTIL CHECKED
+
+Owner, 2026-12-23T18:20Z, on the three anchor rules put to him at 18:14Z: "Your 3 rules are confirmed." And: "The classification and "reading" of the airport models and layout is the critical piece, our solve has all the rules, but cannot succeed if we try to grade a road as a taxiway for example. So that's an immediate red flag, and we should focus on that first. Assume all steps and faults are most likely due to misidentifying something nearby, and use our available imagery and resources to double check, and if you're still unsure ask me with coordinates so I can verify."
+
+RULE. (1) Each anchor is compared with the survey where it touches the pavement; when two cannot both be met, the one farther from the survey is wrong, moves to the nearest legal height and is named in the log; a taxiway bridge is judged only at its two ends. (2) A step or fault is first a question of what the things beside it ARE (road, taxiway, apron, wall, bridge, pad), checked on routes, maps, models and imagery, before any grading rule is changed; what stays unclear goes to the owner with coordinates.
+
+## 2026-12-23o — OWNER: OLD HOLD-BAY PAVEMENT BESIDE A TAXIWAY STAYS APRON, OUT TO THE ROAD THAT BOUNDS IT
+
+Owner, 2026-12-23T19:17Z, on the dark pavement south of the west-end taxiways at KPHX (33.4384, -112.0277): "There's a taxiway edge line that appears to keep aircraft on the concrete now, but this looks like if was formerly part of the hold bay area so is graded as part of the apron. I would say keep it apron out to the service road running along it's edge, then there's a dirt median and sky harbor blvd".
+
+RULE. Pavement continuous with a taxiway or apron and at its level is graded as apron, whether or not aircraft are kept off it today, out to the road that bounds it.
+
+## 2026-12-23p — OWNER: A BRIDGE WITH A WALL OR STRUCTURE BELOW IT IS CUT TO THAT STRUCTURE; THE BANKED CUT IS FOR A DECK ALONE (sharpens 2026-12-23g)
+
+Owner (Noah), verbatim, 2026-12-23T20:53Z: "Also refine our bridge cut logic, it has to take into account bridge objects with support structures. If we're building our own 3D model bridge deck, or if the pack only supplies a deck, then our banked cut is good, but if the bridge has a wall or structure below it, we have to see and grade to that."
+
+RULE. Our own deck, or a pack bridge that is only a deck: the banked cut. A pack bridge with walls or supports: the ground follows that structure, at its foot below and flush at each wall, and no bank runs over it.
+
+## 2026-12-24a — OWNER: A LARGE COMPLEX KEEPS THE AUTHOR'S HEIGHTS AND THE GROUND IS SHAPED TO IT; ONLY WHAT IS CLEARLY APART FOLLOWS ITS OWN GROUND
+
+Owner (Noah), verbatim, 2026-12-24T14:29Z: "The objects should all already be at the right spot relative to each other, and we're just shaping the ground under them, so why are they moving?" and 14:40Z: "As we've seen, trying to manipulate objects that may be connected generally results in a worse outcome and will require careful consideration and a future exploration. For now, we want the simplest approach that keeps the authored heights for large complexes with trying to manipulate them and shapes the ground to them. Hopefully clearly distant, disconnected things like lamps, or buildings across the airport can each follow their ground."
+
+RULE. Everything of a pack within a plain distance of each other is one complex: it keeps the author's heights and takes at most one height change (2026-12-20a); the ground is shaped to it. What stands clearly apart follows its own ground; in doubt it stays with the complex. Links between models never move anything against anything else; reading the height the author built a model at, where his file does not state it, is allowed. Replaces the group-by-group settling of 2026-12-22f until the owner reopens it.
+
+ADDED (owner, 2026-12-24T14:56Z, "yes" to the master's question whether KPHX's terminals, the Sky Train track and 24th Street, about 9 m apart against the real ground, stay one rigid piece with the ground raised or lowered to it, rather than parting 24th Street and breaking the track): a rail track joins what it connects into one rigid complex; nothing bends or tilts, and the ground takes the difference (with 2026-12-23a).
+
+## 2026-12-24b — OWNER: INSIDE A COMPLEX A MAPPED ROAD SHAPES NO GROUND: A FLAT TRENCH BETWEEN THE WALLS, APRON LEVEL OUTSIDE THEM, THE AUTHOR'S RAMPS
+
+Owner (Noah), verbatim, 2026-12-24T14:52Z, on KPHX in 1.0.640: "The road inside the complex should not be mapped or left to terrain, it should just get a flat plane like under the bridge, because it's between walls and the objects define the depth and edges"; "as I've already pointed out, there's a ramp here that should be grading down to the lower road level between the two walls, which then passes under the small bridge ... On the other sides of the walls of that ramp it should be at apron level"; "So most of the issues are fairly minor, and probably all related to overcomplicating it rather than just cutting a simple flat trench."
+
+RULE. Inside a complex the objects alone give the levels: the ground between its walls is flat at the lower level, flat to the foot of each wall and to each deck; outside the walls it is at apron level; it slopes only where the author has a ramp. A mapped road or rail there gives no height, no cut and no profile. Outside a complex roads are graded as before.
+
+## 2026-12-24c — OWNER: WHAT IS NOT CONNECTED TO A LIFTED STATION STAYS ON ITS TERRAIN; THE LOT GRADES GENTLY UP TO IT (narrows the 14:56Z addition to 2026-12-24a)
+
+Owner (Noah), verbatim, 2026-12-24T17:36Z, on KPHX 24th Street as one piece (picture `handoff_1224/onepiece/st24_tile.jpg`): "I was only expecting the train station to be lifted, not rows of cars or the buildings to the north that are not connected, can we tell those apart and let them sit on their terrain and just grade the lot gently up to the train station?"
+
+RULE. The rail track joins the station to the terminals; rows of cars, walls and buildings that are not connected to it are no part of that complex and stand on their own terrain, and the ground round the station grades gently up to it.
+
+## 2026-12-25a — OWNER: OUR GROUND FOLLOWS THE AUTHOR'S EVERYWHERE HE SHAPED IT (restates 2026-12-23g and 2026-12-24a for roads, lots and banks)
+
+Owner (Noah), verbatim, 2026-12-25T08:19Z, on KMRY and KPHX in 1.0.642: "Shouldn't we be following the authors ground everywhere they shaped it?"
+
+RULE. Where the author shaped the ground, roads, lots and open ground take his shape; we grade by ourselves only where he shaped nothing. Airside pavement is still solved first within the grade law, and what is not connected to the complex stays on its terrain (2026-12-24c).
+
+## 2026-12-25b — OWNER: THE SKY TRAIN'S TRACK MAY TILT AGAIN, AWAY FROM THE TERMINALS (lifts 2026-12-23a and the 14:56Z addition to 2026-12-24a for such a track)
+
+Owner (Noah), verbatim, 2026-12-25T15:39Z, on KPHX in 1.0.643: "I would say try bringing in the rail adaptation code to see if we can get things back at terrain level at either end of the skytrain route. It should not change anything along the big terminals though." Earlier, 2026-12-25T02:46Z: "we already have working code for adapting rails we just need to check if it needs any updating for our newest grading models and where to call/insert it. So not something you should be writing from scratch".
+
+RULE. A long rail track that alone joins two complexes tilts between them, unbroken, so each complex sits on its own ground; the terminals keep the height they have without the track.

@@ -122,7 +122,7 @@ def seated_cars(airport, rules: Rules) -> np.ndarray:
     return _seated(airport, rules.car_lots)[0]
 
 
-def _structures(airport) -> Polygon:
+def structures(airport) -> Polygon:
     """Every building footprint the airport reads (a pad or not): a car
     inside one is in a garage or a showroom, and no lot covers one."""
     rings = []
@@ -142,7 +142,7 @@ def _counted_cars(airport, polys, law: Law, cfg, stats) -> np.ndarray:
     stats["cars_raised"] = placed - len(cars)
     if len(cars) < cfg.min_cars:
         return cars[:0]
-    held = unary_union([p for _c, p in polys] + [_structures(airport)])
+    held = unary_union([p for _c, p in polys] + [structures(airport)])
     road_roles = set(road_family_roles(law)) - set(LOT_ROLES)
     roads = unary_union([p for c, p in polys if c.role in road_roles] or [Polygon()])
     on_held = shapely.contains_xy(held, cars[:, 0], cars[:, 1]) if not held.is_empty \
@@ -187,7 +187,7 @@ def _lot_plan(airport, cells: _t.Sequence, law: Law, rules: Rules
     # pad's rim puts the pad's columns in the lot's rows, and the pad and the
     # apron it stands on move (MEASURED KBNA replay, welded by the touch
     # witness: 123 pad nodes up to 1.28 m, apron nodes 0.46 m)
-    held = unary_union([standing_keep_off(cells, law), _structures(airport)])
+    held = unary_union([standing_keep_off(cells, law), structures(airport)])
     out = []
     for part, cars in _car_parts(core.difference(held), free[counted], rules, law, held):
         out.append((part, cars))
@@ -251,23 +251,20 @@ def _face_polygons(pm) -> list[Polygon]:
     return out
 
 
-def cut_car_lots(lots: _t.Sequence, pm, law: Law, rules: Rules,
-                 extra: _t.Sequence = ()) -> tuple[list, dict]:
+def cut_car_lots(lots: _t.Sequence, pm, law: Law, rules: Rules) -> tuple[list, dict]:
     """#2114 round 2 P4/P5: each car-lot cell of ``lots`` CUT against every
     face of the solved map ``pm`` grown by the §52 stand-off — the
     adjacent-ground bands are faces of the map and no cell, so the mint's
     own stand-off could not see them (round 1: a band 0.5 m from
     ``carlot:225`` moved 0.40 m) — and the parts that keep a counted car
     and ``cells.min_area_m2`` after this LAST cut (round 1 emitted a lot way
-    of area 0).  A lot cut in two is ``<ref>/<n>``.  ``extra``: polygons
-    standing beside ``pm``'s faces (#2206: the gap parts and pad roads the
-    one late map carries, cut before it is built).  ``(cells, report)``."""
+    of area 0).  A lot cut in two is ``<ref>/<n>``.  ``(cells, report)``."""
     from shapely.strtree import STRtree
     rep = {"lots_in": len(lots), "lots_out": 0, "dropped": 0, "split": 0,
            "m2_in": 0.0, "m2_out": 0.0}
     if not lots:
         return [], rep
-    faces = [*_face_polygons(pm), *(p for p in extra if p is not None and not p.is_empty)]
+    faces = _face_polygons(pm)
     tree = STRtree(faces)
     grow = gap_standoff_m(law)
     out = []

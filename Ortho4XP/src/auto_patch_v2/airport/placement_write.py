@@ -918,7 +918,8 @@ def apply_routed(plan: PlacementPlan, files: _t.Sequence, tool: str, *,
                  omit: _t.Sequence = (), plan_key: str = "",
                  seats: _t.Mapping | None = None,
                  gen_recipe: _t.Mapping | None = None,
-                 guest_ground: "_t.Callable[[_route.Tile], str] | None" = None
+                 guest_ground: "_t.Callable[[_route.Tile], str] | None" = None,
+                 ground: "_t.Callable | None" = None
                  ) -> PlacementWriteResult:
     """THE PLACEMENT WRITE, in the one lawful order (module doc, steps
     0-5), over this tile's DSF and every neighbour DSF of the pack that
@@ -931,6 +932,7 @@ def apply_routed(plan: PlacementPlan, files: _t.Sequence, tool: str, *,
     ``guest_ground(tile)``: the ground mark the guest bodies standing on
     ``tile`` were seated on (#2129, ``tile_route.neighbour_ground``), kept
     in their record row.
+    ``ground``: opens this tile's mesh (``write_pack(ground=)``).
 
     Under the pack's write lock (``pack_lock``, B3), and ALL OR NOTHING:
 
@@ -966,7 +968,7 @@ def apply_routed(plan: PlacementPlan, files: _t.Sequence, tool: str, *,
                           work_dir=work_dir, refresh_dump=refresh_dump,
                           engine_version=engine_version,
                           law_digest=law_digest, plan_key=plan_key,
-                          gen_recipe=gen_recipe)
+                          gen_recipe=gen_recipe, ground=ground)
 
 
 def _writable(plan: PlacementPlan, files: _t.Sequence
@@ -1022,7 +1024,8 @@ def _write_all(writes: _t.Sequence[_Write], tool: str, *, patch_dir: str,
                allow_live_install: bool, work_dir: str | None,
                refresh_dump: _t.Callable[[str], str | None] | None,
                engine_version: str, law_digest: str,
-               plan_key: str, gen_recipe: _t.Mapping | None = None
+               plan_key: str, gen_recipe: _t.Mapping | None = None,
+               ground: "_t.Callable | None" = None
                ) -> PlacementWriteResult:
     """:func:`apply_routed`'s writes: ``writes[0]`` is this tile's DSF,
     the rest its guests in neighbour DSFs (none for :func:`apply_plan`)."""
@@ -1060,7 +1063,8 @@ def _write_all(writes: _t.Sequence[_Write], tool: str, *, patch_dir: str,
                                law_digest=law_digest,
                                body_files=_bodies_of(w, written), omit=w.omit,
                                seats=w.seats, mend=False,
-                               gen_recipe=gen_recipe if w is own else None)
+                               gen_recipe=gen_recipe if w is own else None,
+                               ground=ground if w is own else None)
                 for w in writes]
     dsf = dsfs[0]
     plan = own.plan

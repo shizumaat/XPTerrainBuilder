@@ -29,7 +29,7 @@ __all__ = ["_ribbons_pass_c", "_faces_of", "_grid_parts", "airside_vertex_set"]
 
 def _ribbons_pass_c(ribbon_cells, noded, noded_a, pad_lines, regions, bands, law: Law,
                     keeps: bool, grid: float, ring_lines_of, counts: dict, reg,
-                    air_nodes=None, cut=None, walls=None, tile_line=None):
+                    air_nodes=None, cut=None, walls=None, tile_line=None, seam_ways=None):
     """RULINGS 2026-09-30aa rules 2, 9-10 (#100) — THE MAPPED-ROAD RIBBONS
     JOIN THE FINISHED AIRSIDE.  The arrangement WITHOUT them (pass A and
     the pads, ``noded``) is finished first — claimed, merged, absorbed and
@@ -53,7 +53,7 @@ def _ribbons_pass_c(ribbon_cells, noded, noded_a, pad_lines, regions, bands, law
     hosts_seen: dict = {}
     got = _faces_of(noded, regions, bands, law, keeps, None, hosts_seen=hosts_seen,
                     reg=reg, air_nodes=air_nodes, walls=walls,
-                    tile_line=tile_line)
+                    tile_line=tile_line, seam_ways=seam_ways)
     base_faces = got[0]
     base_order = ({shapely.normalize(g).wkb: k for k, g in enumerate(got[-1])},
                   hosts_seen, airside_vertex_set(base_faces, law))
@@ -165,7 +165,7 @@ _RIM_GUARD_PASSES = 4
 
 def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
               air_f=None, order=None, hosts_seen=None, *, reg, air_nodes=None,
-              walls=None, tile_line=None):
+              walls=None, tile_line=None, seam_ways=None):
     """Polygonise ``noded`` and give every face its region, then the
     derivation-site merges (§41 (1)/(4), 08d (4a), 10h (1)).  ``air_f``
     (30aa, the ribbons' pass): the FINISHED airside — a face outside it is
@@ -192,10 +192,11 @@ def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
     dropped = 0
     dropped_seam = 0
     # owner RULINGS 2026-12-11, #1645: the face of a STRUCTURE CUT, of
-    # AIRSIDE PAVEMENT and of a pad the airside holds stands in the band
+    # AIRSIDE PAVEMENT, of a pad the airside holds and of a road or a lot a
+    # structure holds on both sides stands in the band
     # (``planar/seam_carry``); every other band face is the DEM's (§38)
     from .seam_carry import carries
-    carried = carries(law, reg.held)
+    carried = carries(law, reg.held, seam_ways)
     for poly in polys:
         in_band = bool(bands) and any(b.contains(poly.representative_point())
                                       for b in bands)
@@ -204,7 +205,7 @@ def _faces_of(noded, regions, bands, law: Law, keeps: bool, frozen,
             hits = [j for j in hits if regions[int(j)].role not in rolled]
         best, best_a = _claiming_region(poly, regions, hits, law)
         if in_band and (best is None or best_a < 0.5 * poly.area
-                        or not carried(best)):
+                        or not carried(best, poly.representative_point())):
             dropped_seam += 1
             continue
         if best is None or best_a < 0.5 * poly.area:

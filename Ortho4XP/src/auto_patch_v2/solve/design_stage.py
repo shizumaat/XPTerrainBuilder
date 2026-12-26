@@ -15,13 +15,194 @@ from __future__ import annotations
 import typing as _t
 
 from ..law import Law
-from ..model.constraints import ConstraintSet
+from ..law.tables import design as design_law, level_rank, standing_levels
+from ..model.constraints import Band, ConstraintSet, Pin, Source
+from ..model.deck_withheld import FILL_MARK
 from ..model.planar import PlanarMap
 from .design_roles import (airside_stage_vertices, groundside_pin_rulings,
                            ruling_head)
 from .rows import _Reduction, _reduce
 
-__all__ = ["stage_split"]
+__all__ = ["LOCK", "held_as", "level_lines", "level_rows",
+           "levels_off", "stage_one_entry", "stage_split", "stage_two_levels"]
+
+
+#: the head of what an earlier stage solved (``[design] level_ranks``)
+LOCK = "lock"
+
+
+class _LevelOff(_t.NamedTuple):
+    """One level the surface left, or one that lost to another at its vertex."""
+
+    v: int
+    #: the surface less the level (its nearest end), or the loser less the winner
+    off_m: float
+    tier: str
+    #: who states it, and who holds the vertex instead (``""``: only rows)
+    who: str
+    holds: str
+    why: str
+    fault: bool
+
+
+def held_as(levels: _t.Mapping[int, float], generator: str = LOCK, ruling: str = LOCK) -> list[Pin]:
+    """A stage's solved ``levels`` as the ``Pin`` rows :func:`levels_off` ranks."""
+    src = Source(generator, ruling, ())
+    return [Pin(int(v), float(z), src) for v, z in levels.items()]
+
+
+def stage_two_levels(levels: _t.Mapping[int, float], rep: _t.Mapping[str, _t.Any],
+                     law: Law) -> dict[int, float]:
+    """THE LOCK stage 2 is handed (docs/SEATING-CONTRACT.md, order 4):
+    ``levels`` less those the rewrites' report ``rep`` hands to stage 2 (``stage2_free``:
+    the ground stage 1, which has no bridges, carried where one now is), with
+    the airside it states itself (``stage2_fixed``: beside a generated deck, on a
+    wall-enclosed apron) -- on a level stage 1 solved by at most the lock's give."""
+    d = design_law(law)
+    most = float(d.level_give_m[d.level_tiers.index(LOCK)])
+    free = {int(v) for v in rep.get("stage2_free") or ()}
+    out = {int(v): float(z) for v, z in levels.items() if int(v) not in free}
+    for v, z in (rep.get("stage2_fixed") or {}).items():
+        h = out.get(int(v), float(z))
+        out[int(v)] = min(max(float(z), h - most), h + most)
+    return out
+
+
+def level_rows(cs: ConstraintSet, law: Law) -> list["Pin | Band"]:
+    """The rows of ``cs`` that state a LEVEL: a ``Pin``, or a ``Band``,
+    ``[design] level_ranks`` ranks."""
+    ranked: dict[tuple[str, str, bool], bool] = {}
+    out = []
+    for r in (*cs.pins, *cs.bands):
+        key = (r.source.generator, r.source.ruling, isinstance(r, Pin))
+        if key not in ranked:
+            ranked[key] = level_rank(law, r) is not None
+        if ranked[key]:
+            out.append(r)
+    return out
+
+
+def stage_one_entry(planar: PlanarMap, cs: ConstraintSet, law: Law,
+                    air: _t.AbstractSet[int]) -> list[tuple[str, tuple[float, float]]]:
+    """WHAT STATES A LEVEL ON THE AIRSIDE IN STAGE 1 (``[design]
+    stage1_level_tiers``; docs/SEATING-CONTRACT.md, "The order"): a level of
+    another tier on a vertex of ``air`` RAISES and is named -- nothing is locked
+    yet, so the pavement would bend to it.  Returned, who and where: the levels
+    on the fill of a withheld deck (``model/deck_withheld.FILL_MARK``) that are
+    not its ends' (``stage1_fill_tiers``); :func:`level_lines` says them."""
+    d = design_law(law)
+    may, on_fill = ({d.level_tiers.index(t) for t in q}
+                    for q in (d.stage1_level_tiers, d.stage1_fill_tiers))
+    fill = {v for f in planar.faces.values() if FILL_MARK in f.ref
+            for ring in (f.ring, *f.holes) for v in planar.ring_vertices(ring)}
+    tiers: dict[tuple[str, str, bool], int] = {}
+    out = []
+    for r in level_rows(cs, law):
+        if r.v not in air:
+            continue
+        key = (r.source.generator, r.source.ruling, isinstance(r, Pin))
+        if key not in tiers:
+            tiers[key] = _t.cast(int, level_rank(law, r))
+        if (k := tiers[key]) not in may:
+            x, y = planar.vertices[r.v].xy
+            raise ValueError(
+                f"stage 1: a level of tier {d.level_tiers[k]!r} on the airside at vertex {r.v} "
+                f"({x:.2f}, {y:.2f}): {r.source.generator} [{ruling_head(r)}] of "
+                f"{next(iter(r.source.inputs), 'no input')} (docs/SEATING-CONTRACT.md, the order)")
+        if r.v in fill and k not in on_fill:
+            out.append((_said(r), planar.vertices[r.v].xy))
+    return out
+
+
+def _said(row: "Pin | Band") -> str:
+    """Who states a level: its head (its generator's, where that is a sentence)
+    and what it was read from."""
+    head = ruling_head(row)
+    return " ".join((head if len(head) < 60 else row.source.generator, *(
+        q[:40] for q in row.source.inputs[:1] if not q.startswith("vertex:"))))
+
+
+def levels_off(rows: "_t.Iterable[Pin | Band]", z: _t.Sequence[float], law: Law,
+               gives: _t.Mapping[int, str] | None = None) -> list[_LevelOff]:
+    """THE ORDER'S BAR (docs/SEATING-CONTRACT.md, "The order"; ``[design]
+    level_ranks``): every level of ``rows`` (:func:`level_rows`) the surface
+    ``z`` left by more than ``hard_tol_m``, and every one that lost to another at
+    its vertex; the faults first, the worst first.
+
+    At a vertex the levels are taken by rank; one that does not fit what the
+    ranks before it leave is LOST to them, any other is held.  A FAULT is a held
+    level the surface left with no named reason (``gives``) or by more than its
+    tier, or the yielding head that names it, may give (``level_give_m``); two of
+    one tier apart; and the locked airside against the author's level or a pad
+    there by more than the lock may give -- one of the two was read wrong
+    (RULINGS 2026-12-23n)."""
+    if not len(z):
+        return []
+    d = design_law(law)
+    tol, tiers, bar = float(d.hard_tol_m), d.level_tiers, d.level_give_m
+    named = {f"gives way, named: {h}": m
+             for t, m in zip(d.level_ranks, bar, strict=True) for h in t}
+    lock = tiers.index(LOCK)
+    disputes = {tiers.index("author"), tiers.index("pad")}
+    rank: dict[tuple[str, str], int] = {}
+    at: dict[int, list[tuple[int, Pin | Band]]] = {}
+    for r in rows:
+        key = (r.source.generator, r.source.ruling)
+        if key not in rank:
+            rank[key] = _t.cast(int, level_rank(law, r))
+        at.setdefault(int(r.v), []).append((rank[key], r))
+    out: list[_LevelOff] = []
+    carve, stand = (tiers.index(t) for t in d.level_carves)
+    won = standing_levels(law, (r for q in at.values() for _k, r in q if isinstance(r, Pin)))
+    for v, q in at.items():
+        # (a cut that may not carve the pad there comes after it)
+        late = {carve: stand + 0.5} if v in won and won[v][0] == stand else {}
+        q.sort(key=lambda t, late=late: late.get(t[0], t[0]))
+        lo, hi = -float("inf"), float("inf")
+        first, h, why = q[0], float(z[v]), (gives or {}).get(v, "")
+        for k, r in q:
+            a, b = (r.z, r.z) if isinstance(r, Pin) else (
+                -float("inf") if r.lo is None else r.lo, float("inf") if r.hi is None else r.hi)
+            if (short := max(a - hi, lo - b)) > tol:
+                out.append(_LevelOff(v, short if a > hi else -short, tiers[k], _said(r),
+                                    _said(first[1]), "", k == first[0] or (
+                                        first[0] == lock and k in disputes and short > bar[lock])))
+                continue
+            lo, hi = max(lo, a), min(hi, b)
+            if (left := max(a - h, h - b)) > tol:
+                on = next((_said(p) for _k, p in q if isinstance(p, Pin) and p is not r
+                           and abs(p.z - h) <= tol), "")
+                out.append(_LevelOff(v, left if h > b else -left, tiers[k], _said(r), on, why,
+                                    not why or left > max(bar[k], named.get(why, 0.0))))
+    return sorted(out, key=lambda o: (not o.fault, -abs(o.off_m)))
+
+
+def level_lines(off: _t.Sequence[_LevelOff], of: int, pm: PlanarMap, to_ll: _t.Callable,
+                limit: int = 40, on_fill: "_t.Sequence | None" = None) -> list[str]:
+    """:func:`levels_off` in words, one line per pair of sources with its count
+    and its worst place, the faults first (the build's log and the replay's);
+    ``on_fill`` (:func:`stage_one_entry`) in one line, its first ten."""
+    groups: dict[tuple, list[_LevelOff]] = {}
+    for o in off:
+        groups.setdefault((not o.fault, o.tier, o.who, o.holds, o.why), []).append(o)
+    n = sum(o.fault for o in off)
+    out = [f"LEVELS (docs/SEATING-CONTRACT.md, the order): {of} stated, {n} FAULT, "
+           f"{len(off) - n} given or outranked"]
+    for (ok, tier, who, holds, why), q in sorted(
+            groups.items(), key=lambda t: (t[0][0], -abs(t[1][0].off_m)))[:limit]:
+        w = q[0]
+        lat, lon = to_ll(*pm.vertices[w.v].xy)
+        roles = "/".join(sorted({pm.faces[f].role for f in pm.vertices[w.v].incident_faces}))
+        out.append(f"    {'' if ok else 'FAULT '}{tier} [{who}] {len(q)} x, worst {w.off_m:+.2f} m "
+                   f"at {lat:.6f},{lon:.6f} {roles}: "
+                   + (why or (f"held by {holds}" if holds else "moved by rows, NO REASON")))
+    if len(groups) > limit:
+        out.append(f"    ... and {len(groups) - limit} more")
+    if on_fill is not None:
+        out.append("; ".join([f"stage 1: {len(on_fill)} level(s) on a bridge's stand-in "
+                              "pavement that are not its ends'", *(
+            "{} at {:.6f},{:.6f}".format(who, *to_ll(*xy)) for who, xy in on_fill[:10])]))
+    return out
 
 
 def stage_split(planar: PlanarMap, cs: ConstraintSet, law: Law,
@@ -64,8 +245,10 @@ def stage_split(planar: PlanarMap, cs: ConstraintSet, law: Law,
     ``stage_v`` names a narrower stage's own vertices in place of the
     airside's — STAGE 0, the runway family alone (``solve/runway_first``,
     owner RULINGS 2026-11-02a (4)); the split is otherwise the same."""
-    red0 = _reduce(planar, cs, {})
+    red0 = _reduce(planar, cs, law)
     air_v = airside_stage_vertices(planar, law) if stage_v is None else stage_v
+    if stage_v is None:
+        stage_one_entry(planar, cs, law, air_v)
     air_cols = {int(red0.col[v]) for v in air_v if red0.col[v] >= 0}
     air_cols -= _unheld_datums(planar, cs, law, red0)
     foreign: dict[int, float] = dict(

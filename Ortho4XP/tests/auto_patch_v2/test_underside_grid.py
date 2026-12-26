@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 import dataclasses
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
-from auto_patch_v2.airport.underside_grid import undersides_of, with_pads
-from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
+from auto_patch_v2.airport.underside_grid import (
+    among,
+    on_roads,
+    under_tracks,
+    undersides_of,
+    ways_off,
+    with_pads,
+)
+from auto_patch_v2.geom.authored_ground import Bend, Ground, Placed, Shape
 
 
 def model(path, *slabs, lod=None):
     """An OBJ8 of level slabs ``(x0, z0, x1, z1, y)`` with walls from each down
-    to ``y`` 0 where a sixth value asks for them."""
+    to ``y`` 0 (or to a sixth value that is a height) where one asks for them."""
     v, idx = [], []
 
     def quad(a, b, c, d):
@@ -24,9 +32,10 @@ def model(path, *slabs, lod=None):
     for x0, z0, x1, z1, y, *walls in slabs:
         quad((x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1))       # seen from above
         if walls:
+            foot = 0.0 if walls[0] == "walls" else walls[0]
             for (a, b), (c, d) in (((x0, z0), (x1, z0)), ((x1, z0), (x1, z1)),
                                    ((x1, z1), (x0, z1)), ((x0, z1), (x0, z0))):
-                quad((a, y, b), (c, y, d), (c, 0.0, d), (a, 0.0, b))
+                quad((a, y, b), (c, y, d), (c, foot, d), (a, foot, b))
     lines = ["I", "800", "OBJ", "", f"POINT_COUNTS {len(v)} 0 0 {len(idx)}"]
     lines += [f"VT {x} {y} {z} 0 1 0 0 0" for x, y, z in v]
     lines += [f"IDX {i}" for i in idx]
@@ -38,7 +47,8 @@ def model(path, *slabs, lod=None):
 
 def areas(tmp_path, rows, ground=None, **models):
     for name, slabs in models.items():
-        model(tmp_path / f"{name}.obj", *slabs)
+        if slabs:
+            model(tmp_path / f"{name}.obj", *slabs)
     names = list(models)
     dump = "\n".join([f"OBJECT_DEF {n}.obj" for n in names] + [
         f"OBJECT {names.index(n)} {e} {no} 0" if over is None else
@@ -101,8 +111,12 @@ def test_only_large_models_off_the_author_s_ground_are_read(tmp_path):
 
 
 def test_an_area_beside_the_author_s_ground_stands_at_it_and_moves_with_him(tmp_path):
+    """Beside an object he stood there; the open edge of his ground, which he blends
+    out to the land, says no level (KPHX 33.425222,-112.012716: 1.6 m down)."""
     his = Ground("", "", "", (Shape("pad", 7, 0, ((41, -30), (90, -30), (90, 10), (41, 10)),
-                                    (90.0,) * 4),), {}, outlines=())
+                                    (90.0,) * 4),), {}, outlines=(shapely.box(80, -30, 90, 10),))
+    assert areas(tmp_path, [("hall", 0, 0, None)], his, hall=HALL)[1][0].level is None
+    his = dataclasses.replace(his, outlines=(shapely.box(45, -30, 90, 10),))
     g, got = areas(tmp_path, [("hall", 0, 0, None)], his, hall=HALL)
     g = with_pads(g, got, Dem())
     (pad,) = [s for s in g.ground() if s.n in g.added]
@@ -110,10 +124,24 @@ def test_an_area_beside_the_author_s_ground_stands_at_it_and_moves_with_him(tmp_
     assert shapely.Polygon(pad.pts).contains(shapely.Point(0.0, 0.0))        # its origin
 
 
+@pytest.mark.parametrize("other,want", [((), 89.2), (((0, 20, 40, 40, 8.0, "walls"),), 90.0)])
+def test_a_pad_under_one_model_reaches_down_to_its_walls_foot(tmp_path, other, want):
+    """KMRY's terminal: its walls stand 0.8 m under its level, so the apron beside it
+    may lie anywhere between; under two models of a like size nothing says so."""
+    apron = Ground("", "", "", (Shape("pad", 7, 0, ((41, -30), (90, -30), (90, 10), (41, 10)),
+                                      (90.0,) * 4),), {}, outlines=(shapely.box(41, -30, 90, 10),))
+    rows = [("hall", 0, 0, None), *([("next", 0, 30, None)] if other else [])]
+    g, got = areas(tmp_path, rows, apron, hall=[(0, 0, 40, 20, 0.0, -0.8), (0, 0, 40, 20, 8.0)],
+                   next=[(0, 0, 90, 60, 0.0)] if other else [])
+    pad = max((s for s in with_pads(g, got, Dem()).ground() if s.structure == 7 and s.n),
+              key=lambda s: s.polygon.area)
+    assert set(pad.z) == {90.0} and min(pad.z2 or pad.z) == pytest.approx(want)
+
+
 def his(*pads):
     """The author's ground: pads ``(corners, heights)`` of structure 7."""
     return Ground("", "", "", tuple(Shape("pad", 7, k, pts, z) for k, (pts, z) in enumerate(pads)),
-                  {}, outlines=())
+                  {}, outlines=tuple(shapely.Polygon(pts) for pts, _z in pads))
 
 
 def _box(x0, y0, x1, y1, z0, z1=None):
@@ -190,6 +218,44 @@ def test_two_halls_under_one_track_have_two_levels(tmp_path):
     assert all(p["clash"] == 0.0 and not p["own_shift"] for p in flat.pads)
 
 
+def _run(path, *corners, wide=4.0, deep=3.0):
+    """A deck ``wide`` over side walls ``deep`` through ``corners`` (x, y up)."""
+    v, idx = [], []
+    for (x0, y0), (x1, y1) in zip(corners, corners[1:]):
+        for quad in (((x0, y0, 0.0), (x1, y1, 0.0), (x1, y1, wide), (x0, y0, wide)),
+                     *(((x0, y0, z), (x1, y1, z), (x1, y1 - deep, z), (x0, y0 - deep, z))
+                       for z in (0.0, wide))):
+            idx += [len(v) + k for k in (0, 1, 2, 0, 2, 3)]
+            v += quad
+    path.write_text("\n".join(
+        ["I", "800", "OBJ", "", f"POINT_COUNTS {len(v)} 0 0 {len(idx)}"]
+        + [f"VT {x} {y} {z} 0 1 0 0 0" for x, y, z in v] + [f"IDX {i}" for i in idx]
+        + [f"TRIS 0 {len(idx)}"]) + "\n", encoding="utf-8", newline="\n")
+
+
+@pytest.mark.parametrize("corners, stands", [
+    (((0, 8.0), (60, 0.2), (150, -7.0)), False),     # (on its way down through its own zero)
+    (((0, 8.0), (60, 0.0), (150, 0.0)), True),     # (down to its own zero, and on along it)
+])
+def test_a_track_that_only_comes_down_through_its_level_has_no_pad(tmp_path, corners, stands):
+    """KPHX: the Sky Train on its walls at Terminal 3 comes down past the
+    model's zero: a flat pad of 430 m2 there, up to its underside."""
+    _run(tmp_path / "track.obj", *corners)
+    _g, got = areas(tmp_path, [("track", 0, 0, None)], track=())
+    laid = sum(a.stands.area for a in got)
+    assert laid > 300.0 if stands else laid < 60.0
+
+
+def test_a_level_is_the_one_most_of_it_stands_at_not_its_largest_model_s(tmp_path):
+    """KPHX: Terminal 3, drawn as twenty models at one height, was put at the
+    height of the one track model on its patch, 0.19 m higher."""
+    rows = [("part", 0, 0, None), ("part", 14, 0, None), ("part", 28, 0, None),
+            ("track", 0, 6, None)]
+    held = _held((90.0, 1), (90.0, 1), (90.0, 1), (90.2, 1), how="his ground")
+    _g, got = areas(tmp_path, rows, held, part=[(0, 0, 14, 12, 0.0)], track=[(0, 0, 42, 6, 0.0)])
+    assert [a.level for a in got] == [90.0]
+
+
 def test_an_origin_off_its_plan_has_a_disc_never_in_another_pad(tmp_path):
     """(6) A hall drawn 10 m east of its origin: a disc of its pad at its
     level round the origin.  A hall whose origin lies in another's plan: no
@@ -207,6 +273,15 @@ def test_an_origin_off_its_plan_has_a_disc_never_in_another_pad(tmp_path):
     assert sorted((p["outside"], p["in_other"]) for p in flat.pads) == [(0, 1), (1, 0)]
     hall = min(flat.of("pad"), key=lambda s: shapely.Polygon(s.pts).centroid.x)
     assert not shapely.Polygon(hall.pts).buffer(-0.01).contains(shapely.Point(80.0, -10.0))
+
+
+def test_a_model_with_a_height_of_its_own_asks_no_disc_at_its_origin(tmp_path):
+    """KPHX: 37 discs 3 m wide at the origins of models the pack we write puts
+    at their height, up to 7 m off the ground there."""
+    held = _held((90.0, 1), how="his ground")
+    g, got = areas(tmp_path, [("east", 0, 0, None)], held, east=[(10, 0, 50, 20, 8.0, "walls")])
+    pads = [s for s in with_pads(g, got, Dem()).shapes if s.kind == "pad"]
+    assert [round(shapely.Polygon(s.pts).bounds[0]) for s in pads] == [10]
 
 
 def test_the_pad_level_rows_count_a_planted_bad_ground():
@@ -299,3 +374,233 @@ def test_a_group_with_no_height_of_his_found_off_his_level_beside_it_has_a_pad_a
         assert [p["clash"] for p in with_pads(g, got, Dem()).pads] == [0.0] * len(got)
     assert level == {100.1: {(100.0, 1): 2, (106.0, 1): 2, (None, 0): 1},
                      104.7: {(104.7, 2): 1, (100.0, 1): 1, (106.0, 1): 2, (None, 0): 1}}
+
+
+@pytest.mark.parametrize("sunk, east, want", [(2.0, True, (100.0, 100.45, 100.9)),
+                                              (0.5, True, (101.0,) * 3),
+                                              (2.0, False, (101.0,) * 3)])
+def test_a_pad_between_his_ramp_and_his_level_runs_from_one_to_the_other(sunk, east, want):
+    """KPHX 33.431547,-112.036431: a track's pad 1.1 m over the top of his ramp
+    to it was a step in the rail; under a model with no depth, or with nothing
+    of his on its other side, it stays level."""
+    from auto_patch_v2.airport.underside_grid import _between
+    ground = his(_box(0, 0, 10, 10, 97.0, 100.0), *[_box(60, 0, 80, 10, 100.9)][:east]).ground()
+    xy = np.array([(10, 5), (35, 5), (60, 5)], float)
+    got = _between((ground, shapely.STRtree([s.polygon for s in ground])), 7, xy,
+                   shapely.box(10, 0, 60, 10), 101.0, sunk)
+    assert got == pytest.approx(want, abs=0.02)
+
+
+def _trench(tmp_path, *shapes, ways=(), more=(), survey=106.0):
+    """A trench along x between two walls 60 m apart, 6 m deep in a ``survey`` at 106;
+    the pads of ours in it are 10 m wide, along its middle."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.airport.authored_ground import Models
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    model(tmp_path / "wall.obj", (-100, -0.5, 100, 0.5, 6.0, "walls"))
+    model(tmp_path / "column.obj", (-1, -1, 1, 1, 6.0, "walls"))
+    rows = [("wall", 0.0, 30.0), ("wall", 0.0, -30.0), *more]
+    model(tmp_path / "spur.obj", (-0.9, 0, 0.9, 60, 6.0, "walls"))
+    names = ["wall", "column", "spur"]
+    dump = "\n".join([*(f"OBJECT_DEF {n}.obj" for n in names), *(
+        f"OBJECT {names.index(n)} {e} {no} 0" for n, e, no in rows)])
+    pad = Shape("pad", 1, 1, ((-90.0, -5.0), (90.0, -5.0), (90.0, 5.0), (-90.0, 5.0)),
+                (100.0,) * 4)
+    ground = Ground("", "", "", (pad, *shapes), {}, outlines=(), added=frozenset({1}),
+                    placed=tuple(Placed("a", (k,), n, 0.0, 0.0, (e, no), 100.0, 0.0, 200.0,
+                                        (e, no), 0.0, True, 0.0, "fixed", 0)
+                                 for k, (n, e, no) in enumerate(rows)))
+    ways = tuple(OsmWay(-k, "airport_small_roads", pts, False, tags)
+                 for k, (pts, tags) in enumerate(ways, start=1))
+    dem = N(z_many=survey if callable(survey) else lambda x, y: np.full(np.shape(x), survey))
+    models = Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
+    law = Law.for_airport("TEST")
+    ground, line = among(on_roads(ground, ways, dem, law), models, dem, law)
+    return ground, ways_off(ground, ways), line
+
+
+ALONG = (((-300.0, 0.0), (300.0, 0.0)), {"highway": "service"})
+
+
+def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
+    """RULINGS 2026-12-24b: flat to the foot of each wall at the pads' level,
+    nothing behind a wall or between the two faces of one that runs off from it, and a
+    column in it hides no ground."""
+    g, _ways, line = _trench(tmp_path, ways=[ALONG], more=[
+        ("column", 0.0, 15.0), ("spur", 40.0, 26.0)])
+    new = [s for s in g.ground() if s.n != 1]
+    assert line and new and {z for s in g.ground() for z in s.z} == {100.0}
+    assert {s.n for s in new} | {1} == g.roads == g.added
+    floor = shapely.union_all([s.polygon for s in g.ground()])
+    assert floor.buffer(1.0).covers(shapely.box(-88.0, -29.0, 88.0, 29.0))
+    assert shapely.box(-150.0, -32.0, 150.0, 32.0).covers(floor)
+    assert sum(s.polygon.area for s in g.ground()) == pytest.approx(floor.area, rel=1e-3)
+
+
+def test_no_mapped_road_or_rail_lies_in_a_trench(tmp_path):
+    """Each way ends at the trench and goes on past it as a road of its own; a bridge, a bore
+    and what is no road or railway stay as they are."""
+    across = ((0.0, -80.0), (0.0, 80.0))
+    g, ways, _line = _trench(tmp_path, ways=[
+        ALONG, (across, {"railway": "rail"}), (across, {"highway": "service", "bridge": "yes"}),
+        (across, {"railway": "rail", "tunnel": "yes"}), (across, {"barrier": "fence"})])
+    floor = shapely.union_all([s.polygon for s in g.ground()])
+    lines = [shapely.LineString(w.points) for w in ways]
+    assert [w.tags for w in ways[:4:2]] == [w.tags for w in ways[1:4:2]] and len(ways) == 7
+    assert [w.id for w in ways if w.id in range(-5, 0)] == [-1, -2, -3, -4, -5]
+    assert len({w.id for w in ways}) == 7           # each piece under its own number
+    assert all(ln.intersection(floor).length < 1.2 for ln in lines[:4])
+    assert all(ln.length == pytest.approx(160.0) for ln in lines[4:])
+
+
+def test_a_mapped_road_over_the_wall_of_a_trench_takes_nothing_from_it(tmp_path):
+    """KPHX 33.434733,-112.007094: the street up to a garage's bridge deck crosses the
+    wall of the trench below, so it ends outside; the one along comes in at its mouth."""
+    g, ways, _line = _trench(tmp_path, ways=[
+        ALONG, (((0.0, -80.0), (0.0, 80.0)), {"highway": "service"})])
+    floor = shapely.union_all([s.polygon for s in g.ground()])
+    inside = [shapely.LineString(w.points).intersection(floor).length for w in ways]
+    assert inside[:2] == pytest.approx([1.0, 1.0], abs=0.2) and max(inside[2:]) < 0.2
+
+
+@pytest.mark.parametrize("walled", [True, False])
+def test_a_street_up_to_his_wall_beside_a_ramp_does_not_open_it(tmp_path, walled):
+    """KPHX 33.434605,-112.006138: the street to a bridge over his ramp ran one station in
+    through his wall, and the wall stood open there, a step of 1 m in the road."""
+    ramp = Shape("floor", 1, 2, ((0.0, 60.0), (50.0, 60.0), (50.0, 70.0), (0.0, 70.0)),
+                 (100.0, 106.0, 106.0, 100.0), cls="ramp", author_shape=2)
+    wall = Shape("wall", 1, 3, ((0.0, 70.0), (50.0, 70.0)), (106.0,) * 2, z2=(100.0,) * 2)
+    g, _ways, _line = _trench(tmp_path, ramp, *[wall][:walled], ways=[ALONG])
+    from auto_patch_v2.model.airport import OsmWay
+    street = OsmWay(-9, "airport_small_roads", ((25.0, 120.0), (25.0, 65.0)), False,
+                    {"highway": "service"})
+    (got,) = ways_off(dataclasses.replace(g, between=frozenset({ramp.key})), (street,))
+    assert (shapely.LineString(got.points).intersection(ramp.polygon).length > 0.5) is not walled
+
+
+def test_a_slab_of_his_past_the_wall_of_a_trench_is_no_limit_for_the_ground_there(tmp_path):
+    """KPHX 33.434733,-112.007094: the foot of a garage's bridge deck, past the wall, drew
+    the apron down 3.6 m; a slope of his past a wall that climbs a storey keeps its own."""
+    def deck(n, x, y, z):
+        pts = ((x, y), (x + 10.0, y), (x + 10.0, y + 6.0), (x, y + 6.0))
+        return Shape("deck", 1, n, pts, (z + 0.3,) * 4, z2=(z,) * 4, derived=True)
+    slope = [deck(20 + k, 50.0, 28.0 + 6.0 * k, 100.5 + 0.5 * k)
+             for k in range(8)]
+    g, _ways, _line = _trench(tmp_path, deck(10, 0.0, 30.0, 100.5), *slope, ways=[ALONG])
+    assert {s.n for s in g.limits()} == {s.n for s in slope}
+
+
+def test_his_ramp_in_a_trench_keeps_its_slope_and_ground_at_the_survey_is_no_trench(tmp_path):
+    """What he drew is never floor of ours; a level less than a storey under the
+    survey has none round it (KMRY's terminal; KPHX's station 8 m over it)."""
+    ramp = Shape("floor", 1, 2, ((0.0, 10.0), (50.0, 10.0), (50.0, 20.0), (0.0, 20.0)),
+                 (100.0, 106.0, 106.0, 100.0), cls="ramp", author_shape=2)
+    g, _ways, line = _trench(tmp_path, ramp, ways=[ALONG])
+    ours = shapely.union_all([s.polygon for s in g.ground() if s.n != 2])
+    assert line and ours.intersection(ramp.polygon).area < 1.0
+    assert next(s for s in g.ground() if s.n == 2) == ramp
+    whole = _trench(tmp_path, ways=[ALONG])[0].ground()
+    for survey, ways in ((106.0, ()), (102.0, [ALONG]), (92.0, [ALONG])):
+        g, _ways, line = _trench(tmp_path, ways=ways, survey=survey)
+        assert bool(line) == bool(g.levels) == bool(g.roads) == (survey == 106.0)
+        assert [s.pts for s in g.ground()] == [s.pts for s in whole][:None if line else 1]
+
+
+def test_a_trench_the_survey_reads_is_told_by_the_ground_behind_its_walls(tmp_path):
+    """KPHX: the survey sees the road between the terminals, so the pads under them have
+    it on their own level; the edge that counts is that of all the ground between."""
+    def survey(x, y):
+        return np.where(np.abs(y) < 30.0, 100.0, 106.0)
+    seen = _trench(tmp_path, ways=[ALONG], survey=survey)[0]
+    whole = _trench(tmp_path, ways=[ALONG])[0]
+    assert seen.levels and [s.pts for s in seen.ground()] == [s.pts for s in whole.ground()]
+
+
+@pytest.mark.parametrize("foot, held", [(0.0, True), (1.9, True), (2.1, False)])
+def test_a_wall_stands_on_the_level_its_foot_comes_down_to(foot, held):
+    """KPHX: a trench's wall drawn as a base and what stands on it, its foot on a
+    verge 0.7 m up; what hangs a wall's height over the floor is an opening."""
+    from auto_patch_v2.airport.underside_grid import _stands
+    q = np.array([[2.5, 0.0, 2.5, 9.0, 100.0 + foot, 101.0 + foot],
+                  [2.5, 0.0, 2.5, 9.0, 101.0 + foot, 106.0]])
+    got = _stands(q, 100.0, 2.0, np.zeros(2), (6, 9))
+    assert got.any() == held and not got[[0, 1, 3, 4, 5]].any()
+
+
+def test_a_model_of_the_file_s_height_that_moves_alone_has_a_pad_at_the_level_it_stands_on(
+        tmp_path):
+    """KMRY 36.591421,-121.856698: the arrestor bed at a runway's end, its base 0.8 m
+    under the model's zero and its blocks on it.  With others in its complex those
+    hold it."""
+    model(tmp_path / "bed.obj", (0, 0, 60, 40, -0.8), *(
+        (x, 0, x + 4, 40, 0.0) for x in range(0, 60, 8)))
+    dump = "OBJECT_DEF bed.obj\nOBJECT_MSL 0 300 0 95 0"
+
+    def placed(group):
+        return Placed("a", (0,), "bed.obj", 0.0, 0.0, (300.0, 0.0), 95.0, -0.8, 60.0,
+                      (300.0, 0.0), 0.0, True, 0.0, "fixed", group)
+    for mates, z in ((0, 94.2), (1, None)):
+        g = Ground("", "", "", (), {}, outlines=(), placed=(placed(3), *[
+            placed(3)._replace(dsf="b")] * mates))
+        got = undersides_of(str(tmp_path), {"a": dump}, g, lambda a, b: (a, b), 5.0)
+        assert [(a.structure, round(a.level, 2)) for a in got] == ([(3, z)] if z else [])
+
+
+@pytest.mark.parametrize("plain, cut", [(107.0, True), (101.0, False)])
+def test_our_ground_stays_under_a_track_that_came_down(tmp_path, plain, cut):
+    """KPHX 33.435300,-112.028907: a rail in a walled trench drawn 3 m deep in a plain 7 m over
+    the survey, no ground of his under it; with its station down on the ground the
+    rail lay 4.2 m in ours (owner RULINGS 2026-12-25b).  What stays near where he drew
+    it is as it was (the terminals)."""
+    from auto_patch_v2.airport.authored_ground import Models
+    from auto_patch_v2.law import Law
+    model(tmp_path / "rail.obj", (0, 0, 200, 10, -3.0), (0, 0, 60, 10, 6.0))
+    model(tmp_path / "on.obj", (0, 0, 600, 10, 6.0))
+    dump = "OBJECT_DEF rail.obj\nOBJECT_DEF on.obj\nOBJECT 0 50 0 0\nOBJECT 1 250 0 0"
+    yard = Shape("pad", 1, 1, ((-50.0, -20.0), (50.0, -20.0), (50.0, 20.0), (-50.0, 20.0)),
+                 (plain,) * 4)
+    placed = tuple(Placed("a", (k,), n, 0.0, 0.0, (e, 0.0), plain, 0.0, 200.0, (e, 0.0), 0.0,
+                          True, 0.0, "fixed", 1) for k, (n, e) in enumerate(
+                              (("rail.obj", 50.0), ("on.obj", 250.0))))
+    x, y = np.meshgrid(np.arange(300), np.arange(5), indexing="ij")
+    bend = Bend(1, (250.0, -10.0), 2.0, np.c_[x.ravel(), y.ravel()], 1, (),
+                ((250.0, -5.0, 1), (850.0, -5.0, 1)), (), ((250.0, -5.0, 0),))
+    ground = Ground("", "", "", (yard,), {}, outlines=(), placed=placed, tracks=(bend,))
+    models = Models(ground, str(tmp_path), {"a": dump}, lambda lon, lat: (lon, lat))
+    law = Law.for_airport("TEST")
+    got, line = under_tracks(ground, models, Dem(), law)
+    new = [s for s in got.shapes if s.n != 1]
+    if not cut:
+        assert got is ground and line == ""
+        return
+    s, = new
+    assert (s.kind, s.cls, s.structure, s.key in got.between) == ("floor", "cut", 1, True)
+    assert np.allclose(s.z, plain - 3.3) and "authored_track_cut" in line
+    # (our wall is behind his, 1 m, and a cell of the grid round it; a lot keeps its surface)
+    assert s.polygon.symmetric_difference(shapely.box(49, -11, 251, 1)).area < 250.0
+    lot = SimpleNamespace(outer=((150, -30), (300, -30), (300, -5), (150, -5)), holes=())
+    short = SimpleNamespace(outer=lot.outer[:2], holes=())  # apt.dat holds such rings (KMRY)
+    s, = (s for s in under_tracks(ground, models, Dem(), law, [lot, short])[0].shapes if s.n != 1)
+    assert s.polygon.intersection(shapely.Polygon(lot.outer)).area < 1e-3
+    assert under_tracks(dataclasses.replace(ground, tracks=()), models, Dem(), law)[1] == ""
+
+
+def test_a_line_of_fences_alone_is_no_area_and_beside_a_body_it_changes_nothing(tmp_path):
+    """KPHX 33.436725,-112.005223: barriers beside his ground, 2 m lower, had a pad at it;
+    a line that closes on a hall stays on the hall's patch, its level and plan as they were."""
+    model(tmp_path / "wall.obj", (0, 0, 17, 0.3, 0.8, "walls"))
+    model(tmp_path / "hall.obj", *HALL)
+    dump = "\n".join(["OBJECT_DEF wall.obj", "OBJECT_DEF hall.obj", "OBJECT 1 100 0 0"]
+                     + [f"OBJECT 0 {e} {2 * k} 0" for e in (0, 141) for k in range(12)])
+    his = tuple(shapely.box(-10, -30, 17, -1).exterior.coords)[:-1]
+    ground = Ground("", "", "", (Shape("pad", 2, 1, his, (98.0,) * 4),), {})
+
+    def at(rows):
+        return sorted(undersides_of(str(tmp_path), {"a": dump}, ground, lambda a, b: (a, b), 5.0,
+                                    {("a", k) for k in rows}), key=lambda a: a.origins[:, 0].min())
+    pit, hall = at(())
+    assert (pit.level, len(pit.origins), len(hall.origins)) == (98.0, 12, 13)
+    got, = at(range(1, 25))
+    assert repr(got) == repr(hall) and repr(at(range(13, 25))) == repr([pit, hall])

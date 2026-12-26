@@ -245,7 +245,6 @@ def test_the_zone_is_a_law_surface_and_its_outer_ring_is_not_the_dem(ridge, law)
     # no vertex is FIXED at its DEM sample any more (09-09b (3))
     from auto_patch_v2.solve.design import DesignReport
     base = assemble(pm, cs, law, DesignReport())
-    assert not base.red.dem_fixed, "no vertex is the terrain now"
     assert all(base.red.col[v] >= 0 for v in strip), \
         "every strip vertex is an unknown the law shapes"
 

@@ -13,7 +13,7 @@ import re
 import typing as _t
 
 import shapely
-from shapely.geometry import LineString, MultiPolygon, Point, Polygon
+from shapely.geometry import LineString, MultiPoint, MultiPolygon, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
@@ -21,10 +21,11 @@ from ..geom.slope_pad import slope_witness
 from ..geom.route_over_pad import OVER, RouteWitness
 from ..geom import (cluster_building_evidence, cluster_outlines,
                     osm_building_evidence, pad_shade_extra)
+from ..airport.deck_signature import bridge_lines, is_aeroway_bridge
 from ..airport.slab_faces import witness_faces
 from ..geom.base_slab import pad_shades, slab_polygons
 from ..law.tables import base_slab_law, pad_admission
-from ..model.airport import Airport, Runway
+from ..model.airport import Airport, Runway, Surface
 from ..model.frame import XY
 from .rules import Rules
 from .wall_clip import clip_at_walls, cutting_walls
@@ -61,9 +62,18 @@ class Chain:
     #: a strip is read from (owner 2026-09-04j).
     aisle: bool = False
     #: Where ``letters`` come from (``classify/taxi_letter``): ``"1202"`` the
-    #: route's own width class, ``"continued"`` a connected taxiway's,
-    #: ``"width"`` guessed from the pavement.
+    #: route's own width class, ``"global"`` X-Plane's own version of the
+    #: airport, ``"continued"`` a connected taxiway's, ``"width"`` guessed
+    #: from the pavement.
     letter_source: str = "1202"
+    #: the whole route, where a bridge took a stretch out of ``line``
+    #: (:func:`_off_bridges`)
+    route: LineString | None = None
+
+    @property
+    def whole(self) -> LineString:
+        """The whole route's line."""
+        return self.route or self.line
 
     @property
     def letter(self) -> str | None:
@@ -135,6 +145,8 @@ class Evidence:
     pad_groups: dict = _dc.field(default_factory=dict)
     #: the level pieces (``classify/level_pieces``): base ref -> (gid, y)
     pad_levels: dict = _dc.field(default_factory=dict)
+    #: the pavement under a mapped taxiway bridge (:func:`_under_bridges`)
+    under_bridges: Polygon | MultiPolygon = _dc.field(default_factory=Polygon)
 
 
 # ── names (the author's own word for a page) ────────────────────────────
@@ -245,14 +257,14 @@ def runway_rectangle(rw: Runway) -> Polygon:
 # ── network chains ───────────────────────────────────────────────────────
 
 def chains_from_edges(nodes: _t.Mapping[int, XY],
-                      edges: _t.Sequence[tuple[int, int, str | None, str]],
+                      edges: _t.Sequence[tuple],
                       split_nodes: _t.Collection[int], service: bool,
                       first_id: int = 0) -> list[Chain]:
     """Maximal chains through degree-2 nodes; ``edges`` are
-    ``(a, b, letter, name)``; a chain also splits at ``split_nodes``
+    ``(a, b, letter, name[, letter source])``; a chain also splits at ``split_nodes``
     (runway contacts, network junctions)."""
     adj: dict[int, list[int]] = {}
-    for i, (a, b, _l, _n) in enumerate(edges):
+    for i, (a, b, *_rest) in enumerate(edges):
         adj.setdefault(a, []).append(i)
         adj.setdefault(b, []).append(i)
     breaks = {n for n, es in adj.items() if len(es) != 2} | set(split_nodes)
@@ -265,7 +277,7 @@ def chains_from_edges(nodes: _t.Mapping[int, XY],
         while True:
             used[ei] = True
             seq.append(ei)
-            a, b, _l, _n = edges[ei]
+            a, b = edges[ei][:2]
             nid = b if a == nid else a
             if nid in breaks:
                 break
@@ -280,8 +292,11 @@ def chains_from_edges(nodes: _t.Mapping[int, XY],
         nid = start
         letters: list[str | None] = []
         names: set[str] = set()
+        stated = False
         for ei in seq:
-            a, b, letter, name = edges[ei]
+            a, b, letter, name = edges[ei][:4]
+            if letter and not (len(edges[ei]) > 4 and edges[ei][4]):
+                stated = True
             nid = b if a == nid else a
             pts.append(nodes[nid])
             letters.append(letter)
@@ -293,7 +308,8 @@ def chains_from_edges(nodes: _t.Mapping[int, XY],
         out.append(Chain(first_id + len(out), LineString(pts), tuple(letters),
                          frozenset(names),
                          (start in split_nodes, end in split_nodes), service,
-                         (len(adj.get(start, ())), len(adj.get(end, ())))))
+                         (len(adj.get(start, ())), len(adj.get(end, ()))),
+                         letter_source="1202" if stated or not any(letters) else "global"))
 
     for n in sorted(breaks):
         for ei in adj.get(n, []):
@@ -329,13 +345,20 @@ def build_evidence(airport: Airport, rules: Rules,
     graded = set(rules.surfaces.graded_codes)
     apt_pav: list[tuple[str, Polygon]] = []
     dsf_raw: list[tuple[str, Polygon]] = []
+    clear: list[tuple[str, Polygon]] = []
     for p in airport.pavements:
-        if int(p.surface) not in graded:
-            continue
         poly = polygon_from(p.outer, p.holes)
         if poly is None or poly.area <= 0:
             continue
+        if int(p.surface) not in graded:
+            if int(p.surface) == Surface.TRANSPARENT:
+                clear.append((p.id, poly))
+            continue
         (dsf_raw if p.id.startswith("dsf:") else apt_pav).append((p.id, poly))
+    clear += [(f"osm:{w.id}", g) for w in airport.osm_ways
+              if w.closed and w.tags.get("aeroway") == "apron" and len(w.points) > 3
+              and (g := polygon_from(w.points, ())) is not None]
+    apt_pav += _clear_pavements(clear, airport, unary_union([g for _i, g in apt_pav]), rules)
     # RULINGS 2026-10-20ak / 20ax (#1158): pavement never crosses a pack
     # retaining wall — cut at the wall, each side its own shape
     wall_cut = _wall_cut(airport, rules)
@@ -354,7 +377,7 @@ def build_evidence(airport: Airport, rules: Rules,
         prep = shapely.prepared.prep(runway_union)
         runway_nodes |= {nid for nid, xy in node_xy.items()
                          if prep.intersects(Point(xy))}
-    taxi_edges = [(e.a, e.b, e.width_class, e.name)
+    taxi_edges = [(e.a, e.b, e.width_class, e.name, e.size_source)
                   for e in airport.taxi_edges if not e.is_runway]
     taxi_chains = chains_from_edges(node_xy, taxi_edges, runway_nodes, False)
     truck_edges = [(r.a, r.b, None, r.name) for r in airport.ground_routes]
@@ -377,8 +400,10 @@ def build_evidence(airport: Airport, rules: Rules,
         taxi_chains, pavement_union, law, runway_union,
         join_m=rules.osm_taxiways.dedup_m + rules.cells.on_tol_m,
         largest=max((rw.code_letter for rw in airport.runways if rw.code_letter), default=None))
+    under = _under_bridges(airport, taxi_chains, pav, rules)
+    taxi_chains = _off_bridges(taxi_chains, under)
     road_chains = _osm_roads(airport, truck_chains, pavement_union, rules,
-                             len(taxi_chains) + len(truck_chains), law)
+                             len(taxi_chains) + len(truck_chains))
     parking = parking_polys(airport)
 
     # main's pad set FIRST, so the module's report state is the lane's
@@ -416,7 +441,8 @@ def build_evidence(airport: Airport, rules: Rules,
                     jetway_ground=jetway_ground, wall_clip=wall_clip,
                     refused_ground=refused_ground,
                     outline_refs=outline_refs(pads),
-                    pad_groups=_stamps(airport, pads), pad_levels=dict(PAD_LEVELS))
+                    pad_groups=_stamps(airport, pads), pad_levels=dict(PAD_LEVELS),
+                    under_bridges=under)
 
 
 def parking_polys(airport: Airport) -> list[tuple[str, Polygon]]:
@@ -443,11 +469,11 @@ def _wall_cut(airport: Airport, rules: Rules):
                          rules.service)
 
 
-def _network_reach(edges: _t.Sequence[tuple[int, int, str | None, str]],
+def _network_reach(edges: _t.Sequence[tuple],
                    runway_nodes: _t.Collection[int]) -> set[int]:
     """Node ids in a taxi-network component containing a runway node."""
     adj: dict[int, list[int]] = {}
-    for a, b, _l, _n in edges:
+    for a, b, *_rest in edges:
         adj.setdefault(a, []).append(b)
         adj.setdefault(b, []).append(a)
     seen: set[int] = set(n for n in runway_nodes if n in adj)
@@ -462,18 +488,15 @@ def _network_reach(edges: _t.Sequence[tuple[int, int, str | None, str]],
 
 
 def _osm_roads(airport: Airport, truck_chains: list[Chain], pavement_union,
-               rules: Rules, first_id: int, law=None) -> list[Chain]:
+               rules: Rules, first_id: int) -> list[Chain]:
     """OSM road ways (``rules.osm_roads.highways``) as ground-vehicle
     centrelines ON pavement, deduped against the authored 1206 routes
-    (the network stays senior) and the roads the pack draws
-    (``ribbon_mint.drawn_roads``); one chain per surviving way part."""
-    from .ribbon_mint import drawn_roads  # lazy: it imports this module
+    (the network stays senior); one chain per surviving way part."""
     orr = rules.osm_roads
     if not orr.enabled or pavement_union.is_empty:
         return []
     cover = unary_union([c.line for c in truck_chains]).buffer(orr.dedup_m) \
         if truck_chains else Polygon()
-    cover = cover.union(drawn_roads(airport, law))
     out: list[Chain] = []
     for w in airport.osm_ways:
         if w.tags.get("highway") not in orr.highways or len(w.points) < 2:
@@ -487,6 +510,38 @@ def _osm_roads(airport: Airport, truck_chains: list[Chain], pavement_union,
             out.append(Chain(first_id + len(out), part, (None,) * (len(part.coords) - 1),
                              frozenset([f"osm:{w.id}"]), (False, False), True, (1, 1),
                              aisle=w.tags.get("service") == "parking_aisle"))
+    return out
+
+
+def _clear_pavements(clear: list[tuple[str, Polygon]], airport: Airport, graded_union,
+                     rules: Rules) -> list[tuple[str, Polygon]]:
+    """What the TRANSPARENT pages and the mapped aprons (``clear``) aircraft use
+    add to the graded pavement: an author draws a page clear, or none at all
+    (MEASURED KPHX 33.4337, -112.0254: 3 stands on mapped asphalt), where the
+    pack's own ground shows the paving, so a part of one off the graded
+    pavement that holds a stand, or that a taxi route runs through (``[lot]
+    min_road_fraction`` of its half-perimeter, the share a page carries a road
+    by), is pavement all the same.  Any other part stays a drawing aid: a page
+    may lie over the whole field, its grass too (MEASURED KMRY ``pav3156``)."""
+    if not clear:
+        return []
+    stands = STRtree([Point(s.xy) for s in airport.startups])
+    nodes = airport.taxi_nodes
+    lines = [LineString([nodes[e.a].xy, nodes[e.b].xy]) for e in airport.taxi_edges
+             if not e.is_runway and e.a in nodes and e.b in nodes]
+    routes = STRtree(lines)
+
+    def used(g: Polygon) -> bool:
+        return len(stands.query(g, predicate="contains")) > 0 or sum(
+            lines[int(j)].intersection(g).length for j in routes.query(g)
+        ) >= rules.lot.min_road_fraction * 0.5 * g.length
+
+    out: list[tuple[str, Polygon]] = []
+    for pid, poly in clear:
+        rest = [g for g in polygon_parts(poly.difference(graded_union))
+                if g.area >= rules.dsf_pavement.remainder_min_m2 and used(g)]
+        out.extend((pid if len(rest) == 1 else f"{pid}#clear{k}", g) for k, g in enumerate(rest))
+        graded_union = unary_union([graded_union, *rest])
     return out
 
 
@@ -546,6 +601,57 @@ def _osm_taxiways(airport: Airport, chains: list[Chain], pavement_union,
                 continue
             out.append(Chain(first_id + len(out), part, (None,) * (len(part.coords) - 1),
                              frozenset([f"osm:{w.id}"]), (False, False), False, (1, 1)))
+    return out
+
+
+def _under_bridges(airport: Airport, chains: list[Chain], pav: list[tuple[str, Polygon]],
+                   rules: Rules):
+    """THE PAVEMENT UNDER A MAPPED TAXIWAY BRIDGE (``deck_signature.
+    is_aeroway_bridge``), out to the taxi route's own half width: of a page the
+    bridge's line crosses and that reaches neither end of it; all of the page
+    where no taxi route runs on the rest of it and no aircraft stands there.  A
+    page that reaches an end carries the taxiway over (its pavement is the
+    deck's), and what it covers is none.  No taxiway runs on it (RULINGS
+    2026-12-23n: a road is never read as a taxiway).  MEASURED KDFW
+    32.9091,-97.0412: the parkway and the tracks between two taxiway bridges
+    were a taxi junction 7 m under them."""
+    reach, below, pages = rules.osm_taxiways.dedup_m, [], set()
+    for _wid, line in bridge_lines(airport.osm_ways, is_aeroway_bridge):
+        band = line.buffer(rules.junction.route_territory_half_width_m, cap_style="flat")
+        ends = MultiPoint([line.coords[0], line.coords[-1]])
+        parts = [(k, q) for k, (_ref, p) in enumerate(pav) if p.intersects(line)
+                 for q in polygon_parts(p.intersection(band)) if q.intersects(line)]
+        over = unary_union([q for _k, q in parts if q.distance(ends) <= reach])
+        low = [(k, q) for k, q in parts if q.distance(ends) > reach]
+        below += [q.difference(over) for _k, q in low]
+        pages |= {k for k, _q in low}
+    under = unary_union(below)
+    if under.is_empty:
+        return Polygon()
+    used = unary_union([*(c.line for c in chains), *(Point(s.xy) for s in airport.startups)]
+                       ).difference(under.buffer(rules.cells.on_tol_m))
+    return unary_union([under, *(pav[k][1] for k in pages if not pav[k][1].intersects(used))])
+
+
+def _off_bridges(chains: list[Chain], under) -> list[Chain]:
+    """The centrelines without their stretches over ``under``
+    (:func:`_under_bridges`); a second piece of a route takes an id below 0."""
+    if under.is_empty:
+        return chains
+    out: list[Chain] = []
+    split = 0
+    for c in chains:
+        if not c.line.intersects(under):
+            out.append(c)
+            continue
+        first, last = c.line.coords[0], c.line.coords[-1]
+        for k, q in enumerate(line_parts(c.line.difference(under))):
+            split += k > 0
+            out.append(_dc.replace(
+                c, id=-split if k else c.id, line=q, route=c.line,
+                letters=(c.letter,) * (len(q.coords) - 1),
+                runway_contact=(c.runway_contact[0] and q.coords[0] == first,
+                                c.runway_contact[1] and q.coords[-1] == last)))
     return out
 
 

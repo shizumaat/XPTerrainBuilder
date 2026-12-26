@@ -107,8 +107,9 @@ _LAMBDA_FLOOR = 1.0e-9
 #: at most this many λ increases before the step is declared unavailable
 _BACKOFF_MAX = 12
 #: a ceiling, whose hit is a NAMED failure and never a silent stop (§20a's
-#: discipline for every loop in this solve)
-_ROUNDS_MAX = 400
+#: discipline for every loop in this solve).  MEASURED KPHX stage 2, cold: 821
+#: rounds to the minimum; cut at 400 a road's edge was left 1.18 m off it
+_ROUNDS_MAX = 1200
 #: HOW MANY λ OF ONE ROUND ARE FACTORISED AT ONCE (issue #149, lane
 #: ``perf149``).  A rejected step is retried at ``λ·6`` from the SAME
 #: iterate, so the tries of one round depend on each other only through

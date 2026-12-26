@@ -535,6 +535,31 @@ def test_a_line_hanging_under_its_ground_rides_its_group(tmp_path):
     assert g[1] != FREE and g[0] == g[1]
 
 
+def _yard(tmp_path, base, on_zero=()):
+    """Two sheds ``base`` over their file's zero, a sheet fence of their own
+    model (one anchor) at the same foot between them."""
+    sheds = [(0.0, 20.0, base, 8.0, -20.0, 0.0), (60.0, 80.0, base, 8.0, -20.0, 0.0)]
+    fence = (0.0, 80.0, base, base + 3.0, -10.05, -9.95)
+    ap, units, _w, cache = _scene(tmp_path, [("fence", [fence, *on_zero], (), (0, 0)),
+                                             ("sheds", sheds, (), (0, 0))])
+    return _groups(ap, units, cache)[0].group_of()
+
+
+def test_a_models_fence_under_a_zero_set_over_its_ground_is_a_fence(tmp_path):
+    # HECA 30.1210,31.4181: a converted model's zero stood 2 m over its
+    # ground, and its yard fence, read as hanging, made one group of every
+    # shed over 1.1 km at the first hangar's level (road -20325 stepped 8 m)
+    g = _yard(tmp_path, -2.05)
+    assert g[0] == FREE and g[1] != g[2]
+
+
+@pytest.mark.parametrize("base, on_zero", [
+    (-8.0, ()),                                              # a storey and more: a pit
+    (-2.05, [(100.0, 160.0, 0.0, 8.0, -20.0, 0.0)])])        # most of it stands at the zero
+def test_a_line_under_the_ground_of_its_model_still_hangs(tmp_path, base, on_zero):
+    assert _yard(tmp_path, base, on_zero)[0] != FREE
+
+
 def test_a_line_hanging_beyond_its_files_body_rides_its_files_group(tmp_path):
     # owner 2026-12-15T13:15Z: the station's pad takes its platforms -- a
     # platform slab hanging 8 m under the zero OUTSIDE the hall's cells is in

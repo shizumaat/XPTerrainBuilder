@@ -222,6 +222,22 @@ def test_a_same_region_sliver_is_merged_into_its_neighbour():
     assert merge_slivers(faces, 1.0)[1] == 0                         # under the area gate: kept
 
 
+def test_a_chain_of_slivers_loses_no_ground():
+    """A sliver merged into a sliver merged into the body: the body takes both,
+    in whatever order they come (KPHX lost 667 m2 of pavement this way)."""
+    from itertools import permutations
+    reg = Region("apron", "pav1", Polygon(_rect(0, 0, 100, 60)), None, None, "airside", "cell")
+    chain = [(Polygon(_rect(0, 0, 100, 50)), reg),
+             (Polygon(_rect(0, 50, 40, 50.5)), reg),
+             (Polygon(_rect(0, 50.5, 60, 51)), reg),
+             (Polygon(_rect(20, 51, 60, 51.5)), reg)]
+    for faces in permutations(chain):
+        out, n = merge_slivers(list(faces), 16.0, 1.0)
+        assert n >= 1
+        assert sum(p.area for p, _r in out) == pytest.approx(5070.0)
+    assert merge_slivers(chain[::-1], 16.0, 1.0)[1] == 3
+
+
 def test_a_same_region_hairline_is_merged_whatever_its_area():
     """lane ``v2hecastep`` (2026-09-16): HECA's app-1.0.344 ``runway_step``
     DEFECT stood on a 0.50 m wide, 80 m long strip of 05C/23C beside its own
@@ -291,3 +307,15 @@ def test_the_apron_edge_ramps_to_the_groundside(lot_site, law):
     # level difference is reported in the lane's record, not asserted here)
     # (the yielded-rows reading is deleted with the yield machinery, 08t:
     # the ramp row's own residual is what the design report carries)
+
+
+def test_a_sliver_between_two_alike_goes_to_the_larger_in_any_order():
+    """KPHX 33.436081,-112.003537: 5.5 x 2.5 m of a road, 2.5 m along each neighbour;
+    the first the tree gave won, and a cut 2 km off moved the road 0.47 m."""
+    import itertools
+    road = Region("service_road", "pav207", Polygon(_rect(0, 0, 21, 2.5)), None, None,
+                  "groundside", "cell")
+    parts = [Polygon(_rect(a, 0, b, 2.5)) for a, b in ((0, 9), (9, 14.5), (14.5, 21))]
+    for order in itertools.permutations(parts):
+        out, n = merge_slivers([(p, road) for p in order], 16.0)
+        assert n == 1 and sorted(p.area for p, _r in out) == [16.25, 36.25]

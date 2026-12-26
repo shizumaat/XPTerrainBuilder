@@ -10,7 +10,9 @@ import types
 
 import numpy as np
 import pytest
+from auto_patch_v2.geom.authored_ground import Ground, Shape
 from auto_patch_v2.geom.carve_profile import PathFrame, floor_profile, lateral, ramp_lengths
+from shapely.geometry import LineString
 
 CAP, RATE = 0.10, 0.01 / 3.0
 
@@ -87,7 +89,8 @@ def _Top():
 def _pm():
     xs = np.arange(-120.0, 121.0, 4.0)
     ys = np.arange(-40.0, 41.0, 4.0)
-    verts, faces, air = {}, {0: types.SimpleNamespace(ref="deck_carve:o4gen_t:floor")}, set()
+    verts, faces, air = {}, {0: types.SimpleNamespace(ref="deck_carve:o4gen_t:floor",
+                                                     role="graded_strip")}, set()
     k = 0
     for x in xs:
         for y in ys:
@@ -97,6 +100,28 @@ def _pm():
                 air.add(k)          # the taxiway beyond the deck's ends
             k += 1
     return types.SimpleNamespace(vertices=verts, faces=faces), air
+
+
+def test_a_wide_floor_ends_where_its_way_does():
+    """KPHX: a floor 131 m wide lay as far round the end of its way, 4 m into the
+    ground beside the roads there: past the end the cut is its bank."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    pm, air = _pm()
+    d = _deck()
+    (p,) = d.carve.paths
+    p = dataclasses.replace(p, coords=((-60.0, 0.0), (60.0, 0.0)), need=(-19.0, 19.0),
+                            stretches=((45.0, 75.0, "o4gen_t"),),
+                            terrain=tuple((float(s), 168.0) for s in np.arange(0.0, 121.0, 2.0)))
+    d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(p,)))
+    got = carve_levels(pm, [d], {"o4gen_t": _Top()}, air, {v: 173.0 for v in air}, {},
+                       Law.load())[0]
+    z = {vx.xy: got[v] for v, vx in pm.vertices.items() if v in got}
+    assert z[(56.0, 0.0)] == z[(56.0, 16.0)] < 168.5           # the floor, to its way's end
+    assert z[(64.0, 0.0)] == pytest.approx(z[(56.0, 0.0)] + 4.0 / 1.5, abs=0.4)
+    assert z[(72.0, 0.0)] == 173.0                             # and the ground is the ground
 
 
 def test_carve_levels_the_cut_and_never_an_airside_vertex():
@@ -123,9 +148,262 @@ def test_carve_levels_the_cut_and_never_an_airside_vertex():
     assert rep["o4gen_t"]["evidence"] == ["OSM road -1 highway=primary"]
 
 
+@pytest.mark.parametrize("foot_y, floor", [(-8.5, 164.5), (-7.5, 165.5), (-5.0, 168.0)])
+def test_a_deck_on_supports_is_cut_to_their_foot(foot_y, floor):
+    """Owner 2026-12-23T13:54Z: "if the bridge has a support structure we cut
+    based on that" -- off its two ends as stage 1 solved them, whatever the
+    survey or a clearance asks, and as wide as its supports stand; between a
+    footing's foot (8.5 m down) and the highest one the surveyed road decides,
+    and here it is the deck's own level."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS
+    law = Law.load()
+    pm, air = _pm()
+    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
+                            bottom_y=-8.5, foot_y=foot_y, floor_min_m=0.0,
+                            feet=((0.0, 19.0), (0.0, -19.0)))
+    assert d.stated
+    (p,) = d.carve.paths
+    d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(dataclasses.replace(
+        p, stretches=((185.0, 215.0, d.object_id),), need=(-19.0, 19.0), span=(-20.0, 20.0)),)))
+    got, rep = carve_levels(pm, [d], {d.object_id: _Top()}, air, {v: 173.0 for v in air}, {}, law)
+    assert rep[d.object_id]["floor"] == pytest.approx(floor)
+    by = {pm.vertices[v].xy: z for v, z in got.items()}
+    assert by[(0.0, 0.0)] == by[(0.0, 16.0)] == pytest.approx(floor, abs=0.01)
+
+
+@pytest.mark.parametrize("shipped", [False, True])
+def test_the_ground_under_a_bridge_on_supports_stands_at_their_feet(shipped):
+    """KPHX, two taxiway bridges on piers that end at 339.38 over ground surveyed at
+    337.5: the whole underside stands at the feet, the ground between the two as
+    well, and beside them it goes down at a road's grade."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import _Below, carve_levels
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS
+    pm, air = _pm()
+    if shipped:
+        pm.authored_ground = Ground("", "", "", (Shape("floor", 0, 0, (
+            (-9.0, -19.0), (9.0, -19.0), (9.0, 19.0), (-9.0, 19.0)), (165.5,) * 4),), {})
+        pm.faces[1] = types.SimpleNamespace(ref="small_roads:-1", role="service_road")
+        for vx in pm.vertices.values():                 # a road along the edge of the cut
+            if vx.xy[1] == 0.0 and 12.5 < vx.xy[0] < 23.5:
+                vx.incident_faces = (0, 1)
+    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
+                            bottom_y=-7.5, foot_y=-7.5, floor_min_m=0.0,
+                            feet=((0.0, 19.0), (0.0, -19.0)))
+    x = 36.0                                            # the second bridge, 11 m on
+    ring = tuple((a + x, b) for a, b in d.ring)
+    two = dataclasses.replace(d, object_id="author1.1.0", ring=ring)
+    (p,) = d.carve.paths
+    p = dataclasses.replace(p, terrain=tuple((s, 163.7) for s, _z in p.terrain), need=(-19.0, 19.0),
+                            span=(-20.0, 20.0), stretches=(
+        (187.5, 212.5, d.object_id), (187.5 + x, 212.5 + x, two.object_id)))
+    d, two = (dataclasses.replace(q, carve=dataclasses.replace(d.carve, paths=(p,)))
+              for q in (d, two))
+    top = _Top()
+    tops = {d.object_id: top, two.object_id: dataclasses.replace(top, o=(x - 12.5, -20.0))}
+    got = carve_levels(pm, [d, two], tops, air,
+                       {v: 173.0 for v in air}, {}, Law.load(),
+                       dem=types.SimpleNamespace(z=lambda _x, _y: 163.7))[0]
+    road = {vx.xy[0]: got[v] for v, vx in pm.vertices.items() if v in got and vx.xy[1] == 0.0}
+    assert {16.0, 20.0} <= set(road)
+    for at, z in road.items():
+        if -12.5 <= at <= 48.5:
+            assert z == pytest.approx(165.5, abs=0.15), at     # both undersides and between them
+        elif -26.0 < at < 62.0:
+            off = max(-12.5 - at, at - 48.5)
+            assert z == pytest.approx(165.5 - 0.1 * off, abs=0.15), at
+    assert road[-60.0] == road[96.0] == pytest.approx(163.7, abs=0.05)      # the survey
+    # piers 2 m under the walls' foot are footings where the survey has the road at the walls'
+    p = dataclasses.replace(p, terrain=tuple((s, 166.0) for s, _z in p.terrain))
+    deep = [dataclasses.replace(q, bottom_y=-9.5, carve=dataclasses.replace(q.carve, paths=(p,)))
+            for q in (d, two)]
+    below = _Below(pm, deep, tops, Law.load())
+    if not shipped:
+        assert below([(0.0, 0.0), (36.0, 0.0)]) == pytest.approx([165.5, 165.5])
+
+
+@pytest.mark.parametrize("slab", [False, True])
+def test_under_a_bridge_the_ground_is_what_its_author_draws_there(slab):
+    """KDFW, taxiway bridges with walls that end 2-6 m under the ground he draws below
+    them: the road stands on his ground, not on their footings, and past its edge it
+    comes down to the survey at a road's grade.  A floor of his in the bridge itself
+    (0.3 m under its top) is no ground of the road."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels, in_slab
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS
+    law, (pm, air) = Law.load(), _pm()
+
+    def floor(n, x0, x1, z):
+        return Shape("floor", 0, n, ((x0, -19.0), (x1, -19.0), (x1, 19.0), (x0, 19.0)), (z,) * 4)
+    shapes = (floor(0, -12.5, 2.0, 167.0), floor(1, 2.0, 24.0, 172.7) if slab
+              else floor(1, 2.0, 12.5, 167.0))
+    pm.authored_ground = Ground("", "", "", shapes, {})
+    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
+                            bottom_y=-9.0, foot_y=-9.0, floor_min_m=0.0,
+                            feet=((0.0, 19.0), (0.0, -19.0)))
+    (p,) = d.carve.paths
+    p = dataclasses.replace(p, terrain=tuple((s, 163.7) for s, _z in p.terrain),
+                            need=(-19.0, 19.0), span=(-20.0, 20.0),
+                            stretches=((187.5, 212.5, d.object_id),))
+    d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(p,)))
+    tops = {d.object_id: _Top()}
+    got = carve_levels(pm, [d], tops, air, {v: 173.0 for v in air}, {}, law,
+                       dem=types.SimpleNamespace(z=lambda _x, _y: 163.7))[0]
+    road = {vx.xy[0]: got[v] for v, vx in pm.vertices.items() if v in got and vx.xy[1] == 0.0}
+    cap = law.tables.structures.tunnel.ramp_max_grade
+    his = 2.0 if slab else 12.5
+    for at, z in road.items():
+        off = max(-12.5 - at, at - his, 0.0)
+        assert z == pytest.approx(max(163.7, 167.0 - cap * off), abs=0.05), at
+    up = in_slab(pm, [d], tops, law)([(10.0, 0.0), (20.0, 0.0), (0.0, 0.0)], [172.7, 172.7, 167.0])
+    assert up.tolist() == [True, slab, False]
+
+
+def test_the_cut_never_raises_the_ground_a_pack_ships():
+    """A vertex the author states a level for is never the cut's, on the bridge's
+    own floor included (owner: his levels are the map of the ground under it;
+    KPHX, his ramp 2.5 m down on the floor of the bridge beside it)."""
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    law = Law.load()
+    pm, air = _pm()
+    low = {v for v, vx in pm.vertices.items() if abs(vx.xy[0]) >= 40.0}
+    run = lambda stands: carve_levels(pm, [_deck()], {"o4gen_t": _Top()}, air,  # noqa: E731
+                                      {v: 173.0 for v in air}, {}, law, (), stands)[0]
+    under = {v for v, vx in pm.vertices.items() if vx.xy == (0.0, 0.0)}
+    got, free = run(low | under), run(frozenset())
+    assert (low | under) & set(free) and not (low | under) & set(got)
+
+
+def test_the_cuts_own_ground_past_its_ramp_is_the_surveys():
+    """Beside a pack's ground a ramp that has met its way's ground is over: the
+    cut's own cells there keep the survey's level, a road there its own rows
+    (KDFW: banks with no level at all, 22 m under the ground)."""
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    pm, air = _pm()
+    pm.faces[1] = types.SimpleNamespace(ref="small_roads:-1", role="service_road")
+    far = {vx.xy: v for v, vx in pm.vertices.items() if vx.xy[0] == 120.0}
+    pm.vertices[far[(120.0, 40.0)]].incident_faces = (0, 1)
+    his = next(v for v, vx in pm.vertices.items() if vx.xy == (0.0, 0.0))
+    pm.authored_ground = Ground("", "", "", (), {})
+    got = carve_levels(pm, [_deck()], {"o4gen_t": _Top()}, air, {v: 173.0 for v in air}, {},
+                       Law.load(), (), {his})[0]
+    assert got[far[(120.0, 36.0)]] == 173.0 and far[(120.0, 40.0)] not in got
+
+
+def test_a_bore_past_the_ramp_keeps_the_floor_not_its_corridors_level():
+    """Where the road already lies at the floor the cut's ground is the survey's,
+    but a bore's ground reads its corridor, no survey: it stays on the floor
+    (KPHX: the road between two bridges raised 1.1 m)."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    pm, air = _pm()
+    deck = _deck()
+    p = deck.carve.paths[0]
+    level = dataclasses.replace(p, terrain=tuple((s, 160.0) for s, _z in p.terrain))
+    deck = dataclasses.replace(deck, carve=dataclasses.replace(deck.carve, paths=(level,)))
+    at = {vx.xy: v for v, vx in pm.vertices.items()}
+    his = {at[(0.0, 0.0)]}
+    pm.authored_ground = Ground("", "", "", (), {})
+    run = lambda: carve_levels(pm, [deck], {"o4gen_t": _Top()}, air,  # noqa: E731
+                               {v: 173.0 for v in air}, {}, Law.load(), (), his)[0]
+    v, road = at[(120.0, 0.0)], at[(120.0, 4.0)]
+    pm.faces[1] = types.SimpleNamespace(ref="big_roads:-1", role="service_road")
+    pm.vertices[road].incident_faces = (0, 1)
+    assert run()[v] == 173.0 and road not in run()
+    pm.structures = (types.SimpleNamespace(deck_bridge="o4gen_t", half_width_m=6.0, wall_path=(),
+                                           axis=((-150.0, 0.0), (150.0, 0.0))),)
+    assert run()[v] < 161.0 and run()[road] == run()[v]        # the road between two bridges too
+
+
+@pytest.mark.parametrize("below, wall, banked", [
+    (False, None, True),            # a deck alone, ours or the pack's: the bank
+    (False, "his", True),           # ... whatever stands beside it
+    (True, None, True),             # structure below, no wall on this side: the bank
+    (True, "his", False),           # his wing wall: no bank behind it
+    (True, "model", False),         # a wall model of the pack's: the same
+])
+def test_a_bank_never_runs_on_behind_a_wall_at_a_bridge_with_structure_below(below, wall, banked):
+    """Owner 2026-12-23T20:53Z: "if the bridge has a wall or structure below it, we
+    have to see and grade to that"; a deck alone keeps its banked cut."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    pm, air = _pm()
+    pm.faces[0] = types.SimpleNamespace(ref="open", role="graded_strip")
+    deck = dataclasses.replace(_deck(), floor_min_m=0.0 if below else 6.0, foot_y=-6.0)
+    assert deck.stated is below
+    if wall == "his":
+        line = Shape("wall", 0, 0, ((20.0, 6.0), (60.0, 6.0)))
+        pm.authored_ground = Ground("", "", "", (line,), {})
+    elif wall == "model":
+        pm.road_terrace = {"wall": {0: {"retains": True, "height_m": 6.0, "line": [
+            (20.0, 5.8), (60.0, 5.8), (60.0, 6.2), (20.0, 6.2)]}}}
+    got = carve_levels(pm, [deck], {"o4gen_t": _Top()}, air, {v: 173.0 for v in air}, {},
+                       Law.load())[0]
+    at = {vx.xy: v for v, vx in pm.vertices.items()}
+    assert got[at[(24.0, 0.0)]] < 168.0                       # the floor, either way
+    assert (at[(24.0, 8.0)] in got) is banked
+    if banked:
+        assert 168.0 < got[at[(24.0, 8.0)]] < 173.0
+    assert 168.0 < got[at[(24.0, -8.0)]] < 173.0              # the side without a wall
+
+
+@pytest.mark.parametrize("level, floor", [
+    (165.0, 165.0),     # the road's ground on either side: carried through
+    (166.5, 166.5),
+    (170.0, 167.0),     # ... no higher than the bridge leaves room for
+    (None, 162.0),      # no ground stated: the survey
+])
+def test_a_survey_under_the_roads_ground_puts_no_step_under_a_bridge(level, floor):
+    """KPHX, two taxiway bridges: the ground 339.35 on either side of them and
+    337.5 surveyed under and beside them, every road down 1.8 m at their edges.
+    The road runs on at the level it has on both sides (owner 2026-12-23)."""
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    pm, air = _pm()
+    pads = () if level is None else tuple(
+        Shape("pad", 0, n, ((x, -45.0), (x + 100.0, -45.0), (x + 100.0, 45.0), (x, 45.0)),
+              (level - 1.0,) * 4) for n, x in enumerate((-114.0, 14.0)))
+    pm.authored_ground = Ground("", "", "", pads, {}, added=frozenset({0, 1}))
+    pm.authored_shift = {0: 1.0}
+    stands = {v for v, vx in pm.vertices.items() if pads and 14.0 <= abs(vx.xy[0]) <= 114.0}
+    got = carve_levels(pm, [_deck()], {"o4gen_t": _Top()}, air, {v: 173.0 for v in air}, {},
+                       Law.load(), (), stands,
+                       dem=types.SimpleNamespace(z=lambda _x, _y: 162.0))[0]
+    road = {vx.xy[0]: got[v] for v, vx in pm.vertices.items()
+            if v in got and vx.xy[1] == 0.0 and abs(vx.xy[0]) < 114.0}
+    assert {x: z for x, z in road.items() if abs(x) <= 12.0} == {
+        x: pytest.approx(floor, abs=0.01) for x in np.arange(-12.0, 13.0, 4.0)}
+    if level is not None and level <= 167.0:
+        assert set(road.values()) == {level}      # and beside it
+
+
+def test_a_path_stops_where_its_way_leaves_the_ground_on_a_bridge():
+    from auto_patch_v2.planar.deck_carve import _extended, _road_lines
+    ways = [types.SimpleNamespace(points=((-50.0, 0.0), (50.0, 0.0)), tags={"railway": "tram"}),
+            types.SimpleNamespace(points=((50.0, 0.0), (400.0, 0.0)),
+                                  tags={"railway": "tram", "bridge": "yes", "layer": "2"})]
+    lines, tree = _road_lines(types.SimpleNamespace(osm_ways=ways))
+    got = _extended(LineString([(-10.0, 0.0), (10.0, 0.0)]), 100.0, lines, tree)
+    assert got.coords[-1][0] == pytest.approx(50.0, abs=0.5)
+    assert got.coords[0][0] < -100.0
+
+
 def test_a_path_follows_its_mapped_road_and_runs_straight_on_past_its_end():
     from auto_patch_v2.planar.deck_carve import _extended, _road_lines
-    from shapely.geometry import LineString
     # the covered piece runs east; the mapped road bends north-east past it
     ways = [types.SimpleNamespace(points=((-50.0, 0.0), (50.0, 0.0)), tags={"highway": "primary"}),
             types.SimpleNamespace(points=((50.0, 0.0), (90.0, 30.0)), tags={"highway": "primary"})]
@@ -189,6 +467,35 @@ def test_the_floor_is_the_decks_full_span_less_its_embankments():
     assert floor_band(p, 20.0, law) == (-5.0, 5.0)
 
 
+def test_past_a_bridge_the_cut_goes_down_from_its_feet_to_the_road_without_a_step():
+    """KPHX, two bridges by Terminal 3: past the deck the surveyed road lies 3 m under
+    the foot of its supports, and a tunnel ramp's end stood across it at that level:
+    from the feet down at a ramp's grade, whatever floor a corridor states."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS
+    pm, air = _pm()
+    d = dataclasses.replace(_deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS,
+                            bottom_y=-6.0, foot_y=-6.0, floor_min_m=0.0,
+                            feet=((0.0, 19.0), (0.0, -19.0)))
+    (p,) = d.carve.paths
+    d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(dataclasses.replace(
+        p, stretches=((185.0, 215.0, d.object_id),), need=(-19.0, 19.0), span=(-20.0, 20.0),
+        terrain=tuple((s, 164.0) for s, _z in p.terrain)),)))
+    at = {vx.xy: v for v, vx in pm.vertices.items()}
+    ramp, road = at[(16.0, 0.0)], at[(20.0, 0.0)]
+    pm.vertices[ramp].dem_z, pm.vertices[road].dem_z = 167.0, 164.0
+    pm.faces[1] = types.SimpleNamespace(ref="tunnel_ramp", role="tunnel_ramp")
+    pm.vertices[ramp].incident_faces = (0, 1)
+    got = carve_levels(pm, [d], {d.object_id: _Top()}, air, {v: 173.0 for v in air}, {},
+                       Law.load(), dem=types.SimpleNamespace(z=lambda _x, _y: 164.0))[0]
+    assert got[ramp] == pytest.approx(167.0 - 0.1 * 3.5, abs=0.01)      # the ring ends at 12.5
+    assert got[road] == pytest.approx(167.0 - 0.1 * 7.5, abs=0.01)
+    assert got[at[(60.0, 0.0)]] == pytest.approx(164.0)
+
+
 def test_the_ramp_owns_its_floor_over_a_corridor_that_lowered_its_ground():
     """lane lcarve2 (KRDU 1.0.565 ``-239``): a floor vertex whose own ground a
     corridor lowered to the deck's floor takes the ramp, not that ground."""
@@ -199,7 +506,8 @@ def test_the_ramp_owns_its_floor_over_a_corridor_that_lowered_its_ground():
     low = [v for v, vx in pm.vertices.items() if vx.xy == (40.0, 0.0)][0]
     pm.vertices[low].dem_z = 167.0                 # a tunnel ramp's floor
     got, _rep = carve_levels(pm, [_deck()], {"o4gen_t": _Top()}, air,
-                             {v: 173.0 for v in air}, {}, law)
+                             {v: 173.0 for v in air}, {}, law,
+                             dem=types.SimpleNamespace(z=lambda _x, _y: 173.0))
     ramp = [v for v, vx in pm.vertices.items() if vx.xy == (44.0, 0.0)][0]
     assert got[low] > 168.0                         # on the ramp, never the corridor's floor
     assert abs(got[ramp] - got[low]) / 4.0 <= CAP + 1e-6
@@ -277,3 +585,47 @@ def test_a_path_running_west_in_several_pieces_levels_both_its_ramps():
     for x in (-60.0, 60.0):
         v = [k for k, vx in pm.vertices.items() if vx.xy == (x, 0.0)][0]
         assert v in got and got[v] < 173.0 - 0.5          # on the ramp, cut
+
+
+def test_an_authors_skewed_deck_runs_between_his_end_lines_and_keeps_what_it_lands_on():
+    """KDFW 05 and 06: the ring's rectangle took a side for an end, and the
+    floor of a road running askew ran on under the pads past the end."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.geom.deck_frame import deck_frame
+    from auto_patch_v2.law import Law
+    d = dataclasses.replace(_deck(), datum=(173.0, 1), seats_a=((-40.0, -10.0), (0.0, -10.0)),
+                            seats_b=((0.0, 10.0), (40.0, 10.0)),
+                            ring=((-40.0, -10.0), (0.0, -10.0), (40.0, 10.0), (0.0, 10.0)))
+    assert deck_frame(d) == ((-40.0, -10.0), (40.0, 20.0), (40.0, 0.0))
+    pm, air = _pm()
+    v = next(v for v, vx in pm.vertices.items() if vx.xy == (0.0, 24.0))     # past end B
+    run = lambda stands: carve_levels(pm, [_deck()], {"o4gen_t": _Top()}, air - {v},  # noqa: E731
+                                      {k: 173.0 for k in air}, {}, Law.load(), (), stands)[0]
+    assert v in run(frozenset()) and v not in run({v})
+
+
+def test_between_two_spans_of_a_bridge_he_drew_the_ground_stays_under_its_deck():
+    """KDFW, two taxiways between their bridges: his concrete runs on over the ground
+    between two spans, where the survey stood 1.3 m over it."""
+    from auto_patch_v2.constraints.deck_carve import _between_spans
+    from auto_patch_v2.geom.authored_ground import Deck
+    from auto_patch_v2.geom.coons_patch import CoonsPatch
+    from auto_patch_v2.law import Law
+
+    def box(a, b):
+        return ((a, 0.0), (b, 0.0), (b, 20.0), (a, 20.0))
+    spans = [types.SimpleNamespace(object_id=f"author7.0.{i}", ring=box(a, a + 40.0),
+                                   seats_a=(), seats_b=(), datum=(100.0, 7))
+             for i, a in enumerate((0.0, 70.0))]
+    flat = [((0.0, 100.0 + i), (1.0, 100.0 + i)) for i in range(2)]
+    tops = {d.object_id: CoonsPatch((d.ring[0][0], 0.0), (40.0, 0.0), (0.0, 20.0), z, z, z, z)
+            for d, z in zip(spans, flat, strict=True)}
+    pm = types.SimpleNamespace(authored_ground=types.SimpleNamespace(
+        decks=(Deck((0, 1), box(0.0, 110.0), np.zeros((0, 3))),)))
+    xy = np.array([(45.0, 10.0), (65.0, 10.0), (45.0, 26.0), (55.0, 500.0)])
+    lid = _between_spans(pm, spans, tops, Law.load(), xy)
+    assert lid[:2] == pytest.approx([99.95, 100.95])        # just under the nearer span's end
+    assert 102.0 < lid[2] < 105.0 and lid[3] > 300.0        # beside it a bank up
+    assert np.isinf(_between_spans(pm, spans[:1], tops, Law.load(), xy)).all()

@@ -34,8 +34,34 @@ struct PatchShapeReferenceTests {
                 tags: try #require(input["tags"] as? [String: String]),
                 closed: try #require(input["closed"] as? Bool),
                 area: try #require((input["area_m2"] as? NSNumber)?.doubleValue),
-                vertices: vertices)
+                vertices: vertices, holes: (input["holes"] as? NSNumber)?.intValue ?? 0)
             #expect(text == (c["expected"] as? String), "\(c["name"] as? String ?? "")")
+        }
+    }
+
+    /// #2222: a face round a gap ring and a nested face reports what is
+    /// left of it; a face beside it changes nothing.
+    @Test func aFaceWithHolesReportsItsNetArea() throws {
+        var nodes: [Any] = [], ways: [Any] = []
+        func square(_ id: Int, _ lat: Double, _ lon: Double, _ size: Double, _ tags: [String: String]) {
+            let at = [(0.0, 0.0), (0.0, size), (size, size), (size, 0.0)]
+            let ids = at.indices.map { id * 10 - $0 }
+            for (i, p) in zip(ids, at) { nodes.append([i, lat + p.0, lon + p.1, 100.0] as [Any]) }
+            ways.append(["id": id, "refs": ids + [ids[0]], "tags": tags] as [String: Any])
+        }
+        square(-1, 30.1, 31.4, 0.004, ["role": "service_road", "shapeID": "7"])
+        square(-2, 30.101, 31.401, 0.001, ["o4_feature": "gap_interior_ring", "shapeID": "7"])
+        square(-3, 30.1025, 31.4025, 0.001, ["role": "building", "shapeID": "8"])
+        square(-4, 30.11, 31.41, 0.001, ["role": "building", "shapeID": "9"])
+        let doc = try PatchEditOpsTests.document(["nodes": nodes, "ways": ways] as [String: Any])
+        let stats = PatchShapeStats(way: doc.ways[0], in: doc)
+        #expect(stats.holes == 2)
+        #expect(abs(stats.area / PatchShapeStats.planArea(of: doc.ways[0], in: doc) - 14.0 / 16.0) < 1e-3)
+        #expect(PatchShapeReference.text(for: doc.ways[0], in: doc, engineVersion: "").contains("Holes: 2"))
+        #expect(PatchShapeStats(way: doc.ways[1], in: doc).holes == 0)
+        for way in doc.ways where PatchShapeAssembly.isSurface(way) {
+            let all = PatchShapeAssembly.shapes(of: doc).first { $0.wayID == way.id }
+            #expect(PatchShapeAssembly.shapes(of: doc, near: way).first { $0.wayID == way.id } == all)
         }
     }
 

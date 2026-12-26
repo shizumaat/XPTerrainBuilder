@@ -25,6 +25,7 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import split as _split
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 from ..classify.pad_touch import is_rim_strip
 from ..classify.roles import TAXI_FAMILY, Cell, is_runway_shoulder
@@ -33,6 +34,7 @@ from ..geom.rotated_rect import long_axis, rotated_rectangle
 from ..law import Law
 from ..law.tables import (
     input_quantum_m,
+    rolled_on_roles,
     runway_end_profile,
     runway_safety_area_length_m,
     runway_zone_edge_offset_m,
@@ -44,7 +46,7 @@ from ..model.planar import is_gap_apron_ref, is_late_ref
 from .end_barriers import EndBarriers, runway_end_cut
 from .road_yield import BandYield, road_cut_pieces
 from .shore import SHORE_WALL_TAGS, ShoreVerdict, shore_contact, shore_declarations, shore_verdict
-from .terrain_edge import EdgeReport, clip_to_terrain_edge
+from .terrain_edge import EdgeReport, clip_to_terrain_edge, taxi_banks
 
 __all__ = ["ZoneRegion", "zone_regions", "shore_region", "shore_declarations",
            "SHORE_WALL_TAGS", "shore_wedge_m", "runway_end_breaks"]
@@ -568,8 +570,19 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             trench = unary_union([g.buffer(cut, **_MITRE) for g in got])
             if edge_report is not None:
                 edge_report.survey_trenches += len(got)
+    # a taxiway's strip ends where a surveyed bank starts (RULINGS 2026-12-23l)
+    survey_of = getattr(dem, "survey", None)
+    survey = survey_of(float(law.tables.emit.design.edge_bank_pixel_m)) \
+        if survey_of is not None and taxi_outer else None
+    paved = STRtree([Polygon(c.ring, c.holes) for c in cells
+                     if c.side == "airside" and len(c.ring) >= 3])
     for key, (u, inner, outer) in bands.items():
         fam, cn, cl = key
+        banks = taxi_banks(u, cl, paved, survey, law) \
+            if fam == "taxi" and survey is not None else []
+        if edge_report is not None:
+            edge_report.banks.extend(banks)
+        bank = unary_union([b.ground for b in banks]) if banks else None
         z1 = fixed_difference(inner, claimed)
         z2 = fixed_difference(fixed_difference(outer, inner), claimed)
         z1 = fixed_difference(z1, beside)
@@ -603,7 +616,7 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             # 27t (#1201): the band ends at the plate — no stand-off
             z1 = fixed_difference(z1, plate_u)
             z2 = fixed_difference(z2, plate_u)
-        for wcut, foot, near_m, beyond in wall_setbacks:
+        for wcut, foot, near_m, beyond, above in wall_setbacks:
             # spec §3 (2): only a band whose pavement stands back from it
             if u.distance(foot) > near_m:
                 z1 = fixed_difference(z1, wcut)
@@ -613,6 +626,10 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
                 # wall on its upper side ends at the wall line
                 z1 = fixed_difference(z1, beyond)
                 z2 = fixed_difference(z2, beyond)
+            elif above is not None and u.intersection(above).area < 1.0:
+                # ... and one whose pavement stands at its foot likewise
+                z1 = fixed_difference(z1, above)
+                z2 = fixed_difference(z2, above)
         cls = f"{cn}" if fam == "runway" else f"{cl or 'default'}"
         for zone, geom, seed in ((1, z1, u), (2, z2, inner)):
             if gap_apron_u is not None and geom.intersects(gap_apron_u):
@@ -640,7 +657,8 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             # the extent ends at the physical edge, HERE, so every reader
             # downstream sees one trimmed polygon
             clip = clip_to_terrain_edge(geom, seed, dem, roads, law,
-                                        edge_report, not_crest=plate_near)
+                                        edge_report, not_crest=plate_near,
+                                        bank=bank if zone == 2 else None)
             geom = clip.kept
             parts = shapely.get_parts(geom) if geom.geom_type != "Polygon" else [geom]
             # THE BREAK AT THE STRIP'S END (``runway_end_breaks``): the
@@ -687,7 +705,35 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
                 k += 1
             counters[(fam, cls, zone)] = k
         claimed = canonical_union([claimed, outer])
-    return out
+    return _on_the_pavements_side(out, cells, law, edge_report)
+
+
+def _on_the_pavements_side(regions: list[ZoneRegion], cells: tuple[Cell, ...], law: Law,
+                           report: EdgeReport | None) -> list[ZoneRegion]:
+    """``regions`` less the pieces of a TAXIWAY's strip past a road, a lot or a
+    building: those that meet no pavement aircraft use, nor a piece that does
+    (the parallel road or lot is cut out with its stand-off, and what the reach
+    leaves behind it is no edge of the taxiway).  The ground there is the
+    survey's (owner RULINGS 2026-12-23k, "not shaped away from the survey without
+    a reason"; 23o, out to the road that bounds it).  MEASURED KPHX (33.438010,
+    -112.011805): a strip past the perimeter road and its wall, held under the
+    taxiway's edge, 1.9 m under the boulevard beside it.  A mapped service road is
+    ribboned onto the strip and parts nothing (28p, #1982); a runway's safety area
+    runs on past a road."""
+    rolled = rolled_on_roles(law) | frozenset(RUNWAY_FAMILY)
+    tol = snap_margin_m(law)
+    tree = STRtree([z.polygon for z in regions])
+    todo = [z.polygon for z in regions if z.family != "taxi"] + [
+        Polygon(c.ring, c.holes) for c in cells if c.role in rolled and len(c.ring) >= 3]
+    met = {i for i, z in enumerate(regions) if z.family != "taxi"}
+    while todo:
+        near = set(tree.query(todo, predicate="dwithin", distance=tol)[1].tolist()) - met
+        met |= near
+        todo = [regions[i].polygon for i in sorted(near)]
+    if report is not None:
+        past = [z.polygon.area for i, z in enumerate(regions) if i not in met]
+        report.past_road, report.past_road_m2 = len(past), sum(past)
+    return [z for i, z in enumerate(regions) if i in met]
 
 
 def _end_barrier_cut(key, u, law: Law, runways: tuple, status_of: dict, letter,

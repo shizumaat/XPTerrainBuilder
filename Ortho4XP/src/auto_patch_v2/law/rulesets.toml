@@ -127,7 +127,7 @@ taxi_width_tolerance_m = 0.5
 # THE DESIGN LETTER FROM apt.dat WITNESSES (owner RULINGS 2026-11-07a;
 # #1947; `reference_code.runway_code_letter`): the width letter above is
 # only the tie-breaker.  A runway with no precision-marked end (row-100
-# markings 3 / 5) is capped at this letter (visual / non-precision -> at
+# markings 3 / 5 / 7) is capped at this letter (visual / non-precision -> at
 # most B) ...
 non_precision_cap_letter = "B"
 # ... and the airport's largest row-1301 ramp-start ICAO size class lifts

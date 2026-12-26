@@ -9,7 +9,12 @@ THE FENCES (:func:`fence_lines`): every pack LINE facade
 wire fence, a low barrier or a solid wall standing on its zero
 (``line_solidity.ON_TOP``) — the scenery pack's fences only, never OSM
 (owner RULINGS 2026-11-13y (1): "Just use fences in the scenery pack, not
-OSM").
+OSM") -- and every RETAINING WALL of the pack (``Airport.retaining_walls``),
+along its upper face: "pavement on either side should be treated as different
+shapes and potentially different classes" (RULINGS 2026-10-20ax), and an
+aircraft crosses it no more than a fence.  MEASURED KBIL ``dsf:pol69``: the
+terminal's car yard, 1.4-1.9 m over the apron at ``KBIL_Wall_D1..7``'s foot,
+became apron through the wall and was held at the apron's level.
 
 A barrier INSIDE ONE PAGE the pack drew airside is no division (13y (1):
 "aprons may have concrete or other types of barriers, and I guess do
@@ -59,7 +64,8 @@ __all__ = ["fence_lines", "fence_band", "born_airside_pages",
 
 
 def fence_lines(airport, rules: Rules) -> list[tuple[str, LineString]]:
-    """``(id, line)`` of every fence of ``airport`` (module doc), in the frame."""
+    """``(id, line)`` of every fence and retaining wall of ``airport`` (module doc),
+    in the frame."""
     out: list[tuple[str, LineString]] = []
     for el in tuple(getattr(airport, "edge_lines", ()) or ()):
         if getattr(el, "unit", None) is not None:
@@ -68,6 +74,8 @@ def fence_lines(airport, rules: Rules) -> list[tuple[str, LineString]]:
             continue
         pts = list(el.points) + ([el.points[0]] if el.closed else [])
         out.append((el.id, LineString(pts)))
+    out += [(w.resource, w.upper_face) for w in getattr(airport, "retaining_walls", ()) or ()
+            if w.upper_face is not None]
     return [(i, ln) for i, ln in out if ln.length > 0.0]
 
 

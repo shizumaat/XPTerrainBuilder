@@ -352,9 +352,11 @@ class AdjacentGround:
     #: through a RUNWAY band's zone 2 is not cut out of it (20c (39) is
     #: for public roads) — it grades with the safety area
     rsa_at_grade_highways: tuple[str, ...]
-    #: THE FALL-AWAY SKIRT (owner 2026-12-11, #2434; ``emit/fall_skirt``):
-    #: a runway-zone crest standing more than ``fall_skirt_min_drop_m`` over
-    #: the DEM falls to it at ``fall_skirt_slope``, its toe sought within
+    #: THE SKIRT (owner 2026-12-11, #2434; 2026-12-23i/23k;
+    #: ``emit/fall_skirt``): a runway-zone, taxiway, apron or road edge
+    #: standing more than ``fall_skirt_min_drop_m`` over the DEM falls to it at
+    #: ``fall_skirt_slope``, one as far under it (never the runway zone's)
+    #: rises to it, the toe sought within
     #: ``fall_skirt_max_run_m``
     fall_skirt_slope: float
     fall_skirt_min_drop_m: float
@@ -613,9 +615,12 @@ class BuildingPad:
     footprint_outside_pad_m: float
     groundside_cutback_m: float
     author_object_pad_m: float
+    complex_apart_m: float
+    native_hang_m: float
     author_furniture_m: float
     author_road_max_width_m: float
     author_road_min_share: float
+    author_walled_min_share: float
     author_road_min_aspect: float
     author_apron_reach_m: float
     min_area_m2: float
@@ -1111,20 +1116,11 @@ class RoleGroup:
 
 
 @_dc.dataclass(frozen=True)
-class StructureDatums:
-    """Which structure's datum a vertex shared by two structures keeps
-    (lane v2hecalemd, 2026-09-05): ``Source.inputs`` prefixes, senior first."""
-
-    datum_order: tuple[str, ...]
-
-
-@_dc.dataclass(frozen=True)
 class Precedence:
     """precedence.toml — the total authority order and the role register."""
 
     authority: Authority
     roles: _t.Mapping[str, RoleSpec]
-    structures: StructureDatums
     taxi_family: RoleGroup
     runway_family: RoleGroup
 
@@ -1356,10 +1352,6 @@ def _check_cross_refs(t: LawTables) -> None:
         raise LawError("load.network_page_unheld_min_m must be >= 0 (RULINGS 2026-10-30e)")
     if len(set(t.precedence.order)) != len(t.precedence.order):
         raise LawError("precedence.authority.order: duplicate role")
-    so = t.precedence.structures.datum_order
-    if len(set(so)) != len(so) or not set(so) <= {"tunnel", "basin"}:
-        raise LawError(f"precedence.structures.datum_order: {so!r} must list "
-                       f"'tunnel' / 'basin' once each")
     for r, spec in t.precedence.roles.items():
         if spec.family not in _ROLE_FAMILIES:
             raise LawError(f"precedence.roles.{r}.family {spec.family!r}")

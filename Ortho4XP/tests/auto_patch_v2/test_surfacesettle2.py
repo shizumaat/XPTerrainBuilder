@@ -59,12 +59,14 @@ def _cs_geml_like():
 
 
 def test_release_restates_the_pin_as_a_target_at_its_own_value():
+    law = Law.for_airport("ZZZZ")
     cs = _cs_geml_like()
-    out = release_pins(cs, [3], YIELD)
+    out = release_pins(cs, [3], YIELD, law)
     assert [p.v for p in out.pins] == [9]
     (t,) = [r for r in out.linears if r.terms == ((3, 1.0),)]
     assert t.lo == t.hi == pytest.approx(56.46)           # a target at its own value
     assert t.source.ruling == JOIN_RULING                 # same source: named the same
+    assert not out.bands                                  # a road's join: no bound (27a (10))
 
 
 # ISSUE #778: EACH PIN BY ITS OWN CONFLICT.  The trial releases every
@@ -160,8 +162,12 @@ def test_the_law_names_the_join_as_the_pin_that_yields():
     d = Law.load().tables.emit.design
     # the join, and (owner RULINGS 2026-10-26b, issue #1346) the CIFP
     # threshold the tile seam outranks — ``constraints/threshold_seam``
+    # threshold the tile seam outranks, and a level no road can meet (C9)
     assert tuple(d.yielding_pin_rulings) == ("roads.coverage_edge join",
                                              "structures.deck anchor yields to a senior pin",
+                                             "authored_ground.level yields along a way",
+                                             "authored_ground.level yields to the locked "
+                                             "airside along a way",
                                              "runway.threshold yields to the tile seam")
     assert ruling_head(Pin(0, 0.0, Source(GEN, JOIN_RULING))) in d.yielding_pin_rulings
     # the pin that yields is not a hard row: it is a Pin, reduced away

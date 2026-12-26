@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import types
 
+import pytest
 from auto_patch_v2.airport import wall_class
 from auto_patch_v2.constraints import wall_zone as wz
 from auto_patch_v2.model.constraints import Linear, Source
@@ -130,3 +131,21 @@ def test_the_upper_face_line_names_the_foot_side():
     lo = wz.split(_row(1, [(2, 1.0)]), {1: (10.0, 50.0), 2: (30.0, 50.0)}, [w],
                   lambda v: frozenset(), lambda _r: box(30.0, 0.0, 40.0, 100.0))
     assert up[0] is None and lo[0] == "before"
+
+
+def test_the_ground_beside_a_wall_goes_on_to_its_face():
+    """Owner 2026-12-23: flush on either side.  The pavement's edge runs 4 m
+    off the upper face, a road's 6 m off the lower: a vertex on a face is tied to
+    the ground on its own side, between that ground's own vertices."""
+    import shapely
+    from auto_patch_v2.constraints.wall_zone import carried
+    wall = shapely.STRtree([shapely.box(0.0, 0.0, 1.0, 40.0)])
+    ends = [(1, 2), (3, 4)]
+    edges = shapely.STRtree(shapely.linestrings([[(-4.0, 0.0), (-4.0, 40.0)],
+                                                 [(7.0, 0.0), (7.0, 40.0)]]))
+    up = carried(9, (0.0, 10.0), wall, ends, edges, 20.0, "src")
+    assert dict(up.terms) == {9: 1.0, 1: -0.75, 2: -0.25} and (up.lo, up.hi) == (0.0, 0.0)
+    low = carried(9, (1.2, 40.0 - 1e-3), wall, ends, edges, 20.0, "src")
+    assert dict(low.terms)[4] == pytest.approx(-1.0, abs=1e-3) and low.follows == 9
+    # (off the wall's very end it is the point in the vertex's own strip that sees its side)
+    assert carried(9, (-30.0, 10.0), wall, ends, edges, 20.0, "src") is None

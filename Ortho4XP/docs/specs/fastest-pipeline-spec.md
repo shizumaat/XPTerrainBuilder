@@ -28,7 +28,7 @@ load → partition → classify; worker: stage-1 map started at classify end; ma
 | 5 | start stage-1 derive at classify end; hand decks after structures, anchors after channels; digest check kept | ≈ −100 | ≈ −4 | exact |
 | 6 | profile-led: 6a per-stage solve/planar clocks; 6b KDFW channels; 6c pool generators (junction_mesh 36–38 s); 6d classify + late cut (extend_pad_roads); 6e front memo served (one Airport object); 6f stage-cache writes off-thread; 6g §5a LP memo when hard set unchanged; 6h planar RJTT/LOWS/LFPG/KJFK | ≈ −250 | ≈ −165 | exact |
 | 7 | one build per airport across tiles (in-flight lock) + stable keys (#2205) | 0 | 0 (LFPG/KORD/KIAH/KPHX: one whole build) | exact |
-| 8 | shadow solve only near decks (stage_shadow.py:30-58), bar 20b | KRDU −75 | 0 | 21a/20b |
+| 8 | shadow solve only near decks: DELETED whole 2026-12-24 (the lock holds the airside), bar 20b | KRDU −75 | 0 | 21a/20b |
 Not now: stage 1 as a view of the main map (different pad set in 35/58 builds; 1.10 m at HECA); CHOLMOD (frozen-engine dependency).
 
 ## Running totals (as-measured, loaded)

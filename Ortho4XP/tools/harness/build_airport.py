@@ -641,6 +641,19 @@ def _short_latlon(lat: int, lon: int) -> str:
     return f"{int(lat):+03d}{int(lon):+04d}"
 
 
+def _tile_and_airports(lat, lon, cached):
+    """The configured tile and the airports of its cached airports layer."""
+    import O4_Config_Utils as CFG
+    import O4_OSM_Utils as OSM
+    import O4_Vector_Map as VMAP
+
+    tile = CFG.Tile(int(lat), int(lon), "")
+    tile.read_from_config()
+    layer = OSM.OSM_layer()
+    layer.update_dicosm(cached)
+    return tile, VMAP.build_airports_dico(tile, layer)
+
+
 def approach_ring_problem(lat, lon, icao=None):
     """THE cold-ring verdict, through the ENGINE's own one predicate.
 
@@ -658,10 +671,7 @@ def approach_ring_problem(lat, lon, icao=None):
     if lat is None:
         return None
     try:
-        import O4_Config_Utils as CFG
         import O4_Elevation_Level as ELEVATION_LEVEL
-        import O4_OSM_Utils as OSM
-        import O4_Vector_Map as VMAP
         import O4_File_Names as FNAMES
 
         cached = FNAMES.osm_cached(int(lat), int(lon), "airports")
@@ -670,11 +680,7 @@ def approach_ring_problem(lat, lon, icao=None):
             # refuses that, naming ``--refresh-data osm_layers``.  The
             # ring plan is simply not derivable yet.
             return None
-        tile = CFG.Tile(int(lat), int(lon), "")
-        tile.read_from_config()
-        layer = OSM.OSM_layer()
-        layer.update_dicosm(cached)
-        dico = VMAP.build_airports_dico(tile, layer)
+        tile, dico = _tile_and_airports(lat, lon, cached)
         plan = ELEVATION_LEVEL.resolve_approach_ring_plan(tile, dico)
         if plan is None:
             return None
@@ -2613,11 +2619,8 @@ def refresh_approach_rings(root, lat, lon, prog) -> dict:
     cached = None
     try:
         sys.path.insert(0, str(Path(root) / "src"))
-        import O4_Config_Utils as CFG
         import O4_Elevation_Level as ELEVATION_LEVEL
         import O4_File_Names as FNAMES
-        import O4_OSM_Utils as OSM
-        import O4_Vector_Map as VMAP
 
         cached = FNAMES.osm_cached(int(lat), int(lon), "airports")
         if not os.path.isfile(cached):
@@ -2627,11 +2630,7 @@ def refresh_approach_rings(root, lat, lon, prog) -> dict:
                 f"come from it -- this pass would fetch NOTHING and report "
                 f"success.  Warm it in the same run: --refresh-data "
                 f"osm_layers,dem,rings")
-        tile = CFG.Tile(int(lat), int(lon), "")
-        tile.read_from_config()
-        layer = OSM.OSM_layer()
-        layer.update_dicosm(cached)
-        dico = VMAP.build_airports_dico(tile, layer)
+        tile, dico = _tile_and_airports(lat, lon, cached)
         plan = ELEVATION_LEVEL.resolve_approach_ring_plan(tile, dico)
         if plan is None:
             prog.note(f"--refresh-data rings: tile {lat:+d}{lon:+d} has no "
@@ -2662,6 +2661,20 @@ def refresh_approach_rings(root, lat, lon, prog) -> dict:
     return {"tile": [lat, lon], "fetched": int(fetched),
             "before": before, "after": after,
             "still_cold": problem[1] if problem else None}
+
+
+def refresh_sharp_ground(lat, lon, prog):
+    """The 1 m cells of the tile's sharp ground (``O4_Sharp_Ground.ensure``),
+    after the rings: it reads their 10 m cells (scope ``rings``) and writes
+    the coastline band's (scope ``dem``), so it needs both."""
+    import O4_File_Names as FNAMES
+    import O4_Sharp_Ground as SHARP
+
+    started = time.time()
+    cells = SHARP.ensure(*_tile_and_airports(
+        lat, lon, FNAMES.osm_cached(int(lat), int(lon), "airports")))
+    prog.note(f"--refresh-data dem,rings: sharp ground in {cells} cell(s), "
+              f"{time.time() - started:.0f} s")
 
 
 def refetched_unchanged() -> list:
@@ -4622,6 +4635,13 @@ def build_patch_v2(icao: str, root: Path, out_dir: Path, tag: str,
               f"sidecar={'OK' if side.exists() else 'MISSING'}  "
               f"body_sha={body_sha256(osm)[:12]}  v2-verify rows="
               f"{sum(verify.values()) if verify else 'n/a'}")
+    # a phase far over what this airport's last builds took (#2487)
+    from auto_patch.engine_v2 import _stage_cache_answers
+    from check_build_time import DEFAULT_AIRPORT_STORE_DIRECTORY, load_store_records, slow_phases
+    for line in slow_phases(icao, {"phase_seconds": res.wall, "stage_cache":
+                                   _stage_cache_answers(res.report.get("cache"))},
+                            load_store_records(DEFAULT_AIRPORT_STORE_DIRECTORY, icao)):
+        prog.note(line)
     _off = ((res.report.get("solve") or {}).get("off_ground") or {})
     if _off.get("count"):
         # issue #623: a solved vertex outside the airport's ground envelope
@@ -5785,6 +5805,8 @@ def main(argv=None) -> int:
             with guard:
                 rings_refresh_summary = refresh_approach_rings(
                     root, lat, lon, prog)
+                if "dem" in requested:
+                    refresh_sharp_ground(lat, lon, prog)
         # THE PACK DUMP DERIVATION runs AFTER the four passes above
         # (#206).  The step order osm_layers -> warm_insets -> shore ->
         # dem -> rings is law (RULINGS 2026-10-02e) and is untouched:

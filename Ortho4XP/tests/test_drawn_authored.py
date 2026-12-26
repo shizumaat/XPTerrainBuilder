@@ -122,6 +122,22 @@ def test_floors_a_car_on_its_deck(car, verdict):
         assert r["sites"][0]["off_m"] == pytest.approx(car - 104.0, abs=0.01)
 
 
+def test_on_ground_what_he_stood_on_the_ground_has_its_feet_there():
+    """A wall 2.3 m up fails at its place; one on the ground, one at the edge of a drop,
+    and one he hung 3 m up do not; a file with nothing solid is not read."""
+    wall = model(quad(0, 0, 4, 1, 0))
+    rows = [row("up", 10, 10, 102.3), row("on", 30, 10, 100.0), row("edge", 60.2, 10, 105.0),
+            row("hung", 40, 30, 103.0), row("none", 10, 30, 100.0)]
+    s = scene([quad(0, 0, 60, 60, 100.0), quad(60, 0, 90, 60, 105.0)], rows,
+              {**dict.fromkeys(("up", "on", "edge", "hung"), wall), "none": np.zeros((0, 3, 3))},
+              placements=[said("up", 10, 10, 0.0), said("on", 30, 10, 0.0),
+                          said("edge", 60.2, 10, 0.0), said("hung", 40, 30, 3.0),
+                          said("none", 10, 30, 0.0)])
+    rep = DA.on_ground(s)
+    assert rep["verdict"] == "FAIL" and rep["measured"] == 3
+    assert [(q["model"], q["off_m"]) for q in rep["sites"]] == [("up", 2.3)]
+
+
 def test_floors_cars_over_one_another_are_told_apart_and_a_hidden_deck_is_none():
     cars = [said("car", 5, 5, 4.0), said("car", 5, 5, 8.0)]
     s = scene([quad(-90, -90, 90, 90, 100.0)], [row("garage", 0, 0, 100.0), row("car", 5, 5, 108.0),
@@ -199,6 +215,26 @@ def test_under_deck_a_cliff_is_a_step_and_no_deck_is_nothing():
             quad(-50, 0.2, 50, 50, 98.0)]
     assert DA.under_deck(scene(mesh, shapes=DECK))["sites"][0]["step_in_1m"] == pytest.approx(2.0)
     assert DA.under_deck(scene(mesh, shapes=DECK[:2]))["verdict"] == DA.NOTHING
+
+
+@pytest.mark.parametrize("floor,role,off,air", [
+    (102.0, None, 0, 0), (104.0, None, 640, 0), (104.0, "stub", 0, 1)])
+def test_deck_floors_his_floor_under_his_bridge(floor, role, off, air):
+    """His bridge from the west to the east pad at 110 over his floor at 100, all of it
+    2 m up: our bank on the floor is off, his pads at the deck are its landings."""
+    def end(x, out):
+        ring = [FRAME.leave(*q) for q in ((x, -16), (x, 16), (x + out, 16), (x + out, -16))]
+        return {"kind": "end", "structure": 3, "z": 112.0, "ring_ll": [list(q) for q in ring]}
+    his = (Shape("floor", 1, 0, box(-20, -16, 20, 16), (100.0,) * 4),
+           Shape("pad", 1, 1, box(-40, -16, -20, 16), (110.0,) * 4))
+    s = scene([quad(-90, -90, 0, 90, 102.0), quad(0, -90, 90, 90, floor)], shapes=his,
+              ends=[end(-20, -2), end(20, 2)], shifts={"3": 2.0},
+              roles=[(role, shapely.box(0, -90, 90, 90))] if role else ())
+    r = DA.deck_floors(s)
+    assert r["verdict"] == ("FAIL" if off else "PASS") and r["read_m2"] == 1280
+    assert r["off_m2"] == off and len(r["airside_sites"]) == air
+    s.ends = s.ends[:1]
+    assert DA.deck_floors(s)["verdict"] == DA.NOTHING
 
 
 PAD = Shape("pad", 1, 0, box(-60, -60, -40, -40), (100.0,) * 4)

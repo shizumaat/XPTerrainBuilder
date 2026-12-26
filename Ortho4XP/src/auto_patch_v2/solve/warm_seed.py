@@ -2,10 +2,10 @@
 ``docs/findings/solve-speed-lsolve.md``).
 
 The passes after a stage's first — stage 1's retarget pass (2026-10-15i (3)
-(b)), pass 1b and its weld re-widen (§57 (3) (ii-c)), stage 2's pin-yield
-trials (#778) — each open with a QP at zero multipliers and the one-way rows
-off, exactly as the pass before them did, on a problem that differs from it
-by a few rows.  Started cold (the unconstrained least-squares point) that QP
+(b)), pass 1b and its weld re-widen (§57 (3) (ii-c)) — each open with a QP
+at zero multipliers and the one-way rows off, exactly as the pass before
+them did, on a problem that differs from it by a few rows.  Started cold
+(the unconstrained least-squares point) that QP
 pays as many rounds as the first pass's (HECA: 92–301); started from the
 previous pass's FIRST QP answer it pays 29–39 and ends at the same convex
 minimum within the QP's own convergence spread (≈1e-5 m).

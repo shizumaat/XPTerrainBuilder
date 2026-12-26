@@ -66,6 +66,14 @@ def test_groups_are_units_then_rows():
     assert len(g["unit:0"]) == 2
 
 
+def test_a_body_no_part_names_is_of_the_group_the_writer_names():
+    """CYYZ Terminal 3: two buildings of one unit, 5 cm apart as they should be,
+    were read as one that came apart."""
+    p, r = _plans(second_zero=101.0)
+    p["splits"][1]["bodies"][0]["anchor_reason"] = "G4 multi_group g7 at 101.0000 (RULINGS x)"
+    assert sorted(OBS.groups(p, r)) == ["g7", "row:13", "unit:0"]
+
+
 def test_lines_read_the_synthetic_airport():
     c = _card(second_zero=101.0)
     ln = c["lines"]

@@ -26,7 +26,13 @@ Construction, per region part:
      crossing a barrier, opened by the identity snap margin so the edge
      carries no sliver (04u).
 
-A part with no crest cell and no governing road is returned UNCHANGED —
+THE BANK BESIDE A TAXIWAY (owner RULINGS 2026-12-23l): in a survey of 1 m
+or better a gentler bank (about 1:4, falling or rising) that runs on along
+the taxiway ends its graded strip where it starts, whatever the taxiway's
+size letter says -- never short of the strip of the size the pavement's own
+width shows (:func:`taxi_banks`, handed to the clip as ``bank``).
+
+A part with no crest cell, no bank and no governing road is returned UNCHANGED —
 byte-identical to a build without this law.
 """
 from __future__ import annotations
@@ -40,13 +46,15 @@ from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
+from ..airport.lidar_breaks import profiles
 from ..airport.road_ways import ribbon_half_width_m, road_ways
+from ..classify.taxi_letter import section_cap_m, shown_letter
 from ..law import Law
-from ..law.tables import snap_margin_m
+from ..law.tables import snap_margin_m, zone_edge_offset_m
 from ..airport.dem import dem_z_many
 
 __all__ = ["EdgeClip", "EdgeReport", "road_lines", "road_edges", "road_ways", "road_half_width_m",
-           "clip_to_terrain_edge"]
+           "TaxiBank", "taxi_banks", "clip_to_terrain_edge"]
 
 _MITRE = dict(join_style="mitre", mitre_limit=2.0)
 
@@ -90,6 +98,12 @@ class EdgeReport:
     #: (``_fill_pits``), and their area
     pits_filled: int = 0
     pit_fill_m2: float = 0.0
+    #: the pieces of a taxiway's strip past a road, lot or building, given back
+    #: to the survey (``zones._on_the_pavements_side``), and their area
+    past_road: int = 0
+    past_road_m2: float = 0.0
+    #: the banks that ended a taxiway's strip (:func:`taxi_banks`)
+    banks: list["TaxiBank"] = _dc.field(default_factory=list)
 
     def line(self) -> str:
         shore = "" if self.shore_regions == 0 else (
@@ -108,7 +122,30 @@ class EdgeReport:
                    f"(#2111 R2), {self.end_barrier_cut_m2:,.0f} m² behind them")
                 + ("" if self.pits_filled == 0 else
                    f"; {self.pits_filled} enclosed pit(s) filled by their region "
-                   f"(#2282), {self.pit_fill_m2:,.0f} m²"))
+                   f"(#2282), {self.pit_fill_m2:,.0f} m²")
+                + ("" if self.past_road == 0 else
+                   f"; {self.past_road} piece(s) of a taxiway's strip past a road, lot or "
+                   f"building left to the survey (RULINGS 2026-12-23k), "
+                   f"{self.past_road_m2:,.0f} m²")
+                + ("" if not self.banks else
+                   f"; {len(self.banks)} surveyed bank(s) ended "
+                   f"{sum(b.length_m for b in self.banks):,.0f} m of taxiway strip "
+                   "(RULINGS 2026-12-23l)"))
+
+
+@_dc.dataclass(frozen=True)
+class TaxiBank:
+    """One continuous bank that ends a taxiway's graded strip."""
+
+    ground: object                    #: Polygon | MultiPolygon the strip gives up
+    xy: tuple[float, float]           #: the middle of the bank's start line
+    length_m: float                   #: along the pavement edge
+    letter: str | None                #: the taxiway's size letter
+    shown: str                        #: the size its pavement width shows
+    start_m: float                    #: where the bank starts, past the edge (median)
+    end_m: float                      #: where the strip ends now, past the edge (median)
+    reach_m: float                    #: where the letter ended it
+    rising: bool
 
 
 def road_lines(osm_ways=()) -> tuple[LineString, ...]:
@@ -300,6 +337,127 @@ def _road_barriers(part: Polygon, seed, crest, roads, law) -> tuple[list, list, 
     return out, relief, n_runs
 
 
+def _stations(pavement, step: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(xy, outward normal, ring index)`` every ``step`` metres along the
+    pavement's rings (outward: the pavement is not on that side)."""
+    xy, nrm, who = [], [], []
+    rings = [r for p in shapely.get_parts(pavement) if p.geom_type == "Polygon"
+             for q in (shapely.geometry.polygon.orient(p),) for r in (q.exterior, *q.interiors)]
+    for k, ring in enumerate(rings):
+        n = int(ring.length // step)
+        if n < 1:
+            continue
+        s = (np.arange(n) + 0.5) * ring.length / n
+        a = shapely.get_coordinates(shapely.line_interpolate_point(ring, np.maximum(s - 1.0, 0.0)))
+        b = shapely.get_coordinates(shapely.line_interpolate_point(
+            ring, np.minimum(s + 1.0, ring.length)))
+        t = b - a
+        L = np.hypot(t[:, 0], t[:, 1])
+        ok = L > 1.0e-6
+        t = t[ok] / L[ok, None]
+        xy.append(shapely.get_coordinates(shapely.line_interpolate_point(ring, s))[ok])
+        nrm.append(np.stack([t[:, 1], -t[:, 0]], axis=1))    # oriented: pavement on the left
+        who.append(np.full(int(ok.sum()), k))
+    if not xy:
+        return np.zeros((0, 2)), np.zeros((0, 2)), np.zeros(0, dtype=int)
+    return np.concatenate(xy), np.concatenate(nrm), np.concatenate(who)
+
+
+def _bare_run(xy: np.ndarray, nrm: np.ndarray, far: float, paved: STRtree) -> np.ndarray:
+    """How far each outward ray runs before it meets pavement (``far``: it
+    meets none)."""
+    rays = shapely.linestrings(np.stack([xy + 0.05 * nrm, xy + far * nrm], axis=1))
+    out = np.full(len(xy), float(far))
+    i, j = paved.query(rays, predicate="intersects")
+    if len(i):
+        cut = shapely.intersection(rays[i], paved.geometries[j])
+        np.minimum.at(out, i, shapely.distance(shapely.points(xy[i]), cut))
+    return out
+
+
+def _bank_runs(start: np.ndarray, sign: np.ndarray, xy: np.ndarray, who: np.ndarray,
+               step: float, run_m: float) -> list[tuple[int, int]]:
+    """The station runs ``[i, j)`` one bank follows for ``run_m``: neighbour
+    stations on one ring, the same way up or down, the start line moving no
+    more than a step between them."""
+    on = start >= 0.0
+    same = (on[1:] & on[:-1] & (who[1:] == who[:-1]) & (sign[1:] == sign[:-1])
+            & (np.abs(np.diff(start)) <= step)
+            & (np.hypot(*np.diff(xy, axis=0).T) <= 2.0 * step))
+    return [(int(r[0]), int(r[-1]) + 1)
+            for r in np.split(np.arange(len(start)), np.flatnonzero(~same) + 1)
+            if len(r) and on[r[0]] and len(r) * step >= run_m]
+
+
+def taxi_banks(pavement, letter: str | None, paved: STRtree, survey, law: Law) -> list[TaxiBank]:
+    """The banks that end the strip of the taxiways ``pavement`` of size
+    ``letter`` (module docstring).  ``paved``: every pavement polygon of the
+    field; ``survey``: the airport's own survey at its posting
+    (``dem_production.survey``)."""
+    d = law.tables.emit.design
+    step, probe = float(d.edge_grid_m), float(d.edge_probe_m)
+    reach = zone_edge_offset_m(law, "junction", None, letter)
+    lip = float(law.tables.zones.adjacent_ground.lip_width_m)
+    if survey is None or reach is None or reach <= lip:
+        return []
+    xy, nrm, who = _stations(pavement, step)
+    if not len(xy):
+        return []
+    bare = _bare_run(xy, nrm, reach + probe, paved)
+    keep = bare > lip
+    xy, nrm, who, bare = xy[keep], nrm[keep], who[keep], bare[keep]
+    offs = np.arange(0.0, math.ceil(reach) + probe + 1.0)
+    z = profiles(survey, xy, nrm, offs, 0.0)
+    n, lead, far = int(math.ceil(reach)), int(step), int(probe)
+    near, past = z[:, lead:lead + n] - z[:, :n], z[:, far:far + n] - z[:, :n]
+    with np.errstate(invalid="ignore"):
+        hit = ((np.abs(near) >= float(d.edge_bank_slope) * step)
+               & (np.abs(past) >= float(d.edge_min_drop_m)) & (near * past > 0.0)
+               & (offs[:n] + probe <= bare[:, None]))
+    first = hit.argmax(axis=1)
+    start = np.where(hit.any(axis=1), offs[first], -1.0)
+    sign = np.sign(past[np.arange(len(first)), first])
+    out: list[TaxiBank] = []
+    edges = STRtree(shapely.linestrings(_segment_ends(pavement)))
+    for i, j in _bank_runs(start, sign, xy, who, step, float(d.edge_bank_run_m)):
+        p, q = xy[i:j], nrm[i:j]
+        rim = LineString(p - 0.05 * q)
+        shown = shown_letter(law, rim, unary_union(paved.geometries[paved.query(
+            rim, "dwithin", distance=section_cap_m(law))]))
+        floor = None if shown is None else zone_edge_offset_m(law, "junction", None, shown)
+        if floor is None or floor >= reach:
+            continue
+        s = np.maximum(start[i:j], floor - 1.0)
+        ground = _beyond(p, q, s, reach + 1.0, edges)
+        body = pavement.intersection(shapely.box(*ground.bounds).buffer(reach, **_MITRE))
+        ground = ground.simplify(float(d.edge_bank_pixel_m)).difference(
+            body.buffer(floor, **_MITRE))
+        if ground.is_empty or ground.area <= 0.0:
+            continue
+        m = (i + j) // 2
+        end = np.maximum(start[i:j], floor)
+        out.append(TaxiBank(ground, tuple(xy[m] + start[m] * nrm[m]), (j - i) * step, letter,
+                            shown, float(np.median(start[i:j])), float(np.median(end)),
+                            float(reach), bool(sign[i] > 0)))
+    return out
+
+
+def _beyond(xy: np.ndarray, nrm: np.ndarray, s: np.ndarray, far: float, edges: STRtree):
+    """The ground from ``s`` out to ``far`` past the stations' pavement edge,
+    each ray only as long as that edge is the nearest one."""
+    offs = np.arange(0.0, far + 1.0)
+    pts = shapely.points(xy[:, None, :] + offs[None, :, None] * nrm[:, None, :])
+    (src, _e), dist = edges.query_nearest(pts.ravel(), return_distance=True, all_matches=False)
+    d = np.zeros(pts.size)
+    d[src] = dist
+    own = np.logical_and.accumulate(d.reshape(pts.shape) >= offs - 0.5, axis=1)
+    e = np.maximum(offs[own.sum(axis=1) - 1], s)
+    a, b = xy + s[:, None] * nrm, xy + e[:, None] * nrm
+    quads = [shapely.MultiPoint([a[k], a[k + 1], b[k + 1], b[k]]).convex_hull
+             for k in range(len(xy) - 1)]
+    return unary_union([g for g in quads if g.geom_type == "Polygon"])
+
+
 def _fill_pits(kept, part, roads, tol: float, rep: EdgeReport):
     """A crest the kept ground ENCLOSES is a PIT inside the region, never
     its edge (#2282): ``kept`` with what of ``part`` lies inside its own
@@ -330,7 +488,7 @@ def _fill_pits(kept, part, roads, tol: float, rep: EdgeReport):
 
 def clip_to_terrain_edge(geom, seed, dem, roads, law: Law,
                          report: EdgeReport | None = None,
-                         not_crest=None) -> EdgeClip:
+                         not_crest=None, bank=None) -> EdgeClip:
     """One region geometry clipped by the terrain edge (module docstring).
     ``seed`` is the region's PAVEMENT SIDE (the pavement union for zone 1,
     its lip offset for zone 2): what the kept part must stay connected to,
@@ -340,6 +498,8 @@ def clip_to_terrain_edge(geom, seed, dem, roads, law: Law,
     walled plate's footprint within ``edge_probe_m``: the probe there reads
     the plate's OWN step, which is a wall the plate carries (RULINGS
     2026-10-27t), never the safety area's physical edge.
+
+    ``bank``: the ground behind the surveyed banks (:func:`taxi_banks`).
     """
     rep = report if report is not None else EdgeReport()
     if dem is None or geom is None or geom.is_empty or seed is None or seed.is_empty:
@@ -360,14 +520,15 @@ def clip_to_terrain_edge(geom, seed, dem, roads, law: Law,
         if not_crest is not None and not crest.is_empty:
             crest = crest.difference(not_crest)
         rings, relief, n_runs = _road_barriers(part, seed, crest, roads, law)
-        if crest.is_empty and not rings:
+        behind = [bank] if bank is not None and bank.intersects(part) else []
+        if crest.is_empty and not rings and not behind:
             kept_parts.append(part)          # no edge: byte-identical
             continue
         rep.roads_governing += n_runs
         if relief:
             # the road REPLACES the crest it runs along (rule 2)
             crest = crest.difference(unary_union(relief))
-        barrier = unary_union([crest, *rings]) if rings else crest
+        barrier = unary_union([crest, *rings, *behind]) if rings or behind else crest
         if barrier.is_empty:
             kept_parts.append(part)
             continue
@@ -381,7 +542,7 @@ def clip_to_terrain_edge(geom, seed, dem, roads, law: Law,
             kept = kept.buffer(-tol, **_MITRE).buffer(tol, **_MITRE)
             kept = kept.intersection(part)
             kept = kept if kept.geom_type in ("Polygon", "MultiPolygon") else Polygon()
-            kept = _fill_pits(kept, part, rings, tol, rep)
+            kept = _fill_pits(kept, part, rings + behind, tol, rep)
         if kept.is_empty:
             rep.emptied += 1
             rep.area_cut_m2 += part.area

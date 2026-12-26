@@ -356,8 +356,8 @@ def _unsplit_file(src: str, pack_root: str, reference: str, tool: str,
                   work: str) -> tuple[str, _Unsplit]:
     """``src`` mapped back and encoded to a DSF in ``work``; ``("", u)``
     when nothing changed."""
-    from .dsf_write import encode
-    text = _read_dump(src, os.path.join(work, "src.text"), tool)
+    from .dsf_write import encode, with_pool_cut
+    text = with_pool_cut(_read_dump(src, os.path.join(work, "src.text"), tool), src)
     ref = (_read_dump(reference, os.path.join(work, "ref.text"), tool)
            if reference else None)
     new, u = _unsplit_text(text, pack_root, ref)

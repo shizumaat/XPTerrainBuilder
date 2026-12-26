@@ -38,6 +38,22 @@ pulled the apron round it down.  The building's other parts (its ramp
 landings, lower levels, strips and collars) state their levels from the block,
 so they are carried too; a pad no airside holds keeps its pins.
 
+A ROAD OR LOT A STRUCTURE HOLDS on both sides of the line is carried too
+(:func:`held_ways`; master 2026-12-23 from RULINGS 2026-12-11).  His ground and the
+pads of ours cross the line at their level, and pavement between them pinned at
+the survey is a hump or a dip across it.  MEASURED KPHX: the roads under
+Terminal 4 at 337.5 on both sides, pinned at 340.3 to 341.3 between
+(33.435149, -112.000076); the lots on its upper level, 343.3, pinned at 342.0 on a
+line between two survey points 54 m apart (33.434787, -112.000045).
+
+SO IS ONE THAT RUNS ONTO WHAT IS CARRIED (coordinator 2026-12-24): the airside, a
+block it holds or the pack's ground crosses the line at its own level, and a road
+or lot that joins it in the band, at once or through another, pinned there at the
+survey is a step beside it.  MEASURED KPHX: 344.8 on a taxiway and 341.97 four
+metres on (33.43627, -112.000); 344.87 at a terminal and 342.1 one metre on
+(33.43476, -112.000).  Read off the plans alone, no survey: each tile's own run
+frees the same.  Not at a structure cut: its road meets the survey at the top.
+
 ``[emit.seam] carry_structure_cuts = false`` turns every function here into
 a no-op (:func:`carry_roles` is empty): §38's drape everywhere.
 """
@@ -53,12 +69,14 @@ from shapely.ops import unary_union
 
 from ..law import Law
 
-__all__ = ["carry_roles", "carries", "graticule_xy", "centre_lines", "carried_vertices",
-           "exact_keys"]
+__all__ = ["carry_roles", "carries", "held_ways", "joined_ways", "graticule_xy", "centre_lines",
+           "carried_vertices", "exact_keys"]
 
 #: metres per degree of latitude (the census's and the emitter's figure)
 _M_PER_DEG_LAT = 110540.0
 _M_PER_DEG_LON_EQ = 111320.0
+#: two plans this near one another meet (m; the snap grid closes it)
+_JOIN_M = 0.1
 
 
 def carry_roles(law: Law) -> frozenset[str]:
@@ -75,21 +93,98 @@ def carry_roles(law: Law) -> frozenset[str]:
     return frozenset(cuts | rolled_on_roles(law)) - _runway_roles(law)
 
 
-def carries(law: Law, held: _t.Iterable[str]) -> _t.Callable[[_t.Any], bool]:
-    """``region -> bool``: is its face carried through the band?  A region of
+def joined_ways(bands: _t.Sequence[Polygon], cells: _t.Iterable, carried: _t.Callable,
+                law: Law):
+    """The plan in the ``bands`` of the roads and lots of ``cells`` that join there,
+    at once or through one another, a level that is ``carried`` (:func:`carries`)
+    across the tile line (module doc)."""
+    from ..law.tables import LOT_ROLES, is_structure_role
+    from ..model.planar import PIT_BANK_PREFIX, ROAD_ROLES
+    ways, held = [], []
+    zone = unary_union(bands)
+    for c in cells if carry_roles(law) and not zone.is_empty else ():
+        plan = c.polygon if hasattr(c, "polygon") else Polygon(c.ring, c.holes)
+        if not plan.intersects(zone):
+            continue
+        plan = shapely.make_valid(plan).intersection(zone)
+        if carried(c):
+            if not (is_structure_role(law, c.role) or
+                    (c.ref or "").startswith(PIT_BANK_PREFIX)):
+                held.append(plan)
+        elif c.role in (*ROAD_ROLES, *LOT_ROLES):
+            ways.append(plan)
+    held = unary_union(held)
+    return unary_union([p for p in shapely.get_parts(unary_union([w.buffer(_JOIN_M) for w in ways]))
+                        if p.dwithin(held, _JOIN_M)]).intersection(zone)
+
+
+def held_ways(airport, bands: _t.Sequence[Polygon], lots: _t.Iterable[Polygon], law: Law):
+    """The plan in the ``bands`` of the mapped roads on the ground and of the
+    ``lots`` that a structure of the pack's ground HOLDS at the tile line (module
+    doc): on both sides of it the pavement, or what it runs into, comes onto
+    ground of one structure at one level, too near for its steepest grade to
+    reach the survey between."""
+    g = getattr(airport, "authored_ground", None)
+    ground = g.ground() if g is not None and bands and carry_roles(law) else ()
+    if not ground:
+        return Polygon()
+    from ..airport.road_ways import low_roads
+    from .object_floor_cells import lies_over
+    rides = lies_over(airport, g, law)
+    paving = [(ln.buffer(half, cap_style="flat"), float(law.tables.common.road_max_grade))
+              for ln, half in low_roads(airport.osm_ways, law)]
+    paving += [(p, float(law.tables.common.pavement_max_grade)) for p in lots]
+    on, met = shapely.STRtree([p for p, _c in paving]), shapely.STRtree(
+        [s.polygon for s in ground])
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    # (one segment of the tile's edge: as far as a pin's line reads the survey)
+    reach, to_ll = _M_PER_DEG_LAT / law.tables.emit.seam.edge_segments, \
+        airport.frame.transformers()[1]
+    out = []
+    for band in bands:
+        axis, line = _band_line(band, to_ll)
+        for i in on.query(band, predicate="intersects").tolist():
+            plan, cap = paving[i]
+            for part in shapely.get_parts(plan.intersection(band)):
+                if part.area <= 0.0:
+                    continue
+                survey = float(airport.dem.z(part.centroid.x, part.centroid.y))
+                window = part.buffer(reach)
+                net = unary_union([p for p in shapely.get_parts(unary_union(
+                    [paving[k][0] for k in on.query(window, predicate="intersects")])
+                    .intersection(window)) if p.intersects(part)])
+                sides: tuple[list, list] = ([], [])
+                for s in (ground[k] for k in met.query(net, predicate="intersects")):
+                    for q in shapely.get_parts(net.intersection(s.polygon).difference(band)):
+                        way = shapely.shortest_line(q, part)
+                        z = float(s.at(shapely.get_coordinates(way)[:1])[0]) + rides.get(
+                            s.structure, 0.0)
+                        if abs(z - survey) > cap * way.length:
+                            at = to_ll(*q.representative_point().coords[0])
+                            sides[at[axis == "lon"] > line].append((s.structure, z))
+                if any(a == b and abs(y - z) <= level for a, y in sides[0] for b, z in sides[1]):
+                    out.append(part)
+    return unary_union(out)
+
+
+def carries(law: Law, held: _t.Iterable[str], ways=None) -> _t.Callable[..., bool]:
+    """``(region, a point of its face) -> bool``: is the face carried through the band?  A region of
     a carried role (:func:`carry_roles`), or any part of a building with a
     pad the airside HOLDS (``held``: the refs of ``Registries.held``), or a
     face of the pack's authored ground (one height per structure, the tile
-    line through it or not) with the bank at its open edge."""
-    from ..law.tables import is_rigid_role
-    from ..model.structures import authored_floor_of
-    from ..model.planar import PIT_BANK_PREFIX, pad_block
+    line through it or not) or of ours under a road it draws, with the bank at
+    its open edge, or a road's or a lot's there in ``ways`` (:func:`held_ways`,
+    :func:`joined_ways`)."""
+    from ..law.tables import LOT_ROLES, is_rigid_role
+    from ..model.structures import on_pack_ground
+    from ..model.planar import PIT_BANK_PREFIX, ROAD_ROLES, pad_block
     roles = carry_roles(law)
     blocks = frozenset(pad_block(r) for r in held) if roles else frozenset()
-    return lambda r: (r.role in roles
+    return lambda r, at=None: (r.role in roles
                       or is_rigid_role(law, r.role) and pad_block(r.ref) in blocks
-                      or bool(roles) and authored_floor_of(
-                          (r.ref or "").removeprefix(PIT_BANK_PREFIX)) is not None)
+                      or bool(roles) and on_pack_ground((r.ref or "").removeprefix(PIT_BANK_PREFIX))
+                      or at is not None and ways is not None
+                      and r.role in (*ROAD_ROLES, *LOT_ROLES) and ways.contains(at))
 
 
 def _runway_roles(law: Law) -> frozenset[str]:

@@ -34,11 +34,12 @@ columns at ``share`` of the way, the new corner raised by its own ``D``.  A
 cut belongs to the column pair: every triangle on such an edge takes it, so
 the mesh stays closed (:meth:`Lines.pieces`).
 
-A LINK BENT WITH ITS PLAN (owner RULINGS 2026-12-22e, ``geom/authored_ground.
-Bend``) is a fourth kind, :data:`Grid` ``("grid", (x0, y0, cell), ((i, j, mm),
-...), (east, north, east per x, east per z, north per x, north per z), D0)``:
-the move at the middle of each cell of the airport's plan, linear between
-them, less ``D0``, the move the placement's row already carries.
+A RAIL TRACK TILTED BETWEEN TWO COMPLEXES (owner RULINGS 2026-12-25b,
+``geom/authored_ground.Bend``) is a fourth kind, :data:`Grid` ``("grid",
+(x0, y0, cell), ((i, j, mm), ...), (east, north, east per x, east per z, north
+per x, north per z), D0)``: the move at the middle of each cell of the airport's
+plan, linear between them, less ``D0``, the move the placement's row already
+carries.
 
 With no track, no foot, no line and no grid every function here is the
 identity, so an unwarped body's file is byte-identical to the pre-warp
@@ -108,7 +109,7 @@ class Field:
         for _g, (x0, y0, cell), cells, self._axes, self._own in filter(_is_grid, items):
             q = np.asarray(cells)
             self._mm = q[:, 2] / 1000.0
-            self._grid = Bend(-1, (x0, y0), cell, q[:, :2], q[:0, 0], q[:0, 0])
+            self._grid = Bend(-1, (x0, y0), cell, q[:, :2])
         if pts:
             p = pts[0]
             self._line = shapely.LineString(p[:, :2])
@@ -136,13 +137,20 @@ class Field:
         x = np.atleast_1d(np.asarray(x, float))
         z = np.atleast_1d(np.asarray(z, float))
         if self._grid is not None:
-            e, n, ex, ez, nx, nz = self._axes
-            return self._grid.at(np.column_stack([e + ex * x + ez * z, n + nx * x + nz * z]),
-                                 self._mm) - self._own
+            return self._grid.at(self._plan(x, z), self._mm) - self._own
         if self._line is None:
             return np.zeros_like(x)
         st = shapely.line_locate_point(self._line, shapely.points(x, z))
         return np.interp(st, self._station, self._d)
+
+    def _plan(self, x: np.ndarray, z: np.ndarray) -> np.ndarray:
+        """``(x, z)`` in the airport's plan, as the grid lies."""
+        e, n, ex, ez, nx, nz = self._axes
+        return np.column_stack([e + ex * x + ez * z, n + nx * x + nz * z])
+
+    def over(self, x: np.ndarray, z: np.ndarray) -> np.ndarray:
+        """Whether each point lies in a cell of the grid."""
+        return np.isin(self._grid.cell_of(self._plan(x, z)), self._grid.cell_of()).ravel()
 
     def grad(self, x: np.ndarray, z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """``(dD/dx, dD/dz)`` by central differences of :data:`GRAD_STEP_M`."""
@@ -241,6 +249,8 @@ def warp_digest(items: _t.Sequence[_t.Any]) -> bytes:
         elif _is_grid(item):
             h.update(b"G" + struct.pack("<10d", *item[1], *item[3], item[4])
                      + np.asarray(item[2], "<i4").tobytes())
+        elif item[0] == "path":     # (what each place of a path is raised by, mm)
+            h.update(b"P" + np.asarray(item[1], "<i4").tobytes())
         elif _is_line(item):
             h.update(b"L")
             for v, c, d in item[1]:

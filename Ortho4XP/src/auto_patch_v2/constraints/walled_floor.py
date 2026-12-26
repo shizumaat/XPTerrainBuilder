@@ -46,14 +46,14 @@ def _pieces(es, gap: float) -> list:
     """``(deck, seat, depth)`` of each WALLED pack piece among one object's
     end lines ``es``, its seat the mean of its two end lines' seats."""
     from ..geom.walled_trench import _walled_trench
-    from ..model.structures import is_generated
+    from ..model.structures import is_carved
     from .edge_floor import _mean_terms
     by: dict[int, list] = {}
     for e in es:
         by.setdefault(id(e.deck), [e.deck]).append(e)
     out = []
     for d, *ends in by.values():
-        if len(ends) != 2 or is_generated(d) or _walled_trench(d, gap) is None:
+        if len(ends) != 2 or is_carved(d) or _walled_trench(d, gap) is None:
             continue
         seat = _mean_terms([], ((ends[0].terms, 0.5), (ends[1].terms, 0.5)))
         out.append((d, seat, 0.5 * (ends[0].depth + ends[1].depth)))
@@ -135,9 +135,9 @@ def release_wall_ramps(rows: list[Row], planar: PlanarMap, law: Law,
 
     from ..geom.walled_trench import _walled_trench
     from ..model.constraints import Band, Linear, Pin
-    from ..model.structures import is_generated
+    from ..model.structures import is_carved
     gap = wall_inset(law)      # #2239 R2 (``geom/deck_plan``)
-    decks = [d for d in getattr(planar, "decks", ()) or () if not is_generated(d)]
+    decks = [d for d in getattr(planar, "decks", ()) or () if not is_carved(d)]
     rims = []
     for d in decks:
         sib = [o for o in decks if o.object_id == d.object_id and o is not d]

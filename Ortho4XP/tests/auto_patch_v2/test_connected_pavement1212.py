@@ -84,6 +84,17 @@ def test_a_road_passing_beside_a_pad_stays_on_its_ground(law):
     assert "b:" in line and "no entrance known" in line
 
 
+@pytest.mark.parametrize("cells", [[], [("building", "b", box(0, 300, 100, 400))]])
+def test_a_strip_without_road_or_lot_joins_nothing_and_says_so(law, cells):
+    """A grass strip of the default scenery: no pavement but its runway."""
+    airport, pm = _world(law, cells, {})
+    cs = generate(pm, law, airport)[0]
+    said: list[str] = []
+    CP.connected_pavement_rewrite(pm, law, airport, cs, {
+        v: pm.vertices[v].dem_z for v in airside_stage_vertices(pm, law)}, out=said.append)
+    assert said[0].startswith("connected pavement (12-12c): 0 rows")
+
+
 def test_the_road_that_enters_is_lifted_by_its_distance_alone(law):
     airport, pm = _beside(law, ENTERING)
     got, rep, target = _join(law, airport, pm, dict.fromkeys(_of(pm, "b"), HIGH))
@@ -98,6 +109,25 @@ def test_the_road_that_enters_is_lifted_by_its_distance_alone(law):
     for v, (z, _at) in rep["lifted"].items():
         w = rep["windows"][v]
         assert w.lo - 0.06 <= z <= w.hi + 1e-6
+
+
+def test_a_pad_moved_by_centimetres_moves_no_road_target_by_more(law):
+    """No choice between two levels (lane lsettle, 2026-12-24): a road held high at
+    its far end, and a pad that adds little to it: the targets follow the pad's
+    level, without a jump to the line of the ramps' grade (KMRY 36.582053,
+    -121.837936: 3 m over the survey for 0.3 m of a pad)."""
+    airport, pm = _beside(law, ENTERING)
+    pad, road = _of(pm, "b"), _of(pm, "small_roads:-1")
+    top = max(pm.vertices[v].xy[1] for v in road)
+    end = {v: GROUND + 18.0 for v in road if pm.vertices[v].xy[1] > top - 0.01}
+    step, was = 0.25, None
+    for k in range(9):
+        _got, _rep, target = _join(law, airport, pm, {
+            **dict.fromkeys(pad, GROUND + 4.0 + k * step), **end})
+        now = {v: target[v] for v in road & set(target)}
+        if was is not None:
+            assert max(abs(now[v] - was[v]) for v in now) <= step + 1e-6, k
+        was = now
 
 
 @pytest.mark.parametrize("dz, joins", [(1.0, True), (3.0, False)])

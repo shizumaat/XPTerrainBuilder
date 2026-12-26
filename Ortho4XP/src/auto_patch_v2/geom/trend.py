@@ -22,7 +22,9 @@ import dataclasses as _dc
 import math as _math
 import typing as _t
 
-__all__ = ["Trend", "TREND_DP", "poly_at_zero", "trend_of", "shift_through"]
+import numpy as np
+
+__all__ = ["Trend", "TREND_DP", "dem_many", "poly_at_zero", "trend_of", "shift_through"]
 
 #: THE TREND IS READ ON A MICROMETRE GRID (§46 (7)).  Its samples are DEM
 #: values read at an inverse-projected lat/lon, and PROJ's inverse rounds
@@ -224,3 +226,12 @@ def shift_through(trend: Trend, pins: _t.Sequence[tuple[float, float]]
         return base + da + (db - da) * f
 
     return at
+
+
+def dem_many(dem: _t.Any, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+    """A ground reader at many points: its vectorised ``z_many`` where it has
+    one (``airport/dem_production.ProductionDem``), else point by point."""
+    many = getattr(dem, "z_many", None)
+    if callable(many):
+        return np.asarray(many(xs, ys), dtype=float)
+    return np.array([dem.z(float(a), float(b)) for a, b in zip(xs, ys, strict=True)], float)

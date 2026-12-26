@@ -25,7 +25,9 @@ from __future__ import annotations
 import contextlib
 import contextvars
 
-__all__ = ["needing", "box_needed"]
+import numpy
+
+__all__ = ["needing", "needed_points", "box_needed"]
 
 _NEEDED = contextvars.ContextVar("elevation_needed_area", default=None)
 
@@ -54,6 +56,18 @@ def needing(area_wgs84):
         yield need
     finally:
         _NEEDED.reset(token)
+
+
+def needed_points(longitudes, latitudes):
+    """Which points of the EPSG:4326 grid the fetch needs: a boolean array
+    (rows, columns), all of them when no area is set."""
+    need = _NEEDED.get()
+    if need is None or need.prepared is None:
+        return numpy.ones((len(latitudes), len(longitudes)), dtype=bool)
+    import shapely
+
+    return shapely.contains_xy(
+        need.prepared.context, *numpy.meshgrid(longitudes, latitudes))
 
 
 def box_needed(box, source_epsg=4326):

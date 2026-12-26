@@ -198,7 +198,9 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         # place (``airport/authored_ground``): nothing is read or partitioned
         from ..planar.basins import read_objects as _none
         objects, report = _none(_dc.replace(airport, dsf_objects=()), law, ocache)
-        _say("  [partition] none: the pack ships its authored ground", out)
+        _say("  [partition] none: " + (
+            "the pack ships its authored ground" if airport.authored_ground.stated else
+            "its ground is read off its models"), out)
         return {"airport": airport, "ocache": ocache, "objects": objects, "report": report,
                 "partition": None, "groups": None, "clusters": (), "cache": "OFF",
                 "wall": {"total": time.perf_counter() - t}, "pool": {}}
@@ -636,7 +638,12 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         _xplat.arm_projection(cfg.xplat_quantise_m)
     else:
         _xplat.disarm_projection()
-    airport, lrep = load_with_report(icao, inputs, law)
+    # the release gate measures the programme (§7): every record then reports
+    # ``bypass: xplat``
+    _bypass = "xplat" if cfg.xplat_dump else _cuts_bypass()
+    _load_kept = _front.LoadRecords(icao, law, enabled=cfg.stage_cache,
+                                    mod_cache_root=inputs.mod_cache_root, bypass=_bypass)
+    airport, lrep = load_with_report(icao, inputs, law, kept=_load_kept)
     wall["load"] = time.perf_counter() - t
     # THE CROSS-PLATFORM STAGE DUMP (lane ``xplatdeterminism``): armed by
     # ``O4_V2_XPLAT_DIGEST`` alone, off by default.  These are REFERENCES
@@ -702,8 +709,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     # the pavement sources -- read once, before the stage cache keys them
     from ..planar.road_bridge_gen import attach_road_bridges
     _rb_notes: list[str] = []
-    airport = attach_road_bridges(airport, law, _rb_notes, pack_objects, ocache,
-                                  inputs.mod_cache_root)
+    airport = attach_road_bridges(airport, law, _rb_notes, pack_objects, ocache)
     for _n in _rb_notes:
         if "GENERATED" in _n or "REFUSED" in _n:
             _say(f"[{icao}] {_n}", out)
@@ -713,10 +719,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     # False, the xplat dump armed), every call below runs as it always did.
     fc = _front.FrontCache(icao, airport, law, enabled=cfg.stage_cache,
                            mod_cache_root=inputs.mod_cache_root,
-                           pack=(pack_objects, pack_report),
-                           # the release gate measures the programme (§7):
-                           # every record reports ``bypass: xplat``
-                           bypass="xplat" if cfg.xplat_dump else _cuts_bypass())
+                           pack=(pack_objects, pack_report), bypass=_bypass)
+    _load_kept.into(fc)
     airport = fc.airport(airport)
     fc.window(True)
     t = time.perf_counter()
@@ -789,7 +793,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     # this build's own prefix, re-run on the classification without ribbons
     # (``pipeline/stage_one_map``).  It reads the main pass's decks and deck
     # anchors only, final once the target channels have run, so it starts in
-    # a worker THERE, beside the main pass's shapes and constraints (#2044,
+    # a worker after them, beside the main pass's constraints (#2044,
     # ``pipeline/stage_one_ahead``).  The heartbeat names THIS work, not the
     # inner planar build's last step; the re-runs go through the same
     # records, keyed by their own classification (stage-cache spec §4b.3).
@@ -848,11 +852,11 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     # seeds the ramp from STAGE 1's solved level — applied between the two
     # stages, bound here because ``solve`` may not import ``constraints``
     from ..constraints.deck_floor_follow import floor_follow_rewrite
-    from ..constraints.door_pad import blend_release
     from ..constraints.group_seat import REPORT_KEY as _GS
     from ..airport.group_floor import floor_reads
     from ..constraints.group_seat import group_seat_rewrite
     from ..constraints.group_seat import log_line as _gs_line
+    from ..planar.sheet_cut import walled_gids
     from ..constraints.road_ramp import reach_seed_rewrite
     # spec beta12-seating-core §3: the group records read through this
     # planar map's underside maps (their keys, the adapted parts) -- the seat
@@ -860,29 +864,26 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     from ..airport.group_record import with_planar
     airport = with_planar(airport, pm, law)
 
+    from ..solve.design_stage import stage_two_levels
     from .connected_pavement import REPORT_KEY as _CP
     from .connected_pavement import connected_pavement_rewrite, with_released_roads
 
     def _stage2_rewrite(lv):
-        # the door-line pads' blend room and airside give leave stage 1's
-        # levels (``constraints/door_pad.blend_release``, #798 round 3); the
-        # reach seed reads the levels as stage 1 solved them
-        lv1 = dict(lv)
-        door, bands, pref = blend_release(pm, law, airport, lv, cs)
-        cs2, rep = reach_seed_rewrite(pm, law, cs, lv1)
+        cs2, rep = reach_seed_rewrite(pm, law, cs, lv)
         # RULINGS 2026-11-19s: a generated deck takes the no-bridge airside
         # as given -- its top, its fixed ring and its floor
-        cs2, s2 = floor_follow_rewrite(pm, cs2, lv1, _s1, law,
-                                       getattr(airport, "road_bridges", ()) or ())
+        cs2, s2 = floor_follow_rewrite(pm, cs2, lv, _s1, law,
+                                       getattr(airport, "road_bridges", ()) or (), airport.dem)
         rep.update(s2.stage_two(rep))
         if s2.report["fixed"] or s2.report["pins"] or s2.tops:
             _say(f"[{icao}] generated decks take the no-bridge airside (RULINGS "
                  f"2026-11-19s): {s2.report}", out)
         # RULINGS 2026-12-04a/b/c/d: every object group seated ONCE on
         # stage 1's airside, its pads pinned at z0 + y_k (``constraints/group_seat``)
-        cs2, rep[_GS] = group_seat_rewrite(pm, law, airport, cs2, lv1,
+        cs2, rep[_GS] = group_seat_rewrite(pm, law, airport, cs2, lv,
                                            rep.get("stage2_free") or (),
-                                           floor_reads=floor_reads(pm, airport, law))
+                                           floor_reads=floor_reads(pm, airport, law),
+                                           walled=walled_gids(airport, law))
         _say(_gs_line(icao, rep[_GS]), out)
         # RULINGS 2026-12-09n (owner choice B): a wall-enclosed apron rises
         # to its group's door level (``constraints/walled_apron_rise``)
@@ -890,22 +891,19 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         from ..constraints.walled_apron_rise import REPORT_KEY as _WA
         from ..constraints.walled_apron_rise import walled_apron_rise
         wa_fixed, rep[_WA] = walled_apron_rise(pm, law, rising_aprons(airport, law),
-                                               cs2, lv1,
+                                               cs2, lv,
                                                rep[_GS].get("seats") or ())
         if wa_fixed:
             rep["stage2_fixed"] = {**wa_fixed, **(rep.get("stage2_fixed") or {})}
         if rep[_WA]["pockets"]:
             _say(f"[{icao}] walled apron (RULINGS 2026-12-09n): {rep[_WA]}", out)
-        if bands:
-            cs2 = _dc.replace(cs2, bands=(*cs2.bands, *bands))
         # RULINGS 2026-12-12a-n: the roads, the lots and the pack pieces are
         # one network (``pipeline/connected_pavement``)
         cs2, lot_z, rep[_CP] = connected_pavement_rewrite(
-            pm, law, airport, cs2, {**lv1, **(rep.get("stage2_fixed") or {})},
+            pm, law, airport, cs2, stage_two_levels(lv, rep, law),
             rep[_GS].get("seats") or (), lambda m: _say(f"[{icao}] {m}", out))
         rep["stage2_follow"] = rep[_CP].pop("followers")
-        rep["door_blend"] = door
-        rep["preferred_z"] = {**lot_z, **pref}
+        rep["preferred_z"] = lot_z
         return cs2, rep
 
     # STAGE 1 ON THE RIBBON-FREE MAP (above): ``None`` when no ribbon was
@@ -938,7 +936,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     from ..constraints.taxi_trend import low_hold_retarget, stage_one_retarget
 
     # issue #359: the lot over a declared wall follows its pad after stage 2
-    from .lot_follow import lot_follow_rewrite
+    from .lot_follow import with_buildings
 
     def _solve() -> tuple:
         size: dict[str, int] = {}
@@ -949,7 +947,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
             hold=pre.hold, stage1=_s1,
             trend_rewrite=lambda pm_x, lv: stage_one_retarget(pm_x, law, airport,
                                                               lv, tt2),
-            follow_rewrite=lambda cs_x, z: lot_follow_rewrite(pm, cs_x, z, law),
+            follow_rewrite=lambda cs_x, z, moved: with_buildings(
+                pm, cs_x, z, law, airport.dem, moved),
             # issue #517: no bulge between two junctions pass 1b holds low
             hold_rewrite=lambda pm_x, lv: low_hold_retarget(pm_x, law, lv, tt2))
         return sol, rep, size, tt2, None if _s1 is None else dict(_s1.report)
@@ -994,16 +993,24 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
                  f"low {r['low_ll'][0]:.7f},{r['low_ll'][1]:.7f})", out)
     _pin_yield = list(design_rep.pin_yield or ())
     hard_conflict = design_rep.hard_conflict     # spec §3b: a record field
+    from ..solve.design_stage import level_lines, levels_off
+    for _line in level_lines(levels_off(design_rep.levels["rows"], sol.z, law,
+                                        design_rep.levels["gives"]) if design_rep.levels else (),
+                             len(design_rep.levels.get("rows", ())), pm,
+                             airport.frame.transformers()[1],
+                             on_fill=design_rep.levels.get("on_fill", ())):
+        _say(f"[{icao}] {_line}", out)
     # #798 round 3 (D3): a door line §5a relaxed is NAMED
     from ..constraints.door_pad import door_line_failures
-    for _line in door_line_failures(hard_conflict, float(
-            law.tables.structures.placement.door_airside_give_m)):
+    for _line in door_line_failures(hard_conflict):
         _say(f"[{icao}] {_line}", out)
     # 12-12o (7): a sheet's shortfall a pad seat holds, named with both holders
     from .wide_place import pad_held_lines
     for _line in pad_held_lines(hard_conflict):
         _say(f"[{icao}] {_line}", out)
-    pm = with_released_roads(pm, (design_rep.reach_seed or {}).get(_CP) or {})
+    from ..constraints.authored_ground import restood
+    _stood = (design_rep.reach_seed or {}).get("restood")
+    pm = restood(with_released_roads(pm, (design_rep.reach_seed or {}).get(_CP) or {}), _stood)
     _late_report: dict | None = None
     # THE LAST STAGE: the full map through THIS build's own prefix, the followers solved
     # against constants.  Everything below reads the full map.
@@ -1011,51 +1018,41 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     _pulse.tick("the last stage: the run-outs and the car lots")
     from .late_stage import run_last_stages
     _base_rep = design_rep
-    # the last stage re-mints the held registry (its own prefix run): the
-    # base solve's hold report is carried over it (``model.platform``)
-    from ..model.platform import install_hold_report
     from .late_records import LateRecords
     _late_records = LateRecords(
         fc, {"airport": pre.keys.get("airport"), "rules": _fc_in.get("rules"),
              "options": fc.digest(cfg.options)},
         identity(pre.keys.get("pm"), _solved.digest), law, cfg.options)
-    # the late derives' heartbeat names THEIR work (#2044)
-    derive.kw["heartbeat"] = "the last stage: the late map, shapes and constraints"
-    _late_base_pm = pm
     with _clocks.collecting() as _late_clk:
         _last = run_last_stages(
-            cl_gaps if cl_gaps is not None else cl, airport, law, derive,
-            {"pm": pm, "z": sol.z, "pin_yield": _pin_yield,
-             "hard_conflict": hard_conflict, "cs": cs,
-             "group_seat": (_base_rep.reach_seed or {}).get("group_seat")},
+            cl_gaps if cl_gaps is not None else cl, airport, law,
+            {"pm": pm, "z": sol.z, "pin_yield": _pin_yield, "hard_conflict": hard_conflict,
+             "cs": cs, "levels": _base_rep.levels.get("rows"),
+             "road_profiles": pre.road_profiles},
             rules=load_rules(), options=cfg.options,
             out=lambda m: _say(f"[{icao}] {m}", out), records=_late_records)
     _solve_clk.extend(_late_clk)
     if _last is not None:
         pm, sol, _late = _last
-        install_hold_report(pm.registries.held, _base_rep.hold_report)
+        pm = restood(pm, _stood)
         hard_conflict = _late["hard_conflict"]
-        cl, cs, stage = _late["cl"], _late["cs_full"], _dc.replace(
-            derive.last.stage, pm=pm)
-        strips, design_rep = _late["strips"], _late["design"]
+        cl, cs, design_rep = _late["cl"], _late["cs_full"], _late["design"]
+        stage = _dc.replace(_late["shape"], dropped=stage.dropped,
+                            flats_straddling=stage.flats_straddling,
+                            bands_withdrawn=stage.bands_withdrawn)
         design_rep.stages["base"] = dict(_base_rep.stages)
         _fold_base_rows(design_rep, _base_rep)
         # #2090 A5: the AGP datum is read ONCE, by the base solve's stage-2
         # rewrite; a late stage's local solve carries no rewrite of its own.
         # So are the generated decks' tops (RULINGS 2026-11-19s (1), (8) (b):
         # lost here, KBNA 1.0.566 published o4gen_c944399b with no surface,
-        # its frame off a dropped centreline 90 deg across its taxiway)
-        for _key in ("agp_level", "generated_tops", _CP):
+        # its frame off a dropped centreline 90 deg across its taxiway) and
+        # the group seats (lane lb12g3b: every build with a last stage
+        # published none); they name the vertices and faces they named
+        for _key in ("agp_level", "generated_tops", "group_seat", _CP):
             _got = (_base_rep.reach_seed or {}).get(_key)
             if _got and _key not in (design_rep.reach_seed or {}):
                 design_rep.reach_seed = {**(design_rep.reach_seed or {}), _key: _got}
-        # ... and so are the group seats, read onto the full map (lane
-        # lb12g3b: lost here, every build with a last stage published none)
-        from .seat_carry import carry_seat_report
-        _got = (_base_rep.reach_seed or {}).get("group_seat")
-        if _got and "group_seat" not in (design_rep.reach_seed or {}):
-            design_rep.reach_seed = {**(design_rep.reach_seed or {}), "group_seat":
-                                     carry_seat_report(_got, _late_base_pm, pm)}
         _pin_yield = [*_late["pin_yield"], *(design_rep.pin_yield or ())]
         wall["late_stage"] = time.perf_counter() - t
         _late_report = {"cut": _late["cut"], "followers": _late["followers"],

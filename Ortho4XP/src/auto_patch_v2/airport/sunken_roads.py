@@ -32,6 +32,8 @@ recorded there).  Per family:
    first reaches ``max_depth_m`` walking down from the grade end (the
    plate's own end when it never does), the TOP where the profile comes
    within ``top_depth_m`` of the ground; the trench between them.
+   ROOFED is by cover a vehicle passes under (:func:`_overhead`), never by
+   the road's own surface over its own underside.
 
 Nothing numeric lives here; every value is a law-table argument.
 """
@@ -142,6 +144,72 @@ class SunkenRoadStats:
     read_s: float = 0.0
 
 
+def _placed_faces(tris: np.ndarray, mat, base: float, quantum_m: float
+                  ) -> list[tuple[Polygon, tuple, float]]:
+    """The authored triangles ``(n, 3, 3)`` in the frame, as :func:`_faces_below`
+    gives them."""
+    # the faces in bulk: authored (x, z) -> the frame by the placement
+    # affine, shapely's vectorised constructors (a Python loop per
+    # triangle cost 5 s per family on OTHH); each face carries its
+    # PLANE (z = a·E + b·N + c in the frame) — a road triangle is 100 m
+    # long, its centroid says nothing about the floor at a station
+    a, b, d, e, xoff, yoff = mat
+    pts = tris[:, :, [0, 2]]
+    xs = a * pts[:, :, 0] + b * pts[:, :, 1] + xoff
+    ys = d * pts[:, :, 0] + e * pts[:, :, 1] + yoff
+    # §51 (2) (b), the same ruling row 12 makes for
+    # ``wall_geometry._plan_polys``: this module spells its OWN
+    # placement affine for speed, so the snap is applied here too —
+    # otherwise these faces are the one placed population the three
+    # platforms do not agree on.
+    if quantum_m > 0.0:
+        xs = np.rint(xs / quantum_m) * quantum_m
+        ys = np.rint(ys / quantum_m) * quantum_m
+    hs = base + tris[:, :, 1]
+    polys = shapely.polygons(np.stack([xs, ys], axis=2))
+    areas = shapely.area(polys)
+    valid = _plan_admitted(pts, polys)
+    # the plane through the three frame points
+    m = np.stack([xs, ys, np.ones_like(xs)], axis=2)          # (n, 3, 3)
+    try:
+        coef = np.linalg.solve(m, hs[:, :, None])[:, :, 0]     # (n, 3): a, b, c
+    except np.linalg.LinAlgError:
+        coef = np.stack([np.linalg.lstsq(m[i], hs[i], rcond=None)[0] for i in range(m.shape[0])])
+    return [(poly, tuple(cf), ar) for poly, cf, ar, ok in zip(
+        polys, coef.tolist(), areas.tolist(), valid.tolist()) if ok and all(map(math.isfinite, cf))]
+
+
+def _overhead(o: _obj8.PlacedObject, cache: _obj8.ResourceCache, plate: Polygon,
+              floor_at: _t.Callable[[_t.Any], float], clear_m: float) -> list:
+    """What of the family's own member ``o`` ROOFS the plate: the parts of its
+    faces over it that leave a vehicle ``clear_m`` over the floor
+    (``floor_at`` a point).  A pack draws a road as a slab, its underside one
+    part and its surface another; lower than that a face is the road itself.
+    MEASURED CYYZ Terminal 1: two road ends of the interchange model, their
+    undersides 1.5 m down, read 85 and 100 % roofed by their own surface and
+    were cut 1.4 and 1.7 m under the pad they lie on."""
+    g = cache.geometry(o.resolved)
+    if g is None:
+        return []
+    mat = _obj8.placement_affine(o.xy, o.heading_deg)
+    tris = np.concatenate([g.vertices[c.tris] for c in cache.components(o.resolved)]
+                          or [np.zeros((0, 3, 3))])
+    x0, y0, x1, y1 = plate.bounds
+    a, b, d, e, xoff, yoff = mat
+    e_ = a * tris[:, :, 0] + b * tris[:, :, 2] + xoff
+    n_ = d * tris[:, :, 0] + e * tris[:, :, 2] + yoff
+    near = (e_.max(1) > x0) & (e_.min(1) < x1) & (n_.max(1) > y0) & (n_.min(1) < y1)
+    out = []
+    for poly, cf, _a in _placed_faces(tris[near], mat, o.base_z, cache.input_quantum_m):
+        q = poly.intersection(plate)
+        if q.area <= 0.0:
+            continue
+        c = q.centroid
+        if cf[0] * c.x + cf[1] * c.y + cf[2] >= floor_at(c) + clear_m:
+            out.append(q)
+    return out
+
+
 def _faces_below(o: _obj8.PlacedObject, cache: _obj8.ResourceCache, dem_z, law: Law,
                  normal_min: float, top_m: float
                  ) -> tuple[list[tuple[Polygon, tuple, float]], list]:
@@ -180,37 +248,7 @@ def _faces_below(o: _obj8.PlacedObject, cache: _obj8.ResourceCache, dem_z, law: 
         sel = (ny >= normal_min) & (cyv <= plane_ground - top_m)
         if not sel.any():
             continue
-        # the faces in bulk: authored (x, z) -> the frame by the placement
-        # affine, shapely's vectorised constructors (a Python loop per
-        # triangle cost 5 s per family on OTHH); each face carries its
-        # PLANE (z = a·E + b·N + c in the frame) — a road triangle is 100 m
-        # long, its centroid says nothing about the floor at a station
-        a, b, d, e, xoff, yoff = mat
-        pts = v[t[sel]][:, :, [0, 2]]
-        xs = a * pts[:, :, 0] + b * pts[:, :, 1] + xoff
-        ys = d * pts[:, :, 0] + e * pts[:, :, 1] + yoff
-        # §51 (2) (b), the same ruling row 12 makes for
-        # ``wall_geometry._plan_polys``: this module spells its OWN
-        # placement affine for speed, so the snap is applied here too —
-        # otherwise these faces are the one placed population the three
-        # platforms do not agree on.
-        if cache.input_quantum_m > 0.0:
-            q_ = cache.input_quantum_m
-            xs = np.rint(xs / q_) * q_
-            ys = np.rint(ys / q_) * q_
-        hs = base + v[t[sel]][:, :, 1]
-        polys = shapely.polygons(np.stack([xs, ys], axis=2))
-        areas = shapely.area(polys)
-        valid = _plan_admitted(pts, polys)
-        # the plane through the three frame points
-        m = np.stack([xs, ys, np.ones_like(xs)], axis=2)          # (n, 3, 3)
-        try:
-            coef = np.linalg.solve(m, hs[:, :, None])[:, :, 0]     # (n, 3): a, b, c
-        except np.linalg.LinAlgError:
-            coef = np.stack([np.linalg.lstsq(m[i], hs[i], rcond=None)[0] for i in range(m.shape[0])])
-        for poly, cf, ar, okp in zip(polys, coef.tolist(), areas.tolist(), valid.tolist()):
-            if okp and all(math.isfinite(x) for x in cf):
-                faces.append((poly, tuple(cf), ar))
+        faces.extend(_placed_faces(v[t[sel]], mat, base, cache.input_quantum_m))
         below = _obj8._clip_component(v, comp, plane_ground, True)
         if below is not None:
             # §51 (4) row 13 — ENTRY
@@ -431,6 +469,7 @@ def read_family(rd: RoadReader, members: _t.Sequence[_obj8.PlacedObject]
     if region_u is not None:
         region_u = region_u.buffer(bl.footprint_close_m, **_MITRE).buffer(
             -bl.footprint_close_m, **_MITRE)
+    family, clear = family_key(members[0]), float(law.tables.structures.bridge.clearance_minimum_m)
     band_memo: dict = {}             # walls_frame: each member's bands, read once
     for part in sorted(parts, key=lambda g: -g.area):
         stats.plates += 1
@@ -533,6 +572,11 @@ def read_family(rd: RoadReader, members: _t.Sequence[_obj8.PlacedObject]
         covering = []
         for j in (bbox_tree.query(plate, predicate="intersects") if bbox_tree is not None else ()):
             o = boxed[int(j)]
+            if family_key(o) == family:
+                covering.extend(_overhead(
+                    o, cache, plate, lambda q, rows=rows, axis=axis: _interp(rows, axis.project(q), 1),
+                    clear))
+                continue
             if o.id not in cover_cache:
                 cover_cache[o.id] = _obj8.above_grade_footprint(o, cache, dem_z, bl.contact_band_m)
             if cover_cache[o.id] is not None:

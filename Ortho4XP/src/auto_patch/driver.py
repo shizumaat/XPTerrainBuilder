@@ -326,6 +326,8 @@ _STALE_WORDS = {
     "o4_imagery": "the airport's photos changed",
     "o4_authored_shift": "the airport was built again on other shifts of "
                          "its authored ground",
+    "o4_taxi_sizes": "X-Plane's own version of the airport, which its "
+                     "taxiway sizes come from, changed",
 }
 
 
@@ -550,6 +552,14 @@ def auto_patch_stale_inputs(meta: dict, patch_file: str, xp_root: str,
         if recorded != shifted:
             stale.append(("o4_authored_shift", shifted, recorded))
 
+    # ── Input 1e: X-Plane's own taxiway sizes (owner RULINGS 2026-12-23l) ──
+    # The airport's own taxi rows, read only when a Global file's date moved.
+    if sized := meta.get("taxi_sizes") or "":
+        from auto_patch_v2.airport import borrow as _borrow
+        sizes = _borrow.size_stamp(xp_root, icao, apt_now, sized)
+        if sizes.partition("|")[2] != sized.partition("|")[2]:
+            stale.append(("o4_taxi_sizes", sized, sizes))
+
     # ── Inputs 2-7 ────────────────────────────────────────────────────────
     stamped = meta.get("freshness") or {}
     live = _freshness_stamps_now(tile, xp_root, icao, apt_now, cifp_file,
@@ -600,6 +610,7 @@ def _auto_patch_is_current(auto_patch_file: str, xp_root: str,
     1d. **the shifts of a pack's authored ground** (2026-12-20) —
        ``o4_authored_shift``, only on a patch that carries it: the shifts
        the airport's last build recorded.
+    1e. **X-Plane's own taxiway sizes** -- ``o4_taxi_sizes``, likewise.
     2. **pack DSF(s)** — every DSF the build read from that pack, re-resolved
        and re-stat'ed (``o4_dsf`` / ``o4_dsf_tiles``) BY ITS INPUT IDENTITY:
        the ``<dsf>.anchor_bak`` pristine file where the object stage has

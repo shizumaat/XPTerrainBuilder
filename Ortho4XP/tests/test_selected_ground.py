@@ -153,6 +153,7 @@ def test_the_drape_reads_the_triangle_over_each_point():
 def test_no_fine_inset_no_box(monkeypatch):
     import O4_Airport_Elevation_Insets as INSETS
 
+    monkeypatch.setattr(SELECTED.SHARP, "sharp_layer", lambda tile: None)
     monkeypatch.setattr(INSETS, "baked_inset_boxes",
                         lambda tile: [((0.2, 0.2, 0.8, 0.8), 30.0, "x.tif")])
     tile = types.SimpleNamespace(
@@ -160,6 +161,30 @@ def test_no_fine_inset_no_box(monkeypatch):
     weights = numpy.ones((1001, 1001), dtype=numpy.float32)
     assert SELECTED.plan(tile, weights) == []
     assert (weights == 1.0).all()
+
+
+def test_the_sharp_ground_is_fitted_inside_its_area_only(monkeypatch):
+    """Two boxes over one area meet without a gap or an overlap, and only
+    points inside the area are open."""
+    monkeypatch.setattr(
+        SELECTED.ROCK_MESH, "_lidar_heights",
+        lambda paths, west, north, step, shape: numpy.zeros(shape))
+    tile = types.SimpleNamespace(lat=0, lon=0, dem=types.SimpleNamespace(
+        x0=0.0, x1=1.0, y0=0.0, y1=1.0, nxdem=11, nydem=11))
+    area = shapely.box(0.09, 0.06, 0.11, 0.07)
+    boxes = SELECTED._sharp_boxes(tile, "x.tif", area)
+    assert len(boxes) == 2
+    cells = 0
+    for box in boxes:
+        none = numpy.zeros(box.shape, dtype=bool)
+        SELECTED._set_target(box, numpy.ones(box.shape), numpy.ones(box.shape),
+                             none, none, numpy.ones(box.shape))
+        (row, col) = numpy.nonzero(box.open)
+        assert shapely.contains_xy(area, box.x[col], box.y[row]).all()
+        cells += len(row)
+        assert box.most == pytest.approx(
+            SELECTED.POINTS_PER_KM2 * 1.236, rel=0.02)
+    assert cells * STEP ** 2 == pytest.approx(area.area, rel=0.01)
 
 
 def test_the_points_follow_the_given_vertices(tmp_path, monkeypatch):

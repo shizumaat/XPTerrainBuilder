@@ -45,20 +45,25 @@ meeting a taxiway end-on never reaches.
 from __future__ import annotations
 
 import dataclasses as _dc
+import math
 import typing as _t
 
+import numpy as np
+import shapely
 from shapely.geometry import LineString, MultiLineString, Point, Polygon
 from shapely.ops import linemerge, unary_union
 from shapely.strtree import STRtree
 
-from ..airport.deck_signature import is_bridge_way
+from ..airport.road_ways import road_ways
+from ..geom.trend import dem_many
+from ..law.tables import role_cap, taxi_half_width_m
 from ..model.airport import Airport
 from ..model.helipad import helipad_rings, is_helipad_ref
 from .evidence import Evidence, apron_named, is_library_path, polygon_parts, taxi_name_match
 from .lot_evidence import mapped_evidence
 from .rules import Rules
 
-__all__ = ["SourceRecord", "classify_sources", "apron_union", "aircraft_ground",
+__all__ = ["SourceRecord", "classify_sources", "apron_union", "aircraft_ground", "off_the_banks",
            "taxi_routes", "network_ways",
            "object_body_cuts", "OBJECT_PAVEMENT_PREFIX", "ENCLOSED_MIN_FRAC"]
 
@@ -150,6 +155,53 @@ def taxi_routes(airport: Airport) -> MultiLineString:
                             if e.a in n and e.b in n and e.a != e.b])
 
 
+#: apt.dat line codes of a taxiway's centreline (plain, ILS critical, black-edged)
+_TAXI_LINES = frozenset((1, 7, 51, 57))
+
+
+def _up_a_bank(area, routes, seen, dem, law) -> bool:
+    """Whether the mapped apron ``area`` is another level's: nothing ``seen`` of
+    aircraft on it, and most of its ground off what an apron's grade reaches from
+    the nearest of the ``routes`` by more than shows (``[cockpit] visual_m``)."""
+    if area.intersects(seen):
+        return False
+    x0, y0, x1, y1 = area.bounds
+    step = max(math.sqrt(area.area) / 20.0, 1.0)
+    at = shapely.points(np.stack(np.meshgrid(
+        np.arange(x0, x1, step), np.arange(y0, y1, step)), -1).reshape(-1, 2))
+    at = at[shapely.contains(area, at)]
+    if not len(at):
+        return False
+    run = shapely.shortest_line(at, routes)
+    z = dem_many(dem, *shapely.get_coordinates(run).T).reshape(-1, 2)
+    off = np.abs(z[:, 0] - z[:, 1]) - role_cap(law, "apron").longitudinal * shapely.length(run)
+    return bool(np.median(off) > float(law.tables.emit.cockpit.visual_m))
+
+
+def off_the_banks(airport: Airport, law) -> Airport:
+    """``airport`` less what only the map draws for aircraft up a bank from every
+    route, where the pack ships its ground: an apron with no route, stand or painted
+    taxi line on it (:func:`_up_a_bank`), and the mapped taxiways that lie on it for
+    most of their length.  MEASURED KMRY 36.5852,-121.8465: the next terminal's
+    apron, drawn over the author's car park and a yard 3 m over the aprons there."""
+    drawn, routes = apron_union(airport), taxi_routes(airport)
+    if getattr(getattr(airport, "authored_ground", None), "outlines", None) is None \
+            or drawn.is_empty or routes.is_empty or airport.dem is None:
+        return airport
+    seen = unary_union([routes, *(Point(s.xy) for s in airport.startups), *(
+        LineString(ln.points) for ln in airport.linear_features
+        if ln.line_type in _TAXI_LINES and len(ln.points) > 1)])
+    off = unary_union([g for g in polygon_parts(drawn)
+                       if _up_a_bank(g, routes, seen, airport.dem, law)])
+
+    def on_it(w) -> bool:
+        ln = LineString(w.points) if len(w.points) > 1 else Point()
+        return w.tags.get("aeroway") in ("apron", "taxiway", "taxilane") \
+            and 2.0 * ln.intersection(off).length > ln.length
+    return airport if off.is_empty else _dc.replace(
+        airport, osm_ways=tuple(w for w in airport.osm_ways if not on_it(w)))
+
+
 def aircraft_ground(airport: Airport, law):
     """Where a pack ships its ground and the map draws the airport's aprons:
     them, and outside them what lies within a stand's reach of a taxi route or
@@ -195,6 +247,11 @@ def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None
     rails = _rail_lines(airport, rules)
     rail_tree = STRtree(rails) if rails else None
     desc = {p.id: p.description for p in airport.pavements}
+    his = getattr(airport, "authored_ground", None)
+    his_roads = unary_union([s.polygon for s in his.ground() if s.cls == "road strip"]
+                            if his is not None else [])
+    half = min((h for c in "ABCDEF" if (h := taxi_half_width_m(law, c)) is not None),
+               default=0.0) if law is not None else 0.0
     out: list[SourceRecord] = []
     cut: dict[str, Polygon] = {}
     cands: list[int] = []
@@ -217,6 +274,7 @@ def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None
                       parking, apron_u, rules)
         rec = _helipad_rung(rec, poly, pad_tree, rules)
         rec = _rail_rung(rec, poly, rail_tree, rails, rules)
+        rec = _his_road_rung(rec, poly, his_roads, half, rules)
         rec, candidate = _network_evidence(rec, poly, net_tree, network, rules)
         out.append(rec)
         if candidate:
@@ -233,11 +291,7 @@ def _rail_lines(airport: Airport, rules: Rules) -> list[LineString]:
     """The AT-GRADE mapped railways (``osm_roads.railways``): a bridge
     passes OVER the page and a tunnel UNDER it, so neither is evidence of
     what the page itself carries."""
-    admitted = rules.osm_roads.railways
-    return [LineString(w.points) for w in airport.osm_ways
-            if w.tags.get("railway") in admitted and len(w.points) >= 2
-            and not is_bridge_way(w.tags)
-            and w.tags.get("tunnel", "no") == "no"]
+    return [ln for _w, ln in road_ways(airport.osm_ways, rules.osm_roads.railways)]
 
 
 def _helipad_polys(airport: Airport) -> list[Polygon]:
@@ -282,6 +336,22 @@ def _rail_rung(rec: SourceRecord, poly: Polygon, rail_tree, rails,
             f"railway {rail_m:.0f} m >= {lot.through_min_fraction:g} x "
             f"{half_perim:.0f} m, no taxi centreline, no startup (#1548)"))
     return _dc.replace(rec, rail_m=rail_m)
+def _his_road_rung(rec: SourceRecord, poly: Polygon, his_roads, half: float,
+                   rules: Rules) -> SourceRecord:
+    """An ``open`` page too narrow for any aircraft (under the narrowest taxiway of
+    the law, twice ``half``) with no taxi centreline, name or stand on it, most of it
+    on a road strip of the author's (``his_roads``), is part of that road, whatever
+    the page is called: a ``strip``.  MEASURED KMRY 36.591805,-121.855695: an
+    "Apron" page 1.6 m wide along the perimeter road, 1.9 m over it."""
+    if rec.cls != "open" or rec.width_m >= 2.0 * half or rec.startups or rec.taxi_name \
+            or rec.taxi_m >= rules.cells.min_shared_m \
+            or 2.0 * poly.intersection(his_roads).area <= poly.area:
+        return rec
+    return _dc.replace(rec, cls="strip", reason=(
+        f"width {rec.width_m:.1f} m < the narrowest taxiway {2.0 * half:g}, on a road strip "
+        "of the author's"))
+
+
 def network_ways(airport: Airport, rules: Rules) -> list[tuple[_t.Any, LineString]]:
     """The mapped NETWORK roads (spec ``road-edge-drop-spec.md`` R1), each
     with its way: the at-grade classes the ribbon mint admits (``[osm_roads]

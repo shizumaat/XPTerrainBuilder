@@ -5,6 +5,7 @@ the carve never fixes or frees an airside level it should not; the lip
 runs on the sides only.  Headless, synthetic."""
 from __future__ import annotations
 
+import dataclasses
 import math
 import types
 
@@ -96,7 +97,7 @@ def test_the_carve_fixes_unmapped_airside_and_frees_ground(monkeypatch):
     from auto_patch_v2.constraints.edge_floor import DECK_FLOOR
     from auto_patch_v2.model import platform
     from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
-    from auto_patch_v2.model.structures import GENERATED_WITNESS, DeckBridge
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS, GENERATED_WITNESS, DeckBridge
     ring = ((0.0, 0.0), (10.0, 0.0), (10.0, 20.0), (0.0, 20.0))
     db = DeckBridge("o4gen_t", "objects/o4_generated/deck_t.obj", (), ring,
                     ((0.0, 0.0), (10.0, 0.0)), ((0.0, 20.0), (10.0, 20.0)), 0.0, 0.0,
@@ -105,23 +106,30 @@ def test_the_carve_fixes_unmapped_airside_and_frees_ground(monkeypatch):
         return types.SimpleNamespace(xy=(x, y), incident_faces=())
     # stage 1: the filled ring's corners and a crowned end line
     s1pm = types.SimpleNamespace(vertices={0: V(0, 0), 1: V(5, 0), 2: V(10, 0),
-                                           3: V(0, 20), 4: V(10, 20)})
-    stage1 = types.SimpleNamespace(pm=s1pm, solved={0: 100.0, 1: 100.2, 2: 100.0,
-                                                    3: 101.0, 4: 101.0})
+                                           3: V(0, 20), 4: V(10, 20), 5: V(30, 5)})
+    s1pm.faces = {0: types.SimpleNamespace(ring=(0, 1, 2, 4, 3), holes=(), role="apron")}
+    s1pm.ring_vertices = lambda ring: ring
+    stage1 = types.SimpleNamespace(pm=s1pm, cs=ConstraintSet(), solved={
+        0: 100.0, 1: 100.2, 2: 100.0, 3: 101.0, 4: 101.0})
     # the full map: 10 an end-line station stage 1 lacks (airside), 11 the
-    # bank's crest on a side the join fixed (ground), 12 a floor vertex
+    # bank's crest on a side the join fixed (ground), 12 a floor vertex, 13 the
+    # road beside the bridge stage 1 carried as the pavement over it
     pm = types.SimpleNamespace(decks=(db,), vertices={10: V(2.5, 0.0), 11: V(0.0, 10.0),
-                                                      12: V(5.0, 10.0)}, faces={},
+                                                      12: V(5.0, 10.0), 13: V(30, 5)}, faces={},
                                structures=(types.SimpleNamespace(id="tn", deck_bridge="o4gen_t"),))
-    monkeypatch.setattr(platform, "stage_air_vertices", lambda _pm, _law: {10})
+    monkeypatch.setattr(platform, "stage_air_vertices", lambda m, _law: {10} if m is pm else {5})
     cs = ConstraintSet.from_rows([Pin(12, 99.0, Source("structures", DECK_FLOOR, ("tn",)))])
     from auto_patch_v2.law import Law
-    cs2, s2 = dff.floor_follow_rewrite(pm, cs, {11: 100.5}, stage1, law=Law.load())
+    cs2, s2 = dff.floor_follow_rewrite(pm, cs, {11: 100.5, 13: 100.0}, stage1, law=Law.load())
     assert s2.fixed == {10: pytest.approx(100.1)}
-    assert s2.free == frozenset({11})
+    # an author's deck standing 5 m over it takes the airside's level too
+    pm.decks = (dataclasses.replace(db, witness=AUTHOR_WITNESS, datum=(105.0, 1)),)
+    assert dff.floor_follow_rewrite(pm, cs, {11: 100.5}, stage1,
+                                    law=Law.load())[1].fixed[10] == pytest.approx(100.1)
+    assert s2.free == frozenset({11, 13})
     assert cs2.pins[0].z == pytest.approx(100.0 - 6.0)
     keys = s2.stage_two({"stage2_free": {7}})
-    assert keys["stage2_free"] == frozenset({7, 11})
+    assert keys["stage2_free"] == frozenset({7, 11, 13})
     assert set(keys["generated_tops"]["o4gen_t"]) == {"o", "u", "w", "a", "b", "s0", "s1"}
 
 
@@ -169,34 +177,38 @@ def test_the_roads_cover_never_widens_the_deck():
     assert plain.bounds[2] == pytest.approx(18.0)
 
 
-def test_the_stage_two_airside_is_held_at_the_solve_without_the_cut():
-    """lane lcarve2 (RULINGS 2026-11-19s (1)): every airside vertex stage 2
-    solves is a constant at the shadow's level -- the set with the pins and
-    flats as before the cut, every other row kept; a fixed one stays."""
-    import dataclasses
-
-    from auto_patch_v2.solve.stage_shadow import held_levels
-    cs = types.SimpleNamespace(pins=("cut pin",), flats=("cut flat",), bands=("door band",))
-    seen: dict = {}
-
-    def solve(cs_x, fixed):
-        seen.update(pins=cs_x.pins, flats=cs_x.flats, bands=cs_x.bands, fixed=dict(fixed))
-        return types.SimpleNamespace(z=[10.0, 11.0, 12.0, 13.0]), None
-    shadow = {"pins": ("pin",), "flats": (), "fixed": {0: 10.0}, "free": frozenset({1}),
-              "hold": {1, 2, 3}}
-    rep: dict = {}
-
-    @dataclasses.dataclass(frozen=True)
-    class CS:
-        pins: tuple
-        flats: tuple
-        bands: tuple
-    got = held_levels(shadow, CS(cs.pins, cs.flats, cs.bands), {1: 5.0, 3: 7.0},
-                      {3: 7.5}, lambda c, free: c, solve, rep)
-    assert seen["pins"] == ("pin",) and seen["flats"] == () and seen["bands"] == ("door band",)
-    assert seen["fixed"] == {0: 10.0, 3: 7.0}            # stage 1's, less the freed
-    assert got == {3: 7.5, 1: 11.0, 2: 12.0}             # held; the fixed one kept
-    assert rep["stage2_shadow"]["held"] == 2
+def test_airside_the_full_map_alone_carries_takes_stage_ones_edge():
+    """docs/SEATING-CONTRACT.md, order 4: a point the full map nodes just off
+    stage 1's airside edge is locked at that edge's level; one further off, or
+    beside a groundside face, is not stage 1's to say."""
+    from auto_patch_v2.geom.triangulate import stage_surface
+    from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
+    xy = {0: (0.0, 0.0), 1: (10.0, 0.0), 2: (10.0, 10.0), 3: (0.0, 10.0),
+          4: (20.0, 0.0), 5: (20.0, 10.0)}
+    pm = types.SimpleNamespace(
+        vertices={v: types.SimpleNamespace(xy=p) for v, p in xy.items()},
+        faces={0: types.SimpleNamespace(ring=(0, 1, 2, 3), holes=(), role="apron"),
+               1: types.SimpleNamespace(ring=(1, 4, 5, 2), holes=(), role="service_road")},
+        ring_vertices=lambda ring: ring)
+    apron = lambda f: f.role == "apron"  # noqa: E731
+    stage1 = types.SimpleNamespace(pm=pm, cs=ConstraintSet(),
+                                   solved={0: 100.0, 1: 101.0, 2: 101.0, 3: 100.0})
+    pts = [(5.0, 5.0), (2.5, -0.4), (2.5, -3.0), (19.5, 5.0)]
+    got = stage_surface(stage1, pts, apron, 1.0)
+    assert list(got[:2]) == [pytest.approx(100.5), pytest.approx(100.25)]
+    assert got[2] != got[2] and got[3] != got[3]
+    assert stage_surface(stage1, pts)[1] != stage_surface(stage1, pts)[1]    # its faces alone
+    # KPHX 33.436166, -111.992604: a face with a low pad's pins (the fill a deck
+    # stands in for) fills in no airside vertex -- beside the apron it takes the
+    # apron's edge, further it is unsaid
+    stage1.cs = ConstraintSet(pins=(Pin(4, 95.0, Source("t", "low")),
+                                    Pin(5, 95.0, Source("t", "low"))))
+    beside, out = stage_surface(stage1, [(10.8, 5.0), (15.0, 5.0)], apron, 1.0)
+    assert beside == pytest.approx(101.0) and out != out
+    assert stage_surface(stage1, [(15.0, 5.0)])[0] == pytest.approx(98.0)
+    stage1.cs = ConstraintSet()
+    stage1.solved = {}
+    assert all(h != h for h in stage_surface(stage1, pts, apron, 1.0))
 
 
 def test_the_deck_axis_runs_along_its_route_whatever_its_seats_say():

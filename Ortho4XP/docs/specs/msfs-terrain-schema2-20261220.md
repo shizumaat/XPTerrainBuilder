@@ -341,8 +341,8 @@ Frozen interface for the converter side: the format as `terrain_contract.py` sta
 - Freshness: `|ag:<geojson sha>` stays in the pack-state stamp (`driver.py:746`); the shift digest (sha of
   the record's `shifts`) is the patch header's `o4_authored_shift`, written by the emitter as `o4_osm` is (the
   shifts are not known before the build, so it is no `provenance.FRESHNESS_KEYS` member) and compared by the
-  gate with the recorded shifts, so a changed file OR a changed shift rebuilds the patch once; the shift plan carries the same digest and the
-  object stage refuses a plan whose digest is not the record's.
+  gate with the recorded shifts, so a changed file OR a changed shift rebuilds the patch once; the object
+  stage seats a tile's rows on its own plan's shifts, whatever the record says since (its mesh stands on them).
 - No ICAO, pack name, coordinate window or tuned number: 0.6 m and 0.05 m are the format's own
   (`terrain_contract.NEAR_M`, `STEP_M`), the rest are existing law keys. `tests/test_no_airport_specific_code.py`.
 - CI registries to name in the brief: windows_text_io, patch_env_classification, tile_failures, and the

@@ -41,15 +41,18 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import linemerge
 from shapely.strtree import STRtree
 
-from ..airport.deck_signature import is_bridge_way, is_tunnel_way
-from ..airport.road_ways import mapped_width_m
+from ..airport.deck_signature import bridge_lines, bridge_plans, is_bridge_way
+from ..airport.road_ways import mapped_level, mapped_width_m, road_ways
+from ..classify.pad_cut_corridor import is_covered
+from ..classify.rules import load_rules
+from ..geom.ramp_grade import WAY_STEP_M
 from ..law import Law
 from ..law.tables import family
 from ..model.deck_ends import way_of_ref
 from ..model.grade_separation import RoadCrossing, road_key
 from ..model.planar import OSM_RIBBON_FEEDS, PlanarMap
 
-__all__ = ["mapped_level", "road_crossings"]
+__all__ = ["graded_ways", "road_crossings"]
 
 #: the survey reads this far along a road past the other's edge (m)
 _READ_M = 20.0
@@ -62,17 +65,53 @@ _ALONG_COS = 0.8
 _ALONG_SHARE = 0.75
 
 
-def mapped_level(tags: _t.Mapping[str, str], law: Law) -> int:
-    """The way's mapped level: its ``layer``, else +1 for a bridge, -1 for
-    a bore, 0."""
-    try:
-        return int(str(tags.get("layer", "")).strip())
-    except ValueError:
-        pass
-    if is_bridge_way(tags):
-        return 1
-    tn = law.tables.structures.tunnel
-    return -1 if is_tunnel_way(tags, tn.admitted_values) else 0
+def graded_ways(airport, law: Law, ground=None) -> list[tuple]:
+    """``[(kind, way, xy, on it, may be on a deck)]``: the airport's mapped roads and railways on
+    the ground, every ``WAY_STEP_M`` along: no bridge, no bore, none under a
+    building; ``on it`` False where the way is on a bridge, whose ends
+    are C4's: at the node it shares with a bridge way, and, for that way or one
+    mapped over the ground, on the road the pack draws there (``ground``) or on the
+    model of the bridge out to its abutment (MEASURED KPHX 33.43172,-112.03736: a
+    freeway mapped as a bridge over the road under it alone, 0.2 m "steps" in the bank
+    under the model's deck); the last: mapped over the ground, or for a track, whose
+    level the map seldom says, a pad of ours under a model
+    (``geom/ramp_grade.on_a_deck``).  The one list the rows
+    (``constraints/pad_road_reach.way_rows``) and the check
+    (``pipeline/publication.way_profiles``) read."""
+    import numpy as np
+    import shapely
+
+    rules = load_rules().osm_roads
+    drawn = shapely.union_all([s.polygon for s in ground.limits()] if ground else []).buffer(
+        law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    plans = list(getattr(ground, "outlines", None) or ())
+    drawn = shapely.union_all([drawn, *(plans[k] for k in bridge_plans(
+        plans, [ln for _w, ln in bridge_lines(airport.osm_ways)]))])
+    ours = shapely.union_all([s.polygon for s in ground.ground() if s.n in ground.added]
+                             if ground else [])
+    shapely.prepare([drawn, ours])
+    ends = {tuple(np.round(p[:2], 2)) for w in airport.osm_ways if len(w.points) > 1
+            and is_bridge_way(w.tags or {}) for p in (w.points[0], w.points[-1])}
+    out, seen = [], set()
+    for kind, got in (("road", [r for r in road_ways(airport.osm_ways)
+                                if r[0].tags.get("highway") in rules.ribbon_highways]),
+                      ("rail", road_ways(airport.osm_ways, rules.railways))):
+        for w, ln in got:
+            key = (kind, ln.normalize().wkb)        # (the feeds carry a way twice)
+            if is_covered(w.tags) or key in seen:
+                continue
+            seen.add(key)
+            xy = shapely.get_coordinates(shapely.line_interpolate_point(ln, np.linspace(
+                0.0, ln.length, max(2, int(round(ln.length / WAY_STEP_M)) + 1))))
+            on = np.ones(len(xy), bool)
+            at = [k for k in (0, -1) if tuple(np.round(xy[k], 2)) in ends]
+            over = mapped_level(w.tags, law) > 0
+            if at or over:
+                on = ~shapely.contains_xy(drawn, *xy.T)
+                on[at] = False
+            out.append((kind, w, xy, on, np.full(len(xy), over) | (
+                (kind == "rail") & shapely.contains_xy(ours, *xy.T))))
+    return out
 
 
 def _faces(pm: PlanarMap, law: Law) -> list[tuple[int, Polygon]]:

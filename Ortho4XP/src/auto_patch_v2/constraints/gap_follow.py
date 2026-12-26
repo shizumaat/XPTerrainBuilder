@@ -32,6 +32,11 @@ here, the one generator of that relation:
   pavement hangs on too, its leader depends on its follower and the lag runs
   away (HECA: 139 rows, 21 m a round).
 
+* A GROUP'S OWN GROUND SHEET (``model.planar.is_sheet_ref``; RULINGS
+  2026-12-09l Q1: "ground and service roads ... rise" to it) holds the
+  pavement, and the ROADS, beside it as a fixed ring does: the forecourt it
+  draws and the roads running into it are one network.
+
 Never a contact: across a wall -- a declared one's line
 (``road_terrace['wall']``) or a wall's own face (:class:`BehindStep`) -- or the
 ring's DROP edge (``model/planar.drop_edges``); the cells BEHIND a declared
@@ -53,7 +58,7 @@ from ..law.tables import (gap_standoff_m, is_rigid_role, role_cap,
 from ..model.constraints import Linear, Source
 from ..model.planar import (PlanarMap, face_edge_ids as _edges,
                             face_vertex_set as _vertices, is_bank_ref, is_gap_ref,
-                            pad_block)
+                            is_sheet_ref, pad_block)
 
 __all__ = ["GEN", "RULING", "MEETS_RULING", "BehindStep", "Contact",
            "standing_rings", "bound_row", "reach_m", "connected_pavement",
@@ -113,8 +118,9 @@ def reach_m(law: Law, pad: bool = False) -> float:
 class _StandingRings(_t.NamedTuple):
     """THE FIXED RINGS A FOLLOWER READS (:func:`standing_rings`): one line per
     ring edge with a fixed end, its ``meta`` ``(name, z_a, z_b, cap, pad)``,
-    the indices of the road rings' lines, and the DROP edges (owner RULINGS
-    2026-10-20d) with their ring names."""
+    the indices of the road rings' lines, the DROP edges (owner RULINGS
+    2026-10-20d) with their ring names, and the walls none is read across
+    (:func:`_wall_tree`)."""
 
     lines: _t.Any
     meta: list
@@ -122,6 +128,7 @@ class _StandingRings(_t.NamedTuple):
     drops: _t.Any
     drop_names: list[str]
     knife: float
+    walls: STRtree
 
     def bounds(self, pt, reach: float, reach_pad: float,
                tree: STRtree, drop_tree: STRtree | None) -> dict[str, tuple]:
@@ -135,7 +142,8 @@ class _StandingRings(_t.NamedTuple):
             line = self.lines[k]
             name, za, zb, cap, pad = self.meta[k]
             d = float(shapely.distance(line, pt))
-            if d < _OWN_RIM_M or (not pad and d > reach):
+            if d < _OWN_RIM_M or (not pad and d > reach) or len(self.walls.query(
+                    shapely.shortest_line(pt, line), predicate="intersects")):
                 continue
             if name not in best or d < best[name][0]:
                 length = float(shapely.length(line))
@@ -200,7 +208,9 @@ def standing_rings(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
         + snap_margin_m(law)
     return _StandingRings(shapely.linestrings(segs), meta, road_i,
                          shapely.linestrings(drop_segs) if drop_segs else None,
-                         drop_names, knife)
+                         drop_names, knife, _wall_tree(
+                             planar, behind_step.void if behind_step else None,
+                             float(law.tables.emit.identity.min_distinct_spacing_m)))
 
 
 class Contact(_t.NamedTuple):
@@ -369,7 +379,7 @@ def contact_rows(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
     pad neither in ``fixed`` nor ``free`` takes no row."""
     pieces, lots, roads = connected_pavement(planar, law)
     sheet, net = [*pieces, *lots], [*pieces, *lots, *roads]
-    rep: dict = {"meets": [], "holds": [], "touches": [], "alongside": [], "welds": []}
+    rep: dict = {"rows": 0, "meets": [], "holds": [], "touches": [], "alongside": [], "welds": []}
     if not net:
         return [], rep
     F, walls = planar.faces, _wall_tree(
@@ -427,6 +437,13 @@ def contact_rows(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
         elif touch and c.a in fixed and c.b in fixed and c.v not in fixed:
             holds.setdefault(c.v, {})[f"{F[c.other].role}:{ref.split('#')[0]}"] = (
                 c.d, (1.0 - c.t) * fixed[c.a] + c.t * fixed[c.b], c.cap * c.d, None)
+    drawn = _Rims(planar, law, [f for f in F.values() if is_sheet_ref(f.ref)], walls,
+                  reach_m(law, pad=True), knife, lambda f: str(f.ref))
+    for c in drawn.contacts(sorted((v, i) for v, q in of.items() if v not in fixed
+                                   for i in q if i in road_ids), caps, of):
+        if c.a in fixed and c.b in fixed:
+            holds.setdefault(c.v, {})[str(F[c.other].ref)] = (
+                c.d, (1.0 - c.t) * fixed[c.a] + c.t * fixed[c.b], c.cap * c.d, None)
     rep["welds"] += _road_ends(rims, roads, planar, caps, of, enters, free, fixed)
     for c in rep["welds"]:
         allow = c.cap * c.d
@@ -479,6 +496,7 @@ def _standing_holds(planar: PlanarMap, law: Law, fixed, on_sheet, caps, skip,
         if v not in fixed:
             by_cap.setdefault(caps[f], []).append(v)
     reach, reach_pad = reach_m(law), reach_m(law, pad=True)
+    authored = behind_step and getattr(planar, "authored_ground", None) is not None
     for cap, vs in sorted(by_cap.items(), reverse=True):      # the stricter cap last
         rings = standing_rings(planar, law, fixed, cap, lambda f: f.id in skip or f.id in later
                                or is_car_lot_ref(f.ref), behind_step)
@@ -489,6 +507,11 @@ def _standing_holds(planar: PlanarMap, law: Law, fixed, on_sheet, caps, skip,
         for v in sorted(set(vs)):
             got = rings.bounds(shapely.Point(planar.vertices[v].xy), reach, reach_pad,
                                tree, drops)
+            # (along a wall on the pack's ground its open end stands on the level at its
+            # foot: MEASURED KPHX 33.434886,-112.007143, a street held 4 m down there)
+            for f in planar.vertices[v].incident_faces if authored else ():
+                if (w := planar.faces[f]).role == behind_step.void:
+                    got.pop(f"{w.role}:{str(w.ref).split('#')[0]}", None)
             if got:
                 holds.setdefault(v, {}).update(got)
 

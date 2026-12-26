@@ -1,6 +1,8 @@
 """THE PADS OF OURS WHERE THE AUTHOR SHAPED NO GROUND families
 ``author_pad_level`` (hard) and ``author_pad_off_survey`` (report) (spec
-``padlevel-1221`` §4; owner RULINGS 2026-12-21b/21c), SIDECAR-DECLARED from
+``padlevel-1221`` §4; owner RULINGS 2026-12-21b/21c), and THE AIRSIDE TOUCH
+POINTS family ``airside_touch_point`` (docs/SEATING-CONTRACT.md C8: every one
+smooth, <= 0.05 m), SIDECAR-DECLARED from
 ``authored_ground`` (``constraints/authored_ground.record``: its ``pads``, as
 ``airport/underside_grid.with_pads`` found their levels, and its ``notes``)."""
 from __future__ import annotations
@@ -23,11 +25,29 @@ LAW_FAMILY_ROWS: Tuple[Tuple[str, str, str], ...] = (
     ("author_pad_off_survey",
      "PAD OF OURS a storey off the survey, or a level few of its contact agree on",
      "within"),
+    ("airside_touch_point",
+     "AIRSIDE TOUCH POINT off the height the author's model needs there (SEATING-CONTRACT C8)",
+     "within"),
 )
 
 _AT = re.compile(r"at (-?\d+\.\d+),(-?\d+\.\d+)")
 #: two heights this near are one level (``airport/underside_grid.ON_LEVEL_M``)
 _ON_LEVEL_M = 0.3
+
+
+def check_airside_touch_point(rec) -> List[Violation]:
+    """One row per airside contact vertex off its height by more than the
+    file's step (``unmet``; one on a tile's edge keeps the edge's height and is
+    no row)."""
+    out: List[Violation] = []
+    for name, lat, lon, off in (rec or {}).get("unmet") or ():
+        way = Way(f"contact:{name}", "apron", f"contact:{name}", "", [], [], {"role": "apron"})
+        v = Violation(grade_pct=0.0, excess_pct=0.0, distance_m=0.0, de_m=abs(float(off)),
+                      way_a=way, way_b=way, pt_a=(0.0, 0.0), pt_b=(0.0, 0.0), elev_a=0.0,
+                      elev_b=float(off))
+        v.lat, v.lon = float(lat), float(lon)
+        out.append(v)
+    return out
 
 
 def check_author_pad_level(rec, hard: bool) -> List[Violation]:

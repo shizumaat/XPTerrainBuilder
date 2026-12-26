@@ -754,11 +754,16 @@ bank_past_edge_m       = 1.0
 weld_to_touching_pavement = true   # contact = value (09-01g)
 footprint_outside_pad_m   = 0.0    # NO footprint outside the pad — outline close retired (09-01g)
 groundside_cutback_m      = 0.6    # mixed pad: welds airside, groundside cut back and may differ (09-01i, 01e standoff)
-author_object_pad_m       = 5.0    # a pack's own ground counts only under its standing objects and this far round them; elsewhere the ground is ours (2026-12-21b, 21d)
+author_object_pad_m       = 5.0    # this near a standing object of the pack its own ground holds under aircraft pavement (2026-12-21b), and where no complex has the ground under several of them (2026-12-24c); elsewhere it holds wherever he shaped it (2026-12-25a)
+complex_apart_m           = 20.0   # two models of a pack that ships its own ground nearer than this to each other in plan are one complex: his heights, one height change; no sheet of his ground joins them, a car, a fence or a free wall only by touch, and of what the file says nothing near, only what touches is one (2026-12-24a, 24c)
+# MEASURED by the models alone: KPHX's terminals, control tower (9.3 m off), track and 24th Street station are one from 10 m up; KMRY's front road walls stand 18.9 m off
+# its terminal and rose 1.5 m over it when apart, its hangars step down a slope 31 to 37 m apart, and as one (38 m up) they leave their apron by 0.8 m
+native_hang_m             = 0.3    # a building of a pack that ships no ground comes down until no more than this hangs over the ground as solved along its edge (2026-12-24a: what stands apart follows its ground; what the visitor sees: tools/harness/group_integrity.FOOT_M)
 author_furniture_m        = 1.0    # ... and a model that rises less than this over his ground within its outline is pavement furniture (kerbs, slabs, wheel stops: ground dressing nobody walks under or beside), no standing object: it holds none of his ground (lane lfurniture; MEASURED KMRY: the curbs-and-slabs model's rings 0.2..0.6 m, the lowest standing things 1.3 m solar arrays, 1.4 m walls)
 author_road_max_width_m   = 25.0   # a shape its author drew is a ROAD STRIP no wider than this, with ... (classify/rules.toml [service] free_max_width_m's figure)
 author_road_min_share     = 0.6    # ... a mapped road along this share of its length ([lot] through_min_fraction's figure), or
 author_road_min_aspect    = 6.0    # ... this many times as long as it is wide ([groundside] road_ribbon_min_aspect's figure) (2026-12-22b)
+author_walled_min_share   = 0.5    # his ramp, road, bank or cut with walls of his models along more than this share of its edge lies BETWEEN walls and is kept whole, whatever stands on it (2026-12-24b): a shape as long as it is wide or longer, walled on both sides, has at least half its edge walled; walled on one side alone it has less, the reach round its corners aside
 author_apron_reach_m      = 60.0   # ... and a page is apron this far from a taxi route or a stand, or where the map draws an apron; past that it is car park
 min_area_m2               = 250.0  # tiny pads fold into their host (08-24 :1687; PAD_MIN_AREA_M2)
 # THE TERMINAL PAD TAKES ITS JETWAYS (owner RULINGS 2026-10-16b (1)): a pad
@@ -1034,6 +1039,9 @@ flat_site_ground_datum   = true    # the datum extends under every object footpr
 # two readings of a fence agree — and the cap on the stations is
 # [rebake] line_object_stations_max.  0 disarms the segment cut.
 line_segment_m      = 100.0        # = [rebake] body_feet_span_m (10i (2) / 10bb): one station per 100 m of fence; LEMD's perimeter reads 52 stations under the 64 cap
+# A PACK THAT SHIPS NO GROUND TAKES THE PATH OF ONE THAT DOES (owner
+# 2026-12-25T15:10Z): its ground is read off its models.  false: the old path.
+ground_from_models  = true
 # THE CANOPY-AND-BUILDING GROUP (owner RULINGS 2026-09-11i; spec §11).  A
 # canopy on columns stays connected to its columns and to the building it
 # abuts: the group is ONE object and the TERRAIN adapts to it (one pad over
@@ -1439,19 +1447,9 @@ slope_pad_float_m     = 0.5
 # as the levels allow.  0.5 = the middle half of the door (a proposed value,
 # not separately ruled).  0 disarms the door-line pad.
 door_corridor_share   = 0.5
-# THE BLEND'S REACH (master 2026-10-20, pads follow the solved airside): the
-# pad, its door line and its blend are solved in stage 2 against stage 1's
-# airside; the apron vertices within this reach of a door-line pad (none
-# shared with the runway or taxi family) are solved with it, the room the
-# blend ramps in.  Inside the 60 m the master's bar reads as the pad's own.
+# THE DOOR'S REACH (master 2026-10-20): a door line exists only where the
+# taxi point lies within this of the door's centre (constraints/door_pad).
 door_blend_reach_m    = 60.0
-# THE AIRSIDE GIVE (owner RULINGS 2026-10-19ac: airside moves up to 0.5 m
-# are accepted; #798 round 3): the door-line pad's taxi-shared vertices and
-# the far end of every hard row touching the pad are solved in stage 2
-# within this of their stage-1 level (constraints/door_pad.blend_release),
-# hard, at the taxi tier.  MEASURED (KASE round 7): with the airside frozen
-# Hangar1's door line had no feasible level.  0 disarms.
-door_airside_give_m   = 0.5
 
 # issue #516 (owner RULINGS 2026-09-13bi "sink into the ground so its ramp
 # meets DEM", 13cm "the top deck meeting the sloping terrain at the ramp

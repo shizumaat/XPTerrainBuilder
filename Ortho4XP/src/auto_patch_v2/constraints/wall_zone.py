@@ -58,8 +58,8 @@ from ..geom import exact
 from ..model.constraints import Linear
 from ..model.wall_reach import BEHIND_SHARE, FILL_SLOT_M, wall_reach_m, wall_smear_m
 
-__all__ = ["RetainingLine", "retaining_lines", "split", "flat", "foot_ground",
-           "face_top", "face_foot", "fill_top", "fill_wall", "face_vertices", "fill_row",
+__all__ = ["RetainingLine", "retaining_lines", "standing_on", "split", "flat", "foot_ground",
+           "face_top", "face_foot", "carried", "fill_top", "fill_wall", "face_vertices", "fill_row",
            "BEHIND_SHARE", "TOP_FACE_M"]
 
 #: how near the upper face a vertex stands ON it: the identity grid's snap
@@ -105,6 +105,8 @@ class RetainingLine(_t.NamedTuple):
     #: by that face (:func:`fill_row`); ``None``: its fill at its top
     #: (:func:`fill_top`)
     fill_drop_m: float | None = None
+    #: how far the wall reaches under its top profile, ``None`` where unread
+    footing_m: float | None = None
 
 
 def retaining_lines(walls: _t.Mapping[int, _t.Mapping]) -> list[RetainingLine]:
@@ -134,7 +136,44 @@ def retaining_lines(walls: _t.Mapping[int, _t.Mapping]) -> list[RetainingLine]:
                                  None if r.get("reseat_z") is None
                                  else float(r["reseat_z"]),
                                  None if r.get("fill_drop_m") is None
-                                 else float(r["fill_drop_m"])))
+                                 else float(r["fill_drop_m"]), r.get("footing_m")))
+    return out
+
+
+def standing_on(lines: _t.Sequence[RetainingLine], planar,
+                levels: _t.Mapping[int, float]) -> list[RetainingLine]:
+    """``lines`` with every wall whose footing would hang over the solved
+    pavement at its lower face (``levels``: vertex -> level, read along the
+    pavement's edges) let down on to it, its top profile with it: "that
+    pavement stays and the wall seats on it" (master ruling 2026-12-23; the
+    airside is locked, a wall never lifts it).  MEASURED KBIL
+    ``KBIL_Wall_A8``: the apron solved 0.7 m under its footing."""
+    from shapely.geometry import LineString, Point
+    from shapely.strtree import STRtree
+    if not levels or all(w.footing_m is None for w in lines):
+        return list(lines)
+    ends = [(e.a, e.b) for e in planar.edges.values() if e.a in levels and e.b in levels]
+    segs = [LineString([planar.vertices[v].xy for v in ab]) for ab in ends]
+    tree = STRtree(segs)
+
+    def ground(face) -> list[float]:
+        got = []
+        for k in range(int(face.length) + 1):
+            q = face.interpolate(float(k))
+            j = tree.query_nearest(q, max_distance=TOP_FACE_M, all_matches=False)
+            if len(j):
+                g, (u, v) = segs[int(j[0])], ends[int(j[0])]
+                t = g.project(Point(q), normalized=True)
+                got.append((1.0 - t) * levels[u] + t * levels[v])
+        return got
+    out = []
+    for w in lines:
+        tops = [z for _s, z in w.top_profile or () if z is not None]
+        feet = ground(w.lower_face) if tops and w.lower_face is not None \
+            and w.footing_m is not None else []
+        over = max(tops) - w.footing_m - min(feet) if feet else 0.0
+        out.append(w if over <= 0.0 else w._replace(top_profile=tuple(
+            (s, None if z is None else z - over) for s, z in w.top_profile)))
     return out
 
 
@@ -430,6 +469,30 @@ def fill_row(w: RetainingLine, v: int, xy: tuple[float, float],
         terms = ((v, 1.0), ((lo[-1] if lo else hi[0])[1], -1.0))
     drop = -float(w.fill_drop_m)
     return Linear(terms, drop, drop, source, follows=v)
+
+
+def carried(v: int, xy: tuple[float, float], walls, ends: _t.Sequence[tuple], edges,
+            reach: float, source) -> Linear | None:
+    """THE GROUND BESIDE A WALL GOES ON TO ITS FACE (owner 2026-12-23: "airside
+    meets them at the top, then terrain is cut to their bottom"; the ground flush
+    at each level): ``z_v`` is the level of the nearest ground on ``v``'s side of
+    the ``walls`` (their footprints' tree) -- the point of ``edges`` (a tree of
+    ground's edges, their vertices in ``ends``) nearest to ``v`` that a straight
+    line reaches without crossing a wall.  A row on that ground's own vertices,
+    so it moves with them; ``None`` with none within ``reach``."""
+    import shapely
+    p = shapely.points(xy)
+    near = edges.query(p, predicate="dwithin", distance=reach)
+    lines = edges.geometries[near]
+    for i in shapely.distance(lines, p).argsort(kind="stable"):
+        to = shapely.shortest_line(p, lines[i])
+        if v in ends[near[i]] or len(walls.query(to, predicate="crosses")):
+            continue
+        a, b = ends[near[i]]
+        t = float(shapely.line_locate_point(lines[i], shapely.get_point(to, 1), normalized=True))
+        return Linear(((v, 1.0), *((u, c) for u, c in ((a, t - 1.0), (b, -t)) if c)), 0.0, 0.0,
+                      source, follows=v)
+    return None
 
 
 def flat(r: Linear) -> Linear:

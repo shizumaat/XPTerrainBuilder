@@ -22,6 +22,7 @@ import O4_Rock_Mesh as ROCK_MESH
 import O4_Selected_Ground as SELECTED
 import O4_Mesh_IO as MESH_IO
 import O4_Road_Bank as ROAD_BANK
+import O4_Sharp_Ground as SHARP
 import O4_Mesh_Pins as MESH_PINS
 import O4_Patch_Voids as PATCH_VOIDS
 import O4_Triangle_IO as TRI_IO
@@ -2890,6 +2891,7 @@ def build_mesh(tile):
                 ELEVATION_LEVEL.bake_tile_overlay_into_alt_dem(tile)
                 ELEVATION_LEVEL.bake_approach_rings_into_alt_dem(
                     tile, getattr(tile, "dico_airports", None) or {})
+                SHARP.bake(tile)
                 LIDAR_SHORE.fill_rock_holes(tile)
                 INSETS.bake_airport_insets_into_alt_dem(tile)
                 # owner RULINGS 2026-11-13k: and the terrain models' cut

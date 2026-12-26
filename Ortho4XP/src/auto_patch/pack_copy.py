@@ -24,6 +24,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import O4_UI_Utils as UI
 
@@ -95,11 +96,21 @@ def ensure_copy(pack_root: str) -> str | None:
     if not os.path.isdir(target):
         source = os.path.realpath(pack_root)
         os.makedirs(os.path.dirname(target), exist_ok=True)
+        # (airports of a tile ask at the same time: the copy takes its name
+        # only when it is whole, and the first one there is everyone's)
+        part = tempfile.mkdtemp(prefix=".part-", dir=os.path.dirname(target))
+        whole = os.path.join(part, os.path.basename(target))
         if sys.platform == "darwin":
-            command = ["cp", "-cRL", source, target]
+            command = ["cp", "-cRL", source, whole]
             subprocess.run(command, check=True,
                            **UI.external_tool_keyword_arguments(command))
         else:
-            shutil.copytree(source, target, symlinks=False)
+            shutil.copytree(source, whole, symlinks=False)
+        try:
+            os.rename(whole, target)
+        except OSError:
+            if not os.path.isdir(target):
+                raise
+        shutil.rmtree(part, ignore_errors=True)
     write_guard(target)
     return target

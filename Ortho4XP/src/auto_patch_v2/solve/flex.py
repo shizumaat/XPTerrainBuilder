@@ -56,7 +56,7 @@ def runway_columns(planar: PlanarMap, cs: ConstraintSet, law: Law
     carries no column and is not listed — its Band would be moot.
     Vertices of one rigid ``Flat`` group share a column; each is listed (a
     Band on any of them bounds the column)."""
-    red0 = _reduce(planar, cs, {})
+    red0 = _reduce(planar, cs, law)
     rw_roles = runway_stage_roles(law)
     out: dict[int, int] = {}
     for f in planar.faces.values():

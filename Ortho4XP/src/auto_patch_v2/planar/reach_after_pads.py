@@ -64,15 +64,16 @@ NO_PAD = "building_without_pad"
 
 
 def unreachable_after_pads(base_regions: list, pad_regions: _t.Sequence, law, airport,
-                           *, level_b: float | None = None, cells: _t.Sequence = ()
-                           ) -> "tuple[list, dict]":
+                           *, level_b: float | None = None, cells: _t.Sequence = (),
+                           unborne: _t.Sequence = ()) -> "tuple[list, dict]":
     """``(base_regions, counts)``: the regions with every apron piece aircraft
     cannot reach once the pads stand made groundside (module docstring), and
     then -- where the airport's objects state a level B (``level_b``, the
     depth its lower level takes the covered pavement to) -- every covered
     part once the road bridges stand too (``planar/reach_under_covers``,
     #1717).  ``cells``: the classified cells, for the buildings with no pad
-    (:data:`NO_PAD`)."""
+    (:data:`NO_PAD`).  ``unborne``: the full map's pads stage 1's does not
+    carry (:func:`_as_the_full_map`)."""
     out, counts = _after_pads(base_regions, pad_regions, law, airport,
                               [Polygon(c.ring, c.holes) for c in cells
                                if c.evidence.get(NO_PAD)])
@@ -80,11 +81,52 @@ def unreachable_after_pads(base_regions: list, pad_regions: _t.Sequence, law, ai
     counts = {**counts, **passed}
     out, alone = _author_islands(out, law, airport, pad_regions)
     counts = {**counts, **alone}
+    if unborne:
+        out, full = _as_the_full_map(out, pad_regions, [
+            valid_area(Polygon(c.ring, c.holes)) for c in unborne], law, airport)
+        counts = {**counts, **full}
     if level_b is None:
         return out, counts
     from .reach_under_covers import covered_beyond
     out, cov = covered_beyond(out, law, airport)
     return out, {**counts, **cov}
+
+
+def _as_the_full_map(regions: list, pad_regions: _t.Sequence, unborne: _t.Sequence, law,
+                     airport) -> "tuple[list, dict]":
+    """STAGE 1'S MAP READS A PAGE AS THE FULL MAP DOES: the parts of an apron
+    the ``unborne`` pads (those only the full map carries) close to aircraft
+    are groundside here too.  MEASURED CYYZ 43.6763,-79.6282: the car park
+    behind a hangar, closed off by two such pads, was apron to stage 1 and
+    groundside to stage 2, its levels handed on as the airside's lock."""
+    from types import SimpleNamespace
+
+    from .reach_under_covers import split_beyond
+    pads = [*pad_regions, *(SimpleNamespace(polygon=p) for p in unborne)]
+    stand = unary_union(unborne)
+    known = {str(r.ref) for r in regions}
+    aprons = [i for i, r in enumerate(regions) if r.role == "apron" and r.source == "cell"
+              and r.polygon is not None and not r.polygon.is_empty]
+    read = list(regions)
+    for i in aprons:
+        read[i] = _dc.replace(read[i], polygon=valid_area(read[i].polygon).difference(stand))
+    read, _n = _after_pads(read, pads, law, airport)
+    read, _n = _beyond_passages(read, law, airport, pads)
+    beyond = [r.polygon for r in read if BEYOND in str(r.ref) and str(r.ref) not in known]
+    if not beyond:
+        return regions, {"beyond_unborne_pads": 0}
+    ground = unary_union(beyond)
+    open_ = unary_union([r.polygon for r in read if r.role == "apron"])
+    lost: dict[int, list] = {}
+    for i in aprons:
+        q = valid_area(regions[i].polygon)
+        if q.intersection(ground).area <= 0.0:
+            continue
+        # a pad's own footprint with no apron left beside it goes with them
+        part = unary_union([ground.intersection(q), *(
+            g for g in nonempty_polygon_parts(q.difference(ground)) if not g.intersects(open_))])
+        lost[i] = nonempty_polygon_parts(valid_area(part))
+    return split_beyond(regions, lost, law, "beyond_unborne_pads")
 
 
 def _after_pads(base_regions: list, pad_regions: _t.Sequence, law, airport,
@@ -194,7 +236,8 @@ def _keep_off(pad_regions, law):
     from ..law.tables import snap_margin_m
     pads = [r.polygon for r in pad_regions if r.polygon is not None and not r.polygon.is_empty]
     knife = law.tables.structures.building_pad.groundside_cutback_m + snap_margin_m(law)
-    return (unary_union(pads).buffer(knife, join_style="mitre", mitre_limit=2.0)
+    # (a mitred outline can cross itself: HECA's cut the pages with "side location conflict")
+    return (valid_area(unary_union(pads).buffer(knife, join_style="mitre", mitre_limit=2.0))
             if pads and knife > 0.0 else None)
 
 

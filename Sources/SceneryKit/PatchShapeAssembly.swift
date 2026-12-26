@@ -44,8 +44,10 @@ public enum PatchShapeAssembly {
         way.isClosed && way.tags["o4_feature"] == holeFeature
     }
 
-    /// Every surface of the document with its holes, in way order.
-    public static func shapes(of document: PatchDocument) -> [PatchShape] {
+    /// Every surface of the document with its holes, in way order; with
+    /// `near`, only those whose box meets that way's. Its own holes are then
+    /// whole: whatever holds a ring inside it meets its box.
+    public static func shapes(of document: PatchDocument, near: PatchWay? = nil) -> [PatchShape] {
         let frame = document.frame
         func ring(_ way: PatchWay) -> Ring? {
             var ids = way.refs
@@ -56,7 +58,13 @@ public enum PatchShapeAssembly {
         }
         var surfaces: [(way: PatchWay, ring: Ring)] = []
         var gaps: [(way: PatchWay, ring: Ring)] = []
-        for way in document.ways {
+        let target = near.flatMap(ring)
+        if near != nil, target == nil { return [] }
+        for way in document.ways where isSurface(way) || isGapRing(way) {
+            if let t = target {
+                guard let r = ring(way), r.minX <= t.maxX, r.maxX >= t.minX,
+                      r.minY <= t.maxY, r.maxY >= t.minY else { continue }
+            }
             if isSurface(way), let r = ring(way) { surfaces.append((way, r)) }
             else if isGapRing(way), let r = ring(way) { gaps.append((way, r)) }
         }

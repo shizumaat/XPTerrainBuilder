@@ -8,11 +8,11 @@ things of the main pass: the classification (known before it starts) and
 the FULL map's decks and deck anchors (``model/stage_one.from_full``, deck
 redesign §1) — and those are final once the target channels have run
 (``constraints/runway_chord`` derives the anchors; nothing after it
-touches them).  The main pass's shapes, constraint generators and jetway
+touches them).  The main pass's constraint generators and jetway
 strips that follow (KDEN 1.0.509: 87 s) are work stage 1 never reads.
 
-So the moment the main pass's channels are done (``run_prefix``'s
-``after_channels``), ONE pool worker runs stage 1's derive on the
+So the moment the main pass has its shapes, the channels in their record
+(``run_prefix``'s ``after_channels``), ONE pool worker runs stage 1's derive on the
 ribbon-free classification, under the same three blocks the build's own
 call runs it in (no door pads, no group levels, the full map's decks and
 anchors), while the build finishes its main pass here.  When the build
@@ -71,14 +71,24 @@ class FullView:
     vertices: dict
     #: the shifts of a pack's authored ground (``PlanarMap.authored_shift``)
     authored_shift: "_t.Mapping[int, float] | None" = None
+    #: of its authored ground: the walls that hold ground, and the contacts
+    #: its shifts corrected (``pipeline/prefix``, both)
+    retaining: tuple = ()
+    corrected: tuple = ()
+
+    @property
+    def authored_ground(self) -> "FullView":
+        return self
 
 
 def full_view(pm) -> FullView:
     """``pm``'s decks, deck anchors and the anchors' vertices."""
     anchors = tuple(getattr(pm, "deck_anchors", ()) or ())
+    ground = getattr(pm, "authored_ground", None)
     return FullView(tuple(getattr(pm, "decks", ()) or ()), anchors,
                     {a.v: pm.vertices[a.v] for a in anchors},
-                    getattr(pm, "authored_shift", None))
+                    getattr(pm, "authored_shift", None),
+                    getattr(ground, "retaining", ()), getattr(ground, "corrected", ()))
 
 
 def start(cl, derive, pm_channels, out: _t.Callable[[str], None]) -> "Ahead | None":
@@ -206,6 +216,18 @@ class _LazyFull:
     def authored_shift(self) -> "_t.Mapping[int, float] | None":
         return self._wait("anchors")["authored_shift"]
 
+    @property
+    def authored_ground(self) -> "_LazyFull":
+        return self
+
+    @property
+    def retaining(self) -> tuple:
+        return self._wait("decks")["retaining"]
+
+    @property
+    def corrected(self) -> tuple:
+        return self._wait("anchors")["corrected"]
+
 
 def _derive_stage_one(_state, task) -> dict:
     """THE WORKER: the build's prefix on the ribbon-free classification,
@@ -244,7 +266,7 @@ class Ahead:
         #: ``"hit"``, ``"miss"`` or ``"no answer"`` once called
         self.outcome = ""
         #: :func:`start_early`'s hand-over folder, and the decks handed
-        self.folder, self._decks = folder, None
+        self.folder, self._decks, self._retaining = folder, None, ()
         #: the DEM tiles the worker's payload carried (:meth:`hand_decks`
         #: hands the rest, #2321)
         self._dem_tiles = _dem.composed_keys(derive.airport.dem)
@@ -259,14 +281,16 @@ class Ahead:
             pickle.dump(obj, f, protocol=5)
         os.replace(tmp, os.path.join(self.folder, _hand_name(name)))
 
-    def hand_decks(self, decks) -> None:
-        """The full map's decks, final (``model.stage_one.full_decks``), and
-        the pack readings made so far — once; a no-op for :func:`start`'s."""
+    def hand_decks(self, decks, retaining=()) -> None:
+        """The full map's decks and the walls of its authored ground, final
+        (``model.stage_one.full_decks``), and the pack readings made so
+        far — once; a no-op for :func:`start`'s."""
         if self.folder is None or self._decks is not None or self.pending is None:
             return
-        self._decks = tuple(decks)
+        self._decks, self._retaining = tuple(decks), tuple(retaining)
         try:
-            self._hand("decks", {"decks": self._decks, "tiles": _dem.hand_over(
+            self._hand("decks", {"decks": self._decks, "retaining": self._retaining,
+                                 "tiles": _dem.hand_over(
                                      self.derive.airport.dem, self.folder,
                                      _hand_name("tile_"), self._dem_tiles),
                                  "placed": _ahead.shipped_reads(self.derive)})
@@ -279,12 +303,14 @@ class Ahead:
         planar record); the view the finished map is checked against."""
         if self.folder is None or self.pending is None:
             return
-        self.hand_decks(getattr(pm_channels, "decks", ()) or ())
-        view = _dc.replace(full_view(pm_channels), decks=self._decks)
+        view = full_view(pm_channels)
+        self.hand_decks(view.decks, view.retaining)
+        view = _dc.replace(view, decks=self._decks, retaining=self._retaining)
         try:
             self._hand("anchors", {"deck_anchors": view.deck_anchors,
                                    "vertices": view.vertices,
-                                   "authored_shift": view.authored_shift})
+                                   "authored_shift": view.authored_shift,
+                                   "corrected": view.corrected})
             self.view_digest = _store.content_digest(view)
         except Exception as exc:
             self.refused = f"the anchors were not handed ({type(exc).__name__}: {exc})"
@@ -295,14 +321,24 @@ class Ahead:
         it.  The worker started without that verdict, and the planar stage
         reads it only through ``law.inset_class.ground_class``, so a verdict
         naming another ground class, or any other field changed, refuses the
-        worker's answer."""
+        worker's answer.  The walls of the full map's authored ground and the
+        contacts it corrected are handed (:class:`FullView`), and no planar
+        stage reads them.  A threshold that ground moved refuses."""
         from ..law.inset_class import ground_class
         a, law = self.derive.airport, self.derive.law
         if a is airport:
             return
-        if not all(getattr(a, f.name) is getattr(airport, f.name)
-                   for f in _dc.fields(airport) if f.name != "flat_site"):
-            self.refused = self.refused or "the main pass changed the airport"
+        g, now = a.authored_ground, airport.authored_ground
+        changed = [f.name for f in _dc.fields(airport)
+                   if f.name not in ("flat_site", "retaining_walls", "authored_ground")
+                   and getattr(a, f.name) is not getattr(airport, f.name)]
+        if g is not now and (None in (g, now) or any(
+                getattr(g, f.name) is not getattr(now, f.name) for f in _dc.fields(now)
+                if f.name != "corrected")):
+            changed.append("authored_ground")
+        if changed:
+            self.refused = self.refused or (
+                f"the main pass changed the airport ({', '.join(changed)})")
         elif ground_class(a, law) != ground_class(airport, law):
             self.refused = self.refused or "the flat-site verdict names another ground class"
         self.derive.airport = airport

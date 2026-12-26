@@ -51,7 +51,7 @@ from ..law.tables import role_family
 from ..model.airport import Airport
 from ..model.planar import PlanarMap
 
-__all__ = ["TaxiRoute", "derive", "edge_key", "route_lines", "route_pair_caps"]
+__all__ = ["TaxiRoute", "derive", "edge_key", "hard_pairs", "route_lines", "route_pair_caps"]
 
 #: an interval shorter than this is the solver's tolerance, not a law gap
 #: (metres; ``[design] hard_tol_m`` is the solve's own held bar)
@@ -160,9 +160,10 @@ def _head(row) -> str:
     return row.source.ruling.split(" (")[0].strip()
 
 
-def _graph(pm: PlanarMap, law: Law, airport, st
+def hard_pairs(pm: PlanarMap, law: Law, airport, st
            ) -> list[tuple[int, int, float, float, tuple | None]]:
-    """THE HARD PAIR GRAPH the route reads: ``(a, b, cap, metres, key)`` per
+    """THE HARD PAIR GRAPH a taxi route reads, and what the pavement grants between
+    two places of it (``authored_ground``): ``(a, b, cap, metres, key)`` per
     row — ``key`` ``("s", stretch)`` / ``("f", apron face)`` where the row
     rises with a route, ``None`` where it never does.  A lateral hop to a
     centreline FOOT (three terms) is read as two pair edges to the
@@ -217,7 +218,7 @@ def derive(pm: PlanarMap, law: Law, airport: Airport | None) -> tuple[TaxiRoute,
         return ()
     from .stretches import build_stretches
     st = build_stretches(pm, law)
-    edges = _graph(pm, law, airport, st)
+    edges = hard_pairs(pm, law, airport, st)
     fixed = _contacts(pm, law, {v for e in edges for v in e[:2]})
     if len(fixed) < 2:
         return ()

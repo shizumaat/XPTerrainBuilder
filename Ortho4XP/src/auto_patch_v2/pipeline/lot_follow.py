@@ -6,7 +6,7 @@ may not import ``constraints``, M0 §1; ``solve/follow_stage`` runs it).
 THE FOLLOWERS: every vertex of a lot a declared wall terrace stands over
 (``PlanarMap.road_terrace['lot_level']['lots']``, ``airport/lot_level``)
 LESS every vertex another face
-carries — the late stage's held rule (``stage_one_map.late_followers``): a
+carries — the late stage's held rule (``late_append.unknowns``): a
 pad, a road, an airside face, a neighbouring lot keeps the level stage 2
 gave it and the lot grades up to it.  Everything else is a constant at its
 stage-2 level.
@@ -38,17 +38,26 @@ leaving the lot at a neck is priced under the road law
 Stage 2 solved the lot at its body's plane, so the airside, the pads and
 the roads round it are this pass's constants and the lot's ground pulls
 none of them (airside is king; MEASURED EKVG with the datum in stage 2:
-``building4`` landing collars 0.41 m)."""
+``building4`` landing collars 0.41 m).
+
+THE BUILDING THAT FOLLOWS ITS GROUND (a pack that ships no ground; owner RULINGS
+2026-12-24a) is one too: its level moves with it, the higher ground round it is graded
+down to it (:func:`_stand`)."""
 from __future__ import annotations
 
+import dataclasses as _dc
 import heapq
 import typing as _t
 
+from ..constraints.agp_level import hung
+from ..law.tables import family
 from ..model.constraints import ConstraintSet, Linear, Source
 from ..model.lot_ground import lot_follower_vertices
 from ..model.planar import PlanarMap, face_vertex_set
+from ..model.platform import stage_air_vertices
+from ..model.structures import structure_said, with_structures_moved
 
-__all__ = ["LOT_FOLLOW_RULING", "lot_follow_rewrite"]
+__all__ = ["LOT_FOLLOW_RULING", "lot_follow_rewrite", "with_buildings"]
 
 #: the follower pass's lot-level row: the 10-03c lot level, registered in
 #: ``[design] one_way_rulings``, ``pad_level_rulings`` (a vertex it levels
@@ -117,17 +126,50 @@ def _cap_windows(cs: ConstraintSet, fixed: _t.Mapping[int, float],
     return {v: (lo.get(v, -inf), hi.get(v, inf)) for v in free}
 
 
+def _stand(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
+           by: _t.Mapping[int, float], law: _t.Any
+           ) -> tuple[ConstraintSet, set[int], set[int]]:
+    """``cs`` with the levels of the structures ``by`` moves, what follows them, and
+    their vertices a road keeps.  What follows: their own vertices and, of the ground
+    faces they stand in, what lies higher (the low ground they come down to stays), never
+    the airside's or a road's (no step in one: MEASURED KBIL 45.803493,-108.544869, a road
+    between a building and the apron)."""
+    roads = set(family(law, "road_cross_section").roles)
+    road = {v for f in pm.faces.values() if f.role in roads for v in face_vertex_set(pm, f)}
+    cs = _dc.replace(cs, pins=with_structures_moved(cs.pins, by),
+                     bands=with_structures_moved(cs.bands, by))
+    free: set[int] = set()
+    for k in by:
+        mine = {int(r.v): float(r.z) for r in cs.pins if structure_said(r) == k}
+        low = min(mine.values(), default=0.0)
+        free |= mine.keys() | {
+            v for f in {f for v in mine for f in pm.vertices[v].incident_faces}
+            for v in face_vertex_set(pm, pm.faces[f]) if float(z[v]) > low}
+    mine = {int(r.v) for r in cs.pins if structure_said(r) in by}
+    return cs, free - road - set(stage_air_vertices(pm, law)), mine & road
+
+
+def with_buildings(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float], law: _t.Any,
+                   dem, moved: "_t.Mapping[int, float] | None"):
+    """The follower pass of a build: :func:`lot_follow_rewrite`, the buildings that hang
+    over the ground stage 2 solved (``moved`` by its rewrite) coming down with it."""
+    return lot_follow_rewrite(pm, cs, z, law, hung(pm, cs, z, moved or {}, law, dem))
+
+
 def lot_follow_rewrite(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
-                       law: _t.Any) -> tuple[ConstraintSet, dict[int, float], dict] | None:
+                       law: _t.Any, by: "_t.Mapping[int, float] | None" = None
+                       ) -> tuple[ConstraintSet, dict[int, float], dict] | None:
     """``(rows, constants, report)`` of the follower pass, or ``None`` when
-    no lot follows (the pass does not run)."""
+    nothing follows (the pass does not run).  ``by``: the buildings that come down to
+    their ground (``constraints/agp_level.hung``; the report's ``restood``)."""
     from .lot_neck import neck_release
     from .stage_one_map import late_constraints
     levelled = _followers(pm)
     pairs = _record(pm).get("pairs") or {}
     level = {v: q for v, q in pairs.items() if v in levelled and q not in levelled}
     ground = lot_follower_vertices(pm, law) - levelled
-    free = (levelled if level else set()) | ground
+    cs, stood, road = _stand(pm, cs, z, by, law) if by else (cs, set(), set())
+    free = (levelled if level else set()) | ground | stood
     if not free:
         return None
     fixed = {v: float(z[v]) for v in range(len(z)) if v not in free}
@@ -139,6 +181,7 @@ def lot_follow_rewrite(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
     win = _cap_windows(late_constraints(cs, fixed)[0], fixed, free)
     torn = {v for v, (lo, hi) in win.items() if lo > hi}
     if torn:
+        torn -= {int(r.v) for r in cs.pins if structure_said(r) in (by or {})}
         free = free - torn
         fixed.update({v: float(z[v]) for v in torn})
         level = {v: q for v, q in level.items() if v in free}
@@ -166,4 +209,5 @@ def lot_follow_rewrite(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
     return cs_f, fixed, {"followers": len(free), "lot_level_rows": len(rows),
                          "ground_followers": len(ground & free), "neck_rows": necks,
                          "clamped_to_cap": clamped, "held_torn": len(torn),
-                         "dropped": dropped}
+                         "dropped": dropped, "restood": dict(by or {}),
+                         "road_keeps": sorted(road)}

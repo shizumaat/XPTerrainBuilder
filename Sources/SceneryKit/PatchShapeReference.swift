@@ -23,10 +23,11 @@ public enum PatchShapeReference {
     }
 
     /// The block for one shape. `vertices` are in ring order without a
-    /// closed way's repeated first node.
+    /// closed way's repeated first node; `area` is net of its `holes`
+    /// (#2222), counted when there are any.
     public static func text(tile: String, icao: String, patchFile: String, engineVersion: String,
                             wayId: Int64, tags: [String: String], closed: Bool, area: Double,
-                            vertices: [Vertex]) -> String {
+                            vertices: [Vertex], holes: Int = 0) -> String {
         var lines = ["Shape reference (XPTerrainBuilder)",
                      "Tile: \(tile)",
                      "Airport: \(icao)",
@@ -44,6 +45,7 @@ public enum PatchShapeReference {
         }
         lines.append("Vertices: \(vertices.count)")
         lines.append(closed ? String(format: "Area: %.1f m²", area) : "Area: open line")
+        if closed, holes > 0 { lines.append("Holes: \(holes)") }
         let alts = vertices.compactMap(\.alt)
         if let lo = alts.min(), let hi = alts.max() {
             var line = String(format: "Elevation: %.2f – %.2f m", lo, hi)
@@ -61,9 +63,10 @@ public enum PatchShapeReference {
     public static func text(for way: PatchWay, in doc: PatchDocument, engineVersion: String) -> String {
         let refs = way.isClosed ? Array(way.refs.dropLast()) : way.refs
         let vertices = refs.compactMap { doc.nodes[$0] }.map { Vertex(lat: $0.lat, lon: $0.lon, alt: $0.alt) }
+        let net = PatchShapeStats.netArea(of: way, in: doc)
         return text(tile: doc.tile, icao: doc.icao, patchFile: (doc.path as NSString).lastPathComponent,
                     engineVersion: engineVersion, wayId: way.id, tags: way.tags, closed: way.isClosed,
-                    area: PatchShapeStats.planArea(of: way, in: doc), vertices: vertices)
+                    area: net.area, vertices: vertices, holes: net.holes)
     }
 
     private static func latLon(_ lat: Double, _ lon: Double) -> String {

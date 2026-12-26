@@ -23,8 +23,9 @@ _SRC = os.path.dirname(os.path.abspath(DOWNLOADS.__file__))
 _URL = "https://server.test/sheet_7.zip"
 _BOX = (0.0, 0.0, 0.1, 0.1)
 
-#: One tile's process: (what, mode, root, tag).  ``ok`` takes a second to
-#: answer, ``fail`` fails after one, ``hang`` never ends.
+#: One tile's process: (what, mode, root, tag).  Tile ``a`` answers (``ok``),
+#: fails (``fail``) or stops (``stop``) only once another tile waits for it,
+#: however slow the machine; ``hang`` never ends.
 _TILE = r"""
 import os, sys, time, types
 what, mode, root, tag, src = sys.argv[1:6]
@@ -34,18 +35,27 @@ import O4_File_Names as FNAMES
 FNAMES.Tmp_dir = os.path.join(root, "tmp")
 from elevation_access import cell_flight as CELL, native_store as STORE
 from elevation_access.base import TransientFetchError
+import O4_Step_Wait as STEP_WAIT
 import O4_UI_Utils as UI
+
+waiting = STEP_WAIT.waiting
+def marked():
+    open(os.path.join(root, tag + ".waiting"), "w").close()
+    return waiting()
+STEP_WAIT.waiting = marked
 
 def asked():
     with open(os.path.join(root, "requests.log"), "a") as log:
         log.write(tag + "\n")
     if mode == "hang":
         time.sleep(300)
+    deadline = time.monotonic() + 60
+    while tag == "a" and time.monotonic() < deadline and not os.path.exists(
+            os.path.join(root, "b.waiting")):
+        time.sleep(0.02)
     if mode == "stop":
-        time.sleep(1.0)
         UI.red_flag = True
         raise TransientFetchError("stopped")
-    time.sleep(1.0)
     if mode == "fail":
         raise TransientFetchError("died")
 
@@ -127,7 +137,10 @@ def test_a_killed_or_stopped_leader_is_taken_over(tmp_path, what, answer, end):
     leader = _leader(tmp_path, what, "hang" if end == "kill" else "stop")
     waiter = _tile(tmp_path, what, "ok", "b")
     if end == "kill":
-        time.sleep(0.5)
+        deadline = time.monotonic() + 60
+        while (not (tmp_path / "b.waiting").exists()
+               and time.monotonic() < deadline):
+            time.sleep(0.02)
         leader.kill()
     leader.communicate(timeout=60)
     assert _answer(waiter) == answer

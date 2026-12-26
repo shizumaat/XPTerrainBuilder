@@ -140,7 +140,7 @@ from .deck_bridge import (deck_banks, deck_cut, deck_edge_pavement, deck_mouth, 
                           walled_span_cuts)
 from .deck_bores import airside_stop, deck_bores, deck_lanes, lane_band, pad_rims, road_level
 from ..model.deck_bank import deck_bank_slope
-from .deck_generated import is_generated
+from .deck_generated import is_carved
 from .zones import shore_region
 from .structure_service import (airside_cover, airside_cut_roles, deck_witness_for,
                                 decked_exclusion as _decked_exclusion, knee_nodes,
@@ -317,7 +317,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
                                         [deck_polygon(db) for db in deck_bridges
                                          if t_ids & set(db.members)]
                                         + [_generated_reach(db) for db in deck_bridges
-                                           if is_generated(db)], law)
+                                           if is_carved(db)], law)
         tunnel_ways += g_ways
         stats.hard_decks.extend(g_notes)
     # RULINGS 2026-11-19s (1): no road is bored under a generated deck stage
@@ -1285,7 +1285,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             if dual_fn is not half_fn and sheared_ring(k_sk, c, axis_fn, ss, half, rim_off,
                                                        inward, grid, g, dual_fn) is not None:
                 half_fn = dual_fn
-        if deck is not None and is_generated(deck):
+        if deck is not None and is_carved(deck):
             # #2131 THE CUT CARRIES THE DRAWN ROAD'S SHOULDERS: a generated
             # deck's ramps run ``[deck_gen] shoulder_m`` wider each side, as
             # its floor does (``deck_generated.cut_reach``)
@@ -1495,7 +1495,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
         # #2238: the faces the pack draws along a mapped bore (``bore_walls``)
         faces = None
         if c is None and edge is None and cache is not None and \
-                (deck is None or not (is_generated(deck) or is_walled(deck, w_inset))):
+                (deck is None or not (is_carved(deck) or is_walled(deck, w_inset))):
             faces = bore_faces(airport, near_objects, cache, law, axis_ln, inward, s_top, half,
                                mouth_z, climb_from, design_grade, deck, w_inset,
                                id(deck) in lone)
@@ -1526,7 +1526,7 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
             # floor face widened to the 1:1.5 toe solved obj24614's deck
             # 1.86 m and its taxiway 1.95 m lower than the control; at the
             # 1:3 run they stand within 0.03 m of it
-            d_run = deck.depth_m / (deck_bank_slope(law) if is_generated(deck)
+            d_run = deck.depth_m / (deck_bank_slope(law) if is_carved(deck)
                                     else float(law.tables.emit.design.bank_slope))
             # the airside the cut does not take: the runway no deck carries,
             # the pavement a dead end stops at (#2072 A2), the deck's own
@@ -2087,7 +2087,8 @@ def build_structures(airport: Airport, classification: Classification, law: Law,
     out_cells = [_dc.replace(c, id=i) for i, c in enumerate(out_cells)]
     cl = _dc.replace(classification, cells=tuple(out_cells),
                      cut_lines=tuple(cut_lines),
-                     keepouts=tuple(tuple(k.exterior.coords)[:-1] for k in keepouts),
+                     keepouts=(*classification.keepouts,
+                               *(tuple(k.exterior.coords)[:-1] for k in keepouts)),
                      stats={**dict(classification.stats), "tunnels": stats.tunnels,
                             "tunnel_decks": stats.decks, "tunnel_object_decks": stats.object_decks,
                             "tunnel_pavement_decks": stats.pavement_decks,

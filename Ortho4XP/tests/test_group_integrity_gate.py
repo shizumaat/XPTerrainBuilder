@@ -139,27 +139,21 @@ def test_g8_reads_each_groups_own_offset(tmp_path):
     assert L["G2"]["n"] == 1 and L["G2"]["worst"][0]["dz_m"] == 0.46
 
 
-def _authored(tmp: Path, joined=True, one=True, cap=0.08, written=None, bend=0.0):
+def _authored(tmp: Path, joined=True, one=True, written=None):
     """Two sections of a track that touch, the first fixed, the second over the
-    ground at his height or left on ours, and a ramp of 5 %."""
+    ground at his height or left on ours."""
     dsf = "Earth nav data/+30-120/+33-113.dsf"
     rebake = {"version": 16, "authored_ground": {"file": "f", "shift": "s", "dsfs": {dsf: {
         "sha256": "x", "rows": 3, "msl_rows": 2,
         "runs": [[0, 0, -0.4], [1, 1, -0.4 if one else 0.2]],
         "joined": [[2, 109.6]] if joined else []}}}}
-    side = {"file": "f", "shifts": {"0": -0.4}, "height_unknown": [],
+    side = {"file": "f", "shifts": {"0": -0.4},
             "model_fields": ["name", "lat", "lon", "structure", "how", "size_m", "z", "foot",
                              "over_his", "ours", "ours_at_zero", "agl", "dsf", "rows"],
-            "link_fields": ["a", "b", "kind", "lat", "lon", "size", "bend_a", "bend_b"],
             "models": [["fixed.obj", 33.0, -112.0, 0, "fixed", 60.0, 110.0, 0.0, None, 109.5, 104.0,
                         None, dsf, [0, 1]],
                        ["over.obj", 33.0, -112.1, 0, "fit", 60.0, 110.0, -9.0, 1.0, 100.1, 101.2,
-                        6.0, dsf, [2]]],
-            "links": [[0, 1, "touch", 33.0, -112.05, 9.0, 0.0, bend]],
-            "ramps": [{"kind": "ramp", "low": 1, "high": 2, "length": 50.0, "grade": 0.05,
-                       "cap": cap, "moved": 0.0, "ll": [33.0, -112.0]},
-                      {"kind": "wall", "low": 1, "high": 2, "length": 9.0, "moved": 0.0,
-                       "ll": [33.0, -112.0]}]}
+                        6.0, dsf, [2]]]}
     (tmp / "o4_v2_rebake_XTST.json").write_text(json.dumps(rebake), encoding="utf-8", newline="\n")
     (tmp / "XTST_auto.patch.osm.axes.json").write_text(
         json.dumps({"authored_ground": side}), encoding="utf-8", newline="\n")
@@ -170,10 +164,10 @@ def _authored(tmp: Path, joined=True, one=True, cap=0.08, written=None, bend=0.0
     return GI.card(GI.load("XTST", [str(tmp)]), storey=3.0)
 
 
-def test_g10_every_link_of_the_author_s_stays_as_he_set_it(tmp_path):
+def test_g10_every_model_of_a_complex_takes_its_one_height_change(tmp_path):
     c = _authored(tmp_path)
     g10 = c["lines"]["G10"]
-    assert (g10["n"], g10["links"]) == (0, 1) and "G10" not in c["fail"]
+    assert (g10["n"], g10["models"], g10["complexes"]) == (0, 2, 1) and "G10" not in c["fail"]
     g11 = c["lines"]["G11"]
     # one read, sunk (100.6 - 100.1 - 1.0); the section stands where he shaped no ground
     assert (g11["feet"], g11["not_read"], g11["floating"], g11["sunk"]) == (1, 1, 0, 1)
@@ -200,28 +194,24 @@ def test_g11_a_foot_is_read_on_the_ground_the_patch_draws(tmp_path):
     assert [m[9] for m in got] == [109.5, 99.0]                    # (the first: on no face)
 
 
-@pytest.mark.parametrize("bad,gap", [({"joined": False}, 2.4), ({"one": False}, 0.6),
-                                     ({"cap": 0.04}, None), ({"written": 109.7}, -0.1),
-                                     ({"bend": 0.3}, -0.3)])
-def test_g10_an_open_link_a_torn_model_and_a_steep_ramp_fail(tmp_path, bad, gap):
+@pytest.mark.parametrize("bad,gap", [({"joined": False}, -2.4), ({"one": False}, 0.6),
+                                     ({"written": 109.7}, 0.1)])
+def test_g10_a_model_off_its_complex_fails(tmp_path, bad, gap):
     """The section left on our ground (101.2 + 6 = 107.2 m), one model's rows
-    on two shifts, a ramp over its cap, a row written off the plan, a link bent
-    away from what it meets."""
+    on two shifts, a row written off the plan."""
     c = _authored(tmp_path, **bad)
     g = c["lines"]["G10"]
     assert g["n"] == 1 and "G10" in c["fail"] and c["verdict"] == "FAIL"
-    assert gap is None or g["worst"][0]["gap_m"] == pytest.approx(gap, abs=1e-6)
+    assert g["worst"][0]["gap_m"] == pytest.approx(gap, abs=1e-6)
 
 
-def test_g11_a_kerb_that_follows_the_ground_is_read_along_its_length(tmp_path):
-    _authored(tmp_path)
-    side = tmp_path / "XTST_auto.patch.osm.axes.json"
-    doc = json.loads(side.read_text(encoding="utf-8"))
-    doc["authored_ground"]["lying"] = [{"n": 0, "models": [1], "moves_mm": [], "cells": [
-        [33.0, -112.1, 0.0], [33.01, -112.1, 0.7], [33.02, -112.1, -0.4]]}]
-    side.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
-    g11 = GI.card(GI.load("XTST", [str(tmp_path)]), storey=3.0)["lines"]["G11"]
-    assert g11["listed"] == [(0.7, "over.obj", "33.01,-112.1")] and g11["along"] == 1
+def test_g10_a_model_on_the_track_it_drives_on_is_counted_apart(tmp_path):
+    _authored(tmp_path, written=101.0)
+    placed = tmp_path / "o4_v2_placement_XTST.json"
+    placed.write_text(placed.read_text(encoding="utf-8").replace("authored ground", "path_rider"),
+                      encoding="utf-8", newline="\n")
+    g = GI.card(GI.load("XTST", [str(tmp_path)]), storey=3.0)["lines"]["G10"]
+    assert (g["n"], g["models"], g["on_their_track"]) == (0, 1, 1)
 
 
 def test_g10_a_pack_with_no_ground_of_its_own_is_not_measured(tmp_path):

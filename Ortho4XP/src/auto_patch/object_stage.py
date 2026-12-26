@@ -10,6 +10,7 @@ nothing of the solve, so the mesh step's code key no longer holds it.
 from __future__ import annotations
 
 import dataclasses as _dc
+import functools
 import os
 import re
 import time
@@ -543,7 +544,17 @@ def _place_objects(plan_, law, mesh_sample, tile, patch_dir: str,
     if half is None:
         return {}
     return _write_half(half, law, tile, patch_dir, write_enabled, measure_only,
-                       omit=omit, plan_key=plan_key)
+                       omit=omit, plan_key=plan_key,
+                       mesh_path=getattr(mesh_sample, "mesh_path", ""))
+
+
+def _ground_opener(mesh_path: str):
+    """The write's ``ground`` (``airport/exclusion.road_boxes``): the built
+    mesh, read over a box only when a road under the pack is asked about."""
+    def opened(*box: float):
+        return mesh_placement_sampler(mesh_path, box).many
+    opened.mesh_path = mesh_path
+    return opened if mesh_path else None
 
 
 @_dc.dataclass
@@ -883,14 +894,19 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     """The reading half of a pack that ships its authored ground
     (``auto_patch_v2/airport/authored_ground``, owner 2026-12-20): the rows
     of this tile that move with its structures, from the pack's own DSF; no
-    mesh is read, and of its objects the links that bend alone.  ``None``
-    where the file numbers no row of this tile's DSF; raises where the DSF is
-    not the one it numbers."""
+    mesh is read, and of its objects the rail tracks that tilt alone.  They stand on the
+    shifts of the plan, which are those this tile's patch and mesh were built on:
+    another build of the airport on others since (its record, ``airport/
+    authored_ground.SHIFT_RECORD``) makes this tile's patch stale for its next build
+    (``driver``), and moves nothing of this one.  ``None`` where the file numbers no
+    row of this tile's DSF; raises where the DSF is not the one it numbers."""
     import O4_File_Names as FNAMES
+    import O4_UI_Utils as UI
     from auto_patch_v2.airport import authored_ground as _authored
     from auto_patch_v2.airport import dsf as _dsf2
     from auto_patch_v2.airport.dsf_write import pristine_dsf_path
     from auto_patch_v2.airport.file_hash import sha256_file
+    from auto_patch_v2.airport.frame_riders import bent_paths, path_seats
     from auto_patch_v2.law.tables import law_tables_digest
     from auto_patch_v2.model import placement as _pl
 
@@ -900,37 +916,60 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     target_root = _copy.ensure_copy(plan_.pack_root) or plan_.pack_root
     dsf_path = _dsf2.dsf_path_in_pack(target_root, tile.lat, tile.lon)
     name = os.path.relpath(dsf_path, target_root).replace(os.sep, "/")
-    dsf = plan_.authored_ground["dsfs"].get(name)
+    dsfs = plan_.authored_ground["dsfs"]
+    dsf = dsfs.get(name)
     if dsf is None or not (dsf["runs"] or dsf.get("joined")):
         return None
-    pristine = pristine_dsf_path(dsf_path)
-    sha = sha256_file(pristine) if os.path.isfile(pristine) else "missing"
-    if sha != dsf["sha256"]:
-        raise _authored.AuthoredGroundError(_authored.other_file(
-            name, f"sha256 {sha[:12]}, the file names {dsf['sha256'][:12]}"))
     cache = _dsf2.mod_cache_dir(FNAMES.airport_mod_cache_root(), pack_name)
-    recorded = _authored.recorded_shift(cache, plan_.icao)
-    if recorded and recorded != plan_.authored_ground["shift"]:
-        raise _authored.AuthoredGroundError(
-            f"{plan_.icao}: the airport was built again since this tile's patch, on other shifts "
-            "of its authored ground; build this tile again")
-    dump = _DSFR.ensure_dsf_text_path(pristine, cache)
-    if not dump:
-        raise RuntimeError(f"no DSF text dump of {name}")
-    with open(dump, encoding="utf-8", errors="surrogateescape") as fh:
-        seats = _authored.row_seats(dsf, name, fh.read())
+
+    tilts = [(other, g) for other in sorted(dsfs) for g in dsfs[other].get("bends", ())]
+    by: dict = {}
+
+    def moved(m) -> "float | None":
+        return by.get((m.lat, m.lon, m.heading_deg, m.resource, m.index))
+
+    @functools.cache
+    def rows_of(name: str) -> tuple:
+        dsf, pristine = dsfs[name], pristine_dsf_path(os.path.join(target_root, *name.split("/")))
+        sha = sha256_file(pristine) if os.path.isfile(pristine) else "missing"
+        if sha != dsf["sha256"]:
+            raise _authored.AuthoredGroundError(_authored.other_file(
+                name, f"sha256 {sha[:12]}, the file names {dsf['sha256'][:12]}"))
+        dump = _DSFR.ensure_dsf_text_path(pristine, cache)
+        if not dump:
+            raise RuntimeError(f"no DSF text dump of {name}")
+        with open(dump, encoding="utf-8", errors="surrogateescape") as fh:
+            seats = _authored.row_seats(dsf, name, fh.read())
+        moves = _authored.moves_of(dsf) if tilts else {}
+        by.update(((m.lat, m.lon, m.heading_deg, m.resource, m.index), moves[m.index])
+                  for m in seats if tilts)
+        return seats
+    moving: dict = {}
+    seats = path_seats(rows_of(name), target_root, lambda: [
+        m for other in sorted(dsfs) if other != name for m in rows_of(other)], moving, moved)
+    seats, trains = bent_paths(seats, target_root, [
+        (next(m for m in rows_of(other) if m.index == g["rows"][0]), g) for other, g in tilts],
+        moved)
+    if moving["path_rows_as_authored"]:
+        UI.vprint(1, f"  [v2 placement] {plan_.icao}: {moving['path_rows_as_authored']} row(s) "
+                     f"of moving models drawn as their author drew the path; "
+                     f"{moving['path_riders_on_track']} of {moving['path_riders']} model(s) that "
+                     f"drive one stand on the track it runs on")
+    if moving["path_rows_without_author"]:
+        UI.vprint(1, f"  [v2 placement] {plan_.icao}: WARNING {moving['path_rows_without_author']} "
+                     f"row(s) of moving models keep a path on X-Plane's own terrain: the pack "
+                     f"holds no file with their author's")
     seats, splits, files, stiff = _authored.bent_splits(dsf, seats, target_root)
     if stiff:
-        import O4_UI_Utils as UI
-        UI.vprint(0, f"  [v2 placement] {plan_.icao}: authored_link_stiff: {len(stiff)} model(s) "
-                     f"of links that bend cannot be bent and stand as one: {stiff[:8]}")
+        UI.vprint(0, f"  [v2 placement] {plan_.icao}: WARNING authored_track_stiff: {len(stiff)} "
+                     f"rail track(s) that tilt cannot be bent and stand as one: {stiff[:8]}")
     digest = str(law_tables_digest().get("sha256") or "")
     plan = _pl.PlacementPlan(
         plan_.icao, pack_name, target_root, dsf_path, dsf_path + _pl.BACKUP_SUFFIX,
         _pl.Provenance("", _engine_version(), digest, {"msl_seats": len(seats)}),
         msl_seats=seats, splits=splits, rows_only=True)
-    return _PlanHalf(plan_, plan, files, dict(plan.counts()), [], [], None, target_root, cache,
-                     digest, pack_name, {})
+    return _PlanHalf(plan_, plan, (*files, *trains), dict(plan.counts()), [], [], None, target_root,
+                     cache, digest, pack_name, {})
 
 
 def _object_defs_line(plan: _t.Any, icao: str) -> None:
@@ -952,9 +991,10 @@ def _object_defs_line(plan: _t.Any, icao: str) -> None:
 
 def _write_half(half: _PlanHalf, law, tile, patch_dir: str, write_enabled: bool,
                 measure_only: bool, *, omit: _t.Sequence = (),
-                plan_key: str = "") -> dict:
+                plan_key: str = "", mesh_path: str = "") -> dict:
     """:func:`_place_objects`' writing half: the pack (and its sibling and
-    overlay packs) written from ``half``; returns the counts."""
+    overlay packs) written from ``half``, over the built ``mesh_path``;
+    returns the counts."""
     import O4_UI_Utils as UI
     from auto_patch_v2.airport import placement_write as _pw
 
@@ -995,7 +1035,8 @@ def _write_half(half: _PlanHalf, law, tile, patch_dir: str, write_enabled: bool,
             engine_version=_engine_version(), law_digest=digest, omit=omit,
             plan_key=plan_key, seats=_hand.file_seats(patch_dir, plan.icao, plan_key),
             # (a pack that ships its authored ground takes none of ours)
-            gen_recipe={} if plan.rows_only else gen, guest_ground=_guest_mark(half, tile))
+            gen_recipe={} if plan.rows_only else gen, guest_ground=_guest_mark(half, tile),
+            ground=_ground_opener(mesh_path))
     except (BackupUnproven, TimeoutError, _pa.PackReadOnlyError) as exc:
         # TimeoutError: another write of the pack held its lock (``pack_lock``);
         # PackReadOnlyError: its folders are read-only (#2174), said at once
@@ -1924,12 +1965,13 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
                         half = _authored_half(plan_, tile)
                         return {} if half is None else _write_half(
                             half, law, tile, patch_dir, write_enabled, measure_only,
-                            omit=omit, plan_key=key)
+                            omit=omit, plan_key=key, mesh_path=mesh_path)
                     half = ahead.take(plan_path, plan_, key, foreign,
                                       write_enabled, measure_only)
                     if half is not None:
                         return _write_half(half, law, tile, patch_dir, write_enabled,
-                                           measure_only, omit=omit, plan_key=key)
+                                           measure_only, omit=omit, plan_key=key,
+                                           mesh_path=mesh_path)
                     return _place_objects(
                         plan_, law,
                         mesh_placement_sampler(mesh_path,

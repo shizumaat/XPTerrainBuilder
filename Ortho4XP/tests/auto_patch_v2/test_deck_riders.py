@@ -10,6 +10,7 @@ import os
 import struct
 import types
 
+import numpy as np
 from auto_patch_v2.airport import dsf_commands
 from auto_patch_v2.airport import frame_riders as DR
 from auto_patch_v2.airport import placement_write as PW
@@ -18,6 +19,7 @@ from auto_patch_v2.model.placement import (
     Anchor,
     Body,
     Conversion,
+    MslSeat,
     PlacementPlan,
     PlacementRef,
     Provenance,
@@ -258,3 +260,140 @@ def test_a_free_sibling_row_inside_the_airport_is_seated_on_the_new_ground(tmp_p
     assert [c.index for c in sp.conversions] == [2]
     assert sp.provenance.counts["free_rows_on_ground"] == 1
     assert SR.airport_region(str(tmp_path), "YYYY") is None
+
+
+# ── the moving half: a model that drives a path (KPHX's Sky Train, 1.0.642) ──
+
+#: the author's path: 200 m level, a ramp down 4 m, 200 m level
+PATH = ((0.0, 0.0), (200.0, 0.0), (300.0, -4.0), (500.0, -4.0))
+RT = "_rt_0123456789"
+
+
+def _obj(tmp_path, name, boxes, keys=()):
+    """A file of flat 10 m wide decks ``(x0, y0, x1, y1)`` along x; with
+    ``keys`` they ride the looping path ``(x, y)``."""
+    vt = [(x, y, z) for x0, y0, x1, y1 in boxes
+          for x, y in ((x0, y0), (x1, y1)) for z in (-5, 5)]
+    idx = [4 * b + i for b in range(len(boxes)) for i in (0, 2, 1, 2, 3, 1)]
+    body = ["I", "800", "OBJ", f"POINT_COUNTS {len(vt)} 0 0 {len(idx)}"]
+    body += [f"VT {x} {y} {z} 0 1 0 0 0" for x, y, z in vt] + [f"IDX {i}" for i in idx]
+    if keys:
+        body += ["ANIM_begin", "ANIM_trans_begin sim/time/total_running_time_sec",
+                 *(f"\tANIM_trans_key {t} {x} {y} 0" for t, (x, y) in enumerate(keys)),
+                 "ANIM_keyframe_loop 60", "ANIM_trans_end"]
+    body += [f"TRIS 0 {len(idx)}"] + ["ANIM_end"] * bool(keys)
+    (tmp_path / "objects").mkdir(exist_ok=True)
+    (tmp_path / "objects" / name).write_text("\n".join(body) + "\n",
+                                             encoding="utf-8", newline="\n")
+    return "objects/" + name
+
+
+def _track(tmp_path):
+    """The track under PATH, 10 m up, and the beam 2 m under its top."""
+    runs = [(a[0] - 10, a[1], b[0] + 10, b[1]) if a[1] == b[1] else (*a, *b)
+            for a, b in zip(PATH, PATH[1:])]
+    return _obj(tmp_path, "track.obj", [(x0, 10 + y0 - d, x1, 10 + y1 - d)
+                                        for d in (0, 2) for x0, y0, x1, y1 in runs])
+
+
+def _train(tmp_path, author=True, name="train"):
+    car = [(-4, 13.0, 4, 13.0)]
+    if author:
+        _obj(tmp_path, f"{name}.obj", car, PATH)
+    return _obj(tmp_path, f"{name}{RT}.obj", car, [(x, y + x / 100) for x, y in PATH])
+
+
+def _seat(i, res, elevation, **kw):
+    return MslSeat(i, res, LON, LAT, 0.0, elevation, "authored ground", **kw)
+
+
+def test_a_model_that_drives_a_path_stands_on_the_track_as_its_author_drew_it(tmp_path):
+    """The placed copy's path follows X-Plane's terrain and its row stands at a
+    ground the author never named (3 + 3 m over the track here): the author's
+    file, its wheels on the track's top and not on the beam."""
+    seats, n = (_seat(0, _train(tmp_path), 103.0), _seat(1, _track(tmp_path), 100.0)), {}
+    train, track = DR.path_seats(seats, str(tmp_path), counts=n)
+    assert train.new_resource == "objects/train.obj" and train.why == DR.PATH_RIDER
+    assert abs(train.elevation + 13.0 - 110.0) < 0.02 and track == seats[1]
+    assert n == {"path_rows_as_authored": 1, "path_riders": 1, "path_riders_on_track": 1,
+                 "path_rows_without_author": 0}
+
+
+def test_the_track_may_be_a_row_of_the_packs_other_file(tmp_path):
+    train = _seat(0, _train(tmp_path), 103.0)
+    other = [_seat(0, _track(tmp_path), 100.0)]
+    out, = DR.path_seats((train,), str(tmp_path), lambda: other)
+    assert abs(out.elevation - 97.0) < 0.02 and out.index == 0
+
+
+def test_a_train_goes_with_a_track_that_tilts_along_its_whole_path(tmp_path):
+    """KPHX's Sky Train, 33.4352,-112.0324: the four trains drive from the terminals
+    to 24th Street; on a track that tilts between the two a path as drawn ran 7.7 m
+    over the station's rails (owner RULINGS 2026-12-25b)."""
+    train, track = _seat(0, _train(tmp_path), 104.0), _seat(1, _track(tmp_path), 98.0)
+    by = {0: 1.0, 1: -2.0}
+    # (each row stands off its author's height by its own move: the gap is still his)
+    seats = DR.path_seats((train, track), str(tmp_path), moved=lambda m: by[m.index])
+    assert abs(seats[0].elevation - 1.0 - 97.0) < 0.02
+    xs = np.arange(-60, 660, 2)
+    up = np.round(1000.0 * (1.0 - 3.0 * np.clip(xs / 600.0, 0.0, 1.0))).astype(int)
+    grid = {"corner": [-60.0, -10.0], "cell_m": 2.0, "axes": [0.0, 0.0, 1.0, 0.0, 0.0, -1.0],
+            "cells": [[(int(x) + 60) // 2, j, int(u)] for x, u in zip(xs, up, strict=True)
+                      for j in range(10)]}
+    out, (f,) = DR.bent_paths(seats, str(tmp_path), [(track, grid)], lambda m: by[m.index])
+    assert out[0].new_resource == f.resource != seats[0].new_resource and out[1] == track
+
+    def keys(text):
+        return np.array([ln.split()[2:5] for ln in text.splitlines()
+                         if ln.lstrip().startswith("ANIM_trans_key")], float)
+    with open(tmp_path / "objects" / "train.obj", encoding="utf-8") as fh:
+        was, now = keys(fh.read()), keys(f.text)
+    assert np.allclose(now[:, 1] - was[:, 1], -3.0 * np.clip(was[:, 0] / 600.0, 0.0, 1.0),
+                       atol=0.02)
+    assert DR.bent_paths(seats, str(tmp_path), [], lambda m: 0.0) == (seats, ())
+
+
+def test_a_moving_model_with_no_even_track_keeps_the_height_its_row_states(tmp_path):
+    """Its author's path all the same: a complex keeps its author's heights.
+    A flat floor under a path of two levels is no track."""
+    floor = _obj(tmp_path, "floor.obj", [(-50, 5.0, 550, 5.0)])
+    seats = (_seat(0, _train(tmp_path), 103.0), _seat(1, floor, 100.0))
+    out = DR.path_seats(seats, str(tmp_path))[0]
+    assert (out.new_resource, out.elevation, out.why) == (
+        "objects/train.obj", 103.0, "authored ground")
+
+
+def test_a_door_keeps_its_height_and_reads_no_other_file(tmp_path):
+    """KMRY's sliding doors: a path shorter than the model names no track."""
+    slide = [(0.0, 0.0), (1.0, 0.0)]
+    _obj(tmp_path, "door.obj", [(-4, 0.0, 4, 0.0)], slide)
+    door = _obj(tmp_path, f"door{RT}.obj", [(-4, 0.0, 4, 0.0)], [(x, 0.8) for x, _y in slide])
+
+    def never():
+        raise AssertionError("no path to find a track for")
+    out, = DR.path_seats((_seat(0, door, 100.0),), str(tmp_path), never)
+    assert (out.new_resource, out.elevation) == ("objects/door.obj", 100.0)
+
+
+def test_a_pack_without_the_authors_file_is_counted_and_keeps_the_placed_one(tmp_path):
+    n: dict = {}
+    seats = (_seat(0, _train(tmp_path, author=False), 103.0),)
+    assert DR.path_seats(seats, str(tmp_path), counts=n) == seats
+    assert n["path_rows_without_author"] == 1
+
+
+def test_a_seat_that_draws_another_file_is_written_with_its_definition():
+    from auto_patch_v2.airport.dsf_write import edit_dump
+    text = (f"PROPERTY sim/west -98\nOBJECT_DEF objects/train{RT}.obj\n"
+            f"OBJECT_DEF objects/track.obj\nOBJECT 0 {LON} {LAT} 0\nOBJECT 1 {LON} {LAT} 0\n")
+    seats = (_seat(0, f"objects/train{RT}.obj", 97.0, new_resource="objects/train.obj"),
+             _seat(1, "objects/track.obj", 100.0))
+    assert [MslSeat.from_dict(s.to_dict()) for s in seats] == list(seats)
+    plan = PlacementPlan("TEST", "p", "/p", "/p/x.dsf", "/p/x.dsf.bak",
+                         Provenance("", "1.0", "law"), msl_seats=seats, rows_only=True)
+    lines = edit_dump(text, plan).splitlines()
+    defs = [ln.split()[1] for ln in lines if ln.startswith("OBJECT_DEF")]
+    drawn = {defs[int(ln.split()[1])]: ln.split()[4] for ln in lines
+             if ln.startswith("OBJECT_MSL")}
+    assert {k: float(v) for k, v in drawn.items()} == {
+        "objects/train.obj": 97.0, "objects/track.obj": 100.0}

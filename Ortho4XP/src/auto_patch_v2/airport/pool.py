@@ -808,6 +808,19 @@ class WorkPool:
                                                  kw.get("unit", ""))]
 
 
+#: files a worker has to have before it is worth starting (:func:`map_files`)
+FILES_PER_WORKER = 24
+
+
+def map_files(fn: _t.Callable, paths: _t.Sequence[str], *, what: str) -> list:
+    """``[fn(None, path) for path in paths]`` on a pool of its own, the largest
+    files first; a few files are read here."""
+    with WorkPool(workers=min(budget(), len(paths) // FILES_PER_WORKER)) as pool:
+        return pool.map(fn, paths, None, what=what, unit="files", weights=[
+            os.path.getsize(p) if os.path.exists(p) else 0 for p in paths],
+            chunk=max(1, len(paths) // (16 * pool.workers)))
+
+
 class Pending:
     """Tasks a pool is working on (:meth:`WorkPool.begin`).
     :meth:`collect` is the second half of :meth:`WorkPool.try_map`: the

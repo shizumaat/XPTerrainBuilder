@@ -14,6 +14,7 @@ fallback) and a union's members are read in a canonical order.
 """
 from __future__ import annotations
 
+import numpy as np
 import shapely
 from shapely.geometry import Polygon
 
@@ -29,17 +30,27 @@ __all__ = ["OVERLAY_GRID_M", "canonical_union", "fixed_difference",
 OVERLAY_GRID_M = 1e-6
 
 
-def _canonical(geoms) -> list:
+def _canonical(geoms) -> np.ndarray:
     """``geoms`` without empties, in an order fixed by their own shape."""
-    live = [g for g in geoms if g is not None and not g.is_empty]
-    return sorted(live, key=lambda g: shapely.to_wkb(shapely.normalize(g)))
+    live = np.array(list(geoms), object)
+    live = live[~(shapely.is_missing(live) | shapely.is_empty(live))]
+    return live[np.argsort(shapely.to_wkb(shapely.normalize(live)), kind="stable")]
+
+
+def _valid(g):
+    return g if g.is_valid else shapely.make_valid(g)
+
+
+def _on_grid(g, grid: float):
+    """``g``, overlaid in full precision, with its coordinates on ``grid``."""
+    return shapely.make_valid(shapely.transform(g, lambda c: (c / grid).round() * grid))
 
 
 def canonical_union(geoms, grid: float = OVERLAY_GRID_M):
     """The union of ``geoms`` on ``grid``, independent of their order (an
     empty Polygon for none)."""
     live = _canonical(geoms)
-    if not live:
+    if not len(live):
         return Polygon()
     try:
         return shapely.union_all(live, grid_size=grid)
@@ -47,8 +58,7 @@ def canonical_union(geoms, grid: float = OVERLAY_GRID_M):
         # edges all but on one another cross once rounded (MEASURED KMRY:
         # "side location conflict"): the union in full precision, then its
         # coordinates on the grid
-        out = shapely.union_all([g if g.is_valid else shapely.make_valid(g) for g in live])
-        return shapely.make_valid(shapely.transform(out, lambda c: (c / grid).round() * grid))
+        return _on_grid(shapely.union_all([_valid(g) for g in live]), grid)
 
 
 def fixed_difference(a, b, grid: float = OVERLAY_GRID_M):
@@ -58,7 +68,11 @@ def fixed_difference(a, b, grid: float = OVERLAY_GRID_M):
     #1136) so the result can be the next overlay's operand."""
     if b is None or b.is_empty or a.is_empty:
         return a
-    out = shapely.difference(a, b, grid_size=grid)
+    try:
+        out = shapely.difference(a, b, grid_size=grid)
+    except shapely.errors.GEOSException:
+        # (as the union's.  MEASURED KPDX: "unable to assign free hole to a shell")
+        out = _on_grid(shapely.difference(_valid(a), _valid(b)), grid)
     return areal_part(out) if shapely.get_dimensions(a) == 2 else out
 
 

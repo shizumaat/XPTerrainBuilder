@@ -1,0 +1,154 @@
+"""``O4_Sharp_Ground``: which blocks are worth 1 m data, and that the pick is
+fetched once.  Synthetic ground; no network, no X-Plane."""
+
+import types
+
+import numpy
+import O4_Elevation_Level as LEVEL
+import O4_File_Names as FNAMES
+import O4_Sharp_Ground as SHARP
+import pytest
+import shapely
+
+POSTING = 10.0
+
+
+def _ground(profile, blocks=4, cells=24):
+    """``profile`` of the metres east of the middle, the same north to south."""
+    side = blocks * cells
+    east = (numpy.arange(side) - side / 2) * POSTING
+    return numpy.broadcast_to(profile(east), (side, side)).astype(float)
+
+
+def test_a_cliff_scores_and_a_knife_edge_or_a_hill_does_not():
+    def score(profile):
+        return SHARP.score_blocks(_ground(profile), (POSTING, POSTING), 4)[1]
+
+    cliff = score(lambda x: 100.0 * (x > 0))
+    assert (cliff[:, 1:3].sum(axis=1) > SHARP.STEEP_M2).all()
+    assert cliff[:, [0, 3]].max() == 0.0
+    assert score(lambda x: 0.6 * x).max() == 0.0
+    # 63 degrees on both sides of the crest, over a base 60 m wide
+    ridge = score(lambda x: 2.0 * numpy.maximum(30.0 - abs(x), 0.0))
+    assert ridge.max() < cliff.max() / 2
+
+
+def test_a_mesas_rim_comes_before_a_mountainside():
+    """Both as steep and as high; the rim starts at gentle ground."""
+    def edges(profile):
+        (near, steep) = SHARP.score_blocks(
+            _ground(profile), (POSTING, POSTING), 4)
+        assert steep.max() > SHARP.STEEP_M2
+        return near.max()
+
+    assert edges(lambda x: numpy.clip(1.5 * x, 0.0, 60.0)) > SHARP.STEEP_M2
+    assert edges(lambda x: 1.5 * x) == 0.0
+
+
+def test_a_rough_cell_is_named_by_its_place_in_the_tile():
+    """The base raster reaches past the tile on every side."""
+    heights = numpy.zeros((1021, 1021))
+    # the cell third from the west, second from the south
+    heights[1021 - 10 - 200 + 20:1021 - 10 - 120, 10 + 240:10 + 260] = 300.0
+    dem = types.SimpleNamespace(x0=-0.01, x1=1.01, y0=-0.01, y1=1.01,
+                                nxdem=1021, nydem=1021, alt_dem=heights)
+    assert SHARP._rough_cells(dem, (80000.0, 111000.0)) == [(2, 1)]
+
+
+@pytest.fixture
+def tile(monkeypatch, tmp_path):
+    """A tile with one rough cell, a cliff in it, and a fake fetch."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    monkeypatch.setattr(FNAMES, "Elevation_dir", str(tmp_path))
+    monkeypatch.setattr(SHARP, "_enabled", lambda tile: True)
+    monkeypatch.setattr(SHARP.DEM, "DEM", lambda *a, **k: None)
+    monkeypatch.setattr(SHARP, "_rough_cells", lambda dem, scale: [(3, 4)])
+    monkeypatch.setattr(INSETS, "baked_inset_boxes", lambda tile: [])
+    monkeypatch.setattr(LEVEL, "resolve_approach_ring_plan", lambda *_: None)
+    score = numpy.zeros((SHARP.BLOCKS, SHARP.BLOCKS))
+    score[0, 0] = 5000.0            # the north-west corner of the cell
+    score[20, 20:23] = (3000.0, 2000.0, 10.0)
+    monkeypatch.setattr(SHARP, "_look", lambda *a: (score, score))
+    asked = []
+
+    def walk(tile, column, row, _rung, _level, _path, outcomes, failed,
+             area=None):
+        asked.append((column, row, area))
+        path = LEVEL.FNAMES.coastline_band_cell_dem(
+            tile.lat, tile.lon, column, row, "X", 1.0)
+        open(path, "w", encoding="utf-8", newline="\n").close()
+        failed.extend(tile.fails)
+        return path
+
+    monkeypatch.setattr(SHARP, "_walk", walk)
+    return types.SimpleNamespace(lat=40, lon=-110, asked=asked, fails=[])
+
+
+def test_only_the_sharp_blocks_are_fetched_and_only_once(tile):
+    # the corner block's margin reaches into three more cells
+    assert SHARP.ensure(tile, {}) == 4
+    assert {cell[:2] for cell in tile.asked} == {
+        (3, 4), (2, 4), (3, 5), (2, 5)}
+    (area,) = [cell[2] for cell in tile.asked if cell[:2] == (3, 4)]
+    assert area.contains(shapely.Point(-109.6988, 40.4988))
+    assert area.contains(shapely.Point(-109.6488, 40.4488))
+    assert area.area < 0.0001
+    assert SHARP.ensure(tile, {}) == 4 and len(tile.asked) == 4
+
+
+def test_the_sharpest_blocks_come_first(tile, monkeypatch):
+    monkeypatch.setattr(SHARP, "MOST_BLOCKS", 1)
+    SHARP.ensure(tile, {})
+    area = shapely.union_all([cell[2] for cell in tile.asked])
+    assert area.contains(shapely.Point(-109.6988, 40.4988))
+    assert not area.intersects(shapely.Point(-109.6488, 40.4488))
+
+
+def test_a_gentler_cliff_by_an_airport_comes_before_a_far_canyon(
+        tile, monkeypatch):
+    # Billings, 2026-12-25: a canyon 80 km off took all 250 places and the
+    # rims beside the airport got none
+    canyon, rims = numpy.zeros((2, SHARP.BLOCKS, SHARP.BLOCKS))
+    canyon[20, 20], rims[20, 20] = 9000.0, 2000.0
+    looks = {(3, 4): (canyon, canyon), (6, 7): (rims, rims)}
+    monkeypatch.setattr(SHARP, "_rough_cells", lambda dem, scale: list(looks))
+    monkeypatch.setattr(SHARP, "_look",
+                        lambda tile, column, row, *_: looks[column, row])
+    monkeypatch.setattr(SHARP, "MOST_BLOCKS", 1)
+    SHARP.ensure(tile, {})
+    assert {cell[:2] for cell in tile.asked} == {(3, 4)}
+    tile.asked.clear()
+    # an airport's elevation arrived since: the tile picks again
+    monkeypatch.setattr(LEVEL, "resolve_approach_ring_plan", lambda *_: {
+        "cells": [{"column": 6, "row": 7, "reach_ring": "ring1"},
+                  {"column": 3, "row": 4, "reach_ring": "ring2"}]})
+    SHARP.ensure(tile, {})
+    assert {cell[:2] for cell in tile.asked} == {(6, 7)}
+
+
+def test_an_airports_own_lidar_is_left_out(tile, monkeypatch):
+    import O4_Airport_Elevation_Insets as INSETS
+
+    monkeypatch.setattr(INSETS, "baked_inset_boxes", lambda tile: [
+        ((-109.72, 40.48, -109.68, 40.52), 1.0, "a.tif"),
+        ((-109.7, 40.4, -109.6, 40.5), 10.0, "b.tif")])
+    assert SHARP.ensure(tile, {}) == 1
+    assert not tile.asked[0][2].intersects(shapely.Point(-109.6988, 40.4988))
+
+
+def test_a_source_that_failed_is_asked_again(tile):
+    tile.fails.append("cell")
+    SHARP.ensure(tile, {})
+    tile.fails.clear()
+    before = len(tile.asked)
+    SHARP.ensure(tile, {})
+    assert len(tile.asked) == 2 * before
+
+
+@pytest.mark.parametrize("setting", [
+    {"approach_rings": "off"}, {"custom_dem": "mine.tif"},
+    {"elevation_level": "10"}])
+def test_the_users_own_choice_of_elevation_stands(setting):
+    assert not SHARP._enabled(types.SimpleNamespace(**setting))
+    assert SHARP.sharp_layer(types.SimpleNamespace(**setting)) is None

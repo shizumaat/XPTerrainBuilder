@@ -45,7 +45,13 @@ from shapely.ops import substring
 
 from ..geom.fixed_overlay import canonical_union, fixed_difference, is_hairline
 from ..geom.parts import densified_parts
-from ..model.wall_reach import FILL_SLOT_M, WALL_FILL_MARK, WALL_SLOPE_REF_PREFIX, is_wall_slope_ref
+from ..model.wall_reach import (
+    FILL_SLOT_M,
+    ON_GROUND,
+    WALL_FILL_MARK,
+    WALL_SLOPE_REF_PREFIX,
+    is_wall_slope_ref,
+)
 
 __all__ = ["wall_slopes", "slope_sides", "SLOPE_VERTEX_M"]
 
@@ -72,33 +78,40 @@ def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
     shares no vertex with a cell, whose level is its own law — a road or a
     pad past the wall's end stands at the lower level, and the gap
     terraces (measured KATL replay: a slope vertex shared with a road past
-    ``muro_concreto``'s end held it 11.7 m over its own run).  The FILL
+    ``muro_concreto``'s end held it 11.7 m over its own run).  A groundside cell
+    ON THE OTHER SIDE of the wall stands off nothing here (:func:`_stand_off`).  The FILL
     stands off the zone bands too and welds to the cells of ``apart`` that
     are also in ``weld`` (the airside cells, by identity): the pavement on
     a retaining wall's upper face is its upper level, and a fill line under
     the zones' weld spacing of an airside rim is the rim's own
     (``planar/zone_pass``) — stood off, a fill between two airside rims lost
-    both its edges and no face (measured KATL replay, ``muro_concreto5``)."""
-    live = [(w, band) for w in walls for band, read in
-            ((getattr(w, "retained", None) or w.upper, getattr(w, "top_profile", None)),
-             (getattr(w, "lower", None), getattr(w, "foot_profile", None)))
+    both its edges and no face (measured KATL replay, ``muro_concreto5``).
+    A wall read by the ground beside it (``ON_GROUND``: every cell there is cut
+    at the wall) has its bands WELDED to that ground: it goes on to the face."""
+    live = [(w, band, other) for w in walls for band, other, read in
+            ((getattr(w, "retained", None) or w.upper, getattr(w, "lower", None),
+              getattr(w, "top_profile", None)),
+             (getattr(w, "lower", None), w.upper, getattr(w, "foot_profile", None)))
             if read and band is not None and not band.is_empty]
     fills = [(w, f) for w in walls for f in (_fill(w),) if f is not None and not f.is_empty]
     if not live and not fills:
         return []
     zones = [g for g in taken if g is not None and not g.is_empty]
-    cells = [g.buffer(cut_m, join_style="mitre", mitre_limit=2.0)
-             for g in apart if g is not None and not g.is_empty]
-    held = canonical_union(zones + cells)
+    cells = [g for g in apart if g is not None and not g.is_empty]
+    welded = {id(g) for g in weld}
+    off = _stand_off(zones, cells, cut_m, welded)
+    flush = canonical_union(zones + cells) \
+        if any(w.low_side == ON_GROUND for w, _band, _other in live) else None
     # the fill stands off a zone band crossing the footprint or meeting its
     # end, at its own level (measured KATL replay: welded, a zone vertex 4 m
     # from the held top stood 6.6 m under it), and welds to the airside
-    welded = {id(g) for g in weld}
     held_fill = canonical_union([g.buffer(cut_m, join_style="mitre", mitre_limit=2.0)
                                  for g in zones] + [
         g.buffer(cut_m, join_style="mitre", mitre_limit=2.0)
-        for g in apart if g is not None and not g.is_empty and id(g) not in welded])
-    live = [(w, fixed_difference(band, w.poly), held, "#") for w, band in live] \
+        for g in cells if id(g) not in welded])
+    live = [(w, fixed_difference(band, w.poly),
+             flush if w.low_side == ON_GROUND else off(w, band, other), "#")
+            for w, band, other in live] \
         + [(w, f, held_fill, WALL_FILL_MARK) for w, f in fills]
     out: list[tuple[str, _t.Any]] = []
     k = 0
@@ -115,6 +128,32 @@ def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
                 out.append((f"{WALL_SLOPE_REF_PREFIX}{w.resource}{mark}{k}", d))
                 k += 1
     return out
+
+
+def _stand_off(zones: _t.Sequence, cells: _t.Sequence, cut_m: float, held: _t.Container[int]):
+    """``(wall, band, the band across it) -> what the band's slope keeps off``:
+    the ``zones`` themselves and every cell grown by ``cut_m``, less what of a
+    groundside cell stands across the wall (its footprint, its other band): the
+    wall is the step between them.  MEASURED KBIL ``KBIL_Wall_F7`` (0.5 m thick,
+    3.8 m tall, a road along its top): the road's stand-off reached 1.5 m over
+    the wall's foot, and the ground there stood 1.6 m up its face.  An airside
+    cell (``held``, by identity) is never cut at a wall, and the ground within
+    the zones' weld spacing of it is joined to its rim (``planar/zone_pass``):
+    across the wall the slope stands off :data:`FILL_SLOT_M` (``KBIL_Wall_G2``,
+    a taxiway under the wall: joined, the slope behind the wall solved 6 m over the ground)."""
+    tree = shapely.STRtree(cells)
+
+    def off(w, band, other):
+        across = canonical_union([w.poly, *([other] if other is not None else [])])
+        # (a mitred corner reaches twice the stand-off)
+        near = [cells[int(i)] for i in tree.query(band, predicate="dwithin",
+                                                  distance=2.0 * max(cut_m, FILL_SLOT_M))]
+        grown = [fixed_difference(g, across).buffer(
+            cut_m, join_style="mitre", mitre_limit=2.0) for g in near]
+        grown += [shapely.intersection(g, across).buffer(
+            FILL_SLOT_M, join_style="mitre", mitre_limit=2.0) for g in near if id(g) in held]
+        return canonical_union([*zones, *(g for g in grown if not g.is_empty)])
+    return off
 
 
 def _retaining_runs(profile) -> list[tuple[float, float]]:

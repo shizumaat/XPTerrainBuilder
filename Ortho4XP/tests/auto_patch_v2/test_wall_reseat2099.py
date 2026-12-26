@@ -65,7 +65,7 @@ def test_only_the_wall_slope_reads_the_retained_band():
     w = types.SimpleNamespace(poly=poly, upper=box(0.0, 0.0, 100.0, 3.0),
                               lower=box(0.0, -4.0, 100.0, -1.0), resource="w.obj",
                               top_profile=((0.0, 176.5), (100.0, 176.5)), foot_profile=None,
-                              upper_face=None, lower_face=None, retained=None)
+                              upper_face=None, lower_face=None, retained=None, low_side="")
     near = sum(g.area for _r, g in wall_slopes([w], (), (), 0.5, 0.05))
     far = sum(g.area for _r, g in wall_slopes(
         [types.SimpleNamespace(**dict(vars(w), retained=box(0.0, 0.0, 100.0, 20.0)))],

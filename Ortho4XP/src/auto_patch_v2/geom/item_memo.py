@@ -1,12 +1,12 @@
 """ONE ANSWER PER ITEM CONTENT, ACROSS THE BUILD'S PREFIX RUNS (#2206,
 spec ``docs/specs/stage1-prefix-reuse-20261127.md``).
 
-A build runs its prefix more than once -- the main pass, stage 1's
-ribbon-free map, the one late map (``pipeline/prefix``) -- and some passes
-inside it answer many small ITEMS (a ring, a zone part, a polygon) whose
-answer is a pure function of the item's own VALUE: the late map's rings,
-zone parts and faces are the main pass's wherever no late cell reaches
-them.  A pass-level memo cannot serve them (the passes read the whole
+A build may run its prefix twice -- the main pass, and stage 1's ribbon-free
+map when no worker derived it ahead (``pipeline/derive_ahead``) -- and some
+passes inside it answer many small ITEMS (a ring, a zone part, a polygon)
+whose answer is a pure function of the item's own VALUE, several of them more
+than once in ONE run (KMRY: 3 in 4 apron chords, 3 in 5 road ways,
+1 in 2 widths).  A pass-level memo cannot serve them (the passes read the whole
 classification, which differs; MEASURED KATL, the spec's census); an item
 memo can.
 
@@ -16,7 +16,7 @@ numbers), compared by ``==`` -- no digest can collide and no identity is
 trusted (``model/map_memo``'s rule, RULINGS 2026-11-24d; this one lives in
 the LEAF so ``geom`` itself may hold answers).  It keeps the
 answers of the CURRENT and the PREVIOUS prefix run (:func:`next_run`,
-called once per ``run_prefix``), so the late map reads the main pass's and
+called once per ``run_prefix``), so the second reads the first's and
 nothing outlives two runs.  A function memoised here reads nothing but its
 key: never the DEM (a cached build's DEM witness names every question a
 record asked, ``pipeline/front_cache``; a memo that skipped a DEM read

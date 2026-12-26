@@ -211,7 +211,7 @@ def test_a_crossing_piece_mints_no_band_of_its_own(icao):
 def test_the_instrument_witness_reads_the_apt_dat_markings_too():
     """RULINGS 2026-10-15n (amending 15m (2)): an end is INSTRUMENT when
     CIFP lists an approach to it OR apt.dat row 100 gives it PRECISION
-    markings (3 or 5); non-precision markings (2, 4) alone do not count.
+    markings (3, 5 or 7, the EASA style); non-precision markings (2, 4, 6) alone do not count.
     The markings come off the row the loader already parses."""
     from auto_patch_v2.airport.apt_dat import _runway
     from auto_patch_v2.airport.approach import precision_markings
@@ -220,8 +220,8 @@ def test_the_instrument_witness_reads_the_apt_dat_markings_too():
            "20 60.71513697 -135.06737621 0 0 1 0 0 0").split()
     rw = _runway(row)
     assert rw is not None and rw.markings == (2, 1)
-    assert [precision_markings(c) for c in range(7)] == [False, False, False, True,
-                                                         False, True, False]
+    assert [precision_markings(c) for c in range(8)] == [False, False, False, True,
+                                                         False, True, False, True]
 
 
 def test_a_strip_pair_on_non_runway_pavement_is_the_pavement_edge_s(icao):

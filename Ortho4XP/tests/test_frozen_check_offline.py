@@ -49,6 +49,11 @@ def _hook(event, args):
     raise OSError("refused by the offline audit: %s" % host)
 
 sys.addaudithook(_hook)
+
+# a run that hangs says where: every thread's stack, once, before the deadline
+import faulthandler
+_stacks = open(os.path.join(os.environ["O4_STACKS"], "%d.txt" % os.getpid()), "w")
+faulthandler.dump_traceback_later(200, file=_stacks)
 '''
 
 
@@ -68,8 +73,19 @@ def _audited_env(tmp_path):
     log = tmp_path / "network.log"
     path = os.pathsep.join(filter(None, [str(guard),
                                          os.environ.get("PYTHONPATH")]))
+    (tmp_path / "stacks").mkdir()
     return dict(os.environ, PYTHONPATH=path, HOME=str(tmp_path),
-                O4_NET_AUDIT_LOG=str(log)), log
+                O4_STACKS=str(tmp_path / "stacks"), O4_NET_AUDIT_LOG=str(log)), log
+
+
+def _stacks(tmp_path):
+    """The stacks of the processes still running after 200 s, and the last
+    of what the airport's engine said."""
+    said = tmp_path / "logs" / "engine-airport-stderr.log"
+    return "\n".join(
+        [f"== {p.name}\n{p.read_text(encoding='utf-8', errors='replace')}"
+         for p in sorted((tmp_path / "stacks").iterdir()) if p.stat().st_size]
+        + [said.read_text(encoding="utf-8", errors="replace")[-3000:] if said.is_file() else ""])
 
 
 def test_the_audit_sees_a_lookup(tmp_path):
@@ -92,7 +108,8 @@ def test_the_frozen_passes_reach_no_server(tmp_path):
          "--deadline", "280", "--airport-deadline", "280"],
         env=env, cwd=str(ENGINE), text=True, encoding="utf-8",
         errors="replace", capture_output=True, timeout=620)
-    assert done.returncode == 0, done.stdout[-4000:] + done.stderr[-4000:]
+    assert done.returncode == 0, (
+        done.stdout[-4000:] + done.stderr[-4000:] + _stacks(tmp_path))
     assert "AutoPatchBegin" in done.stdout
     assert not log.exists(), log.read_text(encoding="utf-8")
 

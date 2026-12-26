@@ -38,11 +38,9 @@ A grade row between two seam pins prices terrain against terrain and is
 exempt (``constraints.seam_exempt``; the census's own reading with
 sidecar ``seam_pins``: pin↔pin skips, pin↔free checks at the body cap).
 
-THE SEAM PIN YIELDS TO A SENIOR DATUM, never the reverse: a water pin
-(``constraints.water_exempt``, owner 09m (1)) and a CIFP threshold pin
-outrank it — one vertex carries ONE equality, and the withdrawal is
-counted (``seam_pin_withdrawn_senior``) rather than left to the order the
-reduction happens to see the rows in.
+THE SEAM PIN YIELDS TO WATER ALONE (owner 09m (1); docs/SEATING-CONTRACT.md:
+"Tile edges come before everything else"; ``law.tables.standing_levels``): one
+vertex carries ONE equality.
 
 THE VALUE IS THE TILE EDGE'S LINE (owner 2026-11-04, LOWS: "yes").  The
 mesh builds each tile edge as ``[emit.seam] edge_segments`` equal segments

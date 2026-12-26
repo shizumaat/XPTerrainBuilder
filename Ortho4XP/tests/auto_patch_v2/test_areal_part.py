@@ -77,3 +77,23 @@ def test_a_ribbon_is_an_area():
     occ = ribbon_mint._Occupied(Polygon())
     occ.add(rib)
     assert occ.cut(box(1, 1, 2, 2)).is_empty
+
+
+def test_a_difference_geos_refuses_on_the_grid_is_taken_in_full_precision(monkeypatch):
+    """MEASURED KPDX: "unable to assign free hole to a shell" lost the airport's patch."""
+    import shapely
+    from auto_patch_v2.geom import fixed_overlay
+
+    real = shapely.difference
+
+    def refused(a, b, **kw):
+        if "grid_size" in kw:
+            raise shapely.errors.GEOSException("unable to assign free hole to a shell")
+        return real(a, b, **kw)
+
+    a, b = shapely.box(0, 0, 10, 10), shapely.box(4, 4, 6.00000049, 6)
+    want = fixed_overlay.fixed_difference(a, b)
+    monkeypatch.setattr(shapely, "difference", refused)
+    got = fixed_overlay.fixed_difference(a, b)
+    assert got.is_valid and got.geom_type == "Polygon"
+    assert got.symmetric_difference(want).area < 1e-9

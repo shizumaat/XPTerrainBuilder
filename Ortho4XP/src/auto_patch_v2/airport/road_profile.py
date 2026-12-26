@@ -369,6 +369,21 @@ class RoadProfiles:
         return [int(i) for i in self._tree.query(poly, predicate="intersects")
                 if self._lines[int(i)].intersection(poly).length > 1e-6]
 
+    def face_answers(self, poly: Polygon, law: Law) -> tuple[list[tuple[Way, float]], float]:
+        """The ways through a face, each with the face's own answer radius;
+        and that radius."""
+        # THE FACE'S OWN ANSWER RADIUS: the core reads a ribbon vertex
+        # within ``answer_radius_lane_widths`` lane widths of the
+        # centreline, a lane width being the ribbon's half-width; a face
+        # reads its ways within the same multiple of ITS half-width
+        # (width = area / half-perimeter, ``classify/sources.py``'s
+        # measure), never less than the core's radius.  A vertex of an
+        # L-shaped page beyond that is not on this road: DEM, counted.
+        width = poly.area / (poly.length / 2.0)
+        lanes = law.tables.emit.road_profile.answer_radius_lane_widths
+        radius = max(self.radius_m, lanes * width / 2.0)
+        return [(self.ways[i], radius) for i in self.ways_through(poly)], radius
+
     def ways_near(self, pt: Point) -> list[int]:
         """Indices of the ways within the core's answer radius."""
         if self._tree is None:
@@ -639,7 +654,8 @@ def core_profiles(airport: Airport, pm: PlanarMap, law: Law,
     # #1633 round 3 (spec §2): beside a retaining wall a station reads the
     # ground PAST the lidar's smear of the step, on its own side
     from .wall_sides import smear_sampler
-    walls = tuple(getattr(airport, "retaining_walls", ()) or ())
+    walls = tuple(getattr(airport, "retaining_walls", ()) or getattr(
+        getattr(pm, "authored_ground", None), "retaining", ()))   # (read with the map)
     # THE BAND v2 CLAMPS UNDER (spec §2-SUPPLEMENT S.2 (b)): the patch
     # coverage at the SAME ``lane_width + 2`` offset the core's ribbon is
     # differenced by, so both engines draw one boundary.
@@ -721,18 +737,9 @@ def core_profiles(airport: Airport, pm: PlanarMap, law: Law,
         poly = _face_polygon(pm, fid)
         if poly is None or poly.is_empty or poly.length <= 0:
             continue
-        # THE FACE'S OWN ANSWER RADIUS: the core reads a ribbon vertex
-        # within ``answer_radius_lane_widths`` lane widths of the
-        # centreline, a lane width being the ribbon's half-width; a face
-        # reads its ways within the same multiple of ITS half-width
-        # (width = area / half-perimeter, ``classify/sources.py``'s
-        # measure), never less than the core's radius.  A vertex of an
-        # L-shaped page beyond that is not on this road: DEM, counted.
-        width = poly.area / (poly.length / 2.0)
-        radius = max(prof.radius_m, rp.answer_radius_lane_widths * width / 2.0)
-        through = [prof.ways[i] for i in prof.ways_through(poly)]
+        through, radius = prof.face_answers(poly, law)
         if through:
-            per_face[fid] = [(w, radius) for w in through]
+            per_face[fid] = through
             continue
         axis = face_axis(list(poly.exterior.coords)[:-1], rp.station_m / 2.0)
         if axis is None:

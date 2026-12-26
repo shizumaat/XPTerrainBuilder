@@ -49,7 +49,7 @@ from .ring_fold import refuse_moves_that_fold, ring_is_simple, written_at
 from .surface import GradedSurface, SurfaceVertex
 from .wall_jogs import RingJogs
 from .wall_line import Line, Outline, rises_of, short_of
-from .wall_rim_out import RimOffFloor
+from .wall_rim_out import RimOffFloor, StepAtWall
 
 __all__ = ["WALLED_KEY", "wall_welded"]
 
@@ -378,15 +378,21 @@ class _Weld(RingJogs, RimOffFloor):
 
     def _level_rim(self, own: _t.Collection[_Key], highs: _t.Sequence) -> None:
         """The bare rim vertices on HIGH (``highs``: the lines and their walls'
-        outer top edges) at the ground outside: the nearest face's edge square to
-        the wall, no further than the class's own bank would run for the rise,
-        and no higher than the wall's outer top edge."""
+        outer top edges), the corners :meth:`_insert` gave the rim too, at the
+        ground outside: the nearest face's edge square to the wall, no further
+        than the class's own bank would run for the rise, and no higher than the
+        wall's outer top edge."""
+        # (a corner left at its edge's old height stands 2 m under its neighbours:
+        # a toothed bank, KPHX 33.436166,-111.993900)
+        bare = self.bare | {i for new in self.extra.values() for i in new
+                            if i in self.carriers and all(
+                                k in own and k[0] == "break" for k in self.carriers[i])}
         rings = [(a, b) for k in self.seqs if k[0] != "break" and k not in own
                  for a, b in self.closed_edges(k)]
         tree = STRtree(self.edge_lines(rings)) if highs else None
         for pts, crest in highs:
             high = LineString(pts)
-            for i in self.bare:
+            for i in bare:
                 p = self.xy(i)
                 if high.distance(Point(p)) > self.s:
                     continue
@@ -576,7 +582,8 @@ class _Weld(RingJogs, RimOffFloor):
                            self._before(m, self._map_xy(i)) for i in steps[k] for m in lows)
                            else self.grid * (1.0 - 1e-3))]
                 pick = next((j for k in bad for j in ((k + 1) % n, k)
-                             if self._own(ids, j) and not self._on_corner(place, ids[j])), None)
+                             if ids[j] in place and self._own(ids, j)
+                             and not self._on_corner(place, ids[j])), None)
                 if pick is None or n <= 4:
                     break
                 i = ids[pick]
@@ -980,15 +987,23 @@ def _relocated(v, moves: _t.Mapping):
 
 def wall_welded(surface: GradedSurface, planar, airport, law: Law,
                 out: _t.Callable[[str], None]) -> _Walled:
-    """``surface`` welded to the walls of the map's cuts (the same object,
-    and nothing said, where none has a face)."""
+    """``surface`` welded to the walls of the map's cuts, then the steps of a pack's own
+    ground drawn at the walls of its models (``emit/wall_rim_out.StepAtWall``); the same
+    object, and nothing said, where there is neither."""
     cuts = [c for c in (*planar.basins, *(getattr(planar, "walled_cuts", ()) or ()))
             if getattr(c, "faces", ())]
-    if not cuts:
+    walls = getattr(getattr(planar, "authored_ground", None), "walls", None)
+    if not cuts and walls is None:
         return _Walled(surface, [], {})
-    rep = _WeldReport()
-    done = _weld_to_walls(surface, cuts, law, rep)
-    out(rep.line(airport.icao))
+    rep, done, at_wall = _WeldReport(), surface, []
+    if cuts:
+        done = _weld_to_walls(surface, cuts, law, rep)
+        out(rep.line(airport.icao))
+    if walls is not None and len(walls[0]):
+        step = StepAtWall(done, walls, planar.authored_shift, law)
+        done, at_wall = step.drawn(), step.cuts
+        out(step.line(airport.icao))
+        rep.gone.update(step.gone)
     now = {v.id: v.ll for v in done.vertices}
 
     def at(i: int):
@@ -998,5 +1013,6 @@ def wall_welded(surface: GradedSurface, planar, airport, law: Law,
         return now.get(i)
     moves = {(round(v.ll[0], _PUB_DP), round(v.ll[1], _PUB_DP)): at(v.id)
              for v in surface.vertices if at(v.id) not in (None, v.ll)}
-    return _Walled(done, _wall_lines(cuts, airport.frame.transformers()[1], rep.lined, rep.flush),
-                   moves)
+    to_ll = airport.frame.transformers()[1]
+    return _Walled(done, [*_wall_lines(cuts, to_ll, rep.lined, rep.flush),
+                          *_wall_lines(at_wall, to_ll)], moves)

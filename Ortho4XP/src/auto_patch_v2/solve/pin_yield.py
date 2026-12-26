@@ -61,7 +61,7 @@ import numpy as np
 from ..model.constraints import (Band, ConstraintSet, Diff, Flat, Linear,
                                  Offset, Pin, Row)
 from ..law import Law
-from ..law.tables import design as design_law
+from ..law.tables import design as design_law, level_rank
 from ..model.planar import PlanarMap
 from .api import Solution
 from .design_report import DesignReport, row_metre_scale
@@ -117,11 +117,18 @@ def hard_violated(cs: ConstraintSet, z: _t.Sequence[float],
 
 
 
+#: the bound of a released pin (``[design] hard_rulings``)
+GIVE_RULING = "levels.give at most (SEATING-CONTRACT, the order)"
+
+
 def release_pins(cs: ConstraintSet, verts: _t.Iterable[int],
-                 yield_heads: _t.AbstractSet[str]) -> ConstraintSet:
+                 yield_heads: _t.AbstractSet[str], law: Law) -> ConstraintSet:
     """``cs`` with each yielding ``Pin`` on ``verts`` re-stated as a DESIGN
     TARGET at its own value (a one-vertex ``Linear`` equality with the same
-    source, priced at ``[design] law`` like every law target)."""
+    source, priced at ``[design] law`` like every law target), inside a hard
+    ``Band`` of what its tier may give (``[design] level_give_m``; none: no band)."""
+    most = design_law(law).level_give_m
+    bands: list[Band] = []
     vs = set(verts)
     keep: list[Pin] = []
     targets: list[Linear] = []
@@ -129,9 +136,13 @@ def release_pins(cs: ConstraintSet, verts: _t.Iterable[int],
         if p.v in vs and ruling_head(p) in yield_heads:
             targets.append(Linear(((p.v, 1.0),), float(p.z), float(p.z),
                                   p.source))
+            k = level_rank(law, p)
+            if k is not None and np.isfinite(most[k]):
+                bands.append(Band(p.v, float(p.z) - most[k], float(p.z) + most[k],
+                                  _dc.replace(p.source, ruling=GIVE_RULING)))
         else:
             keep.append(p)
-    return _dc.replace(cs, pins=tuple(keep),
+    return _dc.replace(cs, pins=tuple(keep), bands=(*cs.bands, *bands),
                        linears=tuple(cs.linears) + tuple(targets))
 
 
@@ -192,7 +203,7 @@ def yield_pins(planar: PlanarMap, cs: ConstraintSet, law: Law,
     head_of = {p.v: ruling_head(p) for p in cs.pins if p.v in set(cands)}
     tol = float(d.hard_tol_m)
     mat = float(law.tables.emit.materiality.elevation_m)
-    cs_t = release_pins(cs, cands, yield_heads)
+    cs_t = release_pins(cs, cands, yield_heads, law)
     sol_t, rep_t = solve(cs_t)
     if not sol_t.z:
         return sol, rep, [], cs
@@ -201,7 +212,7 @@ def yield_pins(planar: PlanarMap, cs: ConstraintSet, law: Law,
         return sol, rep, [], cs
     sol_y, rep_y, cs_y = sol_t, rep_t, cs_t
     if len(forced) < len(cands):
-        cs_y = release_pins(cs, forced, yield_heads)
+        cs_y = release_pins(cs, forced, yield_heads, law)
         sol_y, rep_y = solve(cs_y)
         if not sol_y.z:
             return sol, rep, [], cs
@@ -234,7 +245,7 @@ def released_once(planar: PlanarMap, cs: ConstraintSet, law: Law,
         return sol, rep, [], cs
     pinned = {p.v: float(p.z) for p in cs.pins if p.v in set(cands)}
     head_of = {p.v: ruling_head(p) for p in cs.pins if p.v in set(cands)}
-    cs_t = release_pins(cs, cands, yield_heads)
+    cs_t = release_pins(cs, cands, yield_heads, law)
     sol, rep = solve(cs_t)
     tol = float(d.hard_tol_m)
     recs = [{"v": int(v), "xy": tuple(float(c) for c in planar.vertices[v].xy),

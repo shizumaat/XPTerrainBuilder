@@ -14,7 +14,6 @@ from auto_patch_v2.law.tables import snap_margin_m
 from auto_patch_v2.model.planar import face_vertex_set, is_osm_ribbon_ref
 from auto_patch_v2.pipeline import connected_pavement as CP
 from auto_patch_v2.pipeline import wide_place as W
-from auto_patch_v2.pipeline.car_lot_stage import carry_published
 from auto_patch_v2.pipeline.publication import wide_pair_bounds
 from auto_patch_v2.solve.design_roles import hard_rulings, ruling_head
 from shapely.geometry import LineString, Point, box
@@ -187,7 +186,7 @@ def test_the_published_bound_is_what_the_verify_stage_reads(law, plaza, grade, f
     airport, pm = plaza
     _cs, out, rep = _rows(law, airport, pm)
     pm = CP.with_released_roads(pm, {"released": [], "wide": {"grades": W.sheet_grades(out)}})
-    assert carry_published(pm, pm).wide_pairs == pm.wide_pairs and pm.wide_pairs
+    assert pm.wide_pairs
     page = _face(pm, "pav1")
     ids = tuple(pm.ring_vertices(page.ring))
     ll = {v: (float(x.key[0]), float(x.key[1])) for v, x in pm.vertices.items()}

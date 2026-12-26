@@ -1062,6 +1062,9 @@ def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
     for i, (poly, region) in enumerate(faces):
         if keep[i] is None or (poly.area >= area_max and not _hairline(poly)):
             continue
+        # a sliver that took slivers before its own turn hands them on: read as
+        # first cut, their ground left the map (KPHX 667 m2)
+        poly = keep[i][0]
         best = None
         best_len = (0.0,)
         for j in tree.query(poly, predicate="intersects"):

@@ -160,6 +160,8 @@ class _Strip:
     #: the rims that bound it (none: a gap the map left between two levels)
     rims: list[int]
     was: _t.Any = None
+    #: how high the level ``ref`` is along it
+    level: float = math.inf
     #: the walls it is drawn at
     faces: list[CutFace] = _dc.field(default_factory=list)
 
@@ -243,7 +245,7 @@ class StepAtWall:
             own = [b for b in own if _gridded(self._line(self.rims[b])).intersection(
                 cell.boundary).length > _TOUCH_M]
             refs = {self.rim_ref[b] for b in own} & {self.ref[f] for f in by}
-            if not own and len(by) > 1 and 2.0 * cell.area < self.thick * cell.length / 2.0:
+            if not own and len(by) > 1 and self._slim(cell):
                 z = {f: self._level([f], cell) for f in by if self.ref[f].startswith(FLOOR_REF)}
                 refs = {self.ref[min(z, key=z.get)]} if z else set()
             out += [_Strip(cell, ref, [b for b in own if self.rim_ref[b] == ref], cell)
@@ -276,10 +278,12 @@ class StepAtWall:
         lines = shapely.linestrings([[self.xy[a], self.xy[b]] for a, b in ends.tolist()])
         near = shapely.dwithin(lines, strip.plan, self.thick)
         ends, lines = ends[near], shapely.STRtree(lines[near])
-        # (nor is a rim between two strips the higher level's edge)
+        # (nor is a rim between two strips the higher level's edge, but where the other
+        # strip is itself a higher level's: the wedge of ground at the wall's end)
         own = shapely.union_all([*lines.geometries, *(
             self.strips[int(i)].plan.boundary for i in self.over.query(strip.plan, "intersects")
-            if self.strips[int(i)].was is not strip.was)]).buffer(2.0 * _GRID_M)
+            if self.strips[int(i)].was is not strip.was
+            and not self._over(self.strips[int(i)], strip))]).buffer(2.0 * _GRID_M)
 
         def lower(p) -> float:
             return self._height([ends[int(lines.nearest(Point(p)))].tolist()], p)
@@ -303,6 +307,14 @@ class StepAtWall:
         return out, ways, _area(*(shapely.make_valid(q.buffer(
             -self.thick, single_sided=True, join_style="mitre")) for q in above))
 
+    def _over(self, other: _Strip, strip: _Strip) -> bool:
+        """Is ``other`` a strip beside a level a step above the one ``strip`` is at?"""
+        return other.level > strip.level + STEP_RISE_M and self._slim(other.was)
+
+    def _slim(self, cell) -> bool:
+        """Is ``cell`` no wider than a wall can be?"""
+        return 2.0 * cell.area < self.thick * cell.length / 2.0
+
     # -- the step ------------------------------------------------------------------------
     def _draw(self, k: int) -> None:
         """Strip ``k`` at its walls: the higher faces give way behind them, then its own
@@ -317,9 +329,8 @@ class StepAtWall:
         if not faces:
             self.said["no wall stands there"] += 1
             return
-        level = self._level(floors, strip.plan)
         upper = [f for f in by if f not in floors and f not in self.still
-                 and self._level([f], strip.plan) > level + STEP_RISE_M]
+                 and self._level([f], strip.plan) > strip.level + STEP_RISE_M]
         behind = [q for f in faces for q in line_parts(LineString(f.low).offset_curve(
             -2.0 * self.s, join_style="mitre"))]
         # (a wall behind ground that stays: the step stays in front of that ground too)
@@ -364,26 +375,30 @@ class StepAtWall:
         """The strip runs on under the higher faces ``upper`` as far as ``room``, clear of
         ``keep``."""
         others = [self.plan[f] for f in self._about(room) if f not in upper]
-        taken = [self.strips[int(i)].plan
-                 for i in self.over.query(room, "dwithin", distance=self.thick)]
+        near = [self.strips[int(i)] for i in self.over.query(room, "dwithin", distance=self.thick)]
+        give = [q for q in near if q.was is not strip.was and self._over(q, strip)]
+        taken = [q.plan for q in near if not any(q is g for g in give)]
         done = False
         for part in polygon_parts_with_area(self._opened(_less(room, _area(
                 keep, strip.plan, *others, *taken)))):
             if part.intersection(strip.plan.boundary).length < 0.2:
                 continue
-            for f in upper:             # (what it would leave of a face as crumbs goes too)
-                left = sorted(polygon_parts_with_area(_less(self.plan[f], part)),
+            # (what it would leave of a face or a strip as crumbs goes too)
+            for g in (*(self.plan[f] for f in upper), *(q.plan for q in give)):
+                left = sorted(polygon_parts_with_area(_less(g, part)),
                               key=lambda g: g.area)[:-1]
                 if left and sum(g.area for g in left) < self.crumb:
                     part = _area(part, *left)
             new = {f: g for f in upper for g in [_less(self.plan[f], part)]
                    if not g.equals(self.plan[f])}
-            plan = _area(strip.plan, part)
-            if part.geom_type != "Polygon" or plan.geom_type != "Polygon":
+            plan, rest = _area(strip.plan, part), [_less(q.plan, part) for q in give]
+            if {g.geom_type for g in (part, plan, *rest)} != {"Polygon"}:
                 self.said["the strip comes apart"] += 1
             elif not self._refused("the higher level", new):
                 self.plan.update(new)
                 strip.plan, done = plan, True
+                for q, g in zip(give, rest, strict=True):
+                    q.plan = g
                 self.said["rim back"] += 1
         return done
 
@@ -427,6 +442,8 @@ class StepAtWall:
         if not self.strips:
             return self.surface
         self.over = shapely.STRtree([s.plan for s in self.strips])
+        for s in self.strips:
+            s.level = self._level([f for f in self._beside(s.plan) if self.ref[f] == s.ref], s.plan)
         for k in range(len(self.strips)):
             self._draw(k)
         drawn = [s for s in self.strips if s.faces]
@@ -528,9 +545,10 @@ class StepAtWall:
                 e for e in {frozenset(e) for q in rings for e in _closed(q)} - level[strip.ref]
                 if rim.contains(line := self._line(tuple(e))) or not was.contains(line)}
             changed |= set(strip.rims)
-        # (a rim of another level the ground now runs over is none)
+        # (a rim of another level the ground or the step now runs over is none)
         over = _area(*(_less(g, self.was[f]) for f, g in self.plan.items()
-                       if g is not self.was[f])).buffer(-2.0 * _GRID_M)
+                       if g is not self.was[f]), *(_less(s.plan, s.was) for s in drawn)
+                     ).buffer(-2.0 * _GRID_M)
         shapely.prepare(over)
         for b in edges:
             under = {e for e in edges[b] if over.intersects(self._line(tuple(e)))}

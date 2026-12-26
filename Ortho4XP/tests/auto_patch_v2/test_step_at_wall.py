@@ -162,6 +162,23 @@ def test_three_levels_each_step_at_its_own_wall():
     assert "2 of 2 strip(s)" in said
 
 
+def test_the_step_goes_on_into_the_open_ground_of_the_higher_level():
+    """KPHX 33.435621,-112.010612: at the wall's end the higher side is a strip of its own,
+    and the rim between the two stayed in front of the wall, 4.7 m high."""
+    upper, upwall = "object_floor:ag1.9", "object_floor_wall:ag1.9@1"
+    surf = _surface(
+        [("object_pad", FLOOR, box(0, -20, 40, 0), 0.0),
+         ("object_pad", upper, box(0, 2, 40, 20), 4.0)],
+        [(WALL, [(0, 0), (0, 1), (40, 1), (40, 0)], 4.0),
+         (upwall, [(0, 1), (0, 2)], 4.0), (upwall, [(40, 1), (40, 2)], 4.0)])
+    got, plans, _said = _drawn(surf, _building(box(-5, 1.6, 45, 30), -1.0, 9.0))
+    assert _reach(plans[0], 20.0) == pytest.approx(1.6 + S, abs=2e-3)
+    xy = {v.id: TO_XY(v.ll[1], v.ll[0]) for v in got.surface.vertices}
+    rims = unary_union([LineString([xy[i] for i in b.vertices]) for b in got.surface.breaklines])
+    assert rims.intersection(LineString([(20, 0.5), (20, 1.9)])).y == pytest.approx(
+        1.6 + 3.0 * S, abs=2e-3)
+
+
 @pytest.mark.parametrize("role", ["apron", "graded_strip"])
 def test_aircraft_pavement_over_a_wall_stays(role):
     surf = _step(role, "pav0")

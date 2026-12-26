@@ -43,6 +43,7 @@ from ..model.airport import Airport
 from ..model.constraints import Diff
 from ..model.planar import PlanarMap
 from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF
+from ..planar.index import PlanarIndex
 
 __all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "restood", "record",
            "said", "lines"]
@@ -727,7 +728,8 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
     found, ``airport/underside_grid.with_pads``), the ground before each end of his
     bridges and what is laid level at a road bridge's, with the height each should
     have (``landings``: ``tools/drawn_deck_trench.landing_rows``),
-    the rail tracks that tilt (:func:`_tracks`), and the models that move
+    the rail tracks that tilt (:func:`_tracks`), the models that stand at the height we
+    took for them (:func:`_assumed`), and the models that move
     with a structure (:func:`_models`)."""
     g, of = pm.authored_ground, pm.authored_shift
     if g is None or of is None:
@@ -793,6 +795,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
             *(("end", e, (*e.pts, *(np.array(e.pts[::-1]) + _END_M * outward(e.pts, e.low))))
               for e in g.bridge_ends))]
     out["tracks"] = _tracks(g, of, to_ll)
+    out["assumed"] = _assumed(pm, g)
     return out | _models(pm, g, of, z, law, to_ll, dem)
 
 
@@ -838,6 +841,23 @@ def _tracks(g: Ground, of: _t.Mapping[int, float], to_ll) -> list[dict]:
                     "station": [*ll(*b.station[:2]), b.station[2]] if b.station else [],
                     "joints": [[*ll(x, y), off(b, m, x, y, k)] for x, y, k in b.joints]})
     return out
+
+
+def _assumed(pm: PlanarMap, g: Ground) -> list[list]:
+    """``[DSF, row, height]`` of every model that states no height, stands on ground we do
+    not draw and hangs over ground we do: our ground stays under it as it would stand on
+    the survey at its origin (``Ground.assumed``), the simulator would drop it on the mesh
+    there.  MEASURED KPDX 45.576659,-122.561270: 0.29 m lower, our road through its deck.
+    A model of many files stands as one, at the highest any of them was taken at."""
+    if not g.assumed:
+        return []
+    index = PlanarIndex(pm)
+    over = {s.n for s in g.limits() if index.faces_intersecting(s.polygon)}
+    out: dict[tuple[str, int], float] = {}
+    for dsf, rows, x, y, h, limits in g.assumed:
+        if not over.isdisjoint(limits) and not index.faces_at(x, y):
+            out |= {(dsf, r): max(h, out.get((dsf, r), h)) for r in rows}
+    return sorted([dsf, r, h] for (dsf, r), h in out.items())
 
 
 def _models(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
@@ -934,7 +954,8 @@ def said(rec: dict) -> str:
             f"contact(s) on road pavement only, {n['contacts_no_pavement']} on none, "
             f"{n['road_contacts_no_road']} road contact(s) with no road, "
             f"{n['authored_portal_no_deck']} authored_portal_no_deck, "
-            f"{n.get('on_runway', 0)} pad(s) or floor(s) a runway crosses")
+            f"{n.get('on_runway', 0)} pad(s) or floor(s) a runway crosses, {n.get('assumed', 0)} "
+            f"model(s) that state no height written at the one our ground under them took")
 
 
 def lines(rec: dict) -> list[str]:

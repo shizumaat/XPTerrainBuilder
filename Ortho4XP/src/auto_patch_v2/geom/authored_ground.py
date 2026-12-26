@@ -483,6 +483,9 @@ class Ground:
     between: frozenset = frozenset()
     #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
     pads: tuple = ()
+    #: the models that state no height and hold our ground down, with the height we took for
+    #: each there: ``(DSF, its rows, x, y, height, the numbers of its limits)``
+    assumed: tuple[tuple[str, tuple[int, ...], float, float, float, tuple[int, ...]], ...] = ()
     #: the ends of the bridges he drew as models that a taxiway runs over, or a
     #: road alone (:attr:`Shape.meets` ``road``): a line
     #: each at the deck's height, the deck on its ``low`` side

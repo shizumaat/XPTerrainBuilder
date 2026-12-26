@@ -2916,3 +2916,28 @@ def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():
     got, fixed, rep = lot_follow_rewrite(pm, cs, z, law, {7: -1.1})
     assert sorted(fixed) == [4, 5, 6, 7] and rep["restood"] == {7: -1.1}
     assert [p.z for p in got.pins] == [pytest.approx(8.9)] * 4
+
+
+@pytest.mark.parametrize("far", [(), (((900, 900), (910, 900), (910, 910), (900, 910)),)])
+def test_the_knife_of_his_ground_is_the_ground_he_drew(world, far):
+    """KPHX: ``buffer(0.0)`` of a valid union filled holes that touch its shell, which ones
+    by the order of its rings: a shape far away took up to 474 m2 of roads and pavement."""
+    import dataclasses as dc
+
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import authored_ground_cells
+    his = [*(_box(40, y, 50, y + 10) for y in (30, 40, 50)), ((21, 69), (22, 54), (50, 29)),
+           ((41, 16), (70, 58), (62, 56)), ((10, 39), (58, 63), (28, 58)), *far]
+    ap = dc.replace(world.airport, osm_ways=(), authored_ground=Ground("", "g", "", tuple(
+        Shape("deck", 7, k, q, (50.0,) * len(q), (49.0,) * len(q)) for k, q in enumerate(his)),
+        {}, outlines=()))
+    lot = Cell(0, "groundside_pavement", "lot", _box(-50, -50, 1000, 1000), (), None, None,
+               "groundside", "pavement", {})
+    got = authored_ground_cells(ap, Classification((lot,), (), {}, ()),
+                                Law.for_airport(ICAO), [])[0].cells
+    left = sum(shapely.Polygon(c.ring, c.holes).area for c in got if c.ref.startswith("lot"))
+    plan = shapely.union_all([shapely.Polygon(q) for q in his])
+    assert left == pytest.approx(1050.0 ** 2 - plan.area, abs=0.5)

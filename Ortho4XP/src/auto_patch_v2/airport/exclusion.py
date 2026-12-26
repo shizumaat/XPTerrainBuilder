@@ -19,7 +19,8 @@ as no exclusion: a row in doubt is treated as drawn.  A pack BELOW never
 excludes this one's rows.
 
 THE BOXES THIS PACK WRITES (owner 2026-12-25: "We need to add road
-exclusions just where they would overlap with pack objects").
+exclusions just where they would overlap with pack objects").  A road that
+passes UNDER a deck or beside a wall runs into nothing (:class:`_Room`).
 :func:`road_boxes` answers the ``sim/exclude_net`` boxes an airport pack's
 DSF gains: where a road X-Plane draws from a LOWER pack
 (:func:`_lower_roads`) runs into the plan of one of the pack's solids
@@ -50,8 +51,13 @@ import shapely
 
 __all__ = ["Exclusion", "boxed", "boxes_above", "excluder_of", "road_boxes"]
 
-#: a road is drawn at least this far either side of its axis (m)
+#: a RAISED road, whose height no DSF states, meets a solid whose plan comes
+#: this near its axis (m)
 ROAD_HALF_M = 5.0
+#: a solid lower over the ground than this is no obstacle: a kerb, a floor (m)
+ROOM_FROM_M = 0.5
+#: a ground road's room is read in stretches this long (m)
+ROOM_STEP_M = 5.0
 #: a placement counts from this much solid plan area (m2): a building, a
 #: bridge, a wall -- no lamp, person or single car
 SOLID_MIN_M2 = 12.0
@@ -66,7 +72,7 @@ BOX_FREE_M = 1.0
 #: read (``O4_DSF_Header.HEAD_BYTES``)
 BOXES_MAX = 600
 #: raise when the answer's rule changes: the kept answers are then stale
-_RULE = 1
+_RULE = 2
 _M_LAT = 111320.0
 #: roads are read this far round the pack's placements (degrees)
 _NEAR_DEG = 0.02
@@ -124,34 +130,51 @@ def _file_version(path: str) -> str:
     return f"{path}|{st.st_size}|{st.st_mtime_ns}"
 
 
-def _plan_triangles(path: str) -> np.ndarray:
-    """The solid triangles of an OBJ8 at rest, in plan ``(n, 3, 2)`` of its
-    own frame, those with an area."""
+def _triangles(path: str) -> np.ndarray:
+    """The solid triangles of an OBJ8 at rest, ``(n, 3, 3)`` of its own
+    frame (x east, y up, z south)."""
     from .obj8 import parse_obj8
     try:
         g = parse_obj8(path, at_rest=True)
     except (OSError, ValueError):
-        return np.zeros((0, 3, 2))
-    t = g.vertices[g.solid][:, :, [0, 2]]
+        return np.zeros((0, 3, 3))
+    return g.vertices[g.solid]
+
+
+def _twice_plan_area(t: np.ndarray) -> np.ndarray:
+    """Twice the plan area of each triangle (m2)."""
     u, v = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
-    return t[np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) > 2e-3]
+    return np.abs(u[:, 0] * v[:, 2] - u[:, 2] * v[:, 0])
 
 
 def _plan_bounds(_state: _t.Any, path: str) -> list[float]:
     """``[x0, z0, x1, z1]`` of a file whose solid plan may reach
     :data:`SOLID_MIN_M2` (its triangles' areas summed, overlaps counted
     twice), ``[]`` for a smaller one."""
-    t = _plan_triangles(path)
-    u, v = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
-    if np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]).sum() < 2.0 * SOLID_MIN_M2:
+    t = _triangles(path)
+    if _twice_plan_area(t).sum() < 2.0 * SOLID_MIN_M2:
         return []
-    pts = t.reshape(-1, 2)
+    pts = t.reshape(-1, 3)[:, [0, 2]]
     return [round(float(c), 2) for c in (*pts.min(0), *pts.max(0))]
 
 
+class _Solid(_t.NamedTuple):
+    """One solid placement in the frame's metres."""
+
+    plan: _t.Any
+    #: its triangles ``(n, 3, 3)``: east, north, height; ``None`` for one
+    #: that fills its plan from the ground up (a facade)
+    faces: "np.ndarray | None" = None
+    #: the ground under its anchor, ``None`` where none is read
+    ground: "float | None" = None
+    #: its heights are over the ground, not over the sea: a row that stands
+    #: on a ground nobody read (an anchor on the neighbour tile)
+    over_ground: bool = False
+
+
 def _solids(rows: _t.Sequence, frame: tuple, roads: shapely.STRtree,
-            pack_root: str, index: _t.Any, memo: _t.Any) -> list:
-    """The plans of the pack's solid placements (module doc) with a road
+            pack_root: str, index: _t.Any, memo: _t.Any, ground: _Ground) -> list[_Solid]:
+    """The pack's solid placements (module doc) with a road
     within :data:`ROAD_HALF_M`, in the frame's metres.  Every file's bounds
     are kept in ``memo``; only a file standing at a road is read whole."""
     from . import obj8 as _obj8
@@ -177,10 +200,18 @@ def _solids(rows: _t.Sequence, frame: tuple, roads: shapely.STRtree,
             distance=ROAD_HALF_M))]
         if not at:
             continue
-        plan = shapely.union_all(shapely.buffer(shapely.polygons(_plan_triangles(f)), 0.05,
-                                                quad_segs=1))
-        if plan.area >= SOLID_MIN_M2:
-            out += [shapely.transform(plan, lambda xz, p=p: _placed(xz, p, frame)) for p in at]
+        t = _triangles(f)
+        flat = t[_twice_plan_area(t) > 2e-3][:, :, [0, 2]]
+        plan = shapely.union_all(shapely.buffer(shapely.polygons(flat), 0.05, quad_segs=1))
+        if plan.area < SOLID_MIN_M2:
+            continue
+        for p, under in zip(at, ground.at([(p.lon, p.lat) for p in at]), strict=True):
+            msl = p.kind == "OBJECT_MSL"
+            base = (p.elevation or 0.0) + (0.0 if msl or under is None else under)
+            faces = np.dstack([_placed(t[:, :, [0, 2]].reshape(-1, 2), p, frame
+                                       ).reshape(-1, 3, 2), t[:, :, 1] + base])
+            out.append(_Solid(shapely.transform(plan, lambda xz, p=p: _placed(xz, p, frame)),
+                              faces, under, under is None and not msl))
     return out
 
 
@@ -193,7 +224,7 @@ def _placed(xz: np.ndarray, p: _t.Any, frame: tuple) -> np.ndarray:
     return np.column_stack([(lon - lon0) * kx, (lat - lat0) * _M_LAT])
 
 
-def _facades(polygons: _t.Sequence, frame: tuple, pack_root: str, index: _t.Any) -> list:
+def _facades(polygons: _t.Sequence, frame: tuple, pack_root: str, index: _t.Any) -> list[_Solid]:
     """The plans of the pack's roofed facades: buildings and garages."""
     from . import facade as _fac
     from . import obj8 as _obj8
@@ -212,7 +243,7 @@ def _facades(polygons: _t.Sequence, frame: tuple, pack_root: str, index: _t.Any)
             ring = (np.array(p.windings[0]) - (lon0, lat0)) * (kx, _M_LAT)
             plan = shapely.make_valid(shapely.polygons(ring))
             if plan.area >= SOLID_MIN_M2:
-                out.append(plan)
+                out.append(_Solid(plan))
     return out
 
 
@@ -398,68 +429,185 @@ def _reach_vertices(roads: _Roads, want: np.ndarray, boxes: list[tuple],
     return out
 
 
-def _hiding(roads: _Roads, solids: list) -> list[tuple]:
+class _Ground(_t.NamedTuple):
+    """The drawn ground a write stands on: ``many(lats, lons)`` answers
+    ``(height, water)`` or ``None`` per point; no ``many``, no ground read."""
+
+    many: "_t.Callable | None"
+
+    def at(self, lonlat: _t.Sequence) -> list:
+        if self.many is None or not len(lonlat):
+            return [None] * len(lonlat)
+        return [None if z is None else float(z[0])
+                for z in self.many([q[1] for q in lonlat], [q[0] for q in lonlat])]
+
+
+class _Room(_t.NamedTuple):
+    """What a ground road takes up: ``half`` metres of carriageway either
+    side of its axis (one lane of the law: a road's ``.net`` width counts
+    its pavements and ballast) and ``high`` metres over the ground (the
+    headroom at which the law reads a pack's face over a road as open)."""
+
+    half: float
+    high: float
+    ground: _Ground
+    frame: tuple
+
+    def met(self, line: _t.Any, solid: _Solid) -> list:
+        """The stretches of ``line`` under ``solid``'s plan in which a part
+        of it comes down into the room: a deck passed under is none, a pier
+        or a wall in the carriageway is one, and a road through a building
+        is in it from wall to wall."""
+        under = shapely.intersection(line, shapely.buffer(solid.plan, self.half))
+        parts = [q for q in shapely.get_parts(under) if q.length > 0.0]
+        return [q for q in parts if solid.faces is None or self._blocked(q, solid)]
+
+    def halls(self, solid: _Solid) -> _t.Any:
+        """What ``solid``'s own walls shut in, a building with no floor of
+        its own: the outlines of the parts of it that stand from the room
+        up past it."""
+        f = solid.faces
+        under = 0.0 if solid.over_ground else solid.ground
+        if f is None or under is None:
+            return None
+        top = under + self.high
+        f = f[(f[:, :, 2].min(axis=1) < top) & (f[:, :, 2].max(axis=1) > top)]
+        walls = shapely.union_all(shapely.buffer(
+            shapely.linestrings(f[:, :, :2]), BOX_PAD_M, quad_segs=1))
+        return shapely.union_all([shapely.Polygon(q.exterior) for q in shapely.get_parts(walls)
+                                  if not q.is_empty])
+
+    def _blocked(self, part: _t.Any, solid: _Solid) -> bool:
+        box = shapely.box(*part.bounds).buffer(self.half, join_style="mitre").bounds
+        f = solid.faces
+        lo, hi = f.min(axis=1), f.max(axis=1)
+        f = f[(lo[:, 0] <= box[2]) & (hi[:, 0] >= box[0])
+              & (lo[:, 1] <= box[3]) & (hi[:, 1] >= box[1])]
+        if not len(f):
+            return False
+        n = max(1, math.ceil(part.length / ROOM_STEP_M))
+        cuts = np.linspace(0.0, part.length, n + 1)
+        mid = shapely.get_coordinates(shapely.line_interpolate_point(
+            part, (cuts[1:] + cuts[:-1]) / 2.0))
+        lon0, lat0, kx = self.frame
+        z = [0.0] * n if solid.over_ground else [
+            solid.ground if g is None else g
+            for g in self.ground.at((mid / (kx, _M_LAT) + (lon0, lat0)).tolist())]
+        if None in z:                     # nobody knows what it clears
+            return True
+        from shapely.ops import substring
+        # a wall has no plan area: its triangle is read as its outline
+        shapes = np.where(_twice_plan_area(f[:, :, [0, 2, 1]]) > 2e-3,
+                          shapely.polygons(f[:, :, :2]), shapely.linestrings(f[:, :, :2]))
+        tree = shapely.STRtree(shapes)
+        for a, b, g in zip(cuts[:-1], cuts[1:], z, strict=True):
+            zone = substring(part, a, b).buffer(self.half, cap_style="flat")
+            near = tree.query(zone, predicate="intersects")
+            low, high = f[near, :, 2].min(axis=1), f[near, :, 2].max(axis=1)
+            for k in near[(low < g + self.high) & (high > g + ROOM_FROM_M)].tolist():
+                at = _heights_in(f[k], shapes[k], zone)
+                if at[0] < g + self.high and at[1] > g + ROOM_FROM_M:
+                    return True
+        return False
+
+
+def _heights_in(face: np.ndarray, shape: _t.Any, zone: _t.Any) -> tuple[float, float]:
+    """The lowest and highest point of a triangle within ``zone``; a wall's
+    own where it has no plan area."""
+    if shape.geom_type == "Polygon":
+        xy = shapely.get_coordinates(shapely.intersection(shape, zone))
+        if len(xy):
+            plane = np.linalg.solve(np.column_stack([face[:, :2] - face[0, :2], np.ones(3)]),
+                                    face[:, 2])
+            z = (xy - face[0, :2]) @ plane[:2] + plane[2]
+            return float(z.min()), float(z.max())
+    return float(face[:, 2].min()), float(face[:, 2].max())
+
+
+def _hiding(roads: _Roads, solids: list[_Solid], room: _Room) -> list[tuple]:
     """The boxes (frame metres) that hide ``roads`` where they run into
-    ``solids``, a raised road for its whole raised run."""
+    ``solids``: a ground road where one stands in its room, a raised road
+    that meets one's plan for its whole raised run."""
     lines = roads.lines()
-    tree = shapely.STRtree(solids)
+    raised = roads.level.max(axis=1, initial=0) >= 1
+    tree = shapely.STRtree([q.plan for q in solids])
     i, j = tree.query(lines, predicate="dwithin", distance=ROAD_HALF_M)
     hit = np.zeros(len(lines), dtype=bool)
-    hit[i] = True
-    run = _raised_runs(roads, hit)
-    want = hit | run
+    hit[i[raised[i]]] = True
+    want = _raised_runs(roads, hit)
+    over = {k: [lines[k]] for k in np.flatnonzero(want).tolist()}
+    for k, m in zip(i.tolist(), j.tolist(), strict=True):
+        if not raised[k]:
+            met = room.met(lines[k], solids[m])
+            if met:
+                over.setdefault(k, []).extend(met)
+                want[k] = True
+    halls = np.array([h for h in map(room.halls, solids) if h is not None and not h.is_empty],
+                     dtype=object)
+    for m, k in zip(*shapely.STRtree(lines).query(halls, predicate="intersects").tolist(),
+                    strict=True):
+        if not raised[k]:             # under a roof and between its walls
+            roofed = shapely.union_all([solids[q].plan for q in j[i == k]])
+            inside = shapely.intersection(lines[k], shapely.intersection(halls[m], roofed))
+            met = [q for q in shapely.get_parts(inside) if q.length > 0.0]
+            if met:
+                over.setdefault(k, []).extend(met)
+                want[k] = True
     free = shapely.STRtree(shapely.points(roads.xy[~want[roads.of_points()]]))
-    reach = np.empty(len(solids), dtype=object)
-    met = np.unique(j)
-    reach[met] = shapely.buffer(tree.geometries[met], ROAD_HALF_M)
     boxes: list[tuple] = []
-    for k in np.flatnonzero(want).tolist():
-        over = lines[k] if run[k] else shapely.union_all(
-            shapely.intersection(lines[k], reach[j[i == k]]))
-        for part in shapely.get_parts(shapely.line_merge(over)
-                                      if over.geom_type == "MultiLineString" else over):
-            if part.geom_type == "LineString":
-                boxes += _axis_boxes(part, free)
+    for k in sorted(over):
+        axis = shapely.union_all(over[k])
+        for part in shapely.get_parts(shapely.line_merge(axis)
+                                      if axis.geom_type == "MultiLineString" else axis):
+            boxes += _axis_boxes(part, free)
     boxes = _joined(boxes, shapely.STRtree(lines[~want]), free)
     return boxes + _reach_vertices(roads, want, boxes, free)
 
 
-def _pristine_tiles(pack_root: str, dsf_path: str, tile: tuple[int, int]) -> list[str]:
-    """This DSF as its author made it, then the pack's DSFs of the tiles
-    around it: an object may reach over the edge of its tile, and only the
-    DSF of a road's own tile is asked to hide it."""
-    from .backup_state import pristine_dsf_path
+def _tiles_beside(pack_root: str, tile: tuple[int, int]) -> list[str]:
+    """The pack's DSFs of the tiles around ``tile``: an object may reach over
+    the edge of its tile, and only the DSF of a road's own tile is asked to
+    hide it."""
     from .dsf import dsf_path_in_pack
     lat, lon = tile
     near = [dsf_path_in_pack(pack_root, lat + i, lon + j)
             for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j]
-    return [pristine_dsf_path(d) for d in (dsf_path, *near) if os.path.isfile(d)]
+    return [d for d in near if os.path.isfile(d)]
 
 
-def _placed_rows(dsfs: _t.Sequence[str], tool: str) -> tuple[list, list]:
-    """``(object placements, facade polygons)`` of the DSFs."""
+def _placed_rows(text: str, dsfs: _t.Sequence[str], tool: str) -> tuple[list, list]:
+    """``(object placements, facade polygons)`` of a dump's ``text`` and of
+    the DSFs."""
     from .dsf import read_dump
     from .dsf_dump import dump
     rows, polygons = [], []
     with tempfile.TemporaryDirectory(prefix="o4_road_boxes_") as work:
-        text = os.path.join(work, "dump.text")
-        for d in dsfs:
-            dump(d, text, tool)
-            got = read_dump(text, accept_polygon=lambda q: q.lower().endswith(".fac"))
+        path = os.path.join(work, "dump.text")
+        with open(path, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as fh:
+            fh.write(text)
+        for d in (None, *dsfs):
+            if d is not None:
+                dump(d, path, tool)
+            got = read_dump(path, accept_polygon=lambda q: q.lower().endswith(".fac"))
             rows += got.placements
             polygons += got.polygons
     return rows, polygons
 
 
 def road_boxes(pack_root: str, dsf_path: str, tile: tuple[int, int], tool: str,
-               memo_dir: str) -> list[tuple[float, float, float, float]]:
+               memo_dir: str, text: str, ground: "_t.Callable | None" = None
+               ) -> list[tuple[float, float, float, float]]:
     """The ``sim/exclude_net`` boxes ``(w, s, e, n)`` this airport pack's DSF
-    gains (module doc), clipped to its ``tile``; a pack copy is read as the
-    pack of its name in the user's install.  Kept in ``memo_dir`` per state
-    of the pack's DSFs and of the DSFs below it.  Raises what an unreadable
-    DSF raises."""
+    gains (module doc), clipped to its ``tile``; ``text`` is the dump about
+    to be written.  ``ground(w, s, e, n)`` opens the mesh its rows were
+    seated on over a box (:class:`_Ground`) and names it, ``.mesh_path``.  A
+    pack copy is read as the pack of its name in the user's install.  Kept
+    in ``memo_dir`` per state of all it reads; a write with no ground (a
+    forest or drape rewrite) takes the last answer read on one for the same
+    author's DSF and lower packs.  Raises what an unreadable DSF raises."""
     import O4_Disk_Memo
 
+    from .backup_state import pristine_dsf_path
     from .deck_skin import install_root
     from .file_hash import sha256_file
     install = install_root(dsf_path)
@@ -468,44 +616,72 @@ def road_boxes(pack_root: str, dsf_path: str, tile: tuple[int, int], tool: str,
     hidden, below = _drawn_below(install, pack_root, dsf_path, tile)
     if not below:
         return []
-    mine = _pristine_tiles(pack_root, dsf_path, tile)
+    beside = _tiles_beside(pack_root, tile)
     memo = O4_Disk_Memo.at(os.path.join(memo_dir, "o4_road_exclusions.json"), 60000)
-    key = "boxes|" + hashlib.sha256(repr((
-        _RULE, os.path.basename(dsf_path), [sha256_file(d) for d in mine], hidden,
-        [(n, _file_version(d), b) for n, d, b in below])).encode()).hexdigest()
-    kept = memo.get(key)
-    if kept is not None:
-        return [tuple(b) for b in kept]
-    rows, polygons = _placed_rows(mine, tool)
-    at = np.array([(p.lon, p.lat) for p in rows] + [xy for p in polygons for xy in p.windings[0]])
-    out: set[tuple] = set()
-    with O4_Disk_Memo.deferred():
-        if len(at):
-            lat, lon = tile
-            lon0, lat0 = ((at.min(0) + at.max(0)) / 2.0).tolist()
-            frame = (lon0, lat0, _M_LAT * math.cos(math.radians(lat0)))
-            for x0, y0, x1, y1 in _boxes_at(rows, polygons, _lower_roads(
-                    hidden, below, (*(at.min(0) - _NEAR_DEG), *(at.max(0) + _NEAR_DEG)), frame),
-                    frame, pack_root, install, memo):
-                b = (max(lon, x0 / frame[2] + lon0), max(lat, y0 / _M_LAT + lat0),
-                     min(lon + 1, x1 / frame[2] + lon0), min(lat + 1, y1 / _M_LAT + lat0))
-                if b[0] < b[2] and b[1] < b[3]:
-                    out.add(tuple(round(float(v), 7) for v in b))
-        if len(out) > BOXES_MAX:
-            raise ValueError(f"{len(out)} boxes, more than the {BOXES_MAX} a DSF may gain")
-        memo.put(key, sorted(out))
-    return sorted(out)
+
+    def key(kind: str, *of: _t.Any) -> str:
+        return kind + hashlib.sha256(repr((
+            _RULE, os.path.basename(dsf_path), sha256_file(pristine_dsf_path(dsf_path)), hidden,
+            [(n, _file_version(d), b) for n, d, b in below], *of)).encode()).hexdigest()
+    last = key("last|")
+    kept = memo.get(last) if ground is None else None
+    if kept is None:
+        full = key("boxes|", _rows_digest(text), [sha256_file(d) for d in beside],
+                   _file_version(ground.mesh_path) if ground is not None else "")
+        kept = memo.get(full)
+    if kept is None:
+        with O4_Disk_Memo.deferred():
+            kept = _read_boxes(_placed_rows(text, beside, tool), hidden, below, tile,
+                               pack_root, install, memo, ground)
+            memo.put(full, kept)
+    if ground is not None:
+        memo.put(last, kept)
+    return [tuple(b) for b in kept]
 
 
-def _boxes_at(rows: _t.Sequence, polygons: _t.Sequence, roads: _Roads, frame: tuple,
-              pack_root: str, install: str, memo: _t.Any) -> list[tuple]:
-    """:func:`_hiding` over the pack's solids at ``roads``."""
-    if not len(roads.level):
-        return []
+def _rows_digest(text: str) -> str:
+    """The object, facade and definition rows of a dump: its header names
+    the file it was dumped from."""
+    return hashlib.sha256("\n".join(
+        raw for raw in text.splitlines()
+        if raw.startswith(("OBJECT", "POLYGON", "BEGIN_POLYGON"))).encode(
+            "utf-8", "surrogateescape")).hexdigest()
+
+
+def _read_boxes(placed: tuple[list, list], hidden: list, below: list, tile: tuple[int, int],
+                pack_root: str, install: str, memo: _t.Any, ground: "_t.Callable | None"
+                ) -> list[tuple]:
+    """:func:`road_boxes` read anew."""
     import O4_File_Names as FNAMES
 
+    from ..law.tables import load_default
     from .obj8 import library_index_path, read_library_index
+    rows, polygons = placed
+    at = np.array([(p.lon, p.lat) for p in rows] + [xy for p in polygons for xy in p.windings[0]])
+    if not len(at):
+        return []
+    lon0, lat0 = ((at.min(0) + at.max(0)) / 2.0).tolist()
+    frame = (lon0, lat0, _M_LAT * math.cos(math.radians(lat0)))
+    roads = _lower_roads(hidden, below, (*(at.min(0) - _NEAR_DEG), *(at.max(0) + _NEAR_DEG)),
+                         frame)
+    if not len(roads.level):
+        return []
+    level = _Ground(ground and ground(*(at.min(0) - _NEAR_DEG), *(at.max(0) + _NEAR_DEG)))
     index = read_library_index(library_index_path(FNAMES.airport_mod_cache_root(), install))
-    solids = (_solids(rows, frame, shapely.STRtree(roads.lines()), pack_root, index, memo)
+    solids = (_solids(rows, frame, shapely.STRtree(roads.lines()), pack_root, index, memo, level)
               + _facades(polygons, frame, pack_root, index))
-    return _hiding(roads, solids) if solids else []
+    if not solids:
+        return []
+    law = load_default().tables.structures
+    room = _Room(float(law.tunnel.lane_width_m),
+                 float(law.cutout.wall_corridor.min_headroom_m), level, frame)
+    lat, lon = tile
+    out = set()
+    for x0, y0, x1, y1 in _hiding(roads, solids, room):
+        b = (max(lon, x0 / frame[2] + lon0), max(lat, y0 / _M_LAT + lat0),
+             min(lon + 1, x1 / frame[2] + lon0), min(lat + 1, y1 / _M_LAT + lat0))
+        if b[0] < b[2] and b[1] < b[3]:
+            out.add(tuple(round(float(v), 7) for v in b))
+    if len(out) > BOXES_MAX:
+        raise ValueError(f"{len(out)} boxes, more than the {BOXES_MAX} a DSF may gain")
+    return sorted(out)

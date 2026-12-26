@@ -1387,10 +1387,12 @@ def _with_road_cover(pack_root: str, dsf_path: str,
     return dict(gen_recipe or {}, drop_network=cover[0])
 
 
-def _road_exclusions(pack_root: str, dsf_path: str, tool: str, seats: bool) -> list[str]:
+def _road_exclusions(pack_root: str, dsf_path: str, tool: str, seats: bool, text: str,
+                     ground: "_t.Callable | None") -> list[str]:
     """The ``PROPERTY sim/exclude_net`` rows this airport pack's DSF gains
     where a LOWER pack's roads run into its objects (owner 2026-12-25;
-    ``exclusion.road_boxes``).  Read on every write, never recorded.  Only
+    ``exclusion.road_boxes``: ``text`` is the dump about to be encoded,
+    ``ground`` opens the mesh it was seated on).  Read on every write, never recorded.  Only
     for a pack that seats an airport (``seats``) or carries an ``apt.dat``,
     never our own overlay.  What cannot be read is one warning, no rows."""
     import O4_File_Names as FNAMES
@@ -1406,7 +1408,8 @@ def _road_exclusions(pack_root: str, dsf_path: str, tool: str, seats: bool) -> l
         return []
     try:
         boxes = _excl.road_boxes(pack_root, dsf_path, tile, tool, _dsf.mod_cache_dir(
-            FNAMES.airport_mod_cache_root(), os.path.basename(os.path.normpath(pack_root))))
+            FNAMES.airport_mod_cache_root(), os.path.basename(os.path.normpath(pack_root))),
+            text, ground)
     except Exception as exc:  # noqa: BLE001 -- a road left drawn never fails an airport
         UI.vprint(0, f"   WARNING: {os.path.basename(dsf_path)}: roads of other packs are "
                      f"not hidden under this airport's objects: {exc}")
@@ -1439,8 +1442,12 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
                optimise: _t.Mapping[str, _t.Any] | None = None,
                drapes: _t.Sequence[_pa.MissingDef] | None = None,
                gen_recipe: _t.Mapping[str, _t.Any] | None = None,
+               ground: "_t.Callable | None" = None,
                mend: bool = True) -> WriteResult:
     """Apply ``plan`` to the pack's DSF (§3.3-§3.5).
+
+    ``ground``: opens the mesh the plan was seated on, which says what
+    stands over a road (:func:`_road_exclusions`).
 
     The pristine DSF is kept ONCE as ``<name>.dsf.anchor_bak`` and is
     the source of the dump every time, so a rerun of the same plan
@@ -1642,7 +1649,6 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
     siblings, sibling_rows = _sibling_plans(prior_entry, plan, text,
                                             backup_sha, drop, notes,
                                             stale_guests)
-    road_rows = _road_exclusions(pack_root, dsf_path, tool, bool(plan.icao or sibling_rows))
     # #1246: a split DSFTool cannot place (a body off the tile) is undone
     # — the placement is written whole — and never fails the pack.
     undone: dict[int, str] = dict.fromkeys(
@@ -1673,7 +1679,8 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
         if refused_rows:
             raise ValueError(f"{len(refused_rows)} object row(s) the encoder "
                              f"cannot place, first {refused_rows[0]}")
-        edited = _with_properties(edited, road_rows)
+        edited = _with_properties(edited, _road_exclusions(
+            pack_root, dsf_path, tool, bool(plan.icao or sibling_rows), edited, ground))
         with open(edited_text, "w", encoding="utf-8",
                   errors="surrogateescape", newline="\n") as fh:
             fh.write(edited)

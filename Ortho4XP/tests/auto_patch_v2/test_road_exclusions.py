@@ -28,7 +28,7 @@ HEAD = (f"A\n800 written by DSFTool 2.4.0-b1\nDSF2TEXT\n\n"
         f"PROPERTY sim/planet earth\nPROPERTY sim/overlay 1\n"
         f"PROPERTY sim/west {LON}\nPROPERTY sim/east {LON + 1}\n"
         f"PROPERTY sim/north {LAT + 1}\nPROPERTY sim/south {LAT}\n")
-#: a flat roof 20 m square at 5 m, and a lamp's 1 m plate
+#: a building 20 m square and 5 m high, and a lamp's 1 m plate
 ROOF, LAMP = 10.0, 0.5
 
 
@@ -53,13 +53,26 @@ def _pack(scenery, name, body, apt=False):
     return path
 
 
-def _plate(root, name, half):
+def _obj(root, name, quads):
+    """An OBJ8 of ``quads``, each four ``(x, y, z)`` corners."""
     os.makedirs(os.path.join(root, "objects"), exist_ok=True)
-    pts = [(-half, -half), (half, -half), (half, half), (-half, half)]
+    n = len(quads)
     with open(os.path.join(root, "objects", name), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("I\n800\nOBJ\n\nPOINT_COUNTS 4 0 0 6\n" + "".join(
-            f"VT {x} 5 {z} 0 1 0 0 0\n" for x, z in pts)
-            + "".join(f"IDX {i}\n" for i in (0, 1, 2, 0, 2, 3)) + "TRIS 0 6\n")
+        fh.write(f"I\n800\nOBJ\n\nPOINT_COUNTS {4 * n} 0 0 {6 * n}\n" + "".join(
+            f"VT {x} {y} {z} 0 1 0 0 0\n" for q in quads for x, y, z in q)
+            + "".join(f"IDX {4 * k + i}\n" for k in range(n) for i in (0, 1, 2, 0, 2, 3))
+            + f"TRIS 0 {6 * n}\n")
+
+
+def _deck(half, y, z0=None, z1=None):
+    z0, z1 = -half if z0 is None else z0, half if z1 is None else z1
+    return [(-half, y, z0), (half, y, z0), (half, y, z1), (-half, y, z1)]
+
+
+def _walls(half, top, foot=0.0):
+    c = [(-half, -half), (half, -half), (half, half), (-half, half)]
+    return [[(a[0], foot, a[1]), (b[0], foot, b[1]), (b[0], top, b[1]), (a[0], top, a[1])]
+            for a, b in zip(c, c[1:] + c[:1], strict=True)]
 
 
 def _ini(scenery, *rows):
@@ -85,16 +98,27 @@ def world(tmp_path, monkeypatch):
     os.makedirs(os.path.join(str(tmp_path), "X-Plane", "Resources", "default scenery"))
     dsf = _pack(scenery, "a airport", AIRPORT, apt=True)
     for name, half in (("roof.obj", ROOF), ("lamp.obj", LAMP)):
-        _plate(os.path.join(scenery, "a airport"), name, half)
+        _obj(os.path.join(scenery, "a airport"), name, [_deck(half, 5.0), *_walls(half, 5.0)])
     roads = _pack(scenery, "z roads", "NETWORK_DEF lib/g10/roads.net\n" + _road(1, 47.5)
                   + _road(3, 47.51) + _road(5, 47.52))
     _ini(scenery, ("a airport", True), ("z roads", True))
     return scenery, dsf, roads
 
 
-def _boxes(scenery, dsf):
-    return X.road_boxes(os.path.join(scenery, "a airport"), dsf, (LAT, LON), TOOL,
-                        os.path.join(scenery, "memo"))
+def _boxes(scenery, dsf, ground=None):
+    text = W.dump(dsf, os.path.join(scenery, "own.text"), TOOL)
+    with open(text, encoding="utf-8") as fh:
+        return X.road_boxes(os.path.join(scenery, "a airport"), dsf, (LAT, LON), TOOL,
+                            os.path.join(scenery, "memo"), fh.read(), ground)
+
+
+def _ground(path, height):
+    """A write's ``ground``: ``height(lat, lon)`` as the mesh at ``path``."""
+    def opened(*_box):
+        return lambda lats, lons: [(height(a, o), False)
+                                   for a, o in zip(lats, lons, strict=True)]
+    opened.mesh_path = path
+    return opened
 
 
 def _hides(boxes, dsf) -> list[float]:
@@ -118,6 +142,61 @@ def test_only_the_road_in_the_building_is_hidden(world):
     assert _hides(boxes, roads) == [47.5]              # not the lamp's, not the far one
     for w, s, e, n in boxes:                           # and only at the building
         assert -122.5005 < w < e < -122.4995 and 47.4999 < s < n < 47.5001
+
+
+@pytest.mark.parametrize(("quads", "hidden"), [
+    ([_deck(ROOF, 5.0)], False),                                    # a deck passed under
+    ([_deck(ROOF, 3.0)], True),                                     # one too low for a road
+    ([_deck(ROOF, 5.0), _deck(ROOF, 0.2)], False),                  # a kerb's height is no wall
+    ([_deck(ROOF, 5.0), [(0, 0, -1), (0, 0, 1), (0, 5, 1), (0, 5, -1)]], True),   # a pier in it
+    ([_deck(ROOF, 5.0), [(0, 0, 8), (0, 0, 9), (0, 5, 9), (0, 5, 8)]], False),    # one beside it
+    ([_deck(ROOF, 5.0, 4.5, 20.0), *_walls(4.0, 4.0)[2:3]], False),  # brushed: 4 m off the axis
+])
+def test_a_road_is_hidden_only_where_a_part_comes_down_into_it(world, quads, hidden):
+    scenery, dsf, roads = world
+    _obj(os.path.join(scenery, "a airport"), "roof.obj", quads)
+    assert _hides(_boxes(scenery, dsf), roads) == ([47.5] if hidden else [])
+
+
+def test_a_road_inside_a_building_with_no_floor_is_hidden(world):
+    """No wall crosses a road that starts and ends inside."""
+    scenery, dsf, _roads = world
+    _obj(os.path.join(scenery, "a airport"), "roof.obj", [_deck(40.0, 9.0), *_walls(40.0, 9.0)])
+    roads = _pack(scenery, "z roads", "NETWORK_DEF lib/g10/roads.net\n"
+                  + _road(1, 47.5, lon0=-122.5001, lon1=-122.4999))
+    assert _hides(_boxes(scenery, dsf), roads) == [47.5]
+
+
+def test_the_drawn_ground_says_what_stands_over_a_road(world, tmp_path):
+    """The road runs in a cut 5 m under a deck 2 m over its own ground; a
+    later write with no ground keeps that answer."""
+    scenery, dsf, roads = world
+    _obj(os.path.join(scenery, "a airport"), "roof.obj", [_deck(ROOF, 2.0)])
+    assert _hides(_boxes(scenery, dsf), roads) == [47.5]
+    mesh = tmp_path / "m.mesh"
+    mesh.write_text("m", encoding="utf-8", newline="\n")
+    pack = _pack(scenery, "a airport", AIRPORT.replace(
+        "OBJECT 0 -122.500000000 47.500000000", "OBJECT 0 -122.500000000 47.500050000"), apt=True)
+    cut = _ground(str(mesh), lambda lat, _lon: 95.0 if lat < 47.50002 else 100.0)
+    assert _boxes(scenery, pack, cut) == []
+    assert _boxes(scenery, pack) == []
+
+
+def test_an_object_on_ground_nobody_read_is_measured_over_it(world, tmp_path):
+    """Its anchor is off the mesh (the neighbour tile), the road is on it."""
+    scenery, dsf, roads = world
+    mesh = tmp_path / "m.mesh"
+    mesh.write_text("m", encoding="utf-8", newline="\n")
+    dsf = _pack(scenery, "a airport", AIRPORT.replace(
+        "OBJECT 0 -122.500000000 47.500000000", "OBJECT 0 -122.500000000 47.500050000"), apt=True)
+    half_read = _ground(str(mesh), lambda lat, _lon: 100.0)
+
+    def opened(*box):
+        many = half_read(*box)
+        return lambda lats, lons: [None if a > 47.50004 else z
+                                   for a, z in zip(lats, many(lats, lons), strict=True)]
+    opened.mesh_path = str(mesh)
+    assert _hides(_boxes(scenery, dsf, opened), roads) == [47.5]
 
 
 def test_a_road_with_no_point_in_the_building_is_reached_at_a_junction(world):
@@ -191,8 +270,10 @@ def test_a_pack_copy_is_read_as_the_installed_pack_of_its_name(world, monkeypatc
     want = _boxes(scenery, dsf)
     copy = shutil.copytree(os.path.join(scenery, "a airport"), tmp_path / "copies" / "a airport")
     monkeypatch.setattr(deck_skin, "install_root", lambda _p: os.path.dirname(scenery))
-    got = X.road_boxes(str(copy), str(copy / os.path.relpath(dsf, os.path.join(scenery, "a airport"))),
-                       (LAT, LON), TOOL, str(tmp_path / "memo2"))
+    there = str(copy / os.path.relpath(dsf, os.path.join(scenery, "a airport")))
+    text = W.dump(there, str(tmp_path / "own.text"), TOOL)
+    with open(text, encoding="utf-8") as fh:
+        got = X.road_boxes(str(copy), there, (LAT, LON), TOOL, str(tmp_path / "memo2"), fh.read())
     assert want and got == want
 
 

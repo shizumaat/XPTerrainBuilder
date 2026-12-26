@@ -1645,6 +1645,8 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.model.outline_pad",
         "auto_patch_v2.geom.outline_pads",
         "auto_patch_v2.model.group_record",
+        "auto_patch_v2.planar",
+        "auto_patch_v2.planar.index",
     ),
     "shapes": (
         "auto_patch_v2",

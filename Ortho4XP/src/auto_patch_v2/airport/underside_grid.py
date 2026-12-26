@@ -30,7 +30,7 @@ from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..law.tables import ground_fit_figures, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
-from .dsf_rows import placement_rows
+from .dsf_rows import ON_TERRAIN, placement_rows
 from .obj8 import parse_obj8, stand_in
 from .pool import map_files
 from .road_ways import low_roads, off_ground
@@ -96,7 +96,8 @@ class Area(_t.NamedTuple):
     #: on it (:func:`_wall_feet`)
     feet: "np.ndarray | tuple" = ()
     #: per origin its model in the pack, ``(DSF, the rows its files are drawn by, metres over
-    #: the ground there)``; ``None``: at a height of the file's
+    #: the ground there)``; ``None``: at a height of the file's; no row: it drives a path
+    #: laid on the terrain, and stays on it
     rows: tuple = ()
 
 
@@ -589,7 +590,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
         if a.level is None and limits:
             assumed += [(m[0], tuple(m[1]), x, y, round(level + m[2], 3), tuple(limits))
                         for m, (x, y), hung in zip(a.rows, a.origins.tolist(), a.hung, strict=True)
-                        if m is not None and not hung]
+                        if m is not None and m[1] and not hung]
     _clashes(new, pads)
     return _dc.replace(ground, shapes=(*ground.shapes, *new), pads=(*ground.pads, *pads),
                        assumed=(*ground.assumed, *assumed),
@@ -702,6 +703,11 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping, thin: _t.Colle
             rows.append((name, at, float(hdg), None if t[0] == KIND_MSL else over,
                          with_ or (np.nan, _NONE), (dsf, _o) in thin,
                          None if t[0] == KIND_MSL else (dsf, files, over)))
+    # (MEASURED KPDX 45.582796,-122.577712: a train whose path the converter laid on
+    # X-Plane's terrain, 0.8 m over it at the height of the buildings beside its origin)
+    for name, *_row, m in rows:
+        if m is not None and ON_TERRAIN.search(name):
+            m[1].clear()
     if own is not None:
         on_his = shapely.contains_xy(own, np.array([at for _n, at, *_row in rows], float
                                                    ).reshape(-1, 2))

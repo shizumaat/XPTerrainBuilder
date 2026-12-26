@@ -609,6 +609,11 @@ def test_a_model_whose_height_we_took_is_recorded_with_its_row(tmp_path, over):
     assert {q[:2] for q in g.assumed} == {("a", (1, 2, 3))}
     assert {q[2:5] for q in g.assumed} == {(0.0, 0.0, 100.0 + (over or 0.0))}
     assert set(g.assumed[0][5]) <= {s.n for s in g.limits()}
+    # a car of it drives a path the converter laid on the terrain: it stays there, whole
+    (tmp_path / "pane_rt_0123456789.obj").write_bytes((tmp_path / "pane.obj").read_bytes())
+    train = undersides_of(str(tmp_path), {"a": dump.replace("pane.obj", "pane_rt_0123456789.obj")},
+                          ground, lambda lon, lat: (lon, lat), 5.0)
+    assert with_pads(ground, train, Hill()).assumed == ()
     # (on flat ground only the slab of a row 0.5 m up is near it)
     assert bool(with_pads(ground, got, Dem()).assumed) is (over is not None)
 

@@ -55,13 +55,47 @@ great now, implement this in the app so it works everywhere".
   rising once it saves none.
 - Not run with text mesh files; the even mesh is then used as before.
 
+## Sharp ground: 1 m data only where it shows
+
+`O4_Sharp_Ground` picks, `O4_Elevation_Level` fetches, `O4_Selected_Ground`
+fits. Owner, 2026-12-24: "identify which areas are most likely to benefit from
+lidar from the rough data and only download what we need"; 2026-12-25: "table
+rock should get it around those cliff edges".
+
+- The 90 m base only says which 0.1 degree cells hold any steep ground (5 ha
+  over 20 degrees); it flattens a cliff too much to say more. Those cells are
+  read at 10 m, the approach rings' own files.
+- Blocks of 250 m with 1,000 m2 over 50 degrees in the 10 m data, less their
+  knife edges (the ridge rule above), are fetched at 1 m with 100 m around
+  them, at most 250 a tile. The log says how many were left out.
+- First come the blocks in the 0.1 degree cells the approach rings read at 10 m
+  (within 10 km of an airport), where cliffs are seen from low down: on the
+  Billings tile the canyon at the south edge took all 250 places and the 55
+  blocks of the rims by the airport got none.
+- Of each group, first come those with the most steep ground within 30 m of gentle
+  ground (under 15 degrees): a mesa's rim, a gully's lip. The Medford tile has
+  1,316 steep blocks, nearly all mountainsides; by steepness alone Table Rocks
+  got 4 of their 25, by this 22. It orders and does not refuse: as a refusal
+  it would drop 15 of the 26 blocks of the Billings rims by the airport.
+- The 1 m cells are the coastline band's own files, holding only the area
+  asked for. A source is used only if it can read a part of a cell.
+- Laid into the working raster over the rings, and fitted inside the area like
+  an airport's lidar, 4,500 points a km2 at most. Not inside an airport's own
+  lidar.
+- Off with `approach_rings` off, a custom elevation file or a finer level for
+  the whole tile.
+
 ## Rock on near-vertical walls
 
 `O4_Cliff_DSF`, `O4_Cliff_Texture`. Owner, 2026-12-24: "the single image
 source, plus a higher quality, color matched cliff texture used more sparingly
 for the steepest, near vertical walls".
 
-- Faces of 70 to 78 degrees and up, 4,000 m2 at least, never airport ground.
+- Faces of 70 to 78 degrees and up, never airport ground, on a cliff with
+  4,000 m2 of them at least. Pieces within 60 m of each other are one cliff:
+  gullies and ledges cut Billings' rim into 110 pieces, and only one was large
+  enough alone (owner, 2026-12-25: "we would want cliff textures because
+  there's steep cliffs"). Na Pali and Palermo gain 4 % and 0.03 %.
 - X-Plane's picture of steep rock, 150 m a repeat, in at most three colours
   taken from the tile's own photo round those faces, blended on each face.
   Planted rock where a fifth of the faces are green, bare rock elsewhere.

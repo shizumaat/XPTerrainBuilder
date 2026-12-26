@@ -257,6 +257,7 @@ _SHARED: tuple[str, ...] = (
     "O4_Scenery_Links",
     "O4_Scenery_Packs",
     "O4_Settings_Model",
+    "O4_Sharp_Ground",
     "O4_Step_Wait",
     "O4_Text_Files",
     "O4_Tile_Build_Log",

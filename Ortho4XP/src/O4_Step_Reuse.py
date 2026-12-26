@@ -430,7 +430,7 @@ def _inset_cifp_files(tile) -> list:
 
 #: Input keys added after records were cut: a record without one reads as
 #: equal (owner RULINGS 2026-11-13o -- a new key alone reruns no step).
-_KEYS_EQUAL_WHEN_ABSENT = ("inset_cifp", "patch_sidecars")
+_KEYS_EQUAL_WHEN_ABSENT = ("inset_cifp", "patch_sidecars", "sharp_ground")
 
 #: Input keys a step does not hand on: what it did with them is in its
 #: output files, and no later step reads them.
@@ -503,6 +503,11 @@ def _inputs(tile, step: str, previous_digest: str, osm_files=None,
         inputs["insets"] = _content(_CONTENT_KEYS["insets"](tile, osm_files))
         inputs["terrain_cut"] = _terrain_cut(tile)
         inputs["inset_cifp"] = _content(_inset_cifp_files(tile))
+        # The mesh step bakes the sharp ground too: new data reruns it,
+        # whatever the vector step wrote.
+        import O4_Sharp_Ground as SHARP
+        if os.path.exists(SHARP.index_path(tile)):
+            inputs["sharp_ground"] = _content([SHARP.index_path(tile)])
         # #2358: the rocks' mesh points are cut to the triangle cap.
         if os.path.exists(FNAMES.rock_heights_file(tile)):
             inputs["rock_points"] = repr(_setting(tile, "limit_tris"))
@@ -785,6 +790,10 @@ def stale_reason(tile, step: str) -> str | None:
         if retry:
             return "airport(s) left without a patch last time: " + \
                 ", ".join(retry[:4])
+        if step == "vector":
+            import O4_Sharp_Ground as SHARP
+            if SHARP.unanswered(tile):
+                return "1 m elevation of its cliffs did not answer last time"
         why = _changed_input(tile, step, doc, entry)
         if why:
             return why

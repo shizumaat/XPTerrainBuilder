@@ -85,6 +85,25 @@ def test_small_regions_stay_photo():
     assert len(lay.tris) == 0 and lay.dropped_regions == 1
 
 
+def test_a_broken_rim_counts_as_one_cliff():
+    (xyz, tris) = _wall_mesh()
+    for row in (4, 8):                  # two gullies: the wall in 3 pieces
+        xyz[row * 13:row * 13 + 13, 2] = 0.0
+        xyz[row * 13 + 7:row * 13 + 13, 2] = numpy.linspace(10.0, 60.0, 6)
+    land = numpy.ones(len(tris), bool)
+    centre = xyz[tris].mean(axis=1)
+    land &= (abs(centre[:, 1] - 120) > 30) & (abs(centre[:, 1] - 240) > 30)
+    (params, pick) = (dataclasses.replace(LOOSE, min_area_m2=0.0),
+                      lambda p: FACES.find_cliff_layout(xyz, tris, land, p))
+    pieces = pick(params).region_area
+    assert len(pieces) == 3
+    floor = dataclasses.replace(params, min_area_m2=0.9 * sum(pieces))
+    assert not pick(floor).region_area                       # each too small
+    assert not pick(dataclasses.replace(floor, join_m=30.0)).region_area
+    assert pick(dataclasses.replace(floor, join_m=100.0)).region_area \
+        == pieces
+
+
 def test_lab_round_trip():
     rgb = numpy.random.default_rng(1).integers(0, 256, (50, 3)).astype(
         numpy.uint8)

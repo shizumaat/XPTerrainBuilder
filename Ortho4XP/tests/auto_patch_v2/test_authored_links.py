@@ -571,3 +571,32 @@ def test_the_ground_under_a_station_at_the_end_of_a_track_is_at_its_walls(tmp_pa
         assert b.station[2] == off and np.allclose(pad_.z, 100.0)
         rec, = _tracks(got, {west: 0.0, own: -3.0}, lambda x, y: (y, x))
         assert rec["station"][2] == off
+
+
+@pytest.mark.parametrize("origin,limit,rows", [
+    ((60.0, 5.0), 1, [[0, 105.0]]), ((5.0, 5.0), 1, []), ((60.0, 5.0), 2, []),
+    ((60.0, 5.0), 9, [])])
+def test_a_model_off_our_map_over_it_is_written_at_the_height_we_took(origin, limit, rows):
+    """On our map the model stands on our ground, over none of it nothing of ours is under
+    it, and a limit since dropped holds nothing down: each stays on the ground.  Of two heights
+    one model was taken at the higher clears both; a row his structure moves keeps that."""
+    from types import SimpleNamespace
+
+    from auto_patch_v2.constraints.authored_ground import _assumed
+    from auto_patch_v2.model.planar import Edge, EdgeKind, Face, Vertex
+    ring = [(0.0, 0.0), (40.0, 0.0), (40.0, 10.0), (0.0, 10.0)]
+    pm = SimpleNamespace(
+        vertices={k: Vertex(k, p, (k, k), None, (0,)) for k, p in enumerate(ring)},
+        edges={k: Edge(k, k, (k + 1) % 4, 0, None, EdgeKind.BOUNDARY) for k in range(4)},
+        faces={0: Face(0, "service_road", "r", (0, 1, 2, 3), ())})
+
+    def deck(n, x):
+        return Shape("deck", -1, n, ((x, 0.0), (x + 30.0, 0.0), (x + 30.0, 10.0), (x, 10.0)),
+                     (110.0,) * 4, (110.0,) * 4, derived=True)
+    g = Ground("", "f", "", (deck(1, 30.0), deck(2, 50.0)), {NAME: DsfRows(
+        "s", 2, 0, {}, {1: ((1, 90.0),)})}, assumed=((NAME, (0, 1), *origin, 104.0, (limit,)),
+                                                    (NAME, (0,), *origin, 105.0, (limit,))))
+    got = _assumed(pm, g)
+    assert [q[1:] for q in got if q[1] == 0] == rows
+    entry = seat_rows(g, {1: 0.5}, assumed=got)["dsfs"][NAME]
+    assert entry["joined"] == [*rows, [1, 90.5]] and "moves" not in entry

@@ -588,6 +588,37 @@ def test_our_ground_stays_under_a_track_that_came_down(tmp_path, plain, cut):
     assert under_tracks(dataclasses.replace(ground, tracks=()), models, Dem(), law)[1] == ""
 
 
+@pytest.mark.parametrize("over", [None, 0.5])
+def test_a_model_whose_height_we_took_is_recorded_with_its_row(tmp_path, over):
+    """One model of three files, a glass pane that keeps nothing down among them, at the
+    survey at its origin and what its rows add; a row at a height of the file's, one turned
+    another way and one that keeps nothing of ours down are not of it."""
+    class Hill:
+        def z_many(self, x, y):
+            return np.where(np.asarray(x) > 25.0, 107.0, 100.0)
+    slabs = [(0, 0, 10, 10, 0.0), (0, 0, 60, 10, 6.0)]
+    for n in ("deck", "rail"):
+        model(tmp_path / f"{n}.obj", *slabs)
+    model(tmp_path / "pane.obj", (0, 0, 2, 2, 7.0))
+    row = "OBJECT {} 0 0 0" if over is None else f"OBJECT_AGL {{}} 0 0 {over} 0"
+    dump = "\n".join([*(f"OBJECT_DEF {n}.obj" for n in ("deck", "rail", "pane")),
+                      "OBJECT_MSL 0 0 0 106 0", *(row.format(k) for k in range(3)),
+                      row.format(2)[:-1] + "90"])
+    ground = Ground("", "", "", (), {}, outlines=())
+    got = undersides_of(str(tmp_path), {"a": dump}, ground, lambda lon, lat: (lon, lat), 5.0)
+    g = with_pads(ground, got, Hill())
+    assert {q[:2] for q in g.assumed} == {("a", (1, 2, 3))}
+    assert {q[2:5] for q in g.assumed} == {(0.0, 0.0, 100.0 + (over or 0.0))}
+    assert set(g.assumed[0][5]) <= {s.n for s in g.limits()}
+    # a car of it drives a path the converter laid on the terrain: it stays there, whole
+    (tmp_path / "pane_rt_0123456789.obj").write_bytes((tmp_path / "pane.obj").read_bytes())
+    train = undersides_of(str(tmp_path), {"a": dump.replace("pane.obj", "pane_rt_0123456789.obj")},
+                          ground, lambda lon, lat: (lon, lat), 5.0)
+    assert with_pads(ground, train, Hill()).assumed == ()
+    # (on flat ground only the slab of a row 0.5 m up is near it)
+    assert bool(with_pads(ground, got, Dem()).assumed) is (over is not None)
+
+
 def test_a_line_of_fences_alone_is_no_area_and_beside_a_body_it_changes_nothing(tmp_path):
     """KPHX 33.436725,-112.005223: barriers beside his ground, 2 m lower, had a pad at it;
     a line that closes on a hall stays on the hall's patch, its level and plan as they were."""

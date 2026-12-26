@@ -1415,7 +1415,8 @@ def check_dsfs(ground: Ground, pack_root: str) -> None:
 
 def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
               alone: "_t.Mapping[int, float] | None" = None,
-              tracks: _t.Sequence[_t.Mapping] = ()) -> dict:
+              tracks: _t.Sequence[_t.Mapping] = (),
+              assumed: _t.Iterable[_t.Sequence] = ()) -> dict:
     """What the rebake plan carries (``model/rebake.RebakePlan.
     authored_ground``): per DSF its sha256, its row counts, the runs of rows
     at a fixed height that move, each with its structure's shift, and the rows
@@ -1426,7 +1427,9 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
     move, its rows and its axes there; such a row, and that of what stands on it, moves
     as the lowest point of the model does, the rest is in its file
     (:func:`bent_splits`).  ``moves``, with such a track: how far each row of ``joined``
-    stands off its author's height (:func:`moves_of`)."""
+    stands off its author's height (:func:`moves_of`).  ``assumed``: the rows that state
+    no height, each at the one we took for it (that record's), among ``joined`` where no
+    structure moves it."""
     said, shifts = shift_digest(shifts), {**shifts, **(alone or {})}
     # (dsf, row) -> its own move; per DSF the grids
     of: dict[tuple[str, int], float] = {}
@@ -1443,6 +1446,15 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
                 b.cells, q["moves_mm"]].tolist(), "rows": list(p.rows),
             "own": of[p.dsf, p.rows[0]], "axes": [round(v, 6) for v in b.axes]})
 
+    def joined(name: str, d) -> list[tuple[int, float, float]]:
+        """``(row, height, its move)`` of the rows over the ground that get a height."""
+        out = {r: (h, 0.0) for dsf, r, h in assumed if dsf == name}
+        for k, rows in d.joined.items():
+            for r, h in rows:
+                move = of.get((name, r), float(shifts[k]))
+                out[r] = round(h + move, 4), move
+        return sorted((r, *q) for r, q in out.items())
+
     def runs(name: str, k: int, a: int, b: int):
         """The rows ``a`` to ``b`` by the shift of the structure ``k``, but
         those with a move of their own."""
@@ -1453,11 +1465,9 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
         name: {"sha256": d.sha256, "rows": d.rows, "msl_rows": d.msl_rows,
                "runs": sorted(q for k, rs in d.fixed.items() for a, b in rs
                               for q in runs(name, k, a, b)),
-               "joined": sorted([r, round(h + of.get((name, r), float(shifts[k])), 4)]
-                                for k, rows in d.joined.items() for r, h in rows),
-               **({"moves": sorted([r, of.get((name, r), float(shifts[k]))]
-                                   for k, rows in d.joined.items() for r, _h in rows)}
-                  if tracks else {}), **({"bends": bends[name]} if name in bends else {})}
+               "joined": [[r, h] for r, h, _move in joined(name, d)],
+               **({"moves": [[r, move] for r, _h, move in joined(name, d)]} if tracks else {}),
+               **({"bends": bends[name]} if name in bends else {})}
         for name, d in sorted(ground.objects.items())}}
 
 

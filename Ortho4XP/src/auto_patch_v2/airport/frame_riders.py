@@ -51,12 +51,12 @@ from __future__ import annotations
 import dataclasses as _dc
 import math
 import os
-import re
 import typing as _t
 
 import numpy as np
 
 from ..geom.place_matrix import authored_ll, ll_authored
+from .dsf_rows import ON_TERRAIN
 
 __all__ = ["frame_rider_seats", "FRAME_RIDER", "MOVE_MIN_M", "DECK_RIDER",
            "frame_moves", "rider_seats", "over_objects", "PATH_RIDER", "path_seats",
@@ -351,8 +351,6 @@ def rider_seats(rows: _t.Sequence[_t.Any], candidates: _t.Iterable[int],
 
 #: the ``MslSeat.why`` of a row set down on the track its path runs on
 PATH_RIDER = "path_rider"
-#: the converter's copy of a moving model with its path on X-Plane's terrain
-_ON_TERRAIN = re.compile(r"_rt_[0-9a-f]{10}(?=\.obj$)")
 #: places read along a path, and across it (half a car's width each side)
 _PATH_PLACES, _PATH_ACROSS_M = 200, (-1.5, -0.75, 0.0, 0.75, 1.5)
 #: only where a path runs level does its height over a track say nothing of how
@@ -464,7 +462,7 @@ def path_seats(seats: _t.Sequence[_t.Any], root: str,
         return os.path.join(root, *res.replace("\\", "/").split("/"))
     out, lost = list(seats), 0
     for i, m in enumerate(out):
-        his = _ON_TERRAIN.sub("", m.resource)
+        his = ON_TERRAIN.sub("", m.resource)
         if his != m.resource:
             if os.path.isfile(full(his)):
                 out[i] = _dc.replace(m, new_resource=his)

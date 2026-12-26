@@ -29,11 +29,12 @@ import numpy as np
 import shapely
 from shapely.strtree import STRtree
 
-from ..model.frame import XY
-from . import obj8 as _obj8
+from .place_matrix import placement_matrix
 
 __all__ = ["FaceHit", "cut_triangles", "read_outline", "shown_face"]
 
+#: a plan point (frame metres)
+XY = tuple[float, float]
 #: two drawn edges this close are one edge (OBJ text precision, T-cracks)
 TOUCH_M = 0.01
 
@@ -195,7 +196,7 @@ def cut_triangles(objects: _t.Iterable, cache, law, near,
         g = cache.geometry(o.resolved)
         if g is None or not len(g.solid):
             continue
-        a, b, d, e, xo, yo = _obj8.placement_affine(o.xy, o.heading_deg)
+        a, b, d, e, xo, yo = placement_matrix(o.xy, o.heading_deg)
         v = g.vertices
         p = np.stack([a * v[:, 0] + b * v[:, 2] + xo, d * v[:, 0] + e * v[:, 2] + yo,
                       float((zeros or {}).get(str(o.id), o.base_z)) + v[:, 1]], axis=1)[g.solid]

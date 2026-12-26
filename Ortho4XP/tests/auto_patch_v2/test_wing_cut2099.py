@@ -353,7 +353,7 @@ def test_a_wings_walls_are_read_where_its_group_seats_it(monkeypatch):
 
     import numpy as np
     import test_deck_trench2072 as T
-    from auto_patch_v2.airport.cut_faces import cut_triangles
+    from auto_patch_v2.geom.cut_faces import cut_triangles
     from auto_patch_v2.model.structures import DeckBridge
     from auto_patch_v2.planar import walled_cuts as WC
     from auto_patch_v2.planar import wing_cut as W

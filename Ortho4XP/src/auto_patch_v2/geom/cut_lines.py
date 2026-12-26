@@ -1,6 +1,6 @@
 """THE TWO LINES OF A WALLED CUT EDGE (#2356; spec ``wall-cut-20261201.md``
 section 3, owner RULINGS 2026-12-01b), from the wall reader's stations
-(``airport/cut_faces``):
+(``geom/cut_faces``):
 
 * ``face``  the foot of the face the pack draws;
 * ``low``   ``s`` behind it: where the cut's floor ends;
@@ -25,7 +25,7 @@ from shapely.geometry import LineString, Point
 from shapely.geometry.polygon import orient
 from shapely.ops import substring
 
-from ..airport.cut_faces import (
+from .cut_faces import (
     TOUCH_M,
     FaceHit,
     _outline_stations,
@@ -33,8 +33,8 @@ from ..airport.cut_faces import (
     read_outline,
     shown_face,
 )
-from ..geom.dsf_cell import cell_diagonal_m
-from ..model.structures import CutFace
+from .dsf_cell import cell_diagonal_m
+from .wall_lines import CutFace
 
 __all__ = ["cut_faces", "note", "strip_faces"]
 
@@ -275,7 +275,7 @@ def _proud(a: _Run, r: _Run, b: _Run, rim: LineString) -> bool:
 def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach: float,
                 least_m: float = 0.0, bare_m: float | None = None) -> list[CutFace]:
     """The walled stretches of the outline ``ring`` (counter-clockwise; open),
-    one :class:`~model.structures.CutFace` per chain of stations; a run under
+    one :class:`CutFace` per chain of stations; a run under
     ``least_m`` long is no wall of it; ``bare_m``: :func:`_flush`."""
     n = len(hits)
     closed = all(hits)
@@ -425,11 +425,11 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     cut's own floor per place), read off every placement's solids (module
     doc); the outline counter-clockwise and open, the faces' ``t0`` / ``t1``
     along it.  ``ground``: the outside ground (the DEM); ``zeros``:
-    ``airport/cut_faces.cut_triangles``; ``depth_m``: how far inside the
+    ``geom/cut_faces.cut_triangles``; ``depth_m``: how far inside the
     outline a wall's face is read (a wall's greatest thickness); ``least_m``:
     ``bare_m``: :func:`_face_chains`; ``roof`` (geometry): what stands over
     the ground there, so every wall's top reaches it; ``within`` / ``drawn_floor`` /
-    ``inside_m`` / ``own`` / ``wrong``: ``airport/cut_faces``."""
+    ``inside_m`` / ``own`` / ``wrong``: ``geom/cut_faces``."""
     ob, cutout = law.tables.structures.tunnel.object, law.tables.structures.cutout
     depth = float(ob.wall_face_max_thickness_m if depth_m is None else depth_m)
     reach = float(cutout.ring_floor_m)
@@ -455,7 +455,7 @@ def strip_faces(ring: _t.Sequence, upper: _t.Sequence, lower: _t.Callable, tris,
     that ground to its wall)``: ``ring`` its outline
     (open; the levels on its RIGHT), ``upper`` per edge the two heights of the higher
     level there (``None``: the lower one's own edge), ``lower`` that one's height beside a
-    point; ``tris`` the upright faces the models draw (``airport/cut_faces``), looked for
+    point; ``tris`` the upright faces the models draw (``geom/cut_faces``), looked for
     half a wall ``thick_m`` and a lattice step either way."""
     hits: list = []
     ways: list[tuple] = []

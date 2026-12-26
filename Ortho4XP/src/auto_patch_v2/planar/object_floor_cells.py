@@ -55,6 +55,7 @@ from ..geom.authored_ground import NEAR_M, PAD_ROLE, ROLE_OF, STEP_M, ground_fit
 from ..geom.fixed_overlay import fixed_difference
 from ..geom.parts import areal_part, densified_parts, line_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
+from ..geom.valid_area import valid_area
 from ..geom.vector import unit_vector
 from ..law.tables import ground_fit_figures, is_rigid_role, road_terrain_cap, role_side, storey_m
 from ..model.planar import ROAD_ROLES
@@ -302,8 +303,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     new += [("retaining_wall", FLOOR_WALL_REF + floors[int(i[0])].id[len(FLOOR_REF):], q)
             for p, i in zip(foot, beside, strict=True) if len(i) for q in _parts(p)]
     # (the pavement on a deck the file states is the deck's: his floor runs under it)
-    knife = unary_union([own, decks, sides, *(s.polygon for s in g.of("deck")), *foot]
-                        ).buffer(0.0)
+    knife = valid_area(unary_union([own, decks, sides, *(s.polygon for s in g.of("deck")), *foot]))
     if deriving():
         flush = {f.id for f, (s, _k, _q) in zip(floors, plans, strict=False) if not g.on_road(s)}
         floors = [f for f in floors if f.id in flush]
@@ -314,7 +314,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
             (cells, polys, runway), law, band, notes, to_ll)
         new += road_cells
         floors += roads
-        knife = unary_union([knife, limited]).buffer(0.0)
+        knife = valid_area(unary_union([knife, limited]))
         floors = _open_edges(floors, knife, unary_union(
             [*polys, shared, *(shapely.Polygon(q.exterior) for r, _i, q in new
                                if r == "retaining_wall")]), airport.dem, law, notes)

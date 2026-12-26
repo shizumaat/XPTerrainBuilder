@@ -829,6 +829,7 @@ def serve(stdin: TextIO, stdout: TextIO, owns_process: bool = False) -> None:
         session = EngineSession(version=_ortho4xp_version())
         session.app_driven = True       # the peer of this pipe is an app
         if owns_process:
+            PROC.give_children_no_input()
             _install_terminate_signal_handler(session)
             _start_parent_death_watchdog(session)
             # The app's edit-cache session (O4_Edit_Cache): keyed by the

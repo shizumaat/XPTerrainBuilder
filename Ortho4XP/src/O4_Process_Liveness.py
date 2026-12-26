@@ -18,6 +18,7 @@ then INTERNALERRORed the loadgroup scheduler.
 ``None`` when it cannot (permission, platform API absent).
 :func:`identity` / :func:`alive` say WHICH process holds a pid (its start
 time), so a recycled number is never taken for its earlier holder (#570).
+:func:`give_children_no_input` lets a process that reads commands start others.
 Top-level imports only (PyInstaller sees them).
 """
 
@@ -110,8 +111,29 @@ def _kernel32():
         ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p,
         ctypes.POINTER(ctypes.c_uint32))
     k32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    k32.SetStdHandle.argtypes = (ctypes.c_uint32, ctypes.c_void_p)
+    k32.SetStdHandle.restype = ctypes.c_int
     _K32.append(k32)
     return k32
+
+
+def give_children_no_input() -> None:
+    """Processes started from here on get an empty standard input, not this
+    process's own.  For an engine that waits for commands on a pipe: on
+    Windows a child is given that same pipe, and its Python stops at start,
+    asking what the pipe is, until the engine's own read of it returns -- so
+    a worker did not start before the next command came, and a build that
+    waited for the worker stood still (CYXY on the Windows CI, 2026-12-26).
+    This process reads on through the handle its ``sys.stdin`` already holds.
+    Nothing to do elsewhere: a POSIX child does not wait on a pipe it only
+    inherits."""
+    if not _WINDOWS:
+        return
+    import msvcrt
+    empty = os.open(os.devnull, os.O_RDONLY)     # open for the process's life
+    if not _kernel32().SetStdHandle(                         # STD_INPUT_HANDLE
+            0xFFFFFFF6, msvcrt.get_osfhandle(empty)):  # type: ignore[attr-defined]
+        os.close(empty)
 
 
 def _windows_identity(pid: int) -> tuple | None:

@@ -36,18 +36,20 @@ from ..geom.fixed_overlay import canonical_union
 from ..geom.authored_ground import (
     NEAR_M,
     SLOPE,
+    SQUARE,
     STEP_M,
     Deck,
     DsfRows,
     Ground,
     Shape,
+    ground_fit,
     on_triangles,
 )
 from ..geom.deck_end_edge import end_edge
 from ..geom.parts import hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rectangle_axes
-from ..law.tables import storey_m
+from ..law.tables import ground_fit_figures, storey_m
 from ..model.airport import Building
 from ..model.placement import (
     KIND_MSL,
@@ -1053,10 +1055,8 @@ def on_ramps(ground: Ground, models: "Models", osm_ways, law) -> tuple[Ground, s
     band = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     roads = [ln for ln, _w in low_roads(osm_ways, law)]
     for p in ground.placed:
-        got = [v[f] for v, f in (models.faces(p.dsf, r, p.z) for r in p.rows) if len(f)]
-        t = np.concatenate(got) if got else np.zeros((0, 3, 3))
-        n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-        up = np.abs(n[:, 2]) / np.maximum(np.linalg.norm(n, axis=1), 1e-9)
+        t, up = _drawn(models, p)
+        up = np.abs(up)
         t, tilted = t[up > _RAMP], (up < _EVEN)[up > _RAMP]
         ramps = [q for q in _joined(t[tilted]) if good(q)]
         doubles += [(p.group, *q) for a, b in itertools.combinations(ramps, 2)
@@ -1089,6 +1089,93 @@ def on_ramps(ground: Ground, models: "Models", osm_ways, law) -> tuple[Ground, s
                        between=ground.between | {s.key for s in new}), (
         f"{sum(s.polygon.area for s in new):.0f} m2 of our ground are at the {len(whole)} double "
         "ramp(s) with their landing the pack draws to its garages")
+
+
+def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
+    """``(ground, its log line)``: A SLOPING SOLID OF A COMPLEX THAT LIES ON GROUND IS A
+    BANK OF HIS (the owner on KPHX, 2026-12-25: "below grade with a sort of box around it
+    and embankments on either side"): joined faces of one model open to the sky, with no
+    underside (a deck has one; a slope inside a garage has a floor over it), whose upper
+    edge lies on the survey at the height the complex will stand at and whose foot does
+    not: the side of a cut. Our ground there is that surface, ``STEP_M`` under it, but
+    where he shaped it himself. A heap or a roof has no such edge. MEASURED KPHX
+    33.435580,-112.026070: with no ground of his under
+    it, the lot ran down over the bank to the road in the trench, 3.26 m under it."""
+    his = {s.structure for s in ground.ground() if s.n not in ground.added}
+    fit = {k: d for k, (d, spread) in ground_fit(
+        ground, dem, **ground_fit_figures(law)).items() if k in his and np.isfinite(spread)}
+    own = canonical_union([s.polygon for s in ground.ground() if s.n not in ground.added])
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    band = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    models.read((p.dsf, p.rows) for p in ground.placed)
+    new, n = [], max((s.n for s in ground.shapes), default=0)
+    for p in (p for p in ground.placed if p.group in fit):
+        t, up = _drawn(models, p)
+        for q in _joined(t[(up > SQUARE) & (up < _EVEN)]):
+            if np.ptp(q[..., 0]) * np.ptp(q[..., 1]) < _RAMP_M2 or not _is_bank(
+                    q, plan := _plan_of(q), t[abs(up) > SQUARE], up[abs(up) > SQUARE],
+                    lambda xy, up=fit[p.group]: dem.z_many(*xy.T) - up, level):
+                continue
+            for part in hole_free_parts(shapely.difference(plan, own), 1.0):
+                for floor in hole_free_parts(_off_low_ground(
+                        part, q, ground.ground(), band), 1.0):
+                    n += 1
+                    new.append(_on_faces(Shape(
+                        "floor", p.group, n, (), cls="bank", model=True), floor, q))
+            own = canonical_union([own, plan])
+    if not new:
+        return ground, ""
+    return _dc.replace(ground, shapes=(*new, *ground.shapes)), (
+        f"authored_bank: {sum(s.polygon.area for s in new):.0f} m2 of our ground lie under "
+        f"the banks his models draw, in {len(new)} piece(s)")
+
+
+def _is_bank(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray, survey: _t.Callable,
+             level: float) -> bool:
+    """Whether the joined faces ``q`` (their ``plan``) are a bank of :func:`on_banks`: of
+    the ``faces`` of their model (how far each looks ``up``) none over them and none seen
+    from below under them, an upper edge along the most of their length within ``level``
+    of the ``survey``, and a foot that is not."""
+    if plan.area < _RAMP_M2:
+        return False
+    near = shapely.intersects(plan, shapely.polygons(faces[:, :, :2]))
+    faces, up = faces[near], up[near]
+    over = faces[:, :, 2].mean(1) - on_triangles(q, faces[:, :, :2].mean(1))
+    hides = faces[(over > _EDGE_M) | (up < 0.0) & (over <= STEP_M)]
+    if _plan_of(hides).intersection(plan).area > (1.0 - _COVER) * plan.area:
+        return False
+    a, b, out = _rim(plan)
+    mid, long = 0.5 * (a + b), np.hypot(*(b - a).T)
+    n = _normals(q)[shapely.STRtree(shapely.polygons(q[:, :, :2])).nearest(shapely.points(mid))]
+    rises = -(np.sign(n[:, 2:]) * n[:, :2] * out).sum(1) / np.maximum(np.hypot(*n[:, :2].T), 1e-9)
+    on = abs(survey(mid) - on_triangles(q, mid)) <= level
+    top, foot = rises > SQUARE, rises < -SQUARE
+    return bool(2.0 * long[top].sum() > rectangle_axes(plan)[1]
+                and 2.0 * long[top & on].sum() > long[top].sum()
+                and 2.0 * long[foot & on].sum() < long[foot].sum())
+
+
+def _drawn(models: "Models", p) -> tuple[np.ndarray, np.ndarray]:
+    """``(faces, how far each looks up)`` of the model ``p`` as placed: 1 level and seen
+    from above, -1 from below (a face drawn runs clockwise seen from its front)."""
+    got = [v[f] for v, f in (models.faces(p.dsf, r, p.z) for r in p.rows) if len(f)]
+    t = np.concatenate(got) if got else np.zeros((0, 3, 3))
+    return t, -_normals(t)[:, 2]
+
+
+def _normals(t: np.ndarray) -> np.ndarray:
+    """The unit normals of the faces ``t``."""
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    return n / np.maximum(np.linalg.norm(n, axis=1), 1e-9)[:, None]
+
+
+def _rim(plan) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(from, to, outward)`` of the outer edge of ``plan``, a metre at a time."""
+    xy = [shapely.get_coordinates(shapely.segmentize(shapely.geometry.polygon.orient(
+        q).exterior, 1.0)) for q in shapely.get_parts(plan)]
+    a, b = np.concatenate([q[:-1] for q in xy]), np.concatenate([q[1:] for q in xy])
+    d = b - a
+    return a, b, np.c_[d[:, 1], -d[:, 0]] / np.hypot(*d.T)[:, None]
 
 
 def _ramp_test(ground: Ground, models: "Models", law) -> _t.Callable:
@@ -1149,10 +1236,9 @@ def _off_low_ground(plan, faces: np.ndarray, here, band: float):
     """``plan`` less ``band`` along ground (the shapes ``here``) that lies lower than its
     surface ``faces``: a step between two levels is cut into the lower one, so it
     stands under the drawn ramp there and not in front of its wall."""
-    xy = shapely.get_coordinates(shapely.segmentize(
-        shapely.geometry.polygon.orient(plan).exterior, 1.0))
-    mid, d = 0.5 * (xy[1:] + xy[:-1]), np.diff(xy, axis=0)
-    past = mid + 0.5 * band * np.c_[d[:, 1], -d[:, 0]] / np.hypot(*d.T)[:, None]
+    a, b, out = _rim(plan)
+    mid = 0.5 * (a + b)
+    past = mid + 0.5 * band * out
     at, on = shapely.STRtree([s.polygon for s in here]).query(shapely.points(past), "within")
     z, beside = on_triangles(faces, mid), np.full(len(mid), np.inf)
     for k in np.unique(on)[::-1]:               # (the first of them is the ground there)
@@ -1160,7 +1246,7 @@ def _off_low_ground(plan, faces: np.ndarray, here, band: float):
         beside[i] = here[k].at(past[i])
     low = beside < z - _EDGE_M
     return shapely.difference(plan, shapely.union_all(shapely.buffer(shapely.linestrings(
-        np.stack([xy[:-1], xy[1:]], axis=1)[low]), band, cap_style="square", join_style="mitre")))
+        np.stack([a, b], axis=1)[low]), band, cap_style="square", join_style="mitre")))
 
 
 def _joined(t: np.ndarray) -> list[np.ndarray]:

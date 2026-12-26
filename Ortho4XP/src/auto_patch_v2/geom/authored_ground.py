@@ -127,7 +127,8 @@ class Shape:
     #: alone (:meth:`Ground.limits`), never his ground, deck or wall
     derived: bool = False
     #: a floor the converter took from a model the pack draws as ground (a
-    #: terrace; ``source: "model"``), not a shape the author made
+    #: terrace; ``source: "model"``), or we did (``airport/authored_ground.on_banks``),
+    #: not a shape the author made
     model: bool = False
     #: the tool he drew it with (``flatten`` one level, ``ribbon`` a line with
     #: a width and a height per point, ``heightmap`` a grid along a line), the
@@ -763,12 +764,13 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     What meets the airside is read there alone: the touch points set the height.
     A bridge: where its ends meet the survey (:func:`_ends_terrain`).  Never a
     landing of ours: it takes his height, and would hide the edge it is laid at
-    (MEASURED KPHX: the whole east bridge 0.35 m lower).
+    (MEASURED KPHX: the whole east bridge 0.35 m lower); nor what a model of his draws
+    (:attr:`Shape.model`): that was found by this fit.
     The spread is infinite where nothing could be read.  The figures are the law's
     (``law.tables.ground_fit_figures``)."""
     by: dict[int, list] = {}
     for s in g.shapes:
-        if s.z and not s.derived and s.n not in g.landings:
+        if s.z and not s.derived and not s.model and s.n not in g.landings:
             by.setdefault(s.structure, []).append(s)
     out = {}
 

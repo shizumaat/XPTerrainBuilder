@@ -863,8 +863,9 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
             got, line_ = _undersides.among(
                 _undersides.on_roads(got, osm_ways, dem_, law_), models, dem_, law_)
             got, ramps = _authored.on_ramps(got, models, osm_ways, law_)
+            got, banks_ = _authored.on_banks(got, models, dem_, law_)
             got, track_ = _undersides.under_tracks(got, models, dem_, law_, pavements)
-            return got, (*lines, *filter(None, (line_, ramps, track_)))
+            return got, (*lines, *filter(None, (line_, ramps, banks_, track_)))
         ground, said = derive(law, dem) if kept is None else kept(
             "authored_ground", sel, dem, lambda: _links.reads(
                 ground, sel.root, texts, frame, osm_ways, ways, pavements), derive)

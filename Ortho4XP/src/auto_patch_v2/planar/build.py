@@ -342,12 +342,12 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
                    ) -> tuple[Airport, Classification, list, tuple, list[str]]:
     """``(airport, classification, floors, walled cuts, notes)`` of a pack that
     ships its ground (``airport/authored_ground``, owner 2026-12-20): the file's
-    floors, pads and walls, none under his ``bridges``; its walls act on the
-    full map alone."""
+    floors, pads and walls, none under his ``bridges``; its walls, and the banks his
+    models draw, act on the full map alone."""
     from ..model.stage_one import deriving
     notes: list[str] = []
-    airport = _dc.replace(airport, authored_ground=at_objects(
-        airport, classification.cells, law, notes))
+    ground = at_objects(airport, classification.cells, law, notes)
+    airport = _dc.replace(airport, authored_ground=ground if deriving() else ground.banked())
     airport = _dc.replace(airport, retaining_walls=(
         () if deriving() else airport.authored_ground.retaining))
     if airport.retaining_walls:     # (a road is on one side of a wall, as everywhere)

@@ -1007,6 +1007,69 @@ def test_our_ground_is_the_double_ramp_the_pack_draws_to_a_garage(why, kept):
         assert not got.limits()                 # (the surface is our ground now, no limit)
 
 
+@pytest.mark.parametrize("why, bank", [
+    ("a wedge beside his floor", True), ("a wedge, a wall at its foot", True),
+    ("his own ground under it", False),
+    ("an underside", False), ("a floor of the garage over it", False),
+    ("a roof, no edge on the ground", False),
+    ("a heap, its foot on the ground", False), ("no ground of his in the complex", False),
+    ("level", False)])
+def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank):
+    """KPHX, the Sky Train west of Terminal 3 (owner, 2026-12-25: "below grade with a sort
+    of box around it and embankments on either side"): his floor 4 m down between walls,
+    beside it a bank his model draws from 2 m down up to the lot."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape, ground_fit
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import ground_fit_figures
+
+    def quad(y0, y1, z0, z1, up=True):
+        a, b, c, d = (0.0, y0, z0), (60.0, y0, z0), (60.0, y1, z1), (0.0, y1, z1)
+        return [(a, c, b), (a, d, c)] if up else [(a, b, c), (a, c, d)]
+    faces = {"roof": quad(10.0, 18.0, 4.0, 6.0), "level": quad(10.0, 18.0, 0.0, 0.0),
+             "heap": quad(10.0, 18.0, 0.0, 3.0) + quad(18.0, 26.0, 3.0, 0.0)}.get(
+                 why.split(",")[0].split()[-1], quad(10.0, 18.0, -2.0, 0.0))
+    if "underside" in why:
+        faces += quad(10.0, 18.0, -2.3, -0.3, up=False)
+    if "garage" in why:
+        faces += quad(5.0, 30.0, 3.0, 3.0)
+    faces = np.array(faces)
+    foot = np.array([(0.0, 9.9, 60.0, 9.9, FIELD + 7.0 + low, FIELD + 7.0 - 1.9)
+                     for low in ([-6.0] if "wall" in why else [])]).reshape(-1, 6)
+    models = N(read=lambda of: None, walls=lambda of, tall: foot, faces=lambda dsf, r, zero: (
+        faces.reshape(-1, 3) + [0.0, 0.0, zero], np.arange(faces.size // 3).reshape(-1, 3)))
+
+    def box(n, y0, y1, z, cls):
+        return Shape("floor", 1, n, ((0.0, y0), (60.0, y0), (60.0, y1), (0.0, y1)),
+                     (z,) * 4, cls=cls)
+    # (he drew it all 7 m over the survey: his yard's edge says where it will stand)
+    g = Ground("", "", "", (box(1, -40.0, -10.0, FIELD + 7.0, "level pad"), box(
+        2, -5.0, 18.0 if "under it" in why else 8.0, FIELD + 3.0, "cut")), {}, placed=(Placed(
+            "a", (0,), "rail.obj", 0.0, 0.0, (0.0, 0.0), FIELD + 7.0, 0.0, 60.0, (0.0, 0.0),
+            0.0, True, 0.0, "fixed", 2 if "in the complex" in why else 1),))
+    law, survey = Law.for_airport(ICAO), N(z_many=lambda x, y: np.full(len(x), FIELD))
+    got, line = AG.on_banks(g, models, survey, law)
+    assert bool(line) == bank and (got is g) == (not bank)
+    if bank:
+        assert got.shapes == g.shapes           # (nothing before the full map sees one)
+        got = got.banked()
+        s, *walls = got.shapes[:-2]
+        assert (s.kind, s.cls, s.structure, got.on_road(s)) == ("floor", "bank", 1, True)
+        assert s.at([(30.0, 11.0), (30.0, 14.0), (30.0, 17.9)]) == pytest.approx(
+            FIELD + 7.0 - 0.05 + np.array([-1.75, -1.0, -0.025]), abs=0.02)
+        assert s.polygon.area == pytest.approx(60.0 * 8.0, rel=0.02)
+        assert [w.kind for w in walls] == ["wall"] * ("wall" in why)
+        for w in walls:                         # (its low side is the trench's)
+            assert w.line.length == pytest.approx(60.0, abs=0.5)
+            assert np.array(w.z) == pytest.approx(FIELD + 5.0 - 0.05, abs=0.02)
+            assert np.array(w.z2) == pytest.approx(w.z, abs=0.02)
+            assert w.low_strip(1.0).centroid.y == pytest.approx(9.45, abs=0.1)
+        # (what the complex stands at is found without it)
+        figures = ground_fit_figures(law)
+        assert ground_fit(got, survey, **figures) == ground_fit(g, survey, **figures)
+
+
 @pytest.mark.parametrize("why, walled", [
     ("a storey down", 0.0), ("a storey down, a low road", 1.0), ("half a storey down", 0.0),
     ("a storey up", 0.0), ("a storey up, a low road", 1.0), ("his own", 0.0),
@@ -1045,7 +1108,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
         FIELD if why.endswith("street") or "between" in why else z,) * 2, meets="airside")
     of = {"contact": [] if "no contact" in why else [kept]}
     g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
-          landings=(), bridge_ends=(),
+          landings=(), banks=(), bridge_ends=(),
           roads={3} if "road" in why and "up" not in why and not why.endswith("alone") else (),
           retaining=(
               N(poly=shapely.box(39.75, 0.0, 40.25, 8.0)),) * ("model" in why),
@@ -1254,7 +1317,7 @@ def test_walls_that_end_by_one_another_make_one_line():
     z = (FIELD - 5.0,) * 4
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
-    g = N(added={3}, roads=(), outlines=(), landings=(), between=(),
+    g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), between=(),
           on_road=lambda *_s: False, shut=None,
           retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
@@ -1487,7 +1550,7 @@ def test_a_street_beside_a_slab_takes_the_margin_of_its_pad(why, want):
     line = ((50.0, -20.0), (50.0, 20.0)) if "into" in why else ((-20.0, -1.0), (120.0, -1.0))
     met = Shape("contact", 1, 4, ((0.0, 40.0), (0.0, 45.0)), (
         106.0 if "down" in why else 100.0,) * 2, meets="airside")
-    g = N(outlines=(slab,), landings=(), added=frozenset(),
+    g = N(outlines=(slab,), landings=(), banks=(), added=frozenset(),
           on_road=lambda _s: False, ground=lambda: [s],
           of=lambda _k: [met], shapes=(s, met), placed=(), bridges=(), moving=lambda: (1,))
     ap = N(osm_ways=(N(id=-1, points=line, tags={"highway": "service"}),),

@@ -59,6 +59,7 @@ from ..law.tables import (
 )
 from ..model.airport import Airport
 from ..model.constraints import Band, Pin, Row, Source
+from ..model.deck_withheld import FILL_MARK
 from ..model.planar import PlanarMap, plateau_block_of, stood
 from ..model.platform import datum_vertices, stage_air_vertices
 from ..model.structures import (
@@ -200,7 +201,10 @@ def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
                  order: list[str], law_clearance: float) -> tuple[set[int], list[Row]]:
     """The vertices airside pavement keeps at a pack's authored ground, and the
     floors a pad of ours sets the apron's.  Kept: those inside a deck the file
-    states, where the pavement is the deck's top; and those off his standing
+    states, where the pavement is the deck's top; those on the fill of a withheld
+    deck (``FILL_MARK``, stage 1's map: the bridge's two ends alone state its height;
+    MEASURED KPHX 33.43613,-111.99260: his ground under it held 3 of them 5.8 m down);
+    and those off his standing
     objects, where a ramp of his that runs along the apron meets the apron's
     own surface (owner RULINGS 2026-12-21d: beyond them the pavement is
     ours), or where all of his that meets it is a road's, a cut's or a bank's
@@ -237,7 +241,8 @@ def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
     vs = list(air)
     tree = shapely.STRtree(shapely.points([planar.vertices[v].xy for v in vs]))
     kept = {vs[int(k)] for s in g.of("deck") for k in tree.query(
-        s.polygon, predicate="intersects")}
+        s.polygon, predicate="intersects")} | {v for v in vs if any(
+            FILL_MARK in planar.faces[f].ref for f in planar.vertices[v].incident_faces)}
     if g.outlines is None:
         return kept, []
     reach = float(law.tables.structures.building_pad.author_object_pad_m)

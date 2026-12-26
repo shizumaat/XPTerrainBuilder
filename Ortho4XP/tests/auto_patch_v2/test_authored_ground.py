@@ -2344,7 +2344,8 @@ def _under_a_bridge(world, *shapes):
 def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
     """The first solve has no bridge: pavement stands in for it.  The ground he drew
     under it goes past its sides (MEASURED KPHX: 12 points of the pavement held 5.9 m
-    down), and no height of it is stated there; the two ends are."""
+    down), and no height of it is stated there, nor of a pad of his along its side
+    (KPHX 33.43613,-111.99260: three points 5.8 m down); the two ends are."""
     from auto_patch_v2.classify import Classification
     from auto_patch_v2.classify.roles import Cell
     from auto_patch_v2.constraints import generate
@@ -2355,8 +2356,9 @@ def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
     from auto_patch_v2.solve.design_roles import airside_stage_vertices
     from auto_patch_v2.solve.design_stage import FILL_MARK, stage_one_entry
     law = Law.for_airport(ICAO)
-    ap = _under_a_bridge(world, Shape("pad", 7, 0, _box(-4, 5, 44, 15), (50.0,) * 4,
-                                      cls="level pad"))
+    ap = _under_a_bridge(world, *(
+        Shape("pad", 7, n, _box(*box), (50.0,) * 4, cls="level pad")
+        for n, box in enumerate(((-4, 5, 44, 15), (-20, 25, 0, 40)))))
     cl = Classification((
         Cell(0, "primary_parallel", "A", _box(0, -60, 40, 120), (), 3, "D", "airside",
              "taxiway", {}),
@@ -2369,8 +2371,11 @@ def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
         pm, _stats = planar_build(ap, cl, law)
         cs, _counts, _walls = generate(pm, law, ap)
     air = airside_stage_vertices(pm, law)
-    assert any(FILL_MARK in f.ref and set(pm.ring_vertices(f.ring)) <= air
-               for f in pm.faces.values())
+    (fill,) = (set(pm.ring_vertices(f.ring)) for f in pm.faces.values() if FILL_MARK in f.ref)
+    his = {v for f in pm.faces.values() if f.ref.startswith("object_floor:")
+           for v in pm.ring_vertices(f.ring)}
+    pinned = {p.v for p in cs.pins}
+    assert fill <= air and fill & his and his - fill <= pinned and not fill & pinned
     assert stage_one_entry(pm, cs, law, air) == []
 
 

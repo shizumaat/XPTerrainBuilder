@@ -97,3 +97,15 @@ def test_a_difference_geos_refuses_on_the_grid_is_taken_in_full_precision(monkey
     got = fixed_overlay.fixed_difference(a, b)
     assert got.is_valid and got.geom_type == "Polygon"
     assert got.symmetric_difference(want).area < 1e-9
+
+
+def test_a_ribbon_is_cut_by_a_set_back_that_nests_in_itself():
+    """KTUS: a pad's mitred set-back came back with a shell inside a shell,
+    GEOS refused the first road's cut and the airport lost its patch.  The
+    ribbon is cut by all of the ground the set-back covers."""
+    from shapely.geometry import MultiPolygon, box
+    from auto_patch_v2.classify.ribbon_mint import _Occupied
+    base = MultiPolygon([box(0, 0, 10, 10), box(2, 2, 6, 6)])
+    assert not base.is_valid
+    left = _Occupied(base).cut(box(-5, 4, 15, 5))
+    assert left.is_valid and abs(left.area - 10.0) < 1e-9

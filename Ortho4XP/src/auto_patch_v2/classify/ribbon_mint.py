@@ -13,6 +13,7 @@ from shapely.ops import unary_union
 
 from ..airport.road_ways import ribbon_half_width_m
 from ..geom.parts import areal_part, line_parts
+from ..geom.valid_area import minus
 from ..law import Law
 from ..law.reference_code import ref_status, status_by_ref
 from ..law.tables import (
@@ -494,11 +495,11 @@ class _Occupied:
         self.bounds.append(rib.bounds)
 
     def cut(self, g):
-        out = g.difference(self.base)
+        out = minus(g, self.base)    # a mitred set-back can nest in itself (KTUS)
         x0, y0, x1, y1 = g.bounds
         near = [r for r, b in zip(self.ribs, self.bounds, strict=True)
                 if b[0] <= x1 and b[2] >= x0 and b[1] <= y1 and b[3] >= y0]
-        return out.difference(unary_union(near)) if near else out
+        return minus(out, unary_union(near)) if near else out
 
 
 def _cover(ev: Evidence, rules: Rules):

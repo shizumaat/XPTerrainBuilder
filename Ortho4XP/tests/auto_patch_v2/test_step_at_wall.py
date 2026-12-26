@@ -212,12 +212,14 @@ def test_a_level_that_gives_way_keeps_its_slope():
                     [(WALL, [(0, 0), (0, 1), (40, 1), (40, 0)], 4.0)])
     surf = dc.replace(surf, vertices=tuple(
         dc.replace(v, z=6.0) if TO_XY(v.ll[1], v.ll[0])[1] > 20.0 else v for v in surf.vertices))
-    got, plans, _said = _drawn(surf, _building(box(-5, 1.6, 45, 30), -1.0, 9.0))
-    y = plans[1].bounds[1]
+    got, plans, _said = _drawn(surf, _building(box(10, 1.6, 30, 30), -1.0, 9.0))
+    y = plans[1].intersection(LineString([(20, -30), (20, 30)])).bounds[1]
     assert y > 1.5
     xyz = [(*TO_XY(v.ll[1], v.ll[0]), v.z) for v in got.surface.vertices]
-    assert [z for _x, q, z in xyz if abs(q - y) < 0.01] == pytest.approx(
-        [4.0 + 0.1 * (y - 1.0)] * 2, abs=2e-3)
+    inside = [(q, z) for x, q, z in xyz if 1.1 < q < 20.0 and 5.0 < x < 35.0]
+    assert any(abs(q - y) < 0.01 for q, _z in inside)
+    assert [z for q, z in inside if q > y - 0.01] == pytest.approx(
+        [4.0 + 0.1 * (q - 1.0) for q, _z in inside if q > y - 0.01], abs=2e-3)
 
 
 @pytest.mark.parametrize("role", ["apron", "graded_strip"])

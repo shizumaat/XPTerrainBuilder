@@ -1323,7 +1323,7 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
     met = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (FIELD - moves,) * 2,
                 meets="airside")
     of = {"contact": [met]}
-    g = N(added={3}, roads=(), outlines=(), landings=(), between=(), on_road=lambda *_s: False,
+    g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), between=(), on_road=lambda *_s: False,
           shut=None, retaining=(), of=lambda *k: of.get(k[0], []), shapes=(s, met), placed=(),
           bridges=(),
           moving=lambda: (1,))

@@ -787,7 +787,7 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     The spread is infinite where nothing could be read.  The figures are the law's
     (``law.tables.ground_fit_figures``)."""
     by: dict[int, list] = {}
-    ours = g.landings.union(s.n for s in g.banks)
+    ours = {*g.landings, *(s.n for s in g.banks)}
     for s in g.shapes:
         if s.z and not s.derived and s.n not in ours:
             by.setdefault(s.structure, []).append(s)

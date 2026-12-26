@@ -696,7 +696,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     MEASURED KPHX 33.43500,-112.03300: a station's slab 6.4 m over the street
     pulled five roads up to it), and of a pad of ours that has one a storey UP beside
     it (MEASURED KPHX 33.436189,-112.002083: a road 5 m down on the corner of a pad
-    that runs on under the wall).  With no
+    that runs on under the wall), or a mapped road that no pavement is drawn for a storey
+    down with no room for a bank (33.433922,-111.982963: 2 m off a garage's pad).  With no
     wall model a storey is a wall only where a road runs on its low side (owner
     2026-12-23; ``Ground.roads``, :func:`low_roads`): a pier's pad has the apron
     come down to it (MEASURED KPHX: 428 m of wall round pier B2).  The heights
@@ -720,8 +721,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     met = {c.structure for c in g.of("contact") if c.meets == "airside"}
     ways = [(w, ln) for w, ln in road_ways(airport.osm_ways) if not is_covered(w.tags)]
     tree = shapely.STRtree([ln for _w, ln in ways])
-    down = shapely.STRtree([ln.buffer(half, cap_style="flat")
-                            for ln, half in low_roads(airport.osm_ways, law)])
+    streets = low_roads(airport.osm_ways, law)
+    down = shapely.STRtree([ln.buffer(half, cap_style="flat") for ln, half in streets])
     ends_at = unary_union([] if g.shut is None else [g.shut.buffer(band)])
     stood = unary_union([ends_at, *(w.poly.buffer(_SAME_M) for w in g.retaining)])
     rim_m = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
@@ -747,21 +748,23 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         return unary_union([edge, *(ln for ln in _lines(p.boundary.intersection(
             beyond.buffer(band)).difference(edge)) if ln.length > 1.5 * band)]), rise
 
-    def foot(s, p):
-        """The roads and lots beside a level ``s`` of his, and the open ground
-        between them where the bank to them has no room (``pit_bank``: it stands
-        half its width off them)."""
+    def foot(s, p, lies, cells):
+        """The open ground beside a level ``s`` where the bank to the roads and lots
+        ``cells`` and the mapped roads by it has no room (``pit_bank``: it stands
+        half its width off them), and those cells.  A road's side may lie on a pad of ours
+        (it is a guess's edge), its middle not."""
         xy = shapely.get_coordinates(p.exterior.segmentize(past_m))
-        up = float(np.nanmax(s.at(xy) + kept[s.structure] - airport.dem.z_many(*xy.T)))
+        up = float(np.nanmax(s.at(xy) + lies - airport.dem.z_many(*xy.T)))
         if up < storey_m(law):
-            return street
+            return cells
         near = 0.5 * bank_width(up, law)
         here = p.buffer(near + band)
         roads = [q for i in down.query(here) for q in shapely.get_parts(
-            down.geometries[i].intersection(here)) if not q.intersects(p)]
+            down.geometries[i].intersection(here))
+            if not (streets[i][0].intersection(q) if s.n in g.added else q).intersects(p)]
         bank = areal_part(fixed_difference(unary_union(
-            [*roads, street(here).intersection(here)]).buffer(near), held(here.buffer(near))))
-        return lambda q: areal_part(unary_union([street(q), bank.intersection(
+            [*roads, cells(here).intersection(here)]).buffer(near), held(here.buffer(near))))
+        return lambda q: areal_part(unary_union([cells(q), bank.intersection(
             shapely.box(*q.bounds))]))
     faces = shapely.STRtree([q for _s, _k, q in plans])
     left = []       # (what of a face's edge with the pavement has no wall yet)
@@ -782,15 +785,21 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
             lies = 0.0
         edge, rise = facing(s, p, paved, lies)
         street_edge, over = (shapely.LineString(), rise) if low else facing(s, p, *(
-            (street, lies) if s.n in g.added else (foot(s, p), kept[s.structure])))
+            (street, lies) if s.n in g.added else
+            (foot(s, p, kept[s.structure], street), kept[s.structure])))
+        sheer, fall = shapely.LineString(), rise
         if s.n in g.added:              # (a lot's is the pavement's, above)
             street_edge = fixed_difference(street_edge, edge.buffer(_SAME_M))
+            # (it moves with his ground: MEASURED, 1.4 m)
+            sheer, fall = facing(s, p, foot(s, p, kept[s.structure], lambda _q: shapely.Polygon()),
+                                 kept[s.structure])
+            sheer = fixed_difference(sheer, unary_union([edge, street_edge]).buffer(_SAME_M))
         # (behind a wall model: any ground, and no storey asked)
         # (to the next piece of his ground or ours the step is :func:`_steps`')
         on = unary_union([plans[j][2].buffer(_SAME_M) for j in faces.query(
             p, predicate="dwithin", distance=_SAME_M) if j != i])
         behind = fixed_difference(p.boundary.intersection(stood), on)
-        ends = unary_union([edge, behind, street_edge])
+        ends = unary_union([edge, behind, street_edge, sheer])
         gaps = [(mapped_level(ways[j][0].tags, law) > 0, ways[j][1].intersection(ends).buffer(
             ribbon_half_width_m(ways[j][0].tags, law) + band))
             for j in tree.query(ends, predicate="intersects")]
@@ -807,6 +816,10 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         runs += [(q, dz) for ln in _lines(street_edge.difference(open_))
                  for q, dz in _higher_runs(ln, over, storey_m(law), 2.0 * band)
                  if (dz > 0 and s.n in g.roads if s.n in g.added else dz < 0)]
+        # (as far as the road leaves no room, the level a storey up somewhere: the shift is a
+        # guess yet, and a side does not end where the drop is a hand's breadth less)
+        runs += [(q, dz) for ln in _lines(sheer.difference(open_))
+                 for q, dz in _higher_runs(ln, fall, rim_m, 2.0 * band) if dz < 0]
         if low and s.key in g.between:      # (its sides, as far as they are in the ground)
             runs += [(q, dz) for ln in _lines(
                          fixed_difference(p.boundary, unary_union([on, open_])))

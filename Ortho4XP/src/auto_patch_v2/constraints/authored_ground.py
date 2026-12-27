@@ -43,7 +43,6 @@ from ..model.airport import Airport
 from ..model.constraints import Diff
 from ..model.planar import PlanarMap
 from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF
-from ..planar.index import PlanarIndex
 
 __all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "restood", "record",
            "said", "lines"]
@@ -851,11 +850,15 @@ def _assumed(pm: PlanarMap, g: Ground) -> list[list]:
     A model of many files stands as one, at the highest any of them was taken at."""
     if not g.assumed:
         return []
-    index = PlanarIndex(pm)
-    over = {s.n for s in g.limits() if index.faces_intersecting(s.polygon)}
+    from .unrouted_pavement import _face_poly
+    ours = shapely.STRtree([p for f in pm.faces if (p := _face_poly(pm, f)) is not None])
+
+    def drawn(shape) -> bool:
+        return len(ours.query(shape, predicate="intersects")) > 0
+    over = {s.n for s in g.limits() if drawn(s.polygon)}
     out: dict[tuple[str, int], float] = {}
     for dsf, rows, x, y, h, limits in g.assumed:
-        if not over.isdisjoint(limits) and not index.faces_at(x, y):
+        if not over.isdisjoint(limits) and not drawn(shapely.Point(x, y)):
             out |= {(dsf, r): max(h, out.get((dsf, r), h)) for r in rows}
     return sorted([dsf, r, h] for (dsf, r), h in out.items())
 

@@ -580,15 +580,13 @@ def test_a_model_off_our_map_over_it_is_written_at_the_height_we_took(origin, li
     """On our map the model stands on our ground, over none of it nothing of ours is under
     it, and a limit since dropped holds nothing down: each stays on the ground.  Of two heights
     one model was taken at the higher clears both; a row his structure moves keeps that."""
-    from types import SimpleNamespace
-
     from auto_patch_v2.constraints.authored_ground import _assumed
-    from auto_patch_v2.model.planar import Edge, EdgeKind, Face, Vertex
+    from auto_patch_v2.model.planar import Edge, EdgeKind, Face, PlanarMap, Vertex
     ring = [(0.0, 0.0), (40.0, 0.0), (40.0, 10.0), (0.0, 10.0)]
-    pm = SimpleNamespace(
-        vertices={k: Vertex(k, p, (k, k), None, (0,)) for k, p in enumerate(ring)},
-        edges={k: Edge(k, k, (k + 1) % 4, 0, None, EdgeKind.BOUNDARY) for k in range(4)},
-        faces={0: Face(0, "service_road", "r", (0, 1, 2, 3), ())})
+    pm = PlanarMap(
+        "T", {k: Vertex(k, p, (k, k), None, (0,)) for k, p in enumerate(ring)},
+        {k: Edge(k, k, (k + 1) % 4, 0, None, EdgeKind.BOUNDARY) for k in range(4)},
+        {0: Face(0, "service_road", "r", (0, 1, 2, 3), ())}, {})
 
     def deck(n, x):
         return Shape("deck", -1, n, ((x, 0.0), (x + 30.0, 0.0), (x + 30.0, 10.0), (x, 10.0)),

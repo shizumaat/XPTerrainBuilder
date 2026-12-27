@@ -4,6 +4,7 @@ per triangle (``airport/object_floor``), end to end, not an axis profile."""
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from auto_patch_v2.airport import obj8 as O
 from auto_patch_v2.airport import object_floor as OF
 from test_hanging_objects1298 import LAW, THICK, _box, _cover, _placed, _write
@@ -377,3 +378,35 @@ def test_our_pad_gives_way_to_the_aprons_grade():
     (v, lo), = low.items()
     assert before[v] + 0.5 < after[v] < lo - 0.5
     assert rep.as_dict()["stages"]["stage1"]["hard_feasibility"]["by_tier"] == {"pad": 1}
+
+
+@pytest.mark.parametrize("shift, bridge, road, lies", [
+    (1.4, -1, 98.0, True), (-1.2, -1, 98.0, False), (1.4, -1, 101.5, False), (1.4, 2, 98.0, False)])
+def test_his_level_ground_lifted_over_the_end_of_a_bridge_lies_on_our_ground(
+        shift, bridge, road, lies):
+    """KPHX 33.436612,-111.983548: a freeway ramp's bridge stands on our ground by itself,
+    his level at its end moved up with the terminals, 3.5 m over the deck.  Lifted by its
+    complex it follows the survey, under the deck; one that is not (the west bridge's), one
+    under the road, or one whose bridge moves with a complex, is his."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.constraints import object_floor as COF
+    from auto_patch_v2.geom.authored_ground import STEP_M, Ground, Shape
+    from auto_patch_v2.model.structures import AUTHORED
+    ring = ((0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0))
+    pad = Shape("pad", 1, 7, ring, (100.0,) * 4)
+    deck = ((35.0, -5.0), (60.0, -5.0), (60.0, 5.0), (35.0, 5.0))
+    fid = "object_floor:ag1.7"
+    floor = OF.ObjectFloor(fid, "pad", "f", (), 0.0, 100.0 + shift, pad.polygon,
+                           pad.triangles() + np.array([0.0, 0.0, shift]), kind=AUTHORED,
+                           clearance_m=0.0)
+    pm = N(authored_ground=Ground("", "", "", (
+               pad, Shape("deck", bridge, 8, deck, (road,) * 4, (road,) * 4, derived=True),
+               Shape("pad", 2, 9, tuple((x + 900.0, y) for x, y in ring), (100.0,) * 4)), {}),
+           authored_shift={1: shift, 2: 0.0}, object_floors=(floor,), edges={}, platforms=(),
+           registries=N(held={}), ring_vertices=lambda r: list(r),
+           vertices={k: N(xy=p, incident_faces=(0,), dem_z=99.0) for k, p in enumerate(ring)},
+           faces={0: N(role="object_pad", ref=fid, ring=(0, 1, 2, 3), holes=())})
+    pins = {r.v: r.z for r in COF.object_floor_pins(pm, LAW, None)}
+    assert pins == pytest.approx({0: 99.0, 1: road - STEP_M, 2: 99.0, 3: 99.0} if lies else
+                                 dict.fromkeys(range(4), 100.0 + shift))

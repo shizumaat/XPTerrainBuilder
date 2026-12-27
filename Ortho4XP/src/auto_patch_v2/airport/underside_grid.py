@@ -1083,7 +1083,7 @@ def _floors(ground: Ground, dem, law) -> list[tuple[float, dict[int, Shape]]]:
     or more over it in sight.  A cut of his is room for a
     model, no level: it stays as he drew it (MEASURED KMRY 36.582331,-121.832847: two
     under the terraces of a hillside, 25 m down)."""
-    far = _far(law)
+    far = sight_m(law)
     flat = [s for s in ground.ground() if s.cls != "cut" and max(s.z) - min(s.z) <= ON_LEVEL_M]
     tree = shapely.STRtree([s.polygon for s in flat])
     a, b = tree.query(tree.geometries, predicate="dwithin", distance=far)
@@ -1116,7 +1116,7 @@ def _under(plan, z: float, dem) -> np.ndarray:
     return dem.z_many(*edge.T) - z
 
 
-def _far(law) -> float:
+def sight_m(law) -> float:
     """The longest line of sight between two pieces of one level: two roads of his wide."""
     return 2.0 * float(law.tables.structures.building_pad.author_road_max_width_m)
 
@@ -1230,7 +1230,7 @@ def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np
     floor narrower than three cells is a wall's own foot and sees nothing: the
     ground behind a retaining wall is the upper level's (MEASURED KPHX
     33.434733,-112.007094: the apron at the end of a garage's bridge)."""
-    far = _far(law)
+    far = sight_m(law)
     og = law.tables.structures.outline_groups
     least, plan = float(og.wall_min_len_m), canonical_union([s.polygon for s in level.values()])
     lo = np.array(plan.bounds[:2]) - far - 2.0 * CELL_M

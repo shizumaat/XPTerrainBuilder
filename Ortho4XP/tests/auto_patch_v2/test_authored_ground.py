@@ -1220,6 +1220,52 @@ def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
     assert "authored_walls" in notes[-1]
 
 
+@pytest.mark.parametrize("why, runs_on", [
+    ("a wall of the terminal", True), ("no wall", False), ("a kerb", False), ("a pillar", False),
+    ("a hall between", False), ("a road a hand's breadth up", False), ("a pad of ours", False)])
+def test_his_low_ground_runs_on_to_the_wall_a_road_stands_behind(why, runs_on):
+    """KPHX 33.437195,-112.010829: his ramp climbs beside a terminal's wall with a service
+    road behind it; our bank climbed 12 m to the road in front of the wall.  As far as the
+    ramp is under the road (y = 40 of 60) its level goes on to the wall, and the step is
+    there."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _to_walls
+    from auto_patch_v2.planar.object_floor_cells import _storey_edges
+    law, notes = Law.for_airport(ICAO), []
+    ramp = _box_shape(3, 0.0, 0.0, 20.0, 60.0, (8.0, 8.0, 14.0, 14.0), kind="floor")
+    top = 9.0 if "kerb" in why else 18.0
+    a, b, c, d = ((x, y, z) for z, x, y in (
+        (5.0, 33.0, 0.0), (5.0, 33.0, 60.0), (top, 33.0, 60.0), (top, 33.0, 0.0)))
+    faces = np.array([(a, b, c), (a, c, d)])[:0 if why == "no wall" else 2]
+    faces[..., 1] /= 10.0 if "pillar" in why else 1.0
+    road = shapely.box(34.0, -10.0, 44.0, 70.0)
+    up = 0.4 if "breadth" in why else 4.0
+    ap = N(osm_ways=(), frame=N(transformers=lambda: (None, lambda *p: p)), dem=N(
+        z_many=lambda x, y: 8.0 + np.where(np.asarray(x) < 30.0, 0.1 * np.asarray(y), up)))
+    g = Ground("", "", "", (ramp,), {}, outlines=(), walls=(faces, np.ones(len(faces), int)),
+               added=frozenset({3} if "ours" in why else ()))
+    held = shapely.union_all([road, *([shapely.box(24.0, -9.0, 28.0, 69.0)] * ("hall" in why))])
+    got = _to_walls(g, ap, road, held, law, 0.5, notes)
+    if not runs_on:
+        assert got is g and not notes
+        return
+    his, run = got.ground()
+    assert his is ramp and got.added == {run.n} and "authored_road_at_wall" in notes[0]
+    assert run.polygon.bounds == pytest.approx((20.0, 0.0, 34.0, 40.0), abs=1.0)
+    for x in (20.5, 32.5):                      # (level across)
+        assert run.at([(x, 5.0), (x, 35.0)]) == pytest.approx([8.5, 11.5], abs=0.05)
+    face = shapely.LineString([(33.0, 0.0), (33.0, 60.0)])
+    assert got.shut.intersection(face.buffer(0.01)).length == pytest.approx(40.0, abs=1.0)
+    plans = [(s, 0, s.polygon) for s in got.ground()]
+    _his, strip = _storey_edges(ap, got, plans, (shapely.Polygon(), road), law, 1.0, [],
+                                lambda *p: p)
+    assert shapely.union_all(strip).buffer(0.1).intersection(
+        face).length == pytest.approx(40.0, abs=2.0)
+
+
 def _walled(shapes, added, walls, ways=()):
     """``author_pads`` on ``shapes`` at the foot (10 m) of ``walls`` (top 16 m)."""
     from types import SimpleNamespace as N

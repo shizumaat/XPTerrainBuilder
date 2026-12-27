@@ -177,6 +177,19 @@ def test_apron_never_absorbs_an_adjacent_lot(law):
     assert roles.get("lotfar") in ("parking_lot", "groundside_pavement"), roles
 
 
+def test_a_page_behind_the_terminal_of_a_pack_that_ships_its_ground_is_not_reached(law):
+    """KBIL ``dsf:pol69``: the page runs on under the terminal, whose outline alone says a
+    building stands there (its pad is ``planar``'s): no aircraft taxis through it."""
+    from auto_patch_v2.geom.authored_ground import Ground
+    a = _apron_lot_airport()
+    a = _dc.replace(a, authored_ground=Ground("", "", "", (), {}, stated=False, outlines=(
+        box(278.0, 310.0, 300.0, 410.0),)))
+    page = [c for c in classify(a, law).cells if c.ref.startswith("lotpage")]
+    behind = [c for c in page if Polygon(c.ring, c.holes).representative_point().x < 278.0]
+    assert behind and all(role_side(law, c.role) == "groundside" for c in behind), [
+        (c.ref, c.role) for c in page]
+
+
 # ── 3. apron mis-evidence: an apron by name is never a corridor ──────────
 
 def _named_apron_airport(name: str):

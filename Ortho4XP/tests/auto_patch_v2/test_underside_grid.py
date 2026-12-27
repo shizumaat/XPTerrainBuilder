@@ -12,6 +12,7 @@ from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
 from auto_patch_v2.airport.underside_grid import (
     among,
     on_columns,
+    one_level,
     on_roads,
     under_tracks,
     undersides_of,
@@ -681,3 +682,37 @@ def test_a_model_on_columns_stands_on_the_pad_beside_it(tmp_path, what):
     assert whole.covers(shapely.box(-32, -22, 32, 22))
     assert under.within(shapely.box(-36, -26, 36, 26))
     assert under.intersection(pad.polygon).area < 1e-6
+
+
+@pytest.mark.parametrize("why, one", [
+    ("several pads", True), ("a corner on the apron", True), ("one pad", False),
+    ("mostly on the apron", False), ("a lot no taxi route crosses", True),
+    ("a pad at his level", False), ("a second pad too small to stand on", False)])
+def test_models_on_several_pads_have_them_at_one_level(why, one):
+    """KPHX 33.425222,-112.012716: one rigid model over seven pads of ours, each at the
+    level of its own road, 1.3 m apart."""
+    def pad(n, x, wide=20.0, z=()):
+        return Shape("pad", -1, n, ((x, 0.0), (x + wide, 0.0), (x + wide, 20.0), (x, 20.0)), z)
+    his = why == "a pad at his level"
+    pads = [pad(4, 0.0, z=(103.0,) * 4 if his else ())]
+    if why != "one pad":
+        pads.append(pad(5, 60.0, 4.0 if "too small" in why else 20.0))
+    paved = {"a corner on the apron": (0.0, 5.0), "mostly on the apron": (0.0, 75.0),
+             "a lot no taxi route crosses": (0.0, 75.0)}.get(why)
+    page = [] if paved is None else [SimpleNamespace(
+        outer=((paved[0], -50.0), (paved[1], -50.0), (paved[1], 50.0), (paved[0], 50.0)), holes=())]
+    route = shapely.LineString([(-9.0, 500.0 if "no taxi" in why else 40.0),
+                                (90.0, 500.0 if "no taxi" in why else 40.0)])
+    g = Ground("", "", "", (Shape("floor", 3, 1, ((200.0, 0.0), (220.0, 0.0), (220.0, 9.0)),
+                                  (99.0,) * 3), *pads), {},
+               pads=({"n": [s.n for s in pads], "level": 103.0 if his else None,
+                      "survey": 101.5, "own_shift": False},))
+    got, line = one_level(g, page, [route])
+    assert bool(line) == one
+    if not one:
+        assert got is g
+        return
+    a, b = [s for s in got.shapes if s.kind == "pad"]
+    assert a.structure == b.structure == 4 and a.z == b.z == (101.5,) * 4
+    assert {4, 5} <= got.added and got.pads[0]["level"] == 101.5
+    assert not buildings(got, [])                      # (a pad at a level is no footprint)

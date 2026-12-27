@@ -535,7 +535,6 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     surf = with_fall_skirt(surf, airport, law, _skirt, edge_lines(pm))
     out(_skirt.line(icao))
     report["fall_skirt"] = _dc.asdict(_skirt)
-    surf = with_pad_kerbs(surf, pm, airport, law, out)
     surf_out = with_terrain_edges(surf, pm, law)
     # §39 (1) THE HAIRLINE LAW / THE SHORE WELD (owner RULINGS
     # 2026-09-13bk): the LAST thing done to the surface before it is
@@ -556,7 +555,9 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # a walled cut onto the pack's own lines, after the merge that would
     # fold their short edges
     walled = wall_welded(surf_out, pm, airport, law, out)
-    surf_out = walled.surface
+    # (a kerb lies inside its pad's edge as that is drawn: made before the edge went to its
+    # wall it stood in front of the wall, KPHX 33.436037,-112.010616)
+    surf_out = with_pad_kerbs(walled.surface, pm, airport, law, out)
     # THE EMITTED RING IS SIMPLE (issue #1275): the mesh drops a closed way
     # that is not a valid polygon, so a folded ring is read HERE, on the
     # rings as written; the verify stage fails the airport on one

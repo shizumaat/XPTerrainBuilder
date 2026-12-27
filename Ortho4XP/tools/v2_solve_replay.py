@@ -1311,7 +1311,6 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     _skirt = SkirtReport()
     surf = with_fall_skirt(surf, airport, law, _skirt, edge_lines(pm))
     print("    " + _skirt.line(airport.icao))
-    surf = with_pad_kerbs(surf, pm, airport, law, lambda ln: print("    " + ln))
     surf_out = with_terrain_edges(surf, pm, law)
     # §39 (1) THE SHORE WELD + §39 (iii) THE SUB-SPACING MERGE — the build's
     # last two passes before ``write_patch`` (``pipeline/build.py``).  They
@@ -1332,7 +1331,7 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     print("    " + wrep.line(icao))
     from auto_patch_v2.emit.wall_weld import wall_welded
     walled = wall_welded(surf_out, pm, airport, law, lambda ln: print("    " + ln))
-    surf_out = walled.surface
+    surf_out = with_pad_kerbs(walled.surface, pm, airport, law, lambda ln: print("    " + ln))
     # issue #1275: the emitted rings the mesh would drop, as the build reads them
     from auto_patch_v2.emit.ring_fold import ring_folds
     _folds = ring_folds(surf_out)

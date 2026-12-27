@@ -653,6 +653,7 @@ def core_profiles(airport: Airport, pm: PlanarMap, law: Law,
     lw = float(lane_width_m) if lane_width_m is not None else rp.lane_width_m
     # #1633 round 3 (spec §2): beside a retaining wall a station reads the
     # ground PAST the lidar's smear of the step, on its own side
+    from .dem import on_survey
     from .wall_sides import smear_sampler
     walls = tuple(getattr(airport, "retaining_walls", ()) or getattr(
         getattr(pm, "authored_ground", None), "retaining", ()))   # (read with the map)
@@ -665,8 +666,8 @@ def core_profiles(airport: Airport, pm: PlanarMap, law: Law,
     # only: out of it the core's own profile stands)
     from .bridge_ground import bridge_runs, bridge_sampler
     bridges = bridge_runs(airport, law)
-    sample = bridged = bridge_sampler(smear_sampler(_sample_fn(airport), walls), bridges,
-                                      band_fn)
+    sample = bridged = bridge_sampler(smear_sampler(
+        _sample_fn(airport), walls, _sample_fn(on_survey(airport))), bridges, band_fn)
     # #1939 R5: between two surveyed underpass mouths of one deck the road
     # reads the bore's floor, not the deck the survey carries (in band only)
     from .bore_ground import bore_sampler, bore_spans

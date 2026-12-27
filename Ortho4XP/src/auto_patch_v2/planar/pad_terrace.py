@@ -23,9 +23,9 @@ airside.
 THE RULE (:func:`pad_terrace_split`).  Per pad region, every ring sample
 (``_STEP_M`` apart) is assigned to its NEAREST apron (``[design]
 pad_fronting_roles``) within ``[design] pad_fronting_reach_m`` whose
-facing segment does not run back through the pad (the §20 facing
-relation, ``constraints.pad_fronting``, read the same way).  The FRONT is
-the apron with the most facing length — the LONGEST facing edge.  Every
+facing segment does not run back through the pad and crosses no other
+pavement or pad.  The FRONT, whose level ``constraints/pad_fronting`` gives
+the split pad, is the apron with the most facing length — the LONGEST facing edge.  Every
 OTHER apron the pad TOUCHES (within ``[design] pad_frontage_m``, §20's
 own horizon) is TOUCH-AT-ANOTHER-LEVEL when the two aprons' levels differ
 by more than the pad could span welded to both: the pad's own hard
@@ -76,7 +76,7 @@ __all__ = ["pad_terrace_split", "Terrace"]
 #: not a law value (the pads' own chord caps are 5-60 m).
 _STEP_M = 2.0
 #: A facing segment may graze its own pad by this much and still face
-#: out (``constraints.pad_fronting._GRAZE_M``'s reason: the 0.5 m lattice).
+#: out (the arrangement's 0.5 m identity lattice).
 _GRAZE_M = 0.5
 
 
@@ -138,7 +138,7 @@ def pad_terrace_split(base_regions, pad_regions, law, dem, *,
     if not ai:
         return base, pads, counts
     a_tree = STRtree([base[i].polygon for i in ai])
-    # the ground must be BARE (``constraints.pad_fronting``'s blocker test):
+    # the ground must be BARE:
     # a facing segment crossing any other pavement or pad face faces nothing
     pav = set(pavement_roles(law))
     bi = [i for i, r in enumerate(base) if r.source == "cell" and r.role in pav

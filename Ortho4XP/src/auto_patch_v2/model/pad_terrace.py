@@ -6,7 +6,7 @@ reds84 pattern of ``model/hard_plane``): ``planar/pad_terrace`` MINTS the
 terraces into the map's registries (``PlanarMap.registries.terraces``,
 ``model.registries``; issue #841 deleted the module global ``TERRACES``),
 ``planar/build`` declares their joints, ``constraints/pad_fronting`` reads
-the lower-pad levels — and ``constraints`` may not import ``planar``
+the front apron — and ``constraints`` may not import ``planar``
 (``tests/auto_patch_v2/test_model.py::test_dependency_direction``).
 """
 from __future__ import annotations

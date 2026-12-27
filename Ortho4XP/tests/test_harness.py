@@ -7578,6 +7578,8 @@ def test_the_duplicate_class_is_in_the_out_of_scope_register(cg):
         # grade law of its own, and out of ``HOST_CAP_FEATURE_CLASSES``
         # because it is not a host's hole boundary.
         "terrain_edge",
+        # A PAD'S KERB (``emit.graded.KERB_KIND``): the pad's ring is judged.
+        "pad_kerb",
         # THE APRON INTERIOR LATTICE (spec heca-apron-round2 Amendment 1
         # §1b).  Role-less for the spines' reason: it is an OPEN
         # constrained breakline inside an apron face, so a phantom

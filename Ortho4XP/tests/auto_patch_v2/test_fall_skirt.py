@@ -6,11 +6,19 @@ road; no solver row."""
 from __future__ import annotations
 
 import dataclasses as _dc
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-from auto_patch_v2.emit.fall_skirt import SKIRT_PREFIX, SkirtReport, with_fall_skirt
+from auto_patch_v2.emit.fall_skirt import (
+    SKIRT_PREFIX,
+    SkirtReport,
+    with_fall_skirt,
+    with_pad_kerbs,
+)
+from auto_patch_v2.emit.osm_adapter import render_patch_body
 from auto_patch_v2.emit.surface import GradedSurface, SurfaceBreakline, SurfaceFace, SurfaceVertex
+from auto_patch_v2.geom.authored_ground import Shape
 from auto_patch_v2.law import Law
 
 LAW = Law.for_airport("KBIL")
@@ -257,3 +265,56 @@ def test_a_skirt_keeps_clear_of_a_retaining_wall():
     for f in _skirts(with_fall_skirt(_square(3.0), ap, LAW, rep)):
         assert f is not None
     assert rep.left_m.get("wall", 0.0) >= 99.0
+
+
+# ── a pad's kerb (with_pad_kerbs) ───────────────────────────────────────
+
+def _pad_on_apron(west: float, added: bool = True):
+    """An apron round a 20 m square pad of level 5, its west rim at ``west``."""
+    apron = [(-50.0, -50.0), (70.0, -50.0), (70.0, 70.0), (-50.0, 70.0)]
+    pad = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)]
+    verts = tuple(SurfaceVertex(i, _ll(*p), z) for i, (p, z) in enumerate(
+        [(p, 5.0) for p in apron] + [(p, west if p[0] == 0.0 else 5.0) for p in pad]))
+    faces = (SurfaceFace(0, "apron", "a", (0, 1, 2, 3), ((4, 5, 6, 7),), "airside"),
+             SurfaceFace(1, "object_pad", "object_floor:ag2.9", (4, 5, 6, 7), (), "airside"))
+    shape = Shape("pad", 2, 9, tuple(pad), (4.0,) * 4)
+    planar = NS(authored_ground=NS(shapes=(shape,), added=frozenset({9} if added else ())),
+                authored_shift={2: 1.0})
+    return GradedSurface("ZZZZ", "faa", (0.0, 0.0), "", 11, verts, faces, (), {}), planar
+
+
+def test_a_pad_over_its_pavement_is_flat_to_a_kerb_inside_its_edge():
+    s, planar = _pad_on_apron(4.3)
+    said: list[str] = []
+    out = with_pad_kerbs(s, planar, _airport(lambda x, y: 0.0), LAW, said.append)
+    inset = float(LAW.tables.emit.identity.min_distinct_spacing_m)
+    assert out.vertices[:8] == s.vertices and out.faces == s.faces      # nothing solved moves
+    (kerb,) = out.breaklines
+    assert kerb.vertices[0] == kerb.vertices[-1] and len(set(kerb.vertices)) == 4
+    assert {(round(x, 3), round(y, 3)) for v in out.vertices[8:] for x, y in [_xy(v.ll)]} == {
+        (a, b) for a in (inset, 20.0 - inset) for b in (inset, 20.0 - inset)}
+    assert {v.z for v in out.vertices[8:]} == {5.0}         # his height and the shift
+    assert "object_floor:ag2.9 0.70 m" in said[0]
+    body, _ways, _nodes = render_patch_body(out, LAW)
+    assert body.count("v='pad_kerb'") == 1 and body.count("v='object_floor:ag2.9'") == 2
+
+
+@pytest.mark.parametrize("west, added", [(4.8, True), (6.0, True), (4.3, False)])
+def test_no_kerb_within_the_bar_over_the_pad_or_in_a_pad_of_the_author(west, added):
+    s, planar = _pad_on_apron(west, added)
+    assert with_pad_kerbs(s, planar, _airport(lambda x, y: 0.0), LAW, print) is s
+
+
+def test_a_replay_reads_the_kerbs_ground(tmp_path, monkeypatch):
+    """``tools/patch_faces`` reads the emitted patch as the mesh draws it."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from patch_faces import PatchFaces
+    s, planar = _pad_on_apron(4.0)
+    s = _dc.replace(s, faces=s.faces[::-1])             # (the pad's ring read first)
+    body, _w, _n = render_patch_body(with_pad_kerbs(
+        s, planar, _airport(lambda x, y: 0.0), LAW, lambda _ln: None), LAW)
+    patch = tmp_path / "ZZZZ_auto.patch.osm"
+    patch.write_text("<osm version='0.6'>\n" + body, encoding="utf-8")
+    faces = PatchFaces(patch, _ll(10.0, 10.0), 200.0, dem=lambda _la, _lo: float("nan"))
+    read = [faces.at(*_ll(x, 10.0))[0] for x in (0.25, 1.0, 10.0)]
+    assert read == pytest.approx([4.5, 5.0, 5.0], abs=0.01)

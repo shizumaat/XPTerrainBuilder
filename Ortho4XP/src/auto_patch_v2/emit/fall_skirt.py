@@ -63,15 +63,15 @@ import numpy as np
 
 from ..geom.trend import dem_many
 from ..law import Law
-from ..law.tables import cliff_grade, snap_margin_m
-from ..model.planar import ROAD_ROLES, RUNWAY_FAMILY, RUNWAY_ZONE_PREFIX
+from ..law.tables import airside_paved_roles, cliff_grade, snap_margin_m
+from ..model.planar import ROAD_ROLES, RUNWAY_FAMILY, RUNWAY_ZONE_PREFIX, stood
 from ..model.road_yield import is_band_zone_ref
-from ..model.structures import CHANNEL_FLOOR_ROLE
-from .graded import RIM_KIND, z_decimals
+from ..model.structures import AUTHORED_MARK, CHANNEL_FLOOR_ROLE, OBJECT_FLOOR_REF
+from .graded import KERB_KIND, RIM_KIND, z_decimals
 from .osm_adapter import _in_seam_band
-from .surface import GradedSurface, SurfaceFace, SurfaceVertex
+from .surface import GradedSurface, SurfaceBreakline, SurfaceFace, SurfaceVertex
 
-__all__ = ["SKIRT_PREFIX", "SkirtReport", "with_fall_skirt"]
+__all__ = ["SKIRT_PREFIX", "SkirtReport", "with_fall_skirt", "with_pad_kerbs"]
 
 #: the ref prefix of a skirt face (``graded_strip`` role)
 SKIRT_PREFIX = "fall_skirt:"
@@ -634,3 +634,62 @@ def with_fall_skirt(surface: GradedSurface, airport, law: Law,
         return surface
     return _dc.replace(surface, vertices=surface.vertices + tuple(new_v),
                        faces=surface.faces + tuple(new_f))
+
+
+def with_pad_kerbs(surface: GradedSurface, planar, airport, law: Law,
+                   out: _t.Callable[[str], None]) -> GradedSurface:
+    """The surface with a KERB in every pad of ours (``Ground.added``) whose
+    rim on aircraft pavement lies more than ``building_pad.native_hang_m``
+    under the pad's level: a closed line one identity spacing inside its edge,
+    at its level, so the ground is flat under the model and meets the pavement
+    in that last strip.  The pad's points are all on its rim, the pavement's
+    where they share one, and the mesh drew the ground from rim to rim
+    (MEASURED KPHX 33.434102,-112.005702: the fire station 0.4 to 0.7 m over
+    it).  No solved vertex moves; the author's own pads are left as they are."""
+    import shapely
+    ground = getattr(planar, "authored_ground", None)
+    if ground is None or not ground.added:
+        return surface
+    ours = {f"{OBJECT_FLOOR_REF}{AUTHORED_MARK}{s.structure}.{s.n}": s for s in ground.shapes
+            if s.n in ground.added and s.z}
+    bar = float(law.tables.structures.building_pad.native_hang_m)
+    inset = float(law.tables.emit.identity.min_distinct_spacing_m)
+    paved = set(airside_paved_roles(law))
+    air = {v for f in surface.faces if f.role in paved for r in (f.ring, *f.holes) for v in r}
+    at = {v.id: v for v in surface.vertices}
+    to_xy, to_ll = airport.frame.transformers()
+    dp, zdp = int(surface.identity_dp), z_decimals(law)
+    next_v = max(at, default=0) + 1
+    next_b = max((b.id for b in surface.breaklines), default=-1) + 1
+    new_v: list[SurfaceVertex] = []
+    new_b: list[SurfaceBreakline] = []
+    said: list[str] = []
+    for f in surface.faces:
+        shape = ours.get(f.ref.split("#")[0])
+        if shape is None:
+            continue
+        rings = [[tuple(to_xy(*at[v].ll[::-1])) for v in r] for r in (f.ring, *f.holes)]
+        ids = [v for r in (f.ring, *f.holes) for v in r]
+        level = shape.at([p for r in rings for p in r]) + stood(planar, 0.0, shape.structure)
+        hang = max((z - at[v].z for v, z in zip(ids, level.tolist(), strict=True) if v in air),
+                   default=0.0)
+        if hang <= bar:
+            continue
+        plan = shapely.Polygon(rings[0], rings[1:]).buffer(-inset, join_style="mitre")
+        for ring in (r for p in shapely.get_parts(plan.simplify(_TOUCH_M))
+                     for r in (p.exterior, *p.interiors)):
+            xy = shapely.get_coordinates(ring)[:-1]
+            run = [next_v + len(new_v) + k for k in range(len(xy))]
+            for i, p, z in zip(run, xy.tolist(), shape.at(xy).tolist(), strict=True):
+                lat, lon = to_ll(*p)
+                new_v.append(SurfaceVertex(i, (round(lat, dp), round(lon, dp)), round(
+                    stood(planar, z, shape.structure), zdp)))
+            new_b.append(SurfaceBreakline(next_b + len(new_b), KERB_KIND, f.ref,
+                                          (*run, run[0])))
+        said.append(f"{f.ref} {hang:.2f} m")
+    if not new_b:
+        return surface
+    out(f"[{surface.icao}] pad kerbs: {len(new_b)} line(s), {len(new_v)} points; the pads and "
+        f"how far their pavement lies under them: {', '.join(said)}")
+    return _dc.replace(surface, vertices=surface.vertices + tuple(new_v),
+                       breaklines=surface.breaklines + tuple(new_b))

@@ -86,3 +86,4 @@ owner's words if he retires it.
 
 Rows marked "approx." need their exact site from the lane that owns them;
 the lane updates the row.
+| KPHX fire station and its round forecourt | 33.434102, -112.005702 (also the Terminal 3 car park's edge at 33.436229, -112.012869) | The ground is flat under the station (within 5 cm of its pad's level) and falls to the apron in the last 0.5 m: no gap under the forecourt from the apron (was 0.4 to 0.7 m); the apron does not move | C3 | pilot-eye review of app 1.0.647, `handoff_1226_review/f2.jpg`, lane lkerb; at the KPHX re-emit, no tile yet |

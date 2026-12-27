@@ -1758,6 +1758,10 @@ ROLE_LESS_FEATURE_CLASSES: Tuple[str, ...] = (
     # surface it would mint one row per 33 % bank chord at the caller's
     # 1.5 % default.
     "bank_foot",
+    # A PAD'S KERB (auto_patch_v2 ``emit.graded.KERB_KIND``): the closed line
+    # just inside a pad's edge at the pad's level.  Role-less like the rim:
+    # the pad's own ring is judged as itself.
+    "pad_kerb",
 )
 
 #: The subset of :data:`ROLE_LESS_FEATURE_CLASSES` whose members are judged

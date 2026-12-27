@@ -391,3 +391,17 @@ def test_no_two_lines_cross_a_step_apart(faces, rims, said):
     paved = {i for f in surf.faces if f.role == "apron" for i in f.ring}
     assert all(v.z == z[v.id] for v in got.vertices if v.id in paved)
     assert without_crossings(got, LAW)[0] is got
+
+
+def test_a_rim_that_runs_back_along_itself_is_written_open():
+    """KPHX 33.434830,-112.008853: a closed rim whose last edge lies a micron off its own
+    corners is a ring in metres and none as it is written; the mesh dropped all of it."""
+    from auto_patch_v2.emit.ring_fold import ring_is_simple, written_at
+    from auto_patch_v2.emit.wall_rim_out import without_crossings
+    back = [(0, 10), (0, 9), (1e-7, 5), (-3, 5), (-3, 0), (0, 0), (0, 10)]
+    surf = _surface([], [(WALL, back, 4.0)])
+    ll = {v.id: v.ll for v in surf.vertices}
+    assert not ring_is_simple(written_at([ll[i] for i in surf.breaklines[0].vertices[:-1]], surf))
+    got, did = without_crossings(surf, LAW)
+    assert did["rims opened"] == 1
+    assert all(b.vertices[0] != b.vertices[-1] for b in got.breaklines)

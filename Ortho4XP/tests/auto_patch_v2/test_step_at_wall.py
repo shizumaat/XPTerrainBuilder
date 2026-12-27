@@ -10,6 +10,7 @@ from types import SimpleNamespace as NS
 
 import numpy as np
 import pytest
+import shapely
 from auto_patch_v2.airport import authored_ground as AG
 from auto_patch_v2.emit import wall_weld as WW
 from auto_patch_v2.emit.ring_fold import ring_folds
@@ -345,3 +346,48 @@ def test_no_point_is_left_standing_alone(role, up, moved):
     got, said = without_lone_points(surf, LAW)
     assert max(abs(v.z) for v in got.vertices) == pytest.approx(0.0 if moved else abs(up))
     assert len(said) == moved and (moved or got is surf)
+
+
+def _crossings(surf):
+    """The places where two lines of ``surf`` meet in plan more than 0.3 m apart in height."""
+    v = {q.id: (*TO_XY(q.ll[1], q.ll[0]), q.z) for q in surf.vertices}
+    edges = sorted({tuple(sorted(e)) for r in [
+        *(r for f in surf.faces for r in ((*f.ring, f.ring[0]), *((*h, h[0]) for h in f.holes))),
+        *(b.vertices for b in surf.breaklines)] for e in zip(r, r[1:], strict=False)})
+    lines, out = [LineString([v[a], v[b]]) for a, b in edges], []
+    for i, a in enumerate(lines):
+        for b in lines[:i]:
+            if a.dwithin(b, 1e-3):
+                p = (a.intersection(b) if a.intersects(b) else shapely.shortest_line(a, b)).centroid
+                za, zb = (g.coords[0][2] + (g.coords[1][2] - g.coords[0][2]) * g.project(p)
+                          / g.length for g in (a, b))
+                out += [p] if abs(za - zb) > 0.3 else []
+    return out
+
+
+@pytest.mark.parametrize("faces, rims, said", [
+    # a rim that stands in front of a level's own edge, and runs across it
+    ([("object_pad", FLOOR, box(0, 0, 20, 10), 0.0)], [(WALL, [(2, 5), (10, 12), (15, 12)], 4.0)],
+     "rim edges not drawn"),
+    # two rims across each other: the lower one stays
+    ([], [(WALL, [(0, 0), (10, 0), (20, 1)], 4.0), (WALL, [(5, -5), (5, 5), (6, 9)], 0.0)],
+     "rim edges not drawn"),
+    # a slope that ends on the edge of a pad of another level
+    ([("object_pad", FLOOR, box(0, 0, 20, 10), 4.0),
+      ("graded_strip", "fall_skirt:1", Polygon([(8, 0), (12, -4), (4, -4)]), 1.0)], [],
+     "points shared by two levels"),
+    # two levels across each other
+    ([("object_pad", FLOOR, box(0, 0, 20, 10), 4.0),
+      ("apron", "a", Polygon([(8, 0.02), (12, -4), (4, -4)]), 1.0)], [],
+     "points shared by two levels")])
+def test_no_two_lines_cross_a_step_apart(faces, rims, said):
+    """KPHX 33.436037,-112.010616: the mesh drew a cone 4.7 m high where two lines cross."""
+    from auto_patch_v2.emit.wall_rim_out import without_crossings
+    surf = _surface(faces, rims)
+    got, did = without_crossings(surf, LAW)
+    assert _crossings(surf) and did[said] and not did["LINES STILL CROSS"]
+    assert not _crossings(got) and not ring_folds(got)
+    z = {v.id: v.z for v in surf.vertices}
+    paved = {i for f in surf.faces if f.role == "apron" for i in f.ring}
+    assert all(v.z == z[v.id] for v in got.vertices if v.id in paved)
+    assert without_crossings(got, LAW)[0] is got

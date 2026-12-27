@@ -256,7 +256,9 @@ def _author_islands(regions: list, law, airport, pad_regions: _t.Sequence
     :func:`_beyond_passages`' pieces are.  So is a scrap the cut leaves behind the
     ground, the walls or the lots that part it from its page (MEASURED KPHX
     33.434795,-112.002121: 10 m2 at the apron's 344.5 m, 1.1 m from it, up through the
-    track he draws at 340)."""
+    track he draws at 340); on the full map alone: his low ground is on no other, and
+    the first solve keeps its aircraft pavement."""
+    from ..model.stage_one import deriving
     from .reach_under_covers import _TAXI_ROLES, split_beyond
     if getattr(airport, "authored_ground", None) is None:
         return regions, {}
@@ -269,7 +271,8 @@ def _author_islands(regions: list, law, airport, pad_regions: _t.Sequence
     read = {i for i, _q in cells}
     alone = without_aircraft([q for _i, q in cells], [
         q for i, q in cells if regions[i].role in ("runway", "runway_crossing")], airport, law,
-        [valid_area(r.polygon) for i, r in enumerate(regions) if r.source == "cell"
+        [] if deriving() else [
+         valid_area(r.polygon) for i, r in enumerate(regions) if r.source == "cell"
          and i not in read and r.polygon is not None and not r.polygon.is_empty])
     lost: dict[int, list] = {}
     for (i, q), gone in zip(cells, alone, strict=True):

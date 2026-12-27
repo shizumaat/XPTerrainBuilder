@@ -351,6 +351,16 @@ def test_a_train_goes_with_a_track_that_tilts_along_its_whole_path(tmp_path):
     assert np.allclose(now[:, 1] - was[:, 1], -3.0 * np.clip(was[:, 0] / 600.0, 0.0, 1.0),
                        atol=0.02)
     assert DR.bent_paths(seats, str(tmp_path), [], lambda m: 0.0) == (seats, ())
+    # the next build of the same pack writes it again, also over a copy without the mark
+    from auto_patch_v2.airport import placement_write as PW
+    path, = PW.write_files(str(tmp_path), [f])
+    assert PW.write_files(str(tmp_path), [f]) == (path,)
+    bare = "\n".join(ln for ln in f.text.split("\n") if not ln.startswith(PW.CUT_MARK))
+    with open(path, "w", encoding="latin-1", newline="\n") as fh:
+        fh.write(bare)
+    assert bare != f.text and PW.write_files(str(tmp_path), [f]) == (path,)
+    with open(path, encoding="latin-1") as fh:
+        assert fh.read() == f.text
 
 
 def test_a_moving_model_with_no_even_track_keeps_the_height_its_row_states(tmp_path):

@@ -56,6 +56,7 @@ import typing as _t
 import numpy as np
 
 from ..geom.place_matrix import authored_ll, ll_authored
+from ..model.placement import CUT_MARK
 from .dsf_rows import ON_TERRAIN
 
 __all__ = ["frame_rider_seats", "FRAME_RIDER", "MOVE_MIN_M", "DECK_RIDER",
@@ -542,7 +543,8 @@ def bent_paths(seats: _t.Sequence[_t.Any], root: str, tracks: _t.Sequence[tuple]
 
 def _raised(path: str, keys: np.ndarray, up: np.ndarray) -> str:
     """The text of the model at ``path`` with the translations ``keys`` of its path
-    (:func:`_moving_part`) raised by ``up``."""
+    (:func:`_moving_part`) raised by ``up``, and the writer's ``CUT_MARK`` after its
+    header: without it the next build of the same pack takes the copy for its author's."""
     with open(path, encoding="utf-8", errors="surrogateescape") as fh:
         lines = fh.read().split("\n")
     at: list[list[int]] = [[]]
@@ -555,6 +557,7 @@ def _raised(path: str, keys: np.ndarray, up: np.ndarray) -> str:
         t = lines[i].split()
         t[3] = f"{y:.4f}"
         lines[i] = "\t".join(t)
+    lines.insert(3, f"{CUT_MARK}{os.path.basename(path)} body 0 offset 0.000 0.000 0.000")
     return "\n".join(lines)
 
 

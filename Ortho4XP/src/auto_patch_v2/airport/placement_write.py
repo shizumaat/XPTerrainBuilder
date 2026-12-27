@@ -52,6 +52,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import json
 import os
+import re
 import typing as _t
 
 from ..model.placement import (CUT_MARK, PLAN_FILENAME, PlacementPlan,
@@ -733,6 +734,9 @@ def seat_riders(dump: _t.Any, jetway_strips: _t.Sequence, pads: _t.Sequence,
 #: definition and cannot import this module.
 
 
+_DIGEST_NAME = re.compile(r"__b\d+_[0-9a-f]{8}\.obj$")
+
+
 def write_files(pack_root: str, files: _t.Sequence, *,
                 allow_live_install: bool = False) -> tuple[str, ...]:
     """Write the cut OBJ8s into the pack under their new names.
@@ -754,7 +758,9 @@ def write_files(pack_root: str, files: _t.Sequence, *,
         if os.path.isfile(path):
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 head = fh.read(4096)
-            if CUT_MARK not in head:
+            # (1.0.643 to 1.0.647 wrote the bent paths of moving models without the
+            # mark; their name ends in the digest of the very change this file makes)
+            if CUT_MARK not in head and not _DIGEST_NAME.search(rel):
                 raise ValueError(
                     f"REFUSING to overwrite an authored object with a cut body: "
                     f"{rel!r} (the split names are new names only, §4.5)")

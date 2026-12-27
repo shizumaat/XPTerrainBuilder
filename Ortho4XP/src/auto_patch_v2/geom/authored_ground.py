@@ -660,10 +660,14 @@ class Ground:
     def banked(self) -> "Ground":
         """With :attr:`banks` among the shapes, the first of them: the ground there.  Laid
         when all else is (``planar/build``): none holds the airside or meets a road, so no
-        mapped way takes a level from one."""
+        mapped way takes a level from one.  The pavement ends at them (:attr:`ours`): no
+        aircraft stands on the side of a cut (MEASURED KPHX 33.436296,-111.991742: an apron
+        outlined 3 m onto the plate he draws there stood 0.6 m over it)."""
         n = max((s.n for s in self.shapes), default=-1)
         banks = tuple(_dc.replace(s, n=n + i) for i, s in enumerate(self.banks, 1))
-        return _dc.replace(self, shapes=(*banks, *self.shapes), banks=banks)
+        ours = None if self.ours is None else self.ours.difference(
+            shapely.union_all([s.polygon for s in banks if s.kind == "floor"]))
+        return _dc.replace(self, shapes=(*banks, *self.shapes), banks=banks, ours=ours)
 
     def limits(self) -> tuple[Shape, ...]:
         """The drawn road surfaces our ground stays under (:attr:`Shape.derived`),

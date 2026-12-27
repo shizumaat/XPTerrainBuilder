@@ -253,7 +253,10 @@ def _author_islands(regions: list, law, airport, pad_regions: _t.Sequence
     as apron between roads 8 m apart in height).  A connected body of rolled
     pavement with no runway, taxi route, stand or helipad on it and no
     airside contact of the file is groundside, set back from the pads as
-    :func:`_beyond_passages`' pieces are."""
+    :func:`_beyond_passages`' pieces are.  So is a scrap the cut leaves behind the
+    ground, the walls or the lots that part it from its page (MEASURED KPHX
+    33.434795,-112.002121: 10 m2 at the apron's 344.5 m, 1.1 m from it, up through the
+    track he draws at 340)."""
     from .reach_under_covers import _TAXI_ROLES, split_beyond
     if getattr(airport, "authored_ground", None) is None:
         return regions, {}
@@ -263,8 +266,11 @@ def _author_islands(regions: list, law, airport, pad_regions: _t.Sequence
              for q in nonempty_polygon_parts(valid_area(r.polygon))]
     if not cells:
         return regions, {}
+    read = {i for i, _q in cells}
     alone = without_aircraft([q for _i, q in cells], [
-        q for i, q in cells if regions[i].role in ("runway", "runway_crossing")], airport, law)
+        q for i, q in cells if regions[i].role in ("runway", "runway_crossing")], airport, law,
+        [valid_area(r.polygon) for i, r in enumerate(regions) if r.source == "cell"
+         and i not in read and r.polygon is not None and not r.polygon.is_empty])
     lost: dict[int, list] = {}
     for (i, q), gone in zip(cells, alone, strict=True):
         if gone:
@@ -297,15 +303,19 @@ def zone_cells(cells: tuple, airport, law) -> tuple:
                  for i, c in enumerate(cells))
 
 
-def without_aircraft(pavement: _t.Sequence, runway: list, airport, law) -> list[bool]:
+def without_aircraft(pavement: _t.Sequence, runway: list, airport, law,
+                     parting: _t.Sequence = ()) -> list[bool]:
     """Per part of ``pavement`` whether the connected body it belongs to has no
     ``runway``, taxi route, stand or helipad on it and no airside contact of
-    the authored file."""
+    the authored file.  A body runs on across a gap the map welds, but over none of the
+    ground ``parting``."""
     import shapely
 
     from ..classify.sources import taxi_routes
     weld = float(law.tables.emit.identity.weld_spacing_m)
-    bodies = nonempty_polygon_parts(unary_union(list(pavement)).buffer(weld))
+    paved = unary_union(list(pavement))
+    bodies = nonempty_polygon_parts(unary_union(
+        [paved, paved.buffer(weld).difference(unary_union(list(parting)))]))
     marks = [*runway, *taxi_routes(airport).geoms]
     marks += [Point(s.xy) for s in getattr(airport, "startups", ()) or ()]
     marks += [shapely.Polygon(r) for r in helipad_rings(airport)]

@@ -1039,6 +1039,13 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     stands = stand_ground(airport, [f[2] for f in final] + [p for _r, p in ev.pads],
                           start_tree, rules.cells.min_area_m2)
     stats["gap_stand_parts"] = len(stands)
+    # (where the pack ships its ground its models get their pads in ``planar``:
+    # here a building is what the models outline, or an aircraft reached the
+    # road past the terminal THROUGH it.  MEASURED KBIL ``dsf:pol69``)
+    from .car_lot import structures
+    buildings = polygon_parts(unary_union([p for _r, p in ev.pads] + [
+        structures(airport), *(getattr(getattr(
+            airport, "authored_ground", None), "outlines", None) or ())]))
     access_cuts: dict = {}    # 12-02b: the lots §27 sliced at the aircraft's reach
     stats["airside_edge_lots"], stats["airside_edge_rounds"] = \
         airside_edge_flip(final, cells, law, rules, [c.line for c in ev.truck_chains],
@@ -1048,7 +1055,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                           access_cuts=access_cuts,
                           taxi_routes=[c.line for c in ev.taxi_chains],
                           ground=OwnGround(airport, law), ways=road_lines,
-                          buildings=[p for _r, p in ev.pads])
+                          buildings=buildings)
     stats["storey_lots"] = knife_storeys(final, storey_cuts, law,
                                          rules.cells.min_area_m2, band)
     # RULINGS 2026-11-13aa (1): a pad under an upper storey keeps its road
@@ -1056,13 +1063,9 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     stats["fence_split_faces"] = rejoin_unsplit(final, fence_cut, {**storey_cuts, **access_cuts})
     laps.section("reachability")
     # ── 19ag: pavement aircraft cannot reach is groundside (#808) ───
-    from .car_lot import structures
     from .reachability import Bounds, unreachable_aprons
     bounds = Bounds(road_lines, [c.line for c in ev.road_chains if c.aisle],
-                    [p for _i, p in ev.parking_polys],
-                    polygon_parts(unary_union([p for _r, p in ev.pads] + [
-                        structures(airport), *(getattr(getattr(
-                            airport, "authored_ground", None), "outlines", None) or ())])),
+                    [p for _i, p in ev.parking_polys], buildings,
                     [ln.buffer(rules.cells.on_tol_m) for _i, ln in fences])
     stats.update(unreachable_aprons(final, [p for _rw, p in ev.runway_polys], law,
                                     rules, [s.xy for s in airport.startups],

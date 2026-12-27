@@ -279,3 +279,26 @@ def test_the_walls_kept_are_the_upright_faces_where_a_level_ends():
     walls, who = got.walls
     assert len(walls) == 2 and set(who) == {7} and "2 upright faces of 1 model(s)" in said
     assert walls[..., 2].min() == 1.0 and math.isclose(walls[..., 1].max(), 0.5)
+
+
+def test_the_bank_of_a_cut_gives_way_in_the_corner_of_two_walls():
+    """KPHX 33.436054,-112.003471: the bank beside a deck's cut was a runway's strip by its
+    role and stayed, 4 m high in the corner of the deck's side wall and the wall along the
+    road; and the open ground turned off in front of the wall that runs on."""
+    low = Polygon([(2, -20), (5, -20), (5, 3), (4, 3), (4, -1), (2, -1)])
+    bank = "deck_carve:author2.2.0:bank#1#2"
+    surf = _surface(
+        [("object_pad", FLOOR, low, 0.0),
+         ("graded_strip", bank, box(1.5, -0.5, 3.5, 0.0), 4.0),
+         ("service_road", "pav207", Polygon([(1.5, 0), (3.5, 0), (3.5, 6), (1.5, 6)]), 4.0),
+         ("service_road", "pav208", Polygon([(3.5, 4), (12, 4), (12, 6), (3.5, 6)]), 4.0)],
+        [(WALL, [(2, -20), (1.5, -20), (1.5, -0.5), (3.5, -0.5), (3.5, 4), (5, 4), (5, 3)], 4.0)])
+    walls = [*_wall((2.55, 0.1), (3.05, 0.27), -1.0, 9.0),
+             *_wall((3.05, 0.27), (12.0, 1.7), -1.0, 9.0),
+             *_wall((2.06, -7.5), (2.06, -0.1), -1.0, 3.9)]
+    walls = [t[::-1] for t in walls]
+    _got, plans, _said = _drawn(surf, walls)
+    front = Polygon([(2.1, -0.5), (2.1, -0.1), (2.6, 0.1), (3.05, 0.25), (4.9, 0.5),
+                     (4.9, -0.5)])
+    assert front.difference(plans[0]).buffer(-S / 2.0).is_empty
+    assert plans[1].area < 0.3 and plans[1].bounds[2] < 2.1

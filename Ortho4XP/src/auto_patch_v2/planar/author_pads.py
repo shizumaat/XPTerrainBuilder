@@ -27,7 +27,7 @@ from shapely.ops import unary_union
 
 from ..airport.deck_signature import is_bridge_way
 from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
-from ..airport.underside_grid import ON_LEVEL_M
+from ..airport.underside_grid import ON_LEVEL_M, sight_m
 from ..airport.wall_sides import SideGround, sides_on_ground
 from ..classify.rules import load_rules
 from ..classify.sources import taxi_routes
@@ -38,7 +38,7 @@ from ..geom.rotated_rect import rectangle_axes
 from ..geom.union_find import find_root
 from ..geom.valid_area import valid_area
 from ..law import Law
-from ..law.tables import groundside_ramp_max, storey_m
+from ..law.tables import family, groundside_ramp_max, storey_m
 from ..model.planar import ROAD_ROLES
 from ..model.wall_reach import wall_reach_m
 from .object_floor_cells import aircraft_pavement, lies_over
@@ -248,6 +248,108 @@ def _behind_walls(shapes: list, low: _t.Collection[int], walls, level: float) ->
     return [s for i, s in enumerate(shapes) if i not in lost]
 
 
+def _road_walls(g, roads, lies, thick: float) -> tuple[np.ndarray, ...]:
+    """The upright faces of his models (``Ground.walls``) along the edge of ``roads``, no
+    further off it than a wall is ``thick``, a row a metre: ``(the place, half a metre
+    along, the way from the road to it, its foot, its top)``, at the heights they will
+    stand at (``lies``, :func:`lies_over`)."""
+    tris, of = g.walls
+    side = np.roll(tris[..., :2], -1, axis=1).astype(float) - tris[..., :2]
+    k = np.arange(len(tris)), np.linalg.norm(side, axis=2).argmax(axis=1)
+    a, d = tris[..., :2][k].astype(float), side[k]
+    edge = roads.boundary
+    shapely.prepare(edge)
+    on = np.flatnonzero((np.hypot(*d.T) > thick) & shapely.dwithin(
+        shapely.linestrings(np.stack([a, a + d], axis=1)), edge, thick))
+    n = np.ceil(np.hypot(*d[on].T)).astype(int)
+    r = np.repeat(np.arange(len(on)), n)
+    along = (np.arange(len(r)) - np.repeat(np.cumsum(n) - n, n) + 0.5) / n[r]
+    half = 0.5 * d[on][r] / n[r, None]
+    at = a[on][r] + along[:, None] * d[on][r]
+    road = shapely.get_coordinates(shapely.shortest_line(roads, shapely.points(at)))[::2]
+    away = np.column_stack([-half[:, 1], half[:, 0]]) / np.hypot(*half.T)[:, None]
+    away *= np.where(((at - road) * away).sum(axis=1) < 0.0, -1.0, 1.0)[:, None]
+    z = tris[on][..., 2] + np.array([lies.get(int(q), 0.0) for q in of[on]])[:, None]
+    near = np.hypot(*(at - road).T) < thick + _SAME_M
+    return tuple(q[near] for q in (at, half, away, z.min(axis=1)[r], z.max(axis=1)[r]))
+
+
+def _to_walls(g, airport, roads, held, law: Law, level: float, notes: list[str]):
+    """``g`` with his low ground run on, level across, to the wall that a road stands
+    behind: the step from the one to the other is in the wall, and no bank of ours climbs
+    to the road in front of it.  The wall is one of a larger model too
+    (:func:`_road_walls`), ``[outline_groups] wall_min_len_m`` long or more, and covers
+    the middle of the step.  The road is more than ``level`` over his ground somewhere along
+    it, and there as far as it is over it at all (his shift is a guess yet).  Between his
+    ground and the wall, no further apart than two pieces of one level
+    (``underside_grid.sight_m``), lies nothing but open ground, wide enough for a bank
+    (nearer, there is none).  From there on the wall is one a level of
+    the complex ends at (``Ground.shut``).
+    MEASURED KPHX 33.437308,-112.010893: his ramp, 12 m of bank, the terminal's wall, and
+    the service road 1.5 m over them."""
+    lies = lies_over(airport, g, law)
+    low = [s for s in g.ground() if s.z]
+    if g.walls is None or not low or roads.is_empty:
+        return g
+    ob, design = law.tables.structures.tunnel.object, law.tables.emit.design
+    thick, slope = float(ob.wall_face_max_thickness_m), float(design.bank_min_width_m)
+    least = float(law.tables.structures.outline_groups.wall_min_len_m)
+    at, half, away, foot, top = _road_walls(g, roads, lies, thick)
+    # (straight across from the wall: the first level there)
+    plans = np.array([s.polygon for s in low])
+    across = shapely.linestrings(np.stack([at, at + away * sight_m(law)], axis=1))
+    i, j = shapely.STRtree(plans).query(across, predicate="intersects")
+    far = shapely.distance(shapely.points(at[i]), shapely.intersection(across[i], plans[j]))
+    by = np.lexsort((far, i))
+    by = by[np.unique(i[by], return_index=True)[1]]
+    i, j, far = i[by], j[by], far[by]
+    end = at[i] + away[i] * far[:, None]
+    # (the survey slopes across a wall: read it past the slope too)
+    road = np.maximum(*(airport.dem.z_many(*(at[i] - away[i] * (thick + k)).T)
+                        for k in (0.0, slope)))
+    z = np.array([low[k].at(end[[n]])[0] + lies.get(low[k].structure, np.nan)
+                  for n, k in enumerate(j)])
+    mid = 0.5 * (road + z)
+    ok = (far > slope) & (road > z) & (foot[i] <= mid) & (top[i] >= mid) \
+        & np.array([low[k].n not in g.added for k in j], bool)
+    ok[ok] = ~shapely.intersects(held, shapely.linestrings(
+        np.stack([end - away[i] * _SAME_M, at[i]], axis=1)[ok]))
+    plan, shut, new = unary_union([held, *plans]), [], []
+    to_ll, last = airport.frame.transformers()[1], max(s.n for s in g.shapes)
+    for k in np.unique(j[ok]):
+        s, here = low[k], ok & (j == k)
+        c, d, u, up = at[i][here], half[i][here], away[i][here], (road - z)[here]
+        near, past = -u * (0.5 * thick), u * (far[here] + _SAME_M)[:, None]
+        gap = unary_union(shapely.polygons(np.stack([
+            c - d + near, c + d + near, c + d + past, c - d + past], axis=1)))
+        line = unary_union(shapely.linestrings(np.stack([c - d, c + d], axis=1)))
+        for p in hole_free_parts(gap.buffer(_SAME_M, join_style="mitre").difference(plan), 1.0):
+            rise, wall = up[shapely.dwithin(p, shapely.points(c), _SAME_M)], line.intersection(p)
+            if p.buffer(-0.5 * thick).is_empty or not p.dwithin(s.polygon, _SAME_M) \
+                    or rise.max(initial=0.0) <= level or wall.length < least:
+                continue
+            xy = shapely.get_coordinates(p.exterior.segmentize(_LAP_M))[:-1]
+            his = shapely.get_coordinates(shapely.shortest_line(s.polygon, shapely.points(xy)))[::2]
+            new.append((s, Shape("pad", s.structure, last + 1 + len(new), tuple(
+                map(tuple, xy.tolist())), tuple(s.at(his).tolist()),
+                meets="wall")))
+            # (and its edge along the road, which the wall's far face may stand off)
+            shut += [wall, p.boundary.intersection(roads.buffer(0.5 * thick))]
+            plan = plan.union(p)
+            la, lo = to_ll(*wall.representative_point().coords[0])
+            notes.append(f"authored_road_at_wall: {wall.length:.0f} m of road beside a wall "
+                         f"at {la:.6f},{lo:.6f}, up to {rise.max():.2f} m over {s.kind} "
+                         f"{s.n} of structure {s.structure}, which runs on to it over "
+                         f"{p.area:.0f} m2")
+    if not new:
+        return g
+    return _dc.replace(
+        g, shapes=(*g.shapes, *(q for _s, q in new)),
+        added=g.added | {q.n for _s, q in new}, roads=g.roads | {
+            q.n for s, q in new if g.on_road(s)},
+        shut=unary_union([*([] if g.shut is None else [g.shut]), *shut]))
+
+
 def _street_margins(g, airport, law: Law, notes: list[str]):
     """The margin round the models on a level of his that a mapped road takes: it
     runs beside them, into none, a storey under that level.  To their outline
@@ -299,6 +401,9 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
     aircraft = unary_union([p for r, p in polys if r not in ROAD_ROLES])
     g = _landings(_abutments(g, aircraft, roads, law, notes), airport, aircraft, roads, law, notes)
+    drive = family(law, "road_cross_section").roles
+    g = _to_walls(g, airport, unary_union([p for r, p in polys if r in drive]),
+                  unary_union([p for _r, p in polys]), law, level, notes)
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     # his ramps and roads run on over the apron: there the pavement is ours,
     # but at his standing objects (owner RULINGS 2026-12-21d) and in a cut of his,

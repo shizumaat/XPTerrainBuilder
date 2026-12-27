@@ -391,6 +391,33 @@ def test_a_survey_under_the_roads_ground_puts_no_step_under_a_bridge(level, floo
         assert set(road.values()) == {level}      # and beside it
 
 
+@pytest.mark.parametrize("over, road", [
+    (6.0, (167.0, 167.0)),      # his other bridge crosses it: straight from ground to ground
+    (None, (167.7, 167.2)),     # the open road: its survey, as far as its grade reaches
+    (0.5, (167.7, 167.2)),      # a plate laid on it is no bridge
+])
+def test_under_another_bridge_of_his_the_road_never_climbs_on_the_abutments_fill(over, road):
+    """KPHX 33.436070,-111.991640: past the taxiway bridge the road runs under a road
+    bridge of his; the survey there has the fill behind the abutment, and one edge of
+    the road stood 2.7 m over the foot of the wall beside it."""
+    from auto_patch_v2.constraints.deck_carve import _road_ground
+    from auto_patch_v2.law import Law
+    pads = tuple(Shape("pad", 0, n, ((x, -9.0), (x + 50.0, -9.0), (x + 50.0, 9.0), (x, 9.0)),
+                       (z,) * 4) for n, x, z in ((0, -60.0, 165.0), (1, 10.0, 167.0)))
+    deck = () if over is None else (Shape("deck", 0, 2, (
+        (-5.0, -9.0), (5.0, -9.0), (5.0, 9.0), (-5.0, 9.0)), (166.0 + over,) * 4,
+        z2=(165.0 + over,) * 4, derived=True),)
+    pm = types.SimpleNamespace(authored_shift={0: 1.0}, authored_ground=Ground(
+        "", "", "", (*pads, *deck), {}, added=frozenset({0, 1})))
+    below = types.SimpleNamespace(cap=0.17, under=lambda q: np.full(len(q), np.nan),
+                                  slab=lambda q, _z: np.zeros(len(q), bool))
+    xy = np.array([(0.0, 4.0), (0.0, -4.0)])
+    z, carried, run = _road_ground(pm, xy, np.array([(1.0, 0.0)] * 2), np.full(2, np.inf),
+                                   np.array([170.0, 167.2]), 100.0, below, Law.load())
+    assert z == pytest.approx(road, abs=0.01)
+    assert carried == pytest.approx(z) and not run.any()
+
+
 def test_a_path_stops_where_its_way_leaves_the_ground_on_a_bridge():
     from auto_patch_v2.planar.deck_carve import _extended, _road_lines
     ways = [types.SimpleNamespace(points=((-50.0, 0.0), (50.0, 0.0)), tags={"railway": "tram"}),

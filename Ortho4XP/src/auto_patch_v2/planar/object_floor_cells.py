@@ -691,7 +691,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     nearer, one surface: the pavement's), or behind a wall model of his
     (``Ground.retaining``) or a wall a trench ends at (``Ground.shut``: no road comes
     in there) ``shell_rim_ground_m`` off any ground, and as far under it along a ramp of
-    his between walls (``Ground.between``); and of a level of
+    his between walls (``Ground.between``), and all along where a level goes on to a wall
+    for the road behind it (:attr:`Shape.meets` ``wall``); and of a level of
     his that a road or a lot runs beside a storey down (:func:`lies_over`;
     MEASURED KPHX 33.43500,-112.03300: a station's slab 6.4 m over the street
     pulled five roads up to it), and of a pad of ours that has one a storey UP beside
@@ -815,11 +816,12 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
             [q for over_it, q in gaps if not (low and over_it)]), ends_at)
         # (of a lot a taxiway comes down on, the sides alone)
         runs = [(q, dz) for at, off in (
-                    (behind, rim_m), (fixed_difference(edge, behind), storey_m(law)))
+                    (behind, 0.0 if s.meets == "wall" else rim_m),
+                    (fixed_difference(edge, behind), storey_m(law)))
                 for ln in _lines(fixed_difference(at, open_))
                 for q, dz in _higher_runs(ln, rise, off, 2.0 * band)
                 if s.n not in g.added and g.on_road(s, shapely.get_coordinates(q)) or
-                s.n in g.added and (off == rim_m or (s.n in g.roads if dz > 0 else len(down.query(
+                s.n in g.added and (off <= rim_m or (s.n in g.roads if dz > 0 else len(down.query(
                     q.buffer(past_m).difference(p), predicate="intersects"))))]
         runs += [(q, dz) for ln in _lines(street_edge.difference(open_))
                  for q, dz in _higher_runs(ln, over, storey_m(law), 2.0 * band)

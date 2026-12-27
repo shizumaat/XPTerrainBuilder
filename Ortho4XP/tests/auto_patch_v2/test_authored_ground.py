@@ -931,6 +931,32 @@ def test_pavement_no_aircraft_reaches_after_the_cut_is_groundside(why):
     assert [c.side for c in zone_cells(cells, field, law)] == [side[c.ref] for c in cells]
 
 
+@pytest.mark.parametrize("behind", ["nothing", "object_pad", "groundside_pavement"])
+def test_a_scrap_the_cut_leaves_behind_other_ground_is_no_apron(behind):
+    """KPHX 33.434795,-112.002121: 10 m2 of apron past the author's cut, 1.1 m from its
+    page, kept the apron's height and stood up through the track he draws."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import role_side
+    from auto_patch_v2.planar.overlay import Region
+    from auto_patch_v2.planar.reach_after_pads import _author_islands
+    law = Law.for_airport(ICAO)
+
+    def region(role, ref, b):
+        return Region(role, ref, shapely.box(*b), None, None, role_side(law, role), "cell")
+    regions = [region("runway", "rwy", (0, 0, 400, 45)), region("apron", "main", (0, 45, 400, 90)),
+               region("apron", "scrap", (100, 91.5, 110, 94.5))]
+    if behind != "nothing":                     # (a gap the map welds runs on)
+        regions.append(region(behind, "his", (95, 90, 115, 91.5)))
+    out, _n = _author_islands(regions, law, N(
+        authored_ground=N(of=lambda *_k: []), taxi_nodes={}, taxi_edges=(), startups=(),
+        pavements=()), [])
+    side = {r.ref.split("#")[0]: r.side for r in out}
+    assert side["main"] == "airside"
+    assert side["scrap"] == ("airside" if behind == "nothing" else "groundside")
+
+
 @pytest.mark.parametrize("gap, up, walled, model", [
     (0.0, 9.0, True, False), (0.3, 9.0, True, False), (0.3, 0.0, False, False),
     (1.5, 9.0, False, False), (0.0, 9.0, True, True)])
@@ -1105,6 +1131,10 @@ def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank
     assert bool(line) == bank and (got is g) == (not bank)
     if bank:
         assert got.shapes == g.shapes           # (nothing before the full map sees one)
+        apron = shapely.box(0.0, 16.0, 60.0, 40.0)  # (outlined over the top of it: it ends there)
+        over = dataclasses.replace(got, ours=apron).banked()
+        assert over.ours.area == pytest.approx(apron.area - 60.0 * 2.0, rel=0.02)
+        assert all(over.own(s).equals(s.polygon) for s in over.shapes if s.cls == "bank")
         got = got.banked()
         # (one floor each side of the bend, but where one lies under both)
         bent, bulges = "bends" in why, "bulges" in why

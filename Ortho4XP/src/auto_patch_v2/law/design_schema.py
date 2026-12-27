@@ -264,10 +264,10 @@ class Design:
     #: row.  ``constraints.pad_frontage_gs.frontage_step_max_m`` is the one
     #: derivation site; 0 disables the bound.
     frontage_step_max_m: float
-    #: §20 FRONTING ACROSS BARE GROUND (owner RULINGS 2026-09-27a (9)):
-    #: the plan reach within which a pad faces an apron across bare
-    #: ground, and the roles that can be faced.  ``constraints.
-    #: pad_fronting`` is the one derivation site; 0 disarms.
+    #: THE REACH OF A PAD'S FRONT (owner RULINGS 2026-09-28b): the plan
+    #: distance within which ``planar/pad_terrace`` reads the apron a pad
+    #: fronts across bare ground, and the roles that can be fronted; 0
+    #: disarms.
     pad_fronting_reach_m: float
     pad_fronting_roles: tuple[str, ...]
     #: jetway-strip spec §1 (2) / §2 (owner RULINGS 2026-09-18t Q3): the

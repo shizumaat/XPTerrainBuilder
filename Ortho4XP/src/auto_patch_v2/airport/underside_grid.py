@@ -25,7 +25,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import Ground, Shape, ground_fit
-from ..geom.fixed_overlay import canonical_union
+from ..geom.fixed_overlay import canonical_union, fixed_difference
 from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..law.tables import ground_fit_figures, storey_m
@@ -35,9 +35,8 @@ from .obj8 import parse_obj8, stand_in
 from .pool import map_files
 from .road_ways import low_roads, off_ground
 
-__all__ = ["Area", "among", "floor_pads", "floors_of", "on_columns", "on_roads", "under_tracks",
-           "undersides_of", "ways_off",
-           "with_pads"]
+__all__ = ["Area", "among", "floor_pads", "floors_of", "on_columns", "on_roads", "one_level",
+           "under_tracks", "undersides_of", "ways_off", "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0
@@ -595,6 +594,52 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     return _dc.replace(ground, shapes=(*ground.shapes, *new), pads=(*ground.pads, *pads),
                        assumed=(*ground.assumed, *assumed),
                        added=ground.added.union(s.n for s in new if s.kind == "pad" and s.z))
+
+
+def one_level(ground: Ground, aircraft, paved: _t.Iterable, taxi: _t.Sequence
+              ) -> tuple[Ground, str]:
+    """``(ground, its log line)``: MODELS THAT STAND ON SEVERAL PADS AT ONCE STAND ON ONE
+    LEVEL (owner 2026-12-24: the ground is shaped to a large complex).  The pads of ours
+    under one area of models (:func:`with_pads`, two or more of :data:`LEAST_M2`) are at the
+    survey under them, one structure, off the pavement ``aircraft`` use; each alone took the
+    level of the road at its door (MEASURED KPHX 33.425222,-112.012716: one rigid model over
+    seven, solved 339.2 to 340.5, its far buildings 1.2 m up).  For the full map
+    alone, as :meth:`Ground.banked`: the airside is solved without them.
+
+    Never where most of them lies on that pavement or on paving a ``taxi`` route crosses:
+    the apron says how high they stand (MEASURED KPHX 33.433004,-111.987639: it moved
+    1.3 m with them)."""
+    routes = shapely.STRtree(list(taxi))
+    apron = canonical_union([aircraft, *(q for q in _plans_of(paved)
+                                         if len(routes.query(q, "intersects")))])
+    by = {s.n: s for s in ground.shapes}
+    k = max([s.structure for s in ground.shapes] + [p.group for p in ground.placed], default=0)
+    n = max(by, default=-1)
+    pads, said, gone = [], [], set()
+    new: list[Shape] = []
+    for p in ground.pads:
+        plans = [by[m].polygon for m in p["n"] if m in by] if p["level"] is None else []
+        area = sum(q.area for q in plans)
+        if sum(q.area >= LEAST_M2 for q in plans) > 1 and 2.0 * sum(
+                q.intersection(apron).area for q in plans) <= area:
+            k, z, first = k + 1, p["survey"], n + 1
+            for q in plans:
+                for c in hole_free_parts(fixed_difference(q, aircraft), _SPECK_M2):
+                    n += 1
+                    pts = tuple(map(tuple, shapely.get_coordinates(c.exterior)[:-1].tolist()))
+                    new.append(Shape("pad", k, n, pts, (z,) * len(pts)))
+            gone.update(p["n"])
+            p = {**p, "n": list(range(first, n + 1)), "level": z, "own_shift": True}
+            said.append(f"{area:.0f} m2 in {len(plans)} pads at {z:.2f}, "
+                        f"{p['xy'][0]:.0f},{p['xy'][1]:.0f}")
+        pads.append(p)
+    if not new:
+        return ground, ""
+    return _dc.replace(
+        ground, shapes=(*(s for s in ground.shapes if s.n not in gone), *new), pads=tuple(pads),
+        added=ground.added.union(s.n for s in new)), (
+        "authored_one_level: models that stand on several pads of ours have them at one level: "
+        + "; ".join(said))
 
 
 def _held(ground: Ground, a: Area) -> int:

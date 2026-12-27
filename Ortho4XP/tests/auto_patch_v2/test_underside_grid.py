@@ -13,6 +13,7 @@ from auto_patch_v2.airport.underside_grid import (
     among,
     on_columns,
     on_roads,
+    one_level,
     under_tracks,
     undersides_of,
     ways_off,
@@ -681,3 +682,42 @@ def test_a_model_on_columns_stands_on_the_pad_beside_it(tmp_path, what):
     assert whole.covers(shapely.box(-32, -22, 32, 22))
     assert under.within(shapely.box(-36, -26, 36, 26))
     assert under.intersection(pad.polygon).area < 1e-6
+
+
+@pytest.mark.parametrize("why, one", [
+    ("several pads", True), ("a corner on the apron", True),
+    ("on a lot no taxi route crosses", True), ("on paving a taxi route crosses", False),
+    ("one pad", False), ("mostly on the apron", False), ("a pad at his level", False),
+    ("a second pad too small to stand on", False)])
+def test_models_on_several_pads_have_them_at_one_level(why, one):
+    """KPHX 33.425222,-112.012716: one rigid model over seven pads of ours, each at the
+    level of its own road, 1.3 m apart."""
+    def pad(n, x, wide=20.0, z=()):
+        return Shape("pad", -1, n, ((x, 0.0), (x + wide, 0.0), (x + wide, 20.0), (x, 20.0)), z)
+
+    his = 103.0 if why == "a pad at his level" else None
+    pads = [pad(4, 0.0, z=() if his is None else (his,) * 4)]
+    if why != "one pad":
+        pads.append(pad(5, 60.0, 4.0 if "too small" in why else 20.0))
+    wide = {"a corner on the apron": 5.0, "mostly on the apron": 75.0}.get(why, 0.0)
+    apron = shapely.box(0.0, -50.0, wide, 50.0) if wide else shapely.Polygon()
+    g = Ground("", "", "", (Shape("floor", 3, 1, ((400.0, 0.0), (420.0, 0.0), (420.0, 9.0)),
+                                  (99.0,) * 3), *pads), {},
+               pads=({"n": [s.n for s in pads], "level": his, "survey": 101.5,
+                      "own_shift": False, "xy": (0.0, 0.0)},))
+    lot = SimpleNamespace(outer=((0.0, -50.0), (75.0, -50.0), (75.0, 50.0), (0.0, 50.0)), holes=())
+    y = 40.0 if why == "on paving a taxi route crosses" else 500.0
+    got, line = one_level(g, apron, [lot] if "taxi" in why else [],
+                          [shapely.LineString([(-9.0, y), (90.0, y)])])
+    assert bool(line) == one
+    if not one:
+        assert got is g
+        return
+    level = [s for s in got.shapes if s.kind == "pad" and s.z]
+    assert {s.structure for s in level} == {4} and {z for s in level for z in s.z} == {101.5}
+    assert {s.n for s in level} == got.added and got.pads[0]["level"] == 101.5
+    # (what aircraft use is never cut for it, and a pad at a level is no footprint of ours)
+    assert not any(s.polygon.intersection(apron).area for s in level)
+    assert sum(s.polygon.area for s in level) == pytest.approx(
+        800.0 - 20.0 * wide)
+    assert not buildings(got, [])

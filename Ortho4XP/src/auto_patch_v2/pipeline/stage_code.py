@@ -4217,10 +4217,11 @@ for _stage in ("planar", "solve", "late_cut", "late_solve"):
 for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("airport.lidar_breaks")}))
 
-# lbridgeend (2026-12-25): what counts as level ground at the end of his bridge
+# lbridgeend (2026-12-25): what counts as level ground at the end of his bridge;
+# lonelevel (2026-12-26): which paving a taxi route crosses
 for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
-        "airport.dsf_rows airport.underside_grid")}))
+        "airport.dsf_rows airport.network_pages airport.underside_grid")}))
 
 # lcross20 (2026-11-20, one decision per crossing): the deck frame moved
 # into geom, the road decks' spans read by the planar cut, the pack bridge

@@ -32,7 +32,7 @@ from ..classify.rules import load_rules
 from ..classify.wall_cutback import cut_lines_at_walls, cut_roads_at_walls
 from ..law import Law
 from ..law.reference_code import status_by_ref
-from ..law.tables import road_family_roles, snap_margin_m
+from ..law.tables import is_rigid_role, road_family_roles, role_side, snap_margin_m
 from ..model.airport import Airport
 from ..model.frame import XY, Key
 from ..model import clocks as _clocks
@@ -85,6 +85,9 @@ from .author_pads import at_objects
 from .overpass_deck import road_overpasses
 from .road_shadow import road_shadow
 from .road_wall_witness import road_witness
+from ..airport.network_pages import taxi_lines
+from ..airport.underside_grid import one_level
+from ..geom.fixed_overlay import canonical_union
 from ..airport.bridge_ground import BridgeGround, bridge_ground, bridge_runs
 from ..airport.dem import dem_z_at
 from ..airport.road_bridge_ground import clearance_ground, clearance_ribbons
@@ -343,11 +346,18 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
     """``(airport, classification, floors, walled cuts, notes)`` of a pack that
     ships its ground (``airport/authored_ground``, owner 2026-12-20): the file's
     floors, pads and walls, none under his ``bridges``; its walls, and the banks his
-    models draw, act on the full map alone."""
+    models draw, act on the full map alone, and so does the one level of the pads of ours
+    under one model (``airport/underside_grid.one_level``)."""
     from ..model.stage_one import deriving
     notes: list[str] = []
     ground = at_objects(airport, classification.cells, law, notes)
-    airport = _dc.replace(airport, authored_ground=ground if deriving() else ground.banked())
+    if not deriving():
+        ground, line = one_level(ground.banked(), canonical_union([
+            shapely.make_valid(shapely.Polygon(c.ring, c.holes)) for c in classification.cells
+            if role_side(law, c.role) == "airside" and not is_rigid_role(law, c.role)]),
+            airport.pavements, taxi_lines(airport.taxi_nodes, airport.taxi_edges))
+        notes += [line] if line else []
+    airport = _dc.replace(airport, authored_ground=ground)
     airport = _dc.replace(airport, retaining_walls=(
         () if deriving() else airport.authored_ground.retaining))
     if airport.retaining_walls:     # (a road is on one side of a wall, as everywhere)

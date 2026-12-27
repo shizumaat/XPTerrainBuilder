@@ -1007,6 +1007,46 @@ def test_our_ground_is_the_double_ramp_the_pack_draws_to_a_garage(why, kept):
         assert not got.limits()                 # (the surface is our ground now, no limit)
 
 
+@pytest.mark.parametrize("why, at_ramp", [
+    ("a ramp in the cut he dug for it", True), ("a shade drawn over its road", True),
+    ("a ramp that ends before the cut", True),
+    ("no wall along it", False), ("a cut much wider than the ramp", False),
+    ("a ramp that runs on past the cut", False), ("his floor over the ramp", False),
+    ("a ramp of his ground, no cut", False)])
+def test_a_cut_he_dug_for_a_drawn_ramp_has_the_ramp_for_its_floor(why, at_ramp):
+    """KPHX, the garage ramps of Terminal 4: his cut ran 1.5 m under the ramp's foot."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
+    from auto_patch_v2.law import Law
+
+    def quad(x1, up=0.0):
+        end = 6.0 + up - 4.5 * (x1 / 48.0 if x1 < 48.0 else 1.0)
+        a, b, c, d = ((0.0, 0.0, 6.0 + up), (x1, 0.0, end), (x1, 6.0, end),
+                      (0.0, 6.0, 6.0 + up))
+        return [(a, b, c), (a, c, d)]
+    long = 80.0 if "runs on" in why else 47.0 if "ends before" in why else 48.0
+    faces = np.array(quad(long) + (quad(long, 0.02) if "shade" in why else []))
+    walls = np.array([(0.0, y, long, y, -1.0, 7.0) for y in (0.0, 6.0)] if "no wall" not in why
+                     else np.zeros((0, 6)))
+    models = N(read=lambda of: None, walls=lambda of, tall: walls, faces=lambda dsf, r, zero: (
+        faces.reshape(-1, 3), np.arange(faces.size // 3).reshape(-1, 3)))
+    wide, over = 30.0 if "wider" in why else 6.5, 2.0 if "over the ramp" in why else 0.0
+    cut = Shape("floor", 1, 7, ((0.0, -0.5), (48.0, -0.5), (48.0, wide), (0.0, wide)),
+                (6.0 + over, over, over, 6.0 + over), cls="ramp" if "no cut" in why else "cut")
+    g = Ground("", "", "", (cut,), {}, placed=(Placed(
+        "a", (0,), "garage.obj", 0.0, 0.0, (0.0, 0.0), 0.0, 0.0, 120.0, (0.0, 0.0), 0.0,
+        False, 0.0, "his ground", 1),))
+    got, line = AG.on_ramps(g, models, [], Law.for_airport(ICAO))
+    assert bool(line) == at_ramp and (got.shapes == g.shapes) == (not at_ramp)
+    new, = got.shapes
+    assert new.cls == cut.cls and new.polygon.equals(cut.polygon)
+    if at_ramp:
+        assert new.at([(12.0, 3.0), (24.0, 3.0), (48.0, 3.0)]) == pytest.approx(
+            [4.825, 3.70, 1.45], abs=0.01)
+        assert new.pts == cut.pts             # (one plane: on his own points)
+
+
 @pytest.mark.parametrize("why, bank", [
     ("a wedge beside his floor", True), ("a wedge, a wall at its foot", True),
     ("his own ground under it", False),

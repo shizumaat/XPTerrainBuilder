@@ -1000,7 +1000,7 @@ def test_our_ground_is_the_double_ramp_the_pack_draws_to_a_garage(why, kept):
         new = got.ground()[0]
         assert new.cls == "ramp" and new.n not in got.added
         assert new.at([(0.5, 4.0), (21.0, 4.0), (60.0, 4.0), (99.0, 4.0)]) == pytest.approx(
-            [0.01, 2.45, 4.95, 2.45], abs=0.05)
+            [-0.03, 2.41, 4.93, 2.41], abs=0.04)
         # (a band under the drawn ramp is left to the step down to the ground beside it)
         assert new.polygon.area == pytest.approx(120.0 * 8.0 - 2.0 * 117.0, rel=0.02)
         assert not new.polygon.intersects(shapely.LineString([(5.0, 0.5), (115.0, 0.5)]))
@@ -1043,7 +1043,7 @@ def test_a_cut_he_dug_for_a_drawn_ramp_has_the_ramp_for_its_floor(why, at_ramp):
     assert new.cls == cut.cls and new.polygon.equals(cut.polygon)
     if at_ramp:
         assert new.at([(12.0, 3.0), (24.0, 3.0), (48.0, 3.0)]) == pytest.approx(
-            [4.825, 3.70, 1.45], abs=0.01)
+            [4.792, 3.667, 1.417], abs=0.01)
         assert new.pts == cut.pts             # (one plane: on his own points)
 
 
@@ -1054,7 +1054,8 @@ def test_a_cut_he_dug_for_a_drawn_ramp_has_the_ramp_for_its_floor(why, at_ramp):
     ("a roof, no edge on the ground", False),
     ("a heap, its foot on the ground", False), ("no ground of his in the complex", False),
     ("level", False), ("read as a road, too steep for one", True), ("a road ramp", False),
-    ("a slope that bends", True), ("the end of a deck over a part of it", True)])
+    ("a slope that bends", True), ("a slope that bulges", True),
+    ("the end of a deck over a part of it", True)])
 def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank):
     """KPHX, the Sky Train west of Terminal 3 (owner, 2026-12-25: "below grade with a sort
     of box around it and embankments on either side"): his floor 4 m down between walls,
@@ -1070,7 +1071,8 @@ def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank
         return [(a, c, b), (a, d, c)] if up else [(a, b, c), (a, c, d)]
     faces = {"roof": quad(10.0, 18.0, 4.0, 6.0), "level": quad(10.0, 18.0, 0.0, 0.0),
              "ramp": quad(10.0, 32.0, -2.0, 0.0),
-             "bends": quad(10.0, 14.0, -2.0, -0.25) + quad(14.0, 18.0, -0.25, 0.0),
+             "bends": quad(10.0, 14.0, -2.0, -1.75) + quad(14.0, 18.0, -1.75, 0.0),
+             "bulges": quad(10.0, 14.0, -2.0, -0.25) + quad(14.0, 18.0, -0.25, 0.0),
              "heap": quad(10.0, 18.0, 0.0, 3.0) + quad(18.0, 26.0, 3.0, 0.0)}.get(
                  why.split(",")[0].split()[-1], quad(10.0, 18.0, -2.0, 0.0))
     if "underside" in why:
@@ -1104,19 +1106,23 @@ def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank
     if bank:
         assert got.shapes == g.shapes           # (nothing before the full map sees one)
         got = got.banked()
-        bent = "bends" in why                   # (one floor each side of the bend)
+        # (one floor each side of the bend, but where one lies under both)
+        bent, bulges = "bends" in why, "bulges" in why
         floors, walls = got.shapes[:1 + bent], got.shapes[1 + bent:-len(g.shapes)]
         for s in floors:
             assert (s.kind, s.cls, s.structure, got.on_road(s)) == ("floor", "bank", 1, True)
-        for y, z in ((11.0, -1.5625), (13.8, -0.3375), (14.2, -0.2375), (17.9, -0.00625)) \
-                if bent else ((11.0, -1.75), (14.0, -1.0), (17.9, -0.025)):
+        for y in (11.0, 13.0, 15.0, 17.9):
             s, = (s for s in floors if s.polygon.intersects(shapely.Point(30.0, y)))
-            assert s.at([(30.0, y)]) == pytest.approx(FIELD + 7.0 - 0.05 + z, abs=0.02)
+            under = AG.on_triangles(faces, [(30.0, y)]) + FIELD + 7.0 - s.at([(30.0, y)])
+            # (5 cm, and what the map's 0.5 m grid makes of a corner on the slope: 0.35 m)
+            low, high = (0.05, 1.0) if bulges else (
+                0.05 + 0.35 * g for g in ((0.06, 0.44) if bent else (0.25, 0.25)))
+            assert low - 0.03 <= under <= high + 0.03
         assert sum(s.polygon.area for s in floors) == pytest.approx(60.0 * 8.0, rel=0.02)
         assert [w.kind for w in walls] == ["wall"] * ("wall" in why)
         for w in walls:                         # (its low side is the trench's)
             assert w.line.length == pytest.approx(60.0, abs=0.5)
-            assert np.array(w.z) == pytest.approx(FIELD + 5.0 - 0.05, abs=0.02)
+            assert np.array(w.z) == pytest.approx(FIELD + 5.0 - 0.14, abs=0.02)
             assert np.array(w.z2) == pytest.approx(w.z, abs=0.02)
             assert w.low_strip(1.0).centroid.y == pytest.approx(9.45, abs=0.1)
         # (what the complex stands at is found without it)

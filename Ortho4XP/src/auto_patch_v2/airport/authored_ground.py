@@ -51,7 +51,7 @@ from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..geom.plane_groups import plane_groups
 from ..geom.rotated_rect import rectangle_axes
-from ..law.tables import ground_fit_figures, road_terrain_cap, storey_m
+from ..law.tables import ground_fit_figures, road_terrain_cap, snap_margin_m, storey_m
 from ..model.airport import Building
 from ..model.placement import (
     KIND_MSL,
@@ -1102,8 +1102,8 @@ def on_ramps(ground: Ground, models: "Models", osm_ways, law) -> tuple[Ground, s
         for q in hole_free_parts(plan, 1.0):
             for floor in hole_free_parts(_off_low_ground(q, faces, ground.ground(), band), 1.0):
                 n += 1
-                new.append(_on_faces(Shape("floor", of, n, (), cls="ramp"), floor, faces))
-    ground, floors = _in_cuts(ground, alone)
+                new.append(_on_faces(Shape("floor", of, n, (), cls="ramp"), floor, faces, law))
+    ground, floors = _in_cuts(ground, alone, law)
     said = [f"authored_cut_under_ramp: his cut {k} is {deep:.2f} m under the ramp drawn in it at "
             "most, our ground there at the ramp" for k, deep in floors]
     if not new:
@@ -1126,7 +1126,8 @@ def on_ramps(ground: Ground, models: "Models", osm_ways, law) -> tuple[Ground, s
         "ramp(s) with their landing the pack draws to its garages", *said])
 
 
-def _in_cuts(ground: Ground, ramps: _t.Sequence[np.ndarray]) -> tuple[Ground, list[tuple]]:
+def _in_cuts(ground: Ground, ramps: _t.Sequence[np.ndarray], law
+             ) -> tuple[Ground, list[tuple]]:
     """``(ground, per cut its number and how deep under its ramp it was)``: a cut of his
     that one of the drawn ``ramps`` lies whole in, and that is no more than that ramp and
     the walls along it, has the ramp for its floor, ``STEP_M`` under it where he dug it
@@ -1143,11 +1144,11 @@ def _in_cuts(ground: Ground, ramps: _t.Sequence[np.ndarray]) -> tuple[Ground, li
             both = plan.intersection(s.polygon).area
             if both < _COVER * plan.area or 2.0 * both < s.polygon.area:
                 continue
-            new, last = _on_faces(s, s.polygon, q), floors.get(s.n)
+            new, last = _on_faces(s, s.polygon, q, law), floors.get(s.n)
             # (one ramp drawn twice: the lower)
             if last is None or sum(new.z) < sum(last[0].z):
                 on = shapely.MultiPoint(q[:, :, :2].reshape(-1, 2)).convex_hull
-                floors[s.n] = new, _on_faces(s, on, q)
+                floors[s.n] = new, _on_faces(s, on, q, law)
     for s in cuts:
         if s.n in floors:
             new, own = floors[s.n]
@@ -1211,13 +1212,20 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
             for part in hole_free_parts(even.difference(shapely.union(under, laid)), 1.0):
                 if part.buffer(-0.5 * band).is_empty:
                     continue
-                bank = _on_faces(Shape("floor", p.group, 0, (), cls="bank"), part, q)
-                # (one floor a plane: a floor has heights on its outline alone)
-                for one in plane_groups(q, float(ob.crease_deg), STEP_M, fit_m=STEP_M):
-                    face = _plan_of(q[one])
-                    new += [_on_faces(bank, piece, q[one])
-                            for piece in hole_free_parts(part.intersection(face), 1.0)]
-                    part = part.difference(face)
+                bank = _on_faces(Shape("floor", p.group, 0, (), cls="bank"), part, q, law)
+                # (a floor has heights on its outline alone: where that comes up through his
+                # faces, a slope that bends the other way, one floor a plane)
+                at = shapely.get_coordinates(shapely.segmentize(shapely.polygons(
+                    q[:, :, :2]), 2.0))
+                at = at[shapely.intersects_xy(part, *at.T)]
+                if (bank.at(at) > on_triangles(q, at) - STEP_M).any():
+                    for one in plane_groups(q, float(ob.crease_deg), STEP_M, fit_m=STEP_M):
+                        face = _plan_of(q[one])
+                        new += [_on_faces(bank, piece, q, law)
+                                for piece in hole_free_parts(part.intersection(face), 1.0)]
+                        part = part.difference(face)
+                else:
+                    new.append(bank)
                 new += _foot_walls(bank, q, walls, own, survey, level, band)
             laid = canonical_union([laid, plan])
     if not new:
@@ -1411,21 +1419,24 @@ def _plan_of(t: np.ndarray):
                                             join_style="mitre"))
 
 
-def _on_faces(s: Shape, plan, faces: np.ndarray) -> Shape:
-    """The floor ``s`` with the outline ``plan``, a height every two metres:
-    ``STEP_M`` under the lowest of ``faces`` there (his road has a shade drawn 2 cm over
-    it: MEASURED KPHX, Terminal 3's ramps had our ground through them)."""
+def _on_faces(s: Shape, plan, faces: np.ndarray, law) -> Shape:
+    """The floor ``s`` with the outline ``plan``, a height every two metres, out of sight
+    under ``faces``: ``STEP_M`` under each there (his road has a shade drawn 2 cm over it:
+    MEASURED KPHX, Terminal 3's ramps had our ground through them) and as much more as it
+    falls over the plan the map's grid may move a corner by (``snap_margin_m``; MEASURED
+    KPHX 33.435120,-111.991720: 0.19 m on a 76 % face)."""
     xy = shapely.get_coordinates(shapely.segmentize(plan.exterior, 2.0))[:-1]
     pts, plans = shapely.points(xy), shapely.polygons(faces[:, :, :2])
     tree = shapely.STRtree(plans)
     at, on = tree.query(pts, "dwithin", distance=STEP_M + shapely.distance(
         pts, plans[tree.nearest(pts)]))
-    z = np.full(len(xy), np.inf)
+    z, up = np.full(len(xy), np.inf), np.abs(_normals(faces)[:, 2])
+    room = STEP_M + snap_margin_m(law) * np.sqrt(1.0 - up ** 2) / np.maximum(up, 1e-9)
     for k in np.unique(on):
         i = at[on == k]
-        z[i] = np.minimum(z[i], on_triangles(faces[[k]], xy[i]))
+        z[i] = np.minimum(z[i], on_triangles(faces[[k]], xy[i]) - room[k])
     return _dc.replace(s, pts=tuple(map(tuple, xy.tolist())),
-                       z=tuple((z - STEP_M).round(3).tolist()))
+                       z=tuple(z.round(3).tolist()))
 
 
 def _one_height_per_place(ground: Ground, features) -> None:

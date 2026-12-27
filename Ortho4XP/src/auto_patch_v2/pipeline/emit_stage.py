@@ -529,12 +529,13 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # THE SKIRT (owner 2026-12-11, #2434; 2026-12-23i/23k; amends 15g (B)):
     # beyond a runway-zone, taxiway, apron or road edge off the DEM the
     # ground slopes to it, down or up — drawn after the solve, no solver row
-    from ..emit.fall_skirt import SkirtReport, with_fall_skirt
+    from ..emit.fall_skirt import SkirtReport, with_fall_skirt, with_pad_kerbs
     from ..emit.terrain_edge import edge_lines
     _skirt = SkirtReport()
     surf = with_fall_skirt(surf, airport, law, _skirt, edge_lines(pm))
     out(_skirt.line(icao))
     report["fall_skirt"] = _dc.asdict(_skirt)
+    surf = with_pad_kerbs(surf, pm, airport, law, out)
     surf_out = with_terrain_edges(surf, pm, law)
     # §39 (1) THE HAIRLINE LAW / THE SHORE WELD (owner RULINGS
     # 2026-09-13bk): the LAST thing done to the surface before it is

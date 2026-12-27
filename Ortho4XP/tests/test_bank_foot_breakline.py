@@ -51,7 +51,7 @@ class TestOpenRunWearsTheMarker:
         # never wore the marker — widening to them is a new law.
         from auto_patch_v2.emit import osm_adapter as OSM_A
 
-        assert VMAP.OPEN_BREAKLINE_FEATURES == ("bank_foot", "structure_rim")
+        assert VMAP.OPEN_BREAKLINE_FEATURES == ("bank_foot", "structure_rim", "pad_kerb")
         assert OSM_A.RIM_FEATURE in VMAP.OPEN_BREAKLINE_FEATURES
         assert OSM_A.RIDGE_FEATURE not in VMAP.OPEN_BREAKLINE_FEATURES
         assert OSM_A.EDGE_FEATURE not in VMAP.OPEN_BREAKLINE_FEATURES

@@ -1306,11 +1306,12 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
                            # as the build publishes them (``pipeline/emit_stage``)
                            "generated": _generated(pm, law, airport, sol, generated_tops)})
     # #2434: the fall-away skirt, as ``pipeline/emit_stage`` draws it
-    from auto_patch_v2.emit.fall_skirt import SkirtReport, with_fall_skirt
+    from auto_patch_v2.emit.fall_skirt import SkirtReport, with_fall_skirt, with_pad_kerbs
     from auto_patch_v2.emit.terrain_edge import edge_lines
     _skirt = SkirtReport()
     surf = with_fall_skirt(surf, airport, law, _skirt, edge_lines(pm))
     print("    " + _skirt.line(airport.icao))
+    surf = with_pad_kerbs(surf, pm, airport, law, lambda ln: print("    " + ln))
     surf_out = with_terrain_edges(surf, pm, law)
     # §39 (1) THE SHORE WELD + §39 (iii) THE SUB-SPACING MERGE — the build's
     # last two passes before ``write_patch`` (``pipeline/build.py``).  They

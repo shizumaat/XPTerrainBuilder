@@ -240,7 +240,7 @@ PATCH_RING_MARKER = (
 # and ``terrain_edge`` are ALWAYS open and never wore the marker, so
 # they keep ``DUMMY``: widening to them would be a new law, separately
 # measured, not this repair.
-OPEN_BREAKLINE_FEATURES = ("bank_foot", "structure_rim")
+OPEN_BREAKLINE_FEATURES = ("bank_foot", "structure_rim", "pad_kerb")
 
 # SEAWALL AT THE PAVEMENT/WATER EDGE (owner 2026-08-10, VMMC; Round 7,
 # docs/specs/round7-seawall-spec.md).  The ring above stops the flood, so

@@ -124,15 +124,35 @@ def datum_rewrite(planar: PlanarMap, law: Law, cs: _t.Any,
     return _dc.replace(cs, bands=bands, pins=pins, linears=linears), {"groups": rep}
 
 
+def _to_lead(pm: PlanarMap, g, cs: _t.Any, levels: _t.Mapping[int, float]
+             ) -> dict[int, list[float]]:
+    """``{structure: [metres to the level of the pad it follows]}``, by the corners of
+    that pad's triangle ``levels`` holds (it is flat)."""
+    from ..geom.triangulate import carried_by
+    led = [(p["lead"], p["n"][0]) for p in getattr(g, "pads", ()) if "lead" in p]
+    if not led:
+        return {}
+    of = {s.n: s.structure for s in g.ground()}
+    at = {structure_said(r): float(r.z) for r in cs.pins}
+    on, tri, _w, _role = carried_by(pm, *np.array([q for q, _n in led], float).T)
+    out: dict[int, list[float]] = {}
+    for i, t in zip(on.tolist(), tri.tolist(), strict=True):
+        k, z = of.get(led[i][1]), [float(levels[v]) for v in t if v in levels]
+        if k in at and z:
+            out[k] = [float(np.median(z)) - at[k]]
+    return out
+
+
 def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
             ) -> "tuple[_t.Any, dict[int, float]]":
     """A BUILDING MEETS THE AIRSIDE AS SOLVED (between the stages): each structure of a
     pack that ships no ground moved by what the locked airside (``levels``) keeps off
-    its contacts, the median over them, with every level it states."""
-    if (g := getattr(pm, "authored_ground", None)) is None or g.stated:
+    its contacts, the median over them, with every level it states; and of any pack each
+    pad that follows another (``airport/underside_grid.with_lead``) to that one's level."""
+    if (g := getattr(pm, "authored_ground", None)) is None:
         return cs, {}
-    off: dict[int, list[float]] = {}
-    for r in cs.bands:
+    off = _to_lead(pm, g, cs, levels)
+    for r in cs.bands if not g.stated else ():
         if r.source.ruling == MODELS_CONTACT and r.v in levels:
             z = float(levels[r.v])
             off.setdefault(structure_said(r), []).append(z - min(max(

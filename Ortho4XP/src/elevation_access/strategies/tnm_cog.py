@@ -43,6 +43,9 @@ from elevation_access.provider_outage import (
     outage_code,
 )
 from elevation_access.registry import register_access_strategy
+from elevation_access.strategies.degree_named_cog import (
+    DegreeNamedCogStrategy,
+)
 from elevation_access.vertical_units import _raster_vertical_unit
 from elevation_access.warp import (
     _SOURCE_CONTRIBUTION_PROBE_SAMPLES,
@@ -405,9 +408,12 @@ class TnmCloudOptimizedGeoTiffStrategy:
 
     def discover(self, definition, bounding_box_wgs84):
         """The products over the box, newest published first: the TNM
-        listing's, or while that is in an outage the image catalog's
-        (``catalog_query_url``, #2325).  Each has its own outage record
-        beside the provider's, so either is asked once per outage."""
+        listing's; when that is in an outage or cannot be reached the image
+        catalog's (``catalog_query_url``, #2325); when that gives none either,
+        the files whose addresses the grid gives (``block_files``, #2493).
+        The search and the catalog each have their own outage record, so
+        either is asked once per outage, and the provider's own record is
+        left alone: its file store answers while both are down."""
         if not definition.get("catalog_query_url"):
             return self._discover_listed(definition, bounding_box_wgs84)
         service = outage_code(definition)
@@ -415,25 +421,60 @@ class TnmCloudOptimizedGeoTiffStrategy:
             with asking_provider("%s product search" % service):
                 return self._discover_listed(definition, bounding_box_wgs84)
         except TransientFetchError as error:
-            if not (isinstance(error, ProviderOutage) or is_outage(error)):
+            down = isinstance(error, ProviderOutage) or is_outage(error)
+            if not down and getattr(error, "server_answered", True):
                 raise
+            listed_by = "the image catalog (#2325)"
+            sources = None
             try:
                 with asking_provider("%s image catalog" % service):
                     sources = catalog_sources(definition, bounding_box_wgs84)
             except (ProviderQueryError, TransientFetchError):
-                raise error from None
+                pass
+            if not sources:
+                listed_by = "their addresses in the file store (#2493)"
+                try:
+                    sources = self._block_files(definition,
+                                                bounding_box_wgs84)
+                except (ProviderUnavailable, TransientFetchError):
+                    pass
             if not sources:
                 # No answer about THIS product; the provider's other
                 # rungs are still asked (a raised 5xx would rest them).
-                raise ProviderOutage(
-                    service, {"reason": str(error)}) from None
+                raise (ProviderOutage(service, {"reason": str(error)})
+                       if down else error) from None
             self.last_listing = list(sources)
             UI.vprint(1, "    [insets] %s: the product search is down - %d "
-                      "product(s) read from the image catalog (#2325)."
-                      % (definition.get("code"), len(sources)))
+                      "product(s) read from %s."
+                      % (definition.get("code"), len(sources), listed_by))
             sources.sort(key=lambda source: source["publication_date"],
                          reverse=True)
             return sources
+
+    def _block_files(self, definition, bounding_box_wgs84):
+        """The seamless layer's 1-degree files over the box, without a
+        listing: ``block_files=<native metres>|<URL template>`` names them by
+        ``{block}``, the block's north-west corner (``n39w105``).  Only for a
+        rung of that resolution; a block the store does not hold is left out,
+        and ``None`` when it holds none (no answer about coverage)."""
+        (native, _bar, template) = str(
+            definition.get("block_files") or "").partition("|")
+        if not template or _parse_float(native) != _parse_float(
+                definition.get("native_resolution_m")):
+            return None
+        cells = DegreeNamedCogStrategy()
+        sources = []
+        for (south, west) in cells.degree_cells_of_bounding_box(
+                bounding_box_wgs84):
+            block = "".join(cells.degree_cell_tokens(south + 1, west)).lower()
+            url = template.strip().replace("{block}", block)
+            if cells._url_exists(url):
+                name = url.rsplit("/", 1)[-1]
+                sources.append({
+                    "download_url": url, "source_id": name,
+                    "title": name.rsplit(".", 1)[0], "publication_date": "",
+                    "listed_by": template.strip()})
+        return sources or None
 
     def _discover_listed(self, definition, bounding_box_wgs84):
         (west, south, east, north) = bounding_box_wgs84

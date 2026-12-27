@@ -563,8 +563,22 @@ class _Below:
         return out
 
 
+def _covered(pm, ground, ways: np.ndarray, z: np.ndarray, law) -> np.ndarray:
+    """Which of ``ways`` (two ends each) run under a deck of his: one more than a storey
+    over the ground ``z`` at their higher end."""
+    import shapely
+
+    from ..law.tables import storey_m
+    from ..model.planar import stood
+    decks = ground.limits()
+    i, j = shapely.STRtree([s.polygon for s in decks]).query(
+        shapely.linestrings(ways), predicate="intersects")
+    over = np.array([stood(pm, min(decks[k].z), decks[k].structure) for k in j]) - z[i]
+    return np.isin(np.arange(len(ways)), i[over > storey_m(law)])
+
+
 def _road_ground(pm, xy: np.ndarray, u: np.ndarray, t: np.ndarray, survey: np.ndarray,
-                 reach: float, below: _Below) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+                 reach: float, below: _Below, law) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """THE GROUND OF THE ROAD at each of ``xy`` (owner 2026-12-23: a road has no
     step): the pack's, else the pad of ours that lies there, else under a bridge on
     supports what lies ``below`` it.  Where none does but both do within ``reach``
@@ -572,8 +586,12 @@ def _road_ground(pm, xy: np.ndarray, u: np.ndarray, t: np.ndarray, survey: np.nd
     cut's own ``t``; where one does, down from there at a ramp's grade; over either
     the ``survey``, as far as a road at that grade reaches it (MEASURED KDFW
     32.88657,-97.03951: 4.1 m under his floor's edge, 1 m past it);
-    else the ``survey``.  MEASURED KPHX, two taxiway bridges: the ground 339.35 on
-    either side and 337.5 surveyed, a step of 1.8 m across every road at their edges.
+    else the ``survey``.  But where the road runs from the one to the other under a deck of
+    his (:func:`_covered`) it is straight: the survey under a bridge has its abutments'
+    fill (MEASURED KPHX 33.436070,-111.991640: a road 2.7 m over the foot of the
+    abutment beside it, 1.5 m under the bridge).  MEASURED KPHX, two taxiway bridges: the
+    ground 339.35 on either side and 337.5 surveyed, a step of 1.8 m across every road at
+    their edges.
     None is the slab of a bridge (:func:`in_slab`).  With it the level carried
     through alone (nan: none), and whether it is or comes from
     the ground under a bridge."""
@@ -608,6 +626,10 @@ def _road_ground(pm, xy: np.ndarray, u: np.ndarray, t: np.ndarray, survey: np.nd
             low = np.where(da + db <= reach, (za * db + zb * da) / (da + db), np.fmax(
                 za - below.cap * da, zb - below.cap * db))
             high = np.fmin(survey[off], np.fmin(za + below.cap * da, zb + below.cap * db))
+        far = np.flatnonzero(da + db <= reach)
+        way = np.stack([xy[off] - da[:, None] * u[off], xy[off] + db[:, None] * u[off]], axis=1)
+        hid = far[_covered(pm, ground, way[far], np.maximum(za, zb)[far], law)]
+        high[hid] = low[hid]
         for side, (d, _z) in zip((-1.0, 1.0), ends, strict=True):
             run[off] |= (da + db <= reach) & ~np.isnan(below.under(
                 xy[off] + (side * d)[:, None] * u[off]))
@@ -769,7 +791,7 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     lies, through, run = _road_ground(
         pm, xy, along[cuts], np.where(drawn[cuts], math.inf, t[cuts]), lying,
         max(b - a for p_, *_r in profs for a, b, _oid in p_.stretches)
-        + 2.0 * bank_past_m(law), below)         # a bridge and the banks beside it
+        + 2.0 * bank_past_m(law), below, law)    # a bridge and the banks beside it
     t[cuts] = np.where(drawn[cuts], np.fmax(t[cuts], through), t[cuts])
     lid = _between_spans(pm, decks, tops, law, xy)
     down = ~np.isnan(through) & (lying > lies + _UNDER_M)      # the road's ground is cut

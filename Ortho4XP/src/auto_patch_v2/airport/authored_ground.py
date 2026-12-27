@@ -1144,14 +1144,24 @@ def _in_cuts(ground: Ground, ramps: _t.Sequence[np.ndarray]) -> tuple[Ground, li
                 continue
             new, last = _on_faces(s, s.polygon, q), floors.get(s.n)
             # (one ramp drawn twice: the lower)
-            floors[s.n] = new if last is None or sum(new.z) < sum(last.z) else last
+            if last is None or sum(new.z) < sum(last[0].z):
+                on = shapely.MultiPoint(q[:, :, :2].reshape(-1, 2)).convex_hull
+                floors[s.n] = new, _on_faces(s, on, q)
     for s in cuts:
         if s.n in floors:
-            z, his = np.array(floors[s.n].z), s.at(floors[s.n].pts)
-            if (his > z + 2.0 * STEP_M).any() or (z - his).max() <= STEP_M:   # (over it, or at it)
+            new, own = floors[s.n]
+            at, z = np.c_[np.asarray(own.pts) - own.pts[0], np.ones(len(own.pts))], np.array(own.z)
+            slope = np.linalg.lstsq(at, z, rcond=None)[0]
+            if np.abs(at @ slope - z).max() <= 0.1 * STEP_M:
+                # (the ramp is one plane: that plane to the ends of his cut, which go on
+                # past the ramp's, on his own points: no more of them on the airside)
+                on = np.c_[np.asarray(s.pts) - own.pts[0], np.ones(len(s.pts))] @ slope
+                new = _dc.replace(s, z=tuple(on.round(3).tolist()))
+            z, his = np.array(new.z), s.at(new.pts)
+            if (his > z + 2.0 * STEP_M).any() or (z - his).max() <= STEP_M:  # (over it, or at it)
                 del floors[s.n]
                 continue
-            floors[s.n] = _dc.replace(floors[s.n], z=tuple(np.maximum(z, his).tolist()))
+            floors[s.n] = new
             deep.append((s.n, float((z - his).max()) + STEP_M))
     return _dc.replace(ground, shapes=tuple(floors.get(s.n, s) for s in ground.shapes)), deep
 

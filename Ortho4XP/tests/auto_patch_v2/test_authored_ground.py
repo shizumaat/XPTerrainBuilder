@@ -1009,6 +1009,7 @@ def test_our_ground_is_the_double_ramp_the_pack_draws_to_a_garage(why, kept):
 
 @pytest.mark.parametrize("why, at_ramp", [
     ("a ramp in the cut he dug for it", True), ("a shade drawn over its road", True),
+    ("a ramp that ends before the cut", True),
     ("no wall along it", False), ("a cut much wider than the ramp", False),
     ("a ramp that runs on past the cut", False), ("his floor over the ramp", False),
     ("a ramp of his ground, no cut", False)])
@@ -1020,10 +1021,11 @@ def test_a_cut_he_dug_for_a_drawn_ramp_has_the_ramp_for_its_floor(why, at_ramp):
     from auto_patch_v2.law import Law
 
     def quad(x1, up=0.0):
-        a, b, c, d = ((0.0, 0.0, 6.0 + up), (x1, 0.0, 1.5 + up), (x1, 6.0, 1.5 + up),
+        end = 6.0 + up - 4.5 * (x1 / 48.0 if x1 < 48.0 else 1.0)
+        a, b, c, d = ((0.0, 0.0, 6.0 + up), (x1, 0.0, end), (x1, 6.0, end),
                       (0.0, 6.0, 6.0 + up))
         return [(a, b, c), (a, c, d)]
-    long = 80.0 if "runs on" in why else 48.0
+    long = 80.0 if "runs on" in why else 47.0 if "ends before" in why else 48.0
     faces = np.array(quad(long) + (quad(long, 0.02) if "shade" in why else []))
     walls = np.array([(0.0, y, long, y, -1.0, 7.0) for y in (0.0, 6.0)] if "no wall" not in why
                      else np.zeros((0, 6)))
@@ -1042,6 +1044,7 @@ def test_a_cut_he_dug_for_a_drawn_ramp_has_the_ramp_for_its_floor(why, at_ramp):
     if at_ramp:
         assert new.at([(12.0, 3.0), (24.0, 3.0), (48.0, 3.0)]) == pytest.approx(
             [4.825, 3.70, 1.45], abs=0.01)
+        assert new.pts == cut.pts             # (one plane: on his own points)
 
 
 @pytest.mark.parametrize("why, bank", [

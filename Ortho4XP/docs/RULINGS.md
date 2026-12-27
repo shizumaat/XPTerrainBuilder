@@ -12000,3 +12000,9 @@ RULE. Where the author shaped the ground, roads, lots and open ground take his s
 Owner (Noah), verbatim, 2026-12-25T15:39Z, on KPHX in 1.0.643: "I would say try bringing in the rail adaptation code to see if we can get things back at terrain level at either end of the skytrain route. It should not change anything along the big terminals though." Earlier, 2026-12-25T02:46Z: "we already have working code for adapting rails we just need to check if it needs any updating for our newest grading models and where to call/insert it. So not something you should be writing from scratch".
 
 RULE. A long rail track that alone joins two complexes tilts between them, unbroken, so each complex sits on its own ground; the terminals keep the height they have without the track.
+
+## 2026-12-26a — OWNER: THE APP COMES WHEN A PILOT WOULD SEE NOTHING WRONG; TWO TRIES, THEN A FABLE REVIEW; SIMPLE AND PLAUSIBLE (replaces the one-miss cap of 2026-11-11c)
+
+Owner (Noah), verbatim, 2026-12-27T02:07Z, on KPHX: "When you have the engine able to build a version of KPHX where you think a pilot would not be able to see anything wrong, then build 1.0.648. A variation or bump of a couple centimeters is not worth chasing." And 02:17Z: "If you are unable to resolve an issue after two tries, have a fable agent review it. If you don't have everything solved in the next two hours, have a fable agent review and ask if we are over complicating things. We are aiming for simplicity, and a result that looks plausible to a human viewer"
+
+RULE. A test app is built only after the finished tiles were looked over from a pilot's view and nothing visible is wrong. An issue gets two tries, then a Fable review. The simplest change that looks right wins, a removed rule before a new one, and what a viewer would not notice is left.

@@ -49,7 +49,7 @@ from .ring_fold import refuse_moves_that_fold, ring_is_simple, written_at
 from .surface import GradedSurface, SurfaceVertex
 from .wall_jogs import RingJogs
 from .wall_line import Line, Outline, rises_of, short_of
-from .wall_rim_out import RimOffFloor, StepAtWall
+from .wall_rim_out import RimOffFloor, StepAtWall, without_lone_points
 
 __all__ = ["WALLED_KEY", "wall_welded"]
 
@@ -988,8 +988,9 @@ def _relocated(v, moves: _t.Mapping):
 def wall_welded(surface: GradedSurface, planar, airport, law: Law,
                 out: _t.Callable[[str], None]) -> _Walled:
     """``surface`` welded to the walls of the map's cuts, then the steps of a pack's own
-    ground drawn at the walls of its models (``emit/wall_rim_out.StepAtWall``); the same
-    object, and nothing said, where there is neither."""
+    ground drawn at the walls of its models (``emit/wall_rim_out.StepAtWall``), then no point
+    left standing alone (``without_lone_points``); the same object, and nothing said, where
+    there is neither."""
     cuts = [c for c in (*planar.basins, *(getattr(planar, "walled_cuts", ()) or ()))
             if getattr(c, "faces", ())]
     walls = getattr(getattr(planar, "authored_ground", None), "walls", None)
@@ -1004,6 +1005,11 @@ def wall_welded(surface: GradedSurface, planar, airport, law: Law,
         done, at_wall = step.drawn(), step.cuts
         out(step.line(airport.icao))
         rep.gone.update(step.gone)
+    done, lone = without_lone_points(done, law)
+    if lone:
+        out(f"[{airport.icao}] {len(lone)} point(s) that stood alone taken to the ground round "
+            "them: " + "; ".join(f"{d:+.2f} m {la:.6f},{lo:.6f}" for d, (la, lo) in sorted(
+                lone, key=lambda q: -abs(q[0]))[:12]))
     now = {v.id: v.ll for v in done.vertices}
 
     def at(i: int):

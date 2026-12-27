@@ -34,6 +34,7 @@ import typing as _t
 
 import numpy as np
 import shapely
+from scipy.spatial import Delaunay
 from shapely.geometry import LineString, MultiLineString, Point, Polygon
 
 from ..geom.authored_ground import STEP_RISE_M
@@ -42,7 +43,7 @@ from ..geom.cut_lines import strip_faces
 from ..geom.dsf_cell import cell_diagonal_m
 from ..geom.parts import line_parts, polygon_parts_with_area
 from ..geom.wall_lines import CutFace
-from ..law.tables import pavement_roles, role_side
+from ..law.tables import pavement_roles, road_terrain_cap, role_side
 from ..model.deck_carve import CARVE_REF
 from ..model.frame import Frame
 from ..model.structures import OBJECT_FLOOR_REF, OBJECT_FLOOR_WALL_REF, WalledCut
@@ -50,7 +51,7 @@ from .graded import RIM_KIND
 from .ring_fold import ring_is_simple, written_at
 from .surface import SurfaceVertex
 
-__all__ = ["RimOffFloor", "StepAtWall"]
+__all__ = ["RimOffFloor", "StepAtWall", "without_lone_points"]
 
 _Key = tuple[str, int]
 
@@ -108,6 +109,42 @@ class RimOffFloor:
             before = self.rep.inserted
             self._put(name, "rim", a, b, [p for _u, p in sorted(at)])
             self.rep.off_floor += self.rep.inserted - before
+
+
+def without_lone_points(surface, law) -> tuple[_t.Any, list[tuple[float, tuple]]]:
+    """``(surface, [(how far, lat/lon)])``: every point that stands alone, a step or more above
+    (or under) all the drawn ground runs on to from it and steeper from each than a road ever
+    is, at the nearest height beside it.  Whatever left it there (a rim no face holds, a
+    bank's toe on a survey no other point of it meets), it is drawn as a spike or a pit
+    (MEASURED KPHX: 24 to 5.45 m, through the deck of a bridge and beside its road).  No
+    aircraft pavement moves."""
+    vs = surface.vertices
+    if len(vs) < 4:
+        return surface, []
+    still = {r for r in pavement_roles(law) if role_side(law, r) == "airside"}
+    held = {i for f in surface.faces if f.role in still for r in (f.ring, *f.holes) for i in r}
+    at = {v.id: k for k, v in enumerate(vs)}
+    to_xy = Frame(surface.icao, surface.origin, surface.identity_dp, surface.crs).transformers()[0]
+    xy = np.array([to_xy(v.ll[1], v.ll[0]) for v in vs])
+    z = np.array([v.z for v in vs])
+    s = Delaunay(xy).simplices
+    drawn = [(at[a], at[b]) for f in surface.faces for r in (f.ring, *f.holes)
+             for a, b in _closed(r)] + [(at[a], at[b]) for b_ in surface.breaklines
+                                        for a, b in zip(b_.vertices, b_.vertices[1:], strict=False)]
+    e = np.concatenate([s[:, [0, 1]], s[:, [1, 2]], s[:, [2, 0]], np.array(drawn)])
+    e = np.concatenate([e, e[:, ::-1]])
+    up = z[e[:, 0]] - z[e[:, 1]]
+    away = np.maximum(np.hypot(*(xy[e[:, 0]] - xy[e[:, 1]]).T), _GRID_M)
+    steep = road_terrain_cap(law) * away
+    new, moved = list(vs), []
+    for sign in (1.0, -1.0):
+        least = np.full(len(vs), np.inf)
+        np.minimum.at(least, e[:, 0], np.where(sign * up > steep, sign * up, 0.0))
+        for k in np.flatnonzero((least > STEP_RISE_M) & np.isfinite(least)):
+            if vs[k].id not in held:
+                new[k] = _dc.replace(vs[k], z=float(z[k] - sign * least[k]))
+                moved.append((float(sign * least[k]), vs[k].ll))
+    return (_dc.replace(surface, vertices=tuple(new)) if moved else surface), moved
 
 
 def _gridded(g) -> _t.Any:
@@ -290,32 +327,39 @@ class StepAtWall:
         lines = shapely.linestrings([[self.xy[a], self.xy[b]] for a, b in ends.tolist()])
         near = shapely.dwithin(lines, strip.plan, self.thick)
         ends, lines = ends[near], shapely.STRtree(lines[near])
-        # (nor is a rim between two strips the higher level's edge, but where the other
-        # strip is itself a higher level's: the wedge of ground at the wall's end)
-        own = shapely.union_all([*lines.geometries, *(
-            self.strips[int(i)].plan.boundary for i in self.over.query(strip.plan, "intersects")
-            if self.strips[int(i)].was is not strip.was
-            and not self._over(self.strips[int(i)], strip))]).buffer(2.0 * _GRID_M)
+        own = shapely.union_all(lines.geometries).buffer(2.0 * _GRID_M)
+        # (a rim between this ground and more open ground is low where a higher level begins
+        # behind it: MEASURED KPHX 33.436066,-112.010615, the step a metre in front of the wall)
+        high = [(self._line(e), max(self.z[e[0]], self.z[e[1]])) for f in self._about(strip.plan)
+                if f not in floors for q in self.rings[f] for e in _closed(q)]
+        higher = shapely.STRtree(np.array([g for g, _z in high], object))
+
+        def upper_z(edge, z: tuple[float, float]) -> tuple[float, float]:
+            top = max((high[int(i)][1] for i in higher.query(
+                edge, "dwithin", distance=self.thick)), default=-math.inf)
+            return max(z[0], top), max(z[1], top)
 
         def lower(p) -> float:
             return self._height([ends[int(lines.nearest(Point(p)))].tolist()], p)
-        plan = shapely.orient_polygons(strip.plan)
+        plans = [shapely.orient_polygons(p) for p in polygon_parts_with_area(strip.plan)]
         out, ways, above = [], [], []
-        for r in (plan.exterior, *plan.interiors):
+        for r in (r for plan in plans for r in (plan.exterior, *plan.interiors)):
             ring = list(r.coords)[:-1]
             z = [self.z.get(self.at.get(self._cell(p)), math.nan) for p in ring]
-            upper = [None if own.contains(LineString([ring[k], ring[(k + 1) % len(ring)]]))
-                     else (z[k], z[(k + 1) % len(ring)]) for k in range(len(ring))]
+            upper = [None if own.contains(e) else upper_z(e, (z[k], z[(k + 1) % len(ring)]))
+                     for k, e in enumerate(map(LineString, _closed(ring)))]
             faces, to = strip_faces(ring, upper, lower, self.tris, self.s, self.step, self.thick,
                                     STEP_RISE_M)
             out += faces
             ways += [LineString(w) for w in to if w[0] != w[1]]
             line, at = LineString([*ring, *ring, ring[0]]), np.sort(
                 [r.project(Point(p)) for p, _foot in to])
+            runs = [t for t in np.split(at, np.flatnonzero(np.diff(at) > 2.0 * self.thick) + 1)
+                    if len(t)]
+            if len(runs) > 1 and runs[0][0] + r.length - runs[-1][-1] <= 2.0 * self.thick:
+                runs[-1] = np.r_[runs[-1], runs.pop(0) + r.length]
             above += [shapely.ops.substring(line, max(0.0, t[0] - 0.5 * self.step),
-                                            t[-1] + 0.5 * self.step)
-                      for t in np.split(at, np.flatnonzero(np.diff(at) > self.thick) + 1)
-                      if len(t)]
+                                            t[-1] + 0.5 * self.step) for t in runs]
         return out, ways, _area(*(shapely.make_valid(q.buffer(
             -self.thick, single_sided=True, join_style="mitre")) for q in above))
 
@@ -343,14 +387,16 @@ class StepAtWall:
             return
         upper = [f for f in by if f not in floors and f not in self.still
                  and self._level([f], strip.plan) > strip.level + STEP_RISE_M]
-        # (two walls that end no further apart than half of one is thick are a corner)
+        # (two walls that end no further apart than one is thick are a corner)
+        def corner(a, b) -> bool:
+            return math.dist(a[-1], b[0]) <= self.thick and LineString(a + b).is_simple
         lows: list = []
         for f in faces:
-            if lows and math.dist(lows[-1][-1], f.low[0]) <= 0.5 * self.thick:
-                lows[-1] += f.low
+            if lows and corner(lows[-1], tuple(f.low)):
+                lows[-1] += tuple(f.low)
             else:
                 lows.append(tuple(f.low))
-        if len(lows) > 1 and math.dist(lows[-1][-1], lows[0][0]) <= 0.5 * self.thick:
+        if len(lows) > 1 and corner(lows[-1], lows[0]):
             lows[0] = lows.pop() + lows[0]
         lows = [LineString(q) for q in lows]
         behind = [q for f in lows for q in line_parts(f.offset_curve(
@@ -371,6 +417,108 @@ class StepAtWall:
             if other.was is strip.was:
                 other.plan = strip.plan
 
+    def _heights(self, pts) -> np.ndarray:
+        """The heights at the corners ``pts`` of a ring: a corner two edges make where they
+        meet is no vertex, and lies between those beside it."""
+        z = np.array([self.z.get(self.at.get(self._cell(p)), math.nan) for p in pts])
+        on = np.flatnonzero(np.isfinite(z))
+        return np.interp(np.arange(len(z)), on, z[on]) if len(on) else np.zeros(len(z))
+
+    def _filled(self, strip: _Strip) -> None:
+        """A gap all but a corner of which is at the height of the level round its top is that
+        level's: what stands at the edge keeps its ground."""
+        if strip.plan is not strip.was:
+            return
+        at = shapely.get_coordinates(strip.plan.exterior)[:-1]
+        z = self._heights(at)
+        up = z > z.max() - STEP_RISE_M
+        long = np.hypot(*(np.roll(at, -1, axis=0) - at).T)
+        if up.sum() > 2 and long[up & np.roll(up, -1)].sum() > 0.5 * long.sum():
+            for cell in polygon_parts_with_area(_both(shapely.make_valid(
+                    Polygon(at[up])), strip.plan)):
+                self._over_to(strip, cell, float(z.max()) - 2.0 * STEP_RISE_M)
+
+    def _joined(self) -> None:
+        """Strips no wall is drawn at that lie beside each other, from one height down to one
+        or with no step in them, are one strip: a rim at the top between two of them is no
+        edge of anything (MEASURED KPHX 33.434650,-111.982480: a second row of teeth)."""
+        bare = [s for s in self.strips if not s.faces and not s.plan.is_empty]
+        first = list({id(s.was): s for s in bare}.values())
+        ends = [(z.min(), z.max()) for s in first
+                for z in [self._heights(shapely.get_coordinates(s.plan.boundary))]]
+        tree = shapely.STRtree(np.array([s.plan for s in first], object))
+        to = list(range(len(first)))
+
+        def root(i: int) -> int:
+            while to[i] != i:
+                i = to[i]
+            return i
+        for i, j in zip(*tree.query(tree.geometries, "intersects"), strict=True):
+            (lo, hi), (low, top) = ends[i], ends[j]
+            if i < j and abs(hi - top) <= STEP_RISE_M and (
+                    abs(lo - low) <= STEP_RISE_M or top - max(lo, low) <= STEP_RISE_M) and (
+                    first[i].plan.intersection(first[j].plan).length > _TOUCH_M):
+                to[root(j)] = root(i)
+        groups: dict[int, list] = collections.defaultdict(list)
+        for i, s in enumerate(first):
+            groups[root(i)].append(s)
+        for some in groups.values():
+            of = [s.was for s in some]
+            plan = _area(*(s.plan for s in some)) if len(of) > 1 else None
+            if plan is None or plan.geom_type != "Polygon":
+                continue
+            for s in bare:
+                if any(s.was is q for q in of):
+                    s.plan = plan if s.was is of[0] else Polygon()
+            self.said["strips joined"] += len(of) - 1
+
+    def _straight(self, strip: _Strip) -> None:
+        """The top of a step no wall is drawn at runs straight, to half of what a wall is
+        thick: a pad's edge is read a metre at a time, and each of its corners was a tooth
+        in the bank (MEASURED KPHX 33.434586,-111.982435: 90 m of them, 2.7 m high)."""
+        for ring in [q for p in polygon_parts_with_area(strip.plan)
+                     for q in (p.exterior, *p.interiors)]:
+            at = list(ring.coords)[:-1]
+            z = self._heights(at)
+            if not np.ptp(z) > STEP_RISE_M:
+                continue
+            up = z > 0.5 * (z.min() + z.max())
+            k = int(np.argmin(up))              # (from a point of the foot on)
+            at, up = at[k:] + at[:k], np.r_[up[k:], up[:k], False]
+            ends = np.flatnonzero(np.diff(up.astype(int)))
+            for a, b in zip(ends[::2] + 1, ends[1::2] + 1, strict=True):
+                top = LineString(at[a:b]) if b - a > 2 else None
+                line = top and top.simplify(0.5 * self.thick)
+                if top is None or line.equals(top):
+                    continue
+                for cell in shapely.get_parts(shapely.polygonize(shapely.get_parts(
+                        shapely.union_all([top, line], grid_size=_GRID_M)))):
+                    self._over_to(strip, _gridded(cell), float(z.min()))
+
+    def _over_to(self, strip: _Strip, cell, foot: float) -> None:
+        """The ``cell`` at the edge of ``strip`` to what lies on the other side of it: the
+        face with most of it on its edge, or that gives it up to the strip."""
+        by = [f for f in self._about(cell) if self.plan[f].intersects(cell)]
+        if any(f in self.still and _both(self.plan[f], cell).area > _GRID_M for f in by):
+            return
+        if _both(strip.plan, cell).area > 0.5 * cell.area:
+            up = [f for f in by if f not in self.still
+                  and self._level([f], cell) > foot + STEP_RISE_M]
+            f = max(up, key=lambda f: _along(cell, self.plan[f]), default=None)
+            if f is None:
+                return
+            new, plan = {f: _area(self.plan[f], cell)}, _less(strip.plan, cell)
+        else:
+            new = {f: _less(self.plan[f], cell) for f in by
+                   if _both(self.plan[f], cell).area > _GRID_M}
+            plan = _area(strip.plan, cell)
+        if plan.geom_type == "Polygon" and not self._refused("a straight edge", new):
+            self.plan.update(new)
+            for other in self.strips:
+                if other.was is strip.was:
+                    other.plan = plan
+            self.said["straight"] += 1
+
     def _front(self, lines: _t.Iterable) -> _t.Any:
         """What lies within a wall's greatest thickness on the low side of ``lines``."""
         return _area(*(shapely.make_valid(q.buffer(
@@ -385,7 +533,8 @@ class StepAtWall:
         """Do the changed faces ``new`` stay one piece each, and most of them?"""
         for f, g in new.items():
             why = ("comes apart" if g.geom_type != "Polygon" or not g.is_valid else
-                   "closes on itself" if len(g.interiors) != len(self.plan[f].interiors) else
+                   "closes on itself" if what != "the lower level" and len(g.interiors) != len(
+                       self.plan[f].interiors) else
                    "is taken up" if g.is_empty or f not in self.carved
                    and g.area < 0.3 * self.plan[f].area else "")
             if why:
@@ -417,9 +566,7 @@ class StepAtWall:
             new = {f: g for f in upper for g in [_less(self.plan[f], part)]
                    if not g.equals(self.plan[f])}
             plan, rest = _area(strip.plan, part), [_less(q.plan, part) for q in give]
-            if {g.geom_type for g in (part, plan, *rest)} != {"Polygon"}:
-                self.said["the strip comes apart"] += 1
-            elif not self._refused("the higher level", new):
+            if not self._refused("the higher level", new):
                 self.plan.update(new)
                 strip.plan, done = plan, True
                 for q, g in zip(give, rest, strict=True):
@@ -471,12 +618,18 @@ class StepAtWall:
             s.level = self._level([f for f in self._beside(s.plan) if self.ref[f] == s.ref], s.plan)
         for k in range(len(self.strips)):
             self._draw(k)
+        for s in [s for s in self.strips if not s.faces]:
+            self._filled(s)
+        self._joined()
+        for s in [s for s in self.strips if not s.faces]:
+            self._straight(s)
         drawn = [s for s in self.strips if s.faces]
+        moved = [s for s in self.strips if s.faces or s.plan is not s.was]
         self.cuts = [WalledCut(f"{s.ref}@{k}", s.ref,
                                OBJECT_FLOOR_WALL_REF + s.ref[len(OBJECT_FLOOR_REF):],
                                tuple(s.was.exterior.coords)[:-1], tuple(s.faces))
                      for k, s in enumerate(drawn)]
-        return self._result(drawn) if drawn else self.surface
+        return self._result(moved) if moved else self.surface
 
     def _carried(self, plan, was, rings: _t.Sequence[_t.Sequence[int]]) -> list[list[tuple]]:
         """The rings of ``plan`` through the foot of each vertex of ``rings`` (those of the

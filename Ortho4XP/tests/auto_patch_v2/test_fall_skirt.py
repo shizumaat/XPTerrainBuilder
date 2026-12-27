@@ -314,7 +314,7 @@ def test_a_replay_reads_the_kerbs_ground(tmp_path, monkeypatch):
     body, _w, _n = render_patch_body(with_pad_kerbs(
         s, planar, _airport(lambda x, y: 0.0), LAW, lambda _ln: None), LAW)
     patch = tmp_path / "ZZZZ_auto.patch.osm"
-    patch.write_text("<osm version='0.6'>\n" + body, encoding="utf-8")
+    patch.write_text("<osm version='0.6'>\n" + body, encoding="utf-8", newline="\n")
     faces = PatchFaces(patch, _ll(10.0, 10.0), 200.0, dem=lambda _la, _lo: float("nan"))
     read = [faces.at(*_ll(x, 10.0))[0] for x in (0.25, 1.0, 10.0)]
     assert read == pytest.approx([4.5, 5.0, 5.0], abs=0.01)

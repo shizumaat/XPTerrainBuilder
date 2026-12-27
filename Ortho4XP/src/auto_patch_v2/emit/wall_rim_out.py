@@ -21,9 +21,9 @@ low side (``geom/cut_lines.strip_faces`` over ``Ground.walls``: a wall that is p
 terminal too): the lower level grows to LOW, a DSF cell behind the face, and the strip,
 with its rim, runs on to HIGH where the higher level lies in front of it.  Only plan
 moves: a new corner takes the height of the edge it is on.  No aircraft pavement and no
-graded strip gives way; every refusal is counted with its reason.  A level the authored
-file itself ends in a wall goes onto that wall's lines first (``emit/wall_weld``), which
-alone reads its outer top edge.
+graded strip gives way (the bank of a cut at a deck does); every refusal is counted with
+its reason.  A level the authored file itself ends in a wall goes onto that wall's lines
+first (``emit/wall_weld``), which alone reads its outer top edge.
 """
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ from ..geom.dsf_cell import cell_diagonal_m
 from ..geom.parts import line_parts, polygon_parts_with_area
 from ..geom.wall_lines import CutFace
 from ..law.tables import pavement_roles, role_side
+from ..model.deck_carve import CARVE_REF
 from ..model.frame import Frame
 from ..model.structures import OBJECT_FLOOR_REF, OBJECT_FLOOR_WALL_REF, WalledCut
 from .graded import RIM_KIND
@@ -188,7 +189,10 @@ class StepAtWall:
             OBJECT_FLOOR_WALL_REF, OBJECT_FLOOR_REF, 1) for b in rims}
         still = {*(r for r in pavement_roles(law) if role_side(law, r) == "airside"),
                  "graded_strip"}
-        self.still = {f.id for f in surface.faces if f.role in still}
+        #: the banks of the cuts at the decks: no strip of a runway or a taxiway
+        self.carved = {f.id for f in surface.faces if self.ref[f.id].startswith(
+            CARVE_REF + ":") and self.ref[f.id].endswith(":bank")}
+        self.still = {f.id for f in surface.faces if f.role in still} - self.carved
         self.s = cell_diagonal_m(float(surface.origin[0]))
         self.step = float(law.tables.emit.identity.min_distinct_spacing_m)
         self.thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
@@ -310,7 +314,7 @@ class StepAtWall:
                 [r.project(Point(p)) for p, _foot in to])
             above += [shapely.ops.substring(line, max(0.0, t[0] - 0.5 * self.step),
                                             t[-1] + 0.5 * self.step)
-                      for t in np.split(at, np.flatnonzero(np.diff(at) > self.step + _GRID_M) + 1)
+                      for t in np.split(at, np.flatnonzero(np.diff(at) > self.thick) + 1)
                       if len(t)]
         return out, ways, _area(*(shapely.make_valid(q.buffer(
             -self.thick, single_sided=True, join_style="mitre")) for q in above))
@@ -339,7 +343,17 @@ class StepAtWall:
             return
         upper = [f for f in by if f not in floors and f not in self.still
                  and self._level([f], strip.plan) > strip.level + STEP_RISE_M]
-        behind = [q for f in faces for q in line_parts(LineString(f.low).offset_curve(
+        # (two walls that end no further apart than half of one is thick are a corner)
+        lows: list = []
+        for f in faces:
+            if lows and math.dist(lows[-1][-1], f.low[0]) <= 0.5 * self.thick:
+                lows[-1] += f.low
+            else:
+                lows.append(tuple(f.low))
+        if len(lows) > 1 and math.dist(lows[-1][-1], lows[0][0]) <= 0.5 * self.thick:
+            lows[0] = lows.pop() + lows[0]
+        lows = [LineString(q) for q in lows]
+        behind = [q for f in lows for q in line_parts(f.offset_curve(
             -2.0 * self.s, join_style="mitre"))]
         # (a wall behind ground that stays: the step stays in front of that ground too)
         stays = _area(*(self.plan[f] for f in by if f in self.still))
@@ -347,10 +361,9 @@ class StepAtWall:
                 if w.intersects(stays)]
         back = self._rim_back(strip, upper, _area(stays.buffer(2.0 * self.s, join_style="mitre"),
                                                   *shut), _both(self._front(behind), above))
-        band = [q.buffer(-2.0 * self.s, single_sided=True, join_style="mitre")
-                for q in (LineString(f.low) for f in faces)]
+        band = [q.buffer(-2.0 * self.s, single_sided=True, join_style="mitre") for q in lows]
         on = self._floor_on(strip, floors, _less(
-            self._front(LineString(f.low) for f in faces), _area(*map(shapely.make_valid, band))))
+            self._front(lows), _area(*map(shapely.make_valid, band))))
         if not (back or on):
             return
         strip.faces = faces
@@ -373,7 +386,8 @@ class StepAtWall:
         for f, g in new.items():
             why = ("comes apart" if g.geom_type != "Polygon" or not g.is_valid else
                    "closes on itself" if len(g.interiors) != len(self.plan[f].interiors) else
-                   "is taken up" if g.area < 0.3 * self.plan[f].area else "")
+                   "is taken up" if g.is_empty or f not in self.carved
+                   and g.area < 0.3 * self.plan[f].area else "")
             if why:
                 self.said[f"{what} {why}"] += 1
                 return True

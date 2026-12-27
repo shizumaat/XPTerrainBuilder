@@ -1013,7 +1013,7 @@ def test_our_ground_is_the_double_ramp_the_pack_draws_to_a_garage(why, kept):
     ("an underside", False), ("a floor of the garage over it", False),
     ("a roof, no edge on the ground", False),
     ("a heap, its foot on the ground", False), ("no ground of his in the complex", False),
-    ("level", False)])
+    ("level", False), ("read as a road, too steep for one", True), ("a road ramp", False)])
 def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank):
     """KPHX, the Sky Train west of Terminal 3 (owner, 2026-12-25: "below grade with a sort
     of box around it and embankments on either side"): his floor 4 m down between walls,
@@ -1028,6 +1028,7 @@ def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank
         a, b, c, d = (0.0, y0, z0), (60.0, y0, z0), (60.0, y1, z1), (0.0, y1, z1)
         return [(a, c, b), (a, d, c)] if up else [(a, b, c), (a, c, d)]
     faces = {"roof": quad(10.0, 18.0, 4.0, 6.0), "level": quad(10.0, 18.0, 0.0, 0.0),
+             "ramp": quad(10.0, 32.0, -2.0, 0.0),
              "heap": quad(10.0, 18.0, 0.0, 3.0) + quad(18.0, 26.0, 3.0, 0.0)}.get(
                  why.split(",")[0].split()[-1], quad(10.0, 18.0, -2.0, 0.0))
     if "underside" in why:
@@ -1048,13 +1049,18 @@ def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank
         2, -5.0, 18.0 if "under it" in why else 8.0, FIELD + 3.0, "cut")), {}, placed=(Placed(
             "a", (0,), "rail.obj", 0.0, 0.0, (0.0, 0.0), FIELD + 7.0, 0.0, 60.0, (0.0, 0.0),
             0.0, True, 0.0, "fixed", 2 if "in the complex" in why else 1),))
+    if "a road" in why:                         # (what of it he draws as one is a limit)
+        drawn = dataclasses.replace(box(3, 10.0, 32.0, FIELD + 5.0, "deck"), kind="deck",
+                            z2=(FIELD + 5.0,) * 4, derived=True)
+        g = dataclasses.replace(g, shapes=(*g.shapes, drawn))
+        assert g.limits() == (drawn,)
     law, survey = Law.for_airport(ICAO), N(z_many=lambda x, y: np.full(len(x), FIELD))
     got, line = AG.on_banks(g, models, survey, law)
     assert bool(line) == bank and (got is g) == (not bank)
     if bank:
         assert got.shapes == g.shapes           # (nothing before the full map sees one)
         got = got.banked()
-        s, *walls = got.shapes[:-2]
+        s, *walls = got.shapes[:-len(g.shapes)]
         assert (s.kind, s.cls, s.structure, got.on_road(s)) == ("floor", "bank", 1, True)
         assert s.at([(30.0, 11.0), (30.0, 14.0), (30.0, 17.9)]) == pytest.approx(
             FIELD + 7.0 - 0.05 + np.array([-1.75, -1.0, -0.025]), abs=0.02)

@@ -50,7 +50,7 @@ from ..geom.fixed_overlay import canonical_union
 from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rectangle_axes
-from ..law.tables import ground_fit_figures, storey_m
+from ..law.tables import ground_fit_figures, road_terrain_cap, storey_m
 from ..model.airport import Building
 from ..model.placement import (
     KIND_MSL,
@@ -1127,8 +1127,9 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
     not: the side of a cut. Our ground there is that surface, ``STEP_M`` under it, but
     where he shaped it himself, and ends at the wall his model has at the foot
     (:func:`_foot_walls`). A heap or a roof has no such edge, and what he draws as a road
-    (:meth:`Ground.limits`) is that (MEASURED KPHX 33.435553,-111.991828: the ramp beside
-    the east bridge). MEASURED KPHX
+    (:meth:`Ground.limits`) is that where it is no steeper than one can be
+    (``road_terrain_cap``; MEASURED KPHX 33.435120,-111.991720: the 47 % side of a cut
+    west of the east bridge was one, our ground up to 2 m over it). MEASURED KPHX
     33.435580,-112.026070: with no ground of his under it, the lot ran down over the bank
     to the road in the trench, 3.26 m under it."""
     his = [s for s in ground.ground() if s.n not in ground.added]
@@ -1136,6 +1137,7 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
         law)).items() if k in {s.structure for s in his} and np.isfinite(spread)}
     own, laid = canonical_union([s.polygon for s in his]), shapely.Polygon()
     roads = canonical_union([s.polygon for s in ground.limits()])
+    gentle = math.cos(math.atan(road_terrain_cap(law)))
     ob = law.tables.structures.tunnel.object
     level, band = float(ob.shell_rim_ground_m), 0.5 * float(ob.wall_face_max_thickness_m)
     tall = float(law.tables.structures.outline_groups.wall_min_h_m)
@@ -1148,7 +1150,8 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
         for q in _joined(t[(up > SQUARE) & (up < _EVEN)]):
             if np.ptp(q[..., 0]) * np.ptp(q[..., 1]) < _RAMP_M2 or not _is_bank(
                     q, plan := _plan_of(q), t[abs(up) > SQUARE], up[abs(up) > SQUARE],
-                    survey, level) or 2.0 * plan.intersection(roads).area > plan.area:
+                    survey, level) or 2.0 * _plan_of(
+                        q[abs(_normals(q)[:, 2]) >= gentle]).intersection(roads).area > plan.area:
                 continue
             # (his ground no farther in than a wall is wide runs on under its foot alone)
             under = areal_part(plan.intersection(own)).buffer(-0.5 * band).buffer(0.5 * band)

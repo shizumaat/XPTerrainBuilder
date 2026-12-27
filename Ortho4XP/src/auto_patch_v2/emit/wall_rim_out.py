@@ -245,9 +245,12 @@ def without_crossings(surface, law) -> tuple[_t.Any, collections.Counter]:
             runs[b] = [run for one in some for run in _cut(one, gone)]
     else:
         did["LINES STILL CROSS"] += len(hits)
+    ll = {v.id: v.ll for v in surface.vertices}
+    ll |= {i: to_ll(*p) for i, p in xy.items() if i not in ll}
     for some in runs.values():
         for k, run in enumerate(some):          # (the mesh drops a closed line that is no ring)
-            if run[0] == run[-1] and not ring_is_simple([xy[i] for i in run[:-1]]):
+            if run[0] == run[-1] and not ring_is_simple(written_at(
+                    [ll[i] for i in run[:-1]], surface)):
                 some[k:k + 1] = [run[:len(run) // 2 + 1], run[len(run) // 2:]]
                 did["rims opened"] += 1
     if not did:
@@ -261,7 +264,7 @@ def without_crossings(surface, law) -> tuple[_t.Any, collections.Counter]:
     was = {v.id: v for v in surface.vertices}
     return _dc.replace(
         surface, breaklines=tuple(lines), vertices=tuple(
-            SurfaceVertex(i, to_ll(*xy[i]), z[i]) if i not in was else was[i]
+            SurfaceVertex(i, ll[i], z[i]) if i not in was else was[i]
             if was[i].z == z[i] else _dc.replace(was[i], z=z[i]) for i in sorted(live)),
         faces=tuple(_dc.replace(f, ring=tuple(rings[f.id, 0]), holes=tuple(
             tuple(rings[f.id, k + 1]) for k in range(len(f.holes)))) for f in surface.faces)), did

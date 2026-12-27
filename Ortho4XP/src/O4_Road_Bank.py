@@ -24,6 +24,10 @@ and per side of the road:
   edge, a straight face along the road, down (fill) or up (cut) to the
   ground, again within the width cap;
 * beyond the foot (and beyond the cap) the ground keeps its DEM;
+* past the END of a road, where no other levelled road goes on, the ground
+  is never filled: the road runs on as a bridge, and what a fill holds up
+  is its sides (MEASURED KPHX 33.436478,-111.983531: a fill 8 m high round
+  the end of a freeway ramp stood 2.4 m through the drawn bridge deck);
 * a side whose ground stands less than ``BANK_MIN_STEP_M`` outside the
   1:2 bank line is not banked.
 
@@ -210,9 +214,11 @@ def bank_foot_lines(roads, lane_width):
 
 def _segments(payload, tile_lat, tile_lon, scalx):
     """The sidecar's banked station polylines as per-segment arrays in a
-    metric tile frame: ``(a, b, z, run_l, run_r, foot_l, foot_r)``, the
-    endpoints ``(S, 2)`` and every per-end value ``(S, 2)`` too."""
-    a, b, z, rl, rr, fl, fr = [], [], [], [], [], [], []
+    metric tile frame: ``(a, b, z, run_l, run_r, foot_l, foot_r, end)``, the
+    endpoints ``(S, 2)`` and every per-end value ``(S, 2)`` too; ``end``:
+    the road ends there and no other one has a station at the place."""
+    a, b, z, rl, rr, fl, fr, end = [], [], [], [], [], [], [], []
+    stations = []
     for way in payload.get("ways", ()):
         runs, feet = way.get("bank_run"), way.get("bank_foot_m")
         lats, lons, alt = way.get("lat"), way.get("lon"), way.get("alt")
@@ -227,9 +233,20 @@ def _segments(payload, tile_lat, tile_lon, scalx):
                        (fl, feet[0]), (fr, feet[1])):
             v = numpy.asarray(v, dtype=numpy.float64)
             out.append(numpy.column_stack([v[:-1], v[1:]]))
+        last = numpy.zeros((len(p) - 1, 2), dtype=bool)
+        last[0, 0] = last[-1, 1] = True
+        end.append(last)
+        stations.append(p)
     if not a:
         return None
-    return tuple(numpy.vstack(x) for x in (a, b, z, rl, rr, fl, fr))
+    (_, place, met) = numpy.unique(numpy.vstack(stations).round(1), axis=0,
+                                   return_inverse=True, return_counts=True)
+    alone = met[place.ravel()] == 1
+    first = numpy.cumsum([0] + [len(p) for p in stations[:-1]])
+    for last, k in zip(end, first, strict=True):
+        last[0, 0] &= alone[k]
+        last[-1, 1] &= alone[k + len(last)]
+    return tuple(numpy.vstack(x) for x in (a, b, z, rl, rr, fl, fr, end))
 
 
 def bank_field(payload, tile_lat, tile_lon, xy, zv):
@@ -242,7 +259,7 @@ def bank_field(payload, tile_lat, tile_lon, xy, zv):
     empty = (numpy.zeros(0, dtype=numpy.int64), numpy.zeros(0))
     if segs is None or not len(xy):
         return empty
-    (a, b, z, rl, rr, fl, fr) = segs
+    (a, b, z, rl, rr, fl, fr, end) = segs
     lane = float(payload.get("lane_width_m", 0.0))
     reach = lane + BANK_MAX_WIDTH_M + FOOT_FADE_M
     p = numpy.column_stack([xy[:, 0] * scalx * _M_PER_DEG,
@@ -255,7 +272,9 @@ def bank_field(payload, tile_lat, tile_lon, xy, zv):
     ab = b[si] - a[si]
     ap = p[pi_] - a[si]
     l2 = numpy.maximum((ab ** 2).sum(axis=1), 1e-12)
-    t = numpy.clip((ap * ab).sum(axis=1) / l2, 0.0, 1.0)
+    t = (ap * ab).sum(axis=1) / l2
+    past = (t < 0.0) & end[si, 0] | (t > 1.0) & end[si, 1]
+    t = numpy.clip(t, 0.0, 1.0)
     off = ap - t[:, None] * ab
     dist = numpy.hypot(off[:, 0], off[:, 1])
     left = (ab[:, 0] * ap[:, 1] - ab[:, 1] * ap[:, 0]) > 0.0
@@ -272,7 +291,7 @@ def bank_field(payload, tile_lat, tile_lon, xy, zv):
     wgt = numpy.clip((foot + FOOT_FADE_M - d) / FOOT_FADE_M, 0.0, 1.0)
     wgt = numpy.minimum(wgt, numpy.clip(foot / FOOT_FADE_M, 0.0, 1.0))
     znew = g + wgt * (zc - g)
-    moved = numpy.abs(znew - g) > 1e-3
+    moved = numpy.where(past, g - znew, numpy.abs(znew - g)) > 1e-3
     return pi_[moved], znew[moved]
 
 

@@ -302,3 +302,46 @@ def test_the_bank_of_a_cut_gives_way_in_the_corner_of_two_walls():
                      (4.9, -0.5)])
     assert front.difference(plans[0]).buffer(-S / 2.0).is_empty
     assert plans[1].area < 0.3 and plans[1].bounds[2] < 2.1
+
+
+def test_a_low_rim_in_front_of_the_wall_does_not_hide_the_higher_level():
+    """KPHX 33.436066,-112.010620: the last metre of ground beside a wall's end is parted
+    from the step by a rim at the foot's height; the wall was not found there, and the
+    corner of the higher ground stood in front of it, a cone 4.7 m high."""
+    surf = _surface([("object_pad", FLOOR, box(0, -20, 40, 0), 0.0),
+                     ("object_pad", "object_floor:ag1.7", box(0, 1.5, 40, 20), 4.0)],
+                    [(WALL, [(0, 0), (0, 1), (40, 1), (40, 0)], 0.0),
+                     ("object_floor_wall:ag1.7@0", [(0, 1), (0, 1.5)], 4.0),
+                     ("object_floor_wall:ag1.7@0", [(40, 1), (40, 1.5)], 4.0)])
+    _got, plans, said = _drawn(surf, _building(box(-5, 0.5, 45, 30), -1.0, 9.0))
+    assert _reach(plans[0], 20.0) == pytest.approx(0.5 + S, abs=2e-3), said
+
+
+def test_the_top_of_a_step_no_wall_is_drawn_at_is_straight():
+    """KPHX 33.434586,-111.982435: a garage's pad ends in stairs of a metre."""
+    stairs = [p for k in range(13) for p in ((40 - 3 * k, 1 + k % 2), (37 - 3 * k, 1 + k % 2))]
+    surf = _surface([("object_pad", FLOOR, box(0, -20, 40, 0), 0.0),
+                     ("object_pad", "object_floor:ag1.7", Polygon(
+                         [(0, 20), *stairs[::-1], (40, 20)]), 4.0)],
+                    [(WALL, [(0, 0), *stairs[::-1], (40, 0)], 4.0)])
+    _got, plans, said = _drawn(surf, _building(box(100, 100, 120, 120), -1.0, 9.0))
+    south = np.array([c for c in plans[1].exterior.coords if c[1] < 5.0])
+    assert "straight" in said and (south[:, 1] > 1.01).sum() <= 1
+    assert plans[0].equals(_plans(surf)[0])
+
+
+@pytest.mark.parametrize("role, up, moved", [
+    ("groundside_pavement", 5.0, True), ("groundside_pavement", -5.0, True),
+    ("groundside_pavement", 0.15, False), ("apron", 5.0, False)])
+def test_no_point_is_left_standing_alone(role, up, moved):
+    """KPHX 33.435737,-111.992609: one point of a bank 5.4 m over all it is drawn to, a
+    spike through a bridge's deck; aircraft pavement keeps its height."""
+    from auto_patch_v2.emit.wall_rim_out import without_lone_points
+    surf = _surface([(role, "a", box(0, 0, 5, 5), 0.0), (role, "b", box(5, 0, 10, 5), 0.0),
+                     (role, "c", box(0, 5, 5, 10), 0.0), (role, "d", box(5, 5, 10, 10), 0.0)], [])
+    surf = dc.replace(surf, vertices=tuple(
+        dc.replace(v, z=up) if math.dist(TO_XY(v.ll[1], v.ll[0]), (5, 5)) < 0.1 else v
+        for v in surf.vertices))
+    got, said = without_lone_points(surf, LAW)
+    assert max(abs(v.z) for v in got.vertices) == pytest.approx(0.0 if moved else abs(up))
+    assert len(said) == moved and (moved or got is surf)

@@ -36,7 +36,7 @@ from .pool import map_files
 from .road_ways import low_roads, off_ground
 
 __all__ = ["Area", "among", "floor_pads", "floors_of", "on_columns", "on_roads", "one_level",
-           "under_tracks", "undersides_of", "ways_off", "with_pads"]
+           "under_tracks", "undersides_of", "ways_off", "with_lead", "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0
@@ -596,6 +596,15 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                        added=ground.added.union(s.n for s in new if s.kind == "pad" and s.z))
 
 
+def _flat(q, k: int, n: int, z: float, **more) -> list[Shape]:
+    """The pads at ``z`` of structure ``k`` that cover the plan ``q``, numbered past ``n``."""
+    out = []
+    for c in hole_free_parts(q, _SPECK_M2):
+        pts = tuple(map(tuple, shapely.get_coordinates(c.exterior)[:-1].tolist()))
+        out.append(Shape("pad", k, n + 1 + len(out), pts, (z,) * len(pts), **more))
+    return out
+
+
 def one_level(ground: Ground, aircraft, paved: _t.Iterable, taxi: _t.Sequence
               ) -> tuple[Ground, str]:
     """``(ground, its log line)``: MODELS THAT STAND ON SEVERAL PADS AT ONCE STAND ON ONE
@@ -624,10 +633,8 @@ def one_level(ground: Ground, aircraft, paved: _t.Iterable, taxi: _t.Sequence
                 q.intersection(apron).area for q in plans) <= area:
             k, z, first = k + 1, p["survey"], n + 1
             for q in plans:
-                for c in hole_free_parts(fixed_difference(q, aircraft), _SPECK_M2):
-                    n += 1
-                    pts = tuple(map(tuple, shapely.get_coordinates(c.exterior)[:-1].tolist()))
-                    new.append(Shape("pad", k, n, pts, (z,) * len(pts)))
+                mine = _flat(fixed_difference(q, aircraft), k, n, z)
+                new, n = new + mine, n + len(mine)
             gone.update(p["n"])
             p = {**p, "n": list(range(first, n + 1)), "level": z, "own_shift": True}
             said.append(f"{area:.0f} m2 in {len(plans)} pads at {z:.2f}, "
@@ -639,6 +646,65 @@ def one_level(ground: Ground, aircraft, paved: _t.Iterable, taxi: _t.Sequence
         ground, shapes=(*(s for s in ground.shapes if s.n not in gone), *new), pads=tuple(pads),
         added=ground.added.union(s.n for s in new)), (
         "authored_one_level: models that stand on several pads of ours have them at one level: "
+        + "; ".join(said))
+
+
+def with_lead(ground: Ground, cells: _t.Iterable[tuple[str, _t.Any]], dem) -> tuple[Ground, str]:
+    """``(ground, its log line)``: A MODEL THAT REACHES PAST OUR GROUND KEEPS ITS LEVEL
+    THERE.  A pad of ours of :data:`LEAST_M2` or more most of which no cell of ours
+    (``cells``, ``(role, plan)``) covers -- it lies past the airport's boundary -- is at
+    the level of the one its models have theirs from: the largest building of its own area,
+    else, where every origin of its
+    models is on another pad (``in_other``), of the area with the same origins, which
+    their one survey height names.  Each has a structure of its own, banked round its edge,
+    and its record the ``lead`` point its level is read at once that pad is solved
+    (``constraints/agp_level.restand``); until then it is at the survey under the lead.
+    For the full map alone, as :func:`one_level` (MEASURED KPHX 33.432919,-111.986505: one
+    rigid model from a hangar to a toll plaza 140 m past the boundary, 1 m in the air)."""
+    cells = list(cells)
+    plan, building = [q for _r, q in cells], np.array([r == "building" for r, _q in cells], bool)
+    tree = shapely.STRtree(plan)
+    by = {s.n: s for s in ground.shapes}
+
+    def on(q, at):
+        return shapely.union_all([plan[i].intersection(q) for i in at])
+    parts = {i: [(by[m], tree.query(by[m].polygon, "intersects")) for m in p["n"] if m in by]
+             for i, p in enumerate(ground.pads) if p["level"] is None}
+    lead = {i: max((c for s, at in own if 2.0 * (c := on(
+        s.polygon, at[building[at]])).area > s.polygon.area), key=lambda c: c.area, default=None)
+        for i, own in parts.items()}
+    k = max([s.structure for s in ground.shapes] + [p.group for p in ground.placed], default=0)
+    n = max(by, default=-1)
+    pads, new, gone, said = list(ground.pads), [], set(), []
+    for i, own in parts.items():
+        p = ground.pads[i]
+        at = lead[i]
+        if at is None and p["in_other"] == p["models"]:
+            at = next((lead[j] for j, o in enumerate(ground.pads) if lead.get(j) is not None
+                       and not o["in_other"] and o["survey"] == p["survey"]), None)
+        if at is None:
+            continue
+        for s, near in own:
+            q = s.polygon
+            if q.area < LEAST_M2 or 2.0 * on(q, near).area > q.area:
+                continue
+            xy = shapely.get_coordinates(at)
+            z = round(float(np.nanmedian(np.asarray(dem.z_many(*xy.T), float))), 3)
+            k += 1
+            mine = _flat(fixed_difference(q, on(q, near)), k, n, z, blend_m=CELL_M)
+            new, n = new + mine, n + len(mine)
+            gone.add(s.n)
+            c, to = q.representative_point(), at.representative_point()
+            pads[i] = {**pads[i], "n": [v for v in pads[i]["n"] if v != s.n]}
+            pads.append({**p, "n": [t.n for t in mine], "level": z, "own_shift": True,
+                         "xy": (c.x, c.y), "m2": round(q.area), "lead": (to.x, to.y)})
+            said.append(f"{q.area:.0f} m2 at {c.x:.0f},{c.y:.0f} by {to.x:.0f},{to.y:.0f}")
+    if not new:
+        return ground, ""
+    return _dc.replace(
+        ground, shapes=(*(s for s in ground.shapes if s.n not in gone), *new), pads=tuple(pads),
+        added=ground.added.union(s.n for s in new)), (
+        "authored_lead: pads past our ground at the level of the pad their models stand on: "
         + "; ".join(said))
 
 

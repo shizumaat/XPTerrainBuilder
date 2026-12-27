@@ -86,7 +86,7 @@ from .overpass_deck import road_overpasses
 from .road_shadow import road_shadow
 from .road_wall_witness import road_witness
 from ..airport.network_pages import taxi_lines
-from ..airport.underside_grid import one_level
+from ..airport.underside_grid import one_level, with_lead
 from ..geom.fixed_overlay import canonical_union
 from ..airport.bridge_ground import BridgeGround, bridge_ground, bridge_runs
 from ..airport.dem import dem_z_at
@@ -346,17 +346,21 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
     """``(airport, classification, floors, walled cuts, notes)`` of a pack that
     ships its ground (``airport/authored_ground``, owner 2026-12-20): the file's
     floors, pads and walls, none under his ``bridges``; its walls, and the banks his
-    models draw, act on the full map alone, and so does the one level of the pads of ours
-    under one model (``airport/underside_grid.one_level``)."""
+    models draw, act on the full map alone, and so do the one level of the pads of ours
+    under one model (``airport/underside_grid.one_level``) and the pads past our ground
+    that follow another (``with_lead``)."""
     from ..model.stage_one import deriving
     notes: list[str] = []
     ground = at_objects(airport, classification.cells, law, notes)
     if not deriving():
+        plans = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes)))
+                 for c in classification.cells]
         ground, line = one_level(ground.banked(), canonical_union([
-            shapely.make_valid(shapely.Polygon(c.ring, c.holes)) for c in classification.cells
-            if role_side(law, c.role) == "airside" and not is_rigid_role(law, c.role)]),
-            airport.pavements, taxi_lines(airport.taxi_nodes, airport.taxi_edges))
-        notes += [line] if line else []
+            q for role, q in plans if role_side(law, role) == "airside"
+            and not is_rigid_role(law, role)]), airport.pavements,
+            taxi_lines(airport.taxi_nodes, airport.taxi_edges))
+        ground, led = with_lead(ground, plans, airport.dem)
+        notes += [n for n in (line, led) if n]
     airport = _dc.replace(airport, authored_ground=ground)
     airport = _dc.replace(airport, retaining_walls=(
         () if deriving() else airport.authored_ground.retaining))

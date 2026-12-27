@@ -721,3 +721,48 @@ def test_models_on_several_pads_have_them_at_one_level(why, one):
     assert sum(s.polygon.area for s in level) == pytest.approx(
         800.0 - 20.0 * wide)
     assert not buildings(got, [])
+
+
+@pytest.mark.parametrize("why, led", [
+    ("its own area", True), ("its origin on the other", True), ("another origin", False),
+    ("none laid", False), ("too small to stand on", False), ("on a lot of ours", False)])
+def test_a_pad_past_our_ground_follows_the_one_its_model_stands_on(why, led):
+    """KPHX 33.432919,-111.986505: one rigid model from a hangar to a toll plaza 140 m past
+    the airport's boundary, 1 m over the ground there: at the hangar pad's level as solved."""
+    from auto_patch_v2.airport.underside_grid import with_lead
+    from auto_patch_v2.constraints.agp_level import restand
+    from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
+
+    def box(x, wide):
+        return ((x, 0.0), (x + wide, 0.0), (x + wide, 20.0), (x, 20.0))
+
+    def rec(n, survey=101.5, other=0):
+        return {"n": n, "level": None, "survey": survey, "in_other": other, "models": 1,
+                "own_shift": False, "xy": (0.0, 0.0)}
+    far = Shape("pad", -1, 5, box(200.0, 3.0 if "small" in why else 20.0), ())
+    apart = "origin" in why
+    g = Ground("", "", "", (Shape("pad", -1, 4, box(0.0, 60.0), ()), far), {}, pads=(
+        rec([4]), rec([5], 101.5 if "other" in why.split()[-1] else 99.0, 1)) if apart
+        else (rec([4, 5]),))
+    dem = SimpleNamespace(z_many=lambda x, y: np.full(len(x), 101.0))
+    laid = [("apron" if why == "none laid" else "building", shapely.Polygon(box(0.0, 60.0)))]
+    if "lot" in why:
+        laid.append(("groundside_pavement", shapely.Polygon(box(195.0, 40.0))))
+    got, line = with_lead(g, laid, dem)
+    assert bool(line) == led
+    if not led:
+        assert got is g
+        return
+    s, = (q for q in got.shapes if q.z)
+    assert s.polygon.equals(far.polygon) and set(s.z) == {101.0} and s.blend_m
+    assert {s.n} == got.added and got.pads[-1]["lead"] and got.pads[0]["n"] == [4]
+    # (as solved, the hangar's pad is at 102.3: the plaza's goes up to it, pin and all)
+    corners = dict(enumerate(box(0.0, 60.0)))
+    pm = SimpleNamespace(
+        authored_ground=got, vertices={v: SimpleNamespace(xy=q) for v, q in corners.items()},
+        faces={0: SimpleNamespace(id=0, ring=(), holes=(), role="building", ref="building1")},
+        ring_vertices=lambda _r: list(corners))
+    cs = ConstraintSet(pins=(Pin(9, 100.8, Source("object_floor", "p", (
+        f"object_floor:ag{s.structure}.{s.n}", "x"))),))
+    moved, by = restand(pm, cs, dict.fromkeys(corners, 102.3))
+    assert by == {s.structure: 1.5} and moved.pins[0].z == pytest.approx(102.3)

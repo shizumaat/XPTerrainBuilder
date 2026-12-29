@@ -51,6 +51,37 @@ _SAME_M = 0.1
 _LAP_M = 15.0
 
 
+def _on_one_level(plans: list, z: _t.Sequence[float], level: float) -> list[list[int]]:
+    """The groups of ``plans``, by number, that lie one against the other within ``level``
+    in height: one ground, in however many pieces our reading drew it."""
+    parent, geoms = list(range(len(plans))), np.array(plans, object)
+    for i, j in shapely.STRtree(geoms).query(geoms, "dwithin", distance=NEAR_M).T.tolist():
+        if abs(z[i] - z[j]) <= level:
+            parent[find_root(parent, i)] = find_root(parent, j)
+    out: dict[int, list[int]] = {}
+    for i in range(len(plans)):
+        out.setdefault(find_root(parent, i), []).append(i)
+    return list(out.values())
+
+
+def _sides(g, level: float) -> list[SideGround]:
+    """The ground of ``g`` as walls read it: his piece by piece, ours a level at a time
+    (:func:`_on_one_level`).  Where two of our pads meet inside a wall, each alone is the
+    ground of the side it is drawn on, and the wall seems to stand on level ground
+    (MEASURED KPHX 33.436200,-112.000876: road level on both sides of nine walls,
+    drawn 1.5 to 9 m on behind them, a pit along the apron)."""
+    his, ours = ([s for s in g.ground() if (s.n in g.added) == own] for own in (False, True))
+    plans, z = [s.polygon for s in ours], [float(np.mean(s.z)) for s in ours]
+
+    def at(k: list[int]):
+        tree = shapely.STRtree([plans[i] for i in k])
+        return lambda xy: np.array([ours[k[i]].at(p[None])[0] for p, i in zip(
+            np.atleast_2d(xy), tree.nearest(shapely.points(np.atleast_2d(xy))), strict=True)])
+    return [SideGround("author", s.polygon, s.at) for s in his] + [
+        SideGround("author", unary_union([plans[i] for i in k]), at(k), True)
+        for k in _on_one_level(plans, z, level)]
+
+
 def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
     """The stretches of ``g``'s walls that hold ground (``Ground.retaining``).
     Each is counted by its case, and the ones nothing beside them decides are
@@ -63,7 +94,7 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
         *low_roads(airport.osm_ways, law), *((ln, 0.5 * lane) for _w, ln in rails))
         if len(at.query(ln, predicate="dwithin", distance=max(
             wall_reach_m(w.height_m) for w in g.stood)))]
-    ground = [SideGround("author", s.polygon, s.at, s.n in g.added) for s in g.ground()] + [
+    ground = _sides(g, level) + [
         SideGround("airside", p) for p in aircraft_pavement(airport, cells, law, own)[0]] + [
         SideGround("road", p, line=ln) for ln, p in roads if p.area > 0.0]
     walls, rows = sides_on_ground(g.stood, ground, airport.dem, level, 0.5 * float(
@@ -234,17 +265,14 @@ def _behind_walls(shapes: list, low: _t.Collection[int], walls, level: float) ->
     if not k or not walls:
         return shapes
     plans, z = [shapes[i].polygon for i in k], [float(np.mean(shapes[i].z)) for i in k]
-    parent = list(range(len(k)))
-    for i, j in shapely.STRtree(plans).query(plans, "dwithin", distance=NEAR_M).T.tolist():
-        if abs(z[i] - z[j]) <= level:
-            parent[find_root(parent, i)] = find_root(parent, j)
     behind, before = set(), set()
     for side, of in ("upper", behind), ("lower", before):
         bands = [getattr(w, side) for w in walls]
         for i, j in shapely.STRtree(bands).query(plans, "dwithin", distance=NEAR_M).T.tolist():
             if _low_at(walls[j], z[i]):
-                of.add(find_root(parent, i))
-    lost = {k[i] for i in range(len(k)) if find_root(parent, i) in behind - before}
+                of.add(i)
+    lost = {k[i] for q in _on_one_level(plans, z, level)
+            if not behind.isdisjoint(q) and before.isdisjoint(q) for i in q}
     return [s for i, s in enumerate(shapes) if i not in lost]
 
 

@@ -766,3 +766,25 @@ def test_a_pad_past_our_ground_follows_the_one_its_model_stands_on(why, led):
         f"object_floor:ag{s.structure}.{s.n}", "x"))),))
     moved, by = restand(pm, cs, dict.fromkeys(corners, 102.3))
     assert by == {s.structure: 1.5} and moved.pins[0].z == pytest.approx(102.3)
+
+
+@pytest.mark.parametrize("spread, level", [(900, None), (0, 95.0)])
+def test_a_track_that_only_passes_a_hangar_says_nothing_of_its_pad(tmp_path, spread, level):
+    """KPHX 33.436019,-112.015159: two piers of a track 1 km long stood by a hangar with
+    no height of its own, and its pad took the track's, 4.4 m over the apron (owner
+    2026-12-29).  Its own height stays what our ground is kept under it by; a model that
+    stands there whole says the level, however small."""
+    model(tmp_path / "hall.obj", *HALL)
+    model(tmp_path / "track.obj", (0, 0, 12, 10, 6.0, "walls"), *[
+        (x, 0, x + 4, 10, 6.0, "walls") for x in range(100, spread, 40)])
+    dump = "OBJECT_DEF hall.obj\nOBJECT_DEF track.obj\nOBJECT 0 0 0 0\nOBJECT_AGL 1 0 0 0 0"
+    far = Shape("pad", 3, 1, ((9e3, 0.0), (9e3 + 9, 0.0), (9e3 + 9, 9.0)), (95.0,) * 3)
+    ground = Ground("", "", "", (far,), {}, outlines=(), placed=(Placed(
+        "a", (1,), "track.obj", 0.0, 0.0, (0.0, 0.0), 95.0, 0.0, 600.0, (0.0, 0.0), 0.0,
+        True, 0.0, "drawn with", 3),))
+    got = undersides_of(str(tmp_path), {"a": dump}, ground, lambda a, b: (a, b), 5.0)
+    hall = max(got, key=lambda a: a.stands.area)
+    assert hall.level == level
+    if level is None:
+        track, = (a for a in got if a is not hall)
+        assert (track.level, track.structure, track.stands.area) == (95.0, 3, 0.0)

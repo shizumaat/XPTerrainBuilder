@@ -36,6 +36,9 @@ taxi E junction ``dsf:objpav112#2`` against apron ``route21``, 0.98 m
 apart across ``adjacent_ground:taxi:E:zone1``): no other row ties them —
 the airside pairs run along a pavement ROUTE only, and none crosses the
 strip — so the step stood at 0.35-0.54 m.
+
+A PIECE HIS GROUND CUTS OFF ITS PAGE keeps the page's level (owner 2026-12-29):
+:func:`_cut_off_rows`.
 """
 from __future__ import annotations
 
@@ -46,7 +49,7 @@ from ..law import Law
 from ..law.tables import is_rigid_role, is_value_role, role_side
 from ..model.airport import Airport
 from ..model.constraints import Diff, Linear, Row, Source
-from ..model.planar import PlanarMap
+from ..model.planar import PlanarMap, page_of
 from .precedence import view
 from .roads import road_family_roles
 
@@ -126,6 +129,9 @@ def cross_shape_pairs(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
 SLIVER_RULING = ("emit.identity.weld_spacing_m two airside pavements within weld "
                  "spacing are one surface (owner 2026-10-19an; #328)")
 
+#: ... of a piece cut off (``[design] one_way_rulings``, ``runway_led_rulings``)
+CUT_OFF_RULING = "authored_ground.a piece cut off keeps its page's level"
+
 
 def _sliver_faces(planar: PlanarMap, law: Law, caps) -> list[int]:
     """The airside PAVEMENT faces: governed, value-carrying, not rigid
@@ -200,4 +206,52 @@ def airside_sliver_pairs(planar: PlanarMap, law: Law, airport: Airport) -> list[
         else:
             rows.append(Linear(((v, 1.0), (a, -(1.0 - t)), (b, -t)),
                                -bound, bound, src))
+    return rows + _cut_off_rows(planar, law, airport, vw, faces, caps)
+
+
+def _cut_off_rows(planar: PlanarMap, law: Law, airport: Airport, vw, faces, caps) -> list[Row]:
+    """A PIECE OF A PAGE THE AUTHOR'S GROUND CUTS OFF KEEPS THE PAGE'S LEVEL (owner
+    2026-12-29: flat, at one height on both sides of the ramp): a face with no aircraft on
+    its body (``planar/reach_after_pads.without_aircraft``) follows the nearest edge of the
+    faces of its page that have some, across his ground, to within its own cap over what a
+    vertex is further from there than the cut is wide.  One-way: the page leads.  MEASURED
+    KPHX 33.434695,-112.006252: 88 m2 beside a ramp a small bridge crosses, with no level
+    but the survey's, which dips to the ramp, 2.1 m under the pavement across it."""
+    ground = getattr(planar, "authored_ground", None)
+    pages: dict[str, list[int]] = {}
+    for fid in faces:
+        pages.setdefault(page_of(planar.faces[fid].ref), []).append(fid)
+    if ground is None or all(len(p) < 2 for p in pages.values()):
+        return []
+    import shapely
+
+    from ..planar.reach_after_pads import without_aircraft
+    from .unrouted_pavement import _face_poly
+    polys = {f: q for f in faces if (q := _face_poly(planar, f)) is not None}
+    alone = {f for f, gone in zip(polys, without_aircraft(list(polys.values()), [
+        polys[f] for f in polys if planar.faces[f].role in ("runway", "runway_crossing")],
+        airport, law), strict=True) if gone}
+    rows: list[Row] = []
+    for fids in pages.values():
+        edges = [(a, b, f) for f in fids if f in polys and f not in alone
+                 for r in (vw.rings[f], *vw.holes[f])
+                 for a, b in zip(r, (*r[1:], *r[:1]), strict=True)]
+        if not edges or not alone.intersection(fids):
+            continue
+        lines = [shapely.LineString([vw.xy[a], vw.xy[b]]) for a, b, _f in edges]
+        tree = shapely.STRtree(lines)
+        for f in alone.intersection(fids):
+            wide = polys[f].distance(lines[int(tree.nearest(polys[f]))])
+            for v in sorted({v for r in (vw.rings[f], *vw.holes[f]) for v in r}):
+                p = shapely.Point(vw.xy[v])
+                k = int(tree.nearest(p))
+                a, b, o = edges[k]
+                t = lines[k].project(p, normalized=True)
+                over = shapely.shortest_line(p, lines[k])
+                if not over.intersects(ground.plan):
+                    continue
+                tol = caps[f] * max(0.0, over.length - wide)
+                rows.append(Linear(((v, 1.0), (a, t - 1.0), (b, -t)), -tol, tol, Source(
+                    GEN, CUT_OFF_RULING, (planar.faces[f].ref, planar.faces[o].ref)),
+                    follows=(v,)))
     return rows

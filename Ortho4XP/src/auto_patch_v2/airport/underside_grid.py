@@ -270,6 +270,8 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
                             return_counts=True)
     who, where = np.divmod(pair[np.argsort(count, kind="stable")], n + 1)
     home[who[where > 0]] = where[where > 0]         # (the most of its points come last)
+    passes = _passing(home, of[on], i[on] * size[1] + j[on], lab, np.isfinite(held[:, 0]))
+    home[passes] = n + 1 + passes
     x, y = (lo[k] + CELL_M * (np.arange(size[k]) + 0.5) for k in (0, 1))
     ours = ~shapely.contains_xy(own, *np.meshgrid(x, y, indexing="ij"))
     seam = _seam(ground, pts, reach)
@@ -295,10 +297,10 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
             continue
         corner = lo + CELL_M * np.array([p.start for p in box])
         step = np.floor(z / _SLICE_M)
-        # (a model that stands on no patch is given no level)
+        # (a model that stands on no patch is given no level, but keeps its own)
         at = _level(seam, mine) if k <= n else (None, 0, ())
         known = mine[on[mine] & np.isfinite(held[of[mine], 0])]
-        if k <= n and len(known):
+        if len(known) and (k <= n or models[0] in passes):
             # (the height most of it stands at, however many models draw it)
             rows, row = np.unique(held[of[known]], axis=0, return_inverse=True)
             h, whose = map(float, rows[np.bincount(row.ravel()).argmax()])
@@ -489,6 +491,25 @@ def _seam(ground: Ground, pts: np.ndarray, reach: float) -> tuple:
     whose = np.zeros(len(pts), int)
     whose[up[q]] = [his[int(k)].structure for k in on]
     return at, whose
+
+
+def _passing(home: np.ndarray, of: np.ndarray, at: np.ndarray, lab: np.ndarray,
+             known: np.ndarray) -> np.ndarray:
+    """The models of a ``known`` height that only pass the patch of ``lab`` they are at
+    ``home`` on: most of what stands there has no height of its own, and most of what
+    the model stands on is elsewhere (in cells: a track has ten times the points of a
+    hangar).  ``of`` is the model of each point that stands and ``at`` its cell.  Such
+    a model is no part of that patch and says nothing of its level (MEASURED KPHX
+    33.436019,-112.015159: two piers of a track 1 km long put a hangar's pad on the
+    terminals' level, 4.4 m over its apron; owner 2026-12-29)."""
+    who, cell = np.divmod(np.unique(of.astype(np.int64) * lab.size + at), lab.size)
+    where = lab.ravel()[cell]
+    here = (where > 0) & (home[who] == where)
+    say = np.zeros((2, int(lab.max()) + 1))
+    np.add.at(say, (known[who[here]].astype(int), where[here]), 1.0)
+    most = 2 * np.bincount(who[here], minlength=len(home)) >= np.bincount(
+        who, minlength=len(home))
+    return np.unique(who[here & (known & ~most)[who] & (say[1] < say[0])[where]])
 
 
 def _level(seam: tuple, mine: np.ndarray) -> tuple["float | None", int, tuple]:

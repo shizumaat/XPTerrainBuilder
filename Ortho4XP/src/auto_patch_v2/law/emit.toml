@@ -1276,6 +1276,7 @@ seal_max_m      = 0.05    # THE WELD PROJECTION'S BOUND (spec §57 (3) (ii-c); s
 # outer-round value.  Two-way, the corridor rows dragged the taxiway down
 # to the ground they were meant to shape (the owner's undulation read).
 one_way_rulings = [
+  "authored_ground.a piece cut off keeps its page's level", # owner 2026-12-29: a piece of a page with no aircraft that the author's ground cuts off FOLLOWS the page across the cut (constraints/proximity._cut_off_rows)
   "structures.building_pad storey shell datum",          # #2062 R3b A: a floor-led shell's block FOLLOWS its floor's mouth datum, never pulls it
   "structures.wing_cut floor",                            # #2099 R2: the ground beside a grouped mouth's wings FOLLOWS the mouth's seat, never pulls the deck
   "zones.adjacent_ground",                                  # the zone-1 lip / zone-2 corridor bands
@@ -1313,6 +1314,7 @@ one_way_rulings = [
 # 4's end: the tie missed by 0.27 m (1.91 m under the edge over 52 m against
 # 1.63 m).  Every head must also be in ``one_way_rulings``.
 runway_led_rulings = [
+  "authored_ground.a piece cut off keeps its page's level", # both sides are airside: the page leads the piece in stage 1
   "zones.adjacent_ground.runway.band_max_down strip tie",
 ]
 # §20a THE LAG IS A CONVERGENCE CONDITION (Fable 2026-09-13, RULINGS

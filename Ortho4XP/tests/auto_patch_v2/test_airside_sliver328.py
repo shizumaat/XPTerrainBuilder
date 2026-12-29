@@ -6,7 +6,7 @@ The fixture is the HECA site in small: a junction whose corner stands
 between them), so no route pair crosses it — the row ties the corner to
 the edge's level at the perpendicular foot at the stricter cap.  A pad
 (rigid), a groundside face, a gap over the weld spacing and a gap FILLED
-by pavement are no pair."""
+by pavement are no pair.  At the end: a piece of a page cut off it."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -78,3 +78,40 @@ def test_foot_at_a_vertex_is_a_diff(monkeypatch, law):
     rows = _rows(monkeypatch, law, {1: ("apron", (0, 1, 2, 3), 0.015),
                                     2: ("junction", (4, 5, 6, 7), 0.02)}, xy)
     assert any(isinstance(r, Diff) and {r.a, r.b} == {4, 2} for r in rows)
+
+
+@pytest.mark.parametrize("cut, stand", [(True, False), (False, False), (True, True)])
+def test_a_piece_his_ground_cuts_off_keeps_its_pages_level(monkeypatch, law, cut, stand):
+    """KPHX 33.434695,-112.006252: the author's ramp cuts a corner off a page and no
+    aircraft gets there (owner 2026-12-29: both sides flat, one height).  The piece
+    follows; where none of his ground lies between, or a stand is on it, it is left."""
+    from auto_patch_v2.constraints import unrouted_pavement
+    from shapely.geometry import Polygon, box
+    xy = {0: (0.0, 0.0), 1: (100.0, 0.0), 2: (100.0, 50.0), 3: (0.0, 50.0),
+          4: (40.0, 60.0), 5: (50.0, 60.0), 6: (50.0, 68.0), 7: (40.0, 95.0)}
+    rings = {1: (0, 1, 2, 3), 2: (4, 5, 6, 7)}
+    vw = SimpleNamespace(xy=xy, rings=rings, holes={1: [], 2: []},
+                         caps={1: (0.015, 0.015), 2: (0.015, 0.015)})
+    ground = SimpleNamespace(of=lambda kind: (), plan=box(0, 51, 100, 59) if cut
+                             else box(0, 200, 1, 201))
+    pm = SimpleNamespace(authored_ground=ground, faces={
+        f: SimpleNamespace(role="junction", ref=f"pav7#{f}") for f in rings})
+    monkeypatch.setattr(proximity, "view", lambda planar, lw: vw)
+    monkeypatch.setattr(unrouted_pavement, "_face_poly",
+                        lambda planar, f: Polygon([xy[v] for v in rings[f]]))
+    monkeypatch.setattr("auto_patch_v2.planar.reach_after_pads.helipad_rings", lambda a: ())
+    airport = SimpleNamespace(
+        taxi_nodes={}, taxi_edges=(), authored_ground=ground, startups=[
+            SimpleNamespace(xy=p) for p in ((20.0, 20.0), (45.0, 65.0))[:2 if stand else 1]])
+    rows = proximity.airside_sliver_pairs(pm, law, airport)
+    if not cut or stand:
+        assert rows == []
+        return
+    assert {r.follows for r in rows} == {(4,), (5,), (6,), (7,)}
+    for r in rows:
+        assert dict(r.terms)[2] == pytest.approx(-0.01 * xy[r.follows[0]][0])
+        assert dict(r.terms)[3] == pytest.approx(0.01 * xy[r.follows[0]][0] - 1.0)
+    # level along the cut, the piece's own grade beyond
+    assert {r.follows[0]: round(r.hi, 3) for r in rows} == {4: 0.0, 5: 0.0, 6: 0.12, 7: 0.525}
+    d = law.tables.emit.design
+    assert proximity.CUT_OFF_RULING in set(d.runway_led_rulings) & set(d.one_way_rulings)

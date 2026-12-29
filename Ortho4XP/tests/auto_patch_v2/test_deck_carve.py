@@ -283,6 +283,23 @@ def test_the_cut_never_raises_the_ground_a_pack_ships():
     assert (low | under) & set(free) and not (low | under) & set(got)
 
 
+def test_an_embankment_ends_at_the_lower_ground_before_it():
+    """KPHX 33.434720,-112.004270: the bank from a taxiway ran on over the low ground at the
+    foot of its wall and stood as a mound 3 m high on the far side."""
+    from auto_patch_v2.constraints.deck_carve import _over_lower_ground
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    low = Shape("floor", 1, 1, ((4.0, -9.0), (6.0, -9.0), (6.0, 9.0), (4.0, 9.0)), (100.0,) * 4)
+    pm = types.SimpleNamespace(authored_ground=Ground("", "", "", (low,), {}),
+                               authored_shift={1: 1.0})
+    crosses = _over_lower_ground(pm, Law.load())
+    assert crosses((0.0, 0.0), (9.0, 0.0), 104.0)
+    assert not crosses((0.0, 0.0), (9.0, 0.0), 101.0)       # as low as that ground
+    assert not crosses((0.0, 0.0), (3.0, 0.0), 104.0)       # before it
+    pm.authored_ground = None
+    assert not _over_lower_ground(pm, Law.load())((0.0, 0.0), (9.0, 0.0), 104.0)
+
+
 def test_the_cuts_own_ground_past_its_ramp_is_the_surveys():
     """Beside a pack's ground a ramp that has met its way's ground is over: the
     cut's own cells there keep the survey's level, a road there its own rows

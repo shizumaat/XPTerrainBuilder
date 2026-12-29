@@ -1030,16 +1030,24 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
     ground beside it was shaped to it as drawn.  MEASURED KPHX 33.435300,-112.028907
     to 33.435786,-112.025968: he drew the rail in a walled trench with no ground of his
     under it, on a plain 7 m over the survey; with its station down on the ground 284 m
-    of rail lay up to 4.2 m in ours."""
+    of rail lay up to 4.2 m in ours.
+
+    A level pad of ours (:attr:`Ground.added`) is no ground of his: where the track, as it
+    stands, comes down into one, the cut takes its place, and runs on to where the
+    track's floor is over the pad (MEASURED KPHX 33.431400,-112.036650: the pad the track
+    stands on where it is level, held flat over 10 m of it on its way down)."""
     if not ground.tracks:
         return ground, ""
     fit = {k: d for k, (d, spread) in ground_fit(
         ground, dem, **ground_fit_figures(law)).items() if np.isfinite(spread)}
     far = {k for k, d in fit.items() if abs(d) >= storey_m(law)}
     bends = {b.model: b for b in ground.tracks if all(e[2] in fit for e in b.ends)}
-    taken = canonical_union([*(s.polygon for s in ground.ground()), *_plans_of(paved)])
+    pads = {s.n: s for s in ground.ground() if s.n in ground.added and s.structure in fit
+            and max(s.z) - min(s.z) <= ON_LEVEL_M}
+    taken = canonical_union([*(s.polygon for s in ground.ground() if s.n not in pads),
+                             *_plans_of(paved)])
     behind = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
-    n, new = max((s.n for s in ground.shapes), default=-1), []
+    n, new, gave = max((s.n for s in ground.shapes), default=-1), [], set()
     for k in sorted({*bends, *(j for b in bends.values() for *_xy, j in b.joints)}):
         p, bend = ground.placed[k], bends.get(k)
         if bend is None and p.group not in far:
@@ -1053,6 +1061,15 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
             whose = np.array([e[2] for e in bend.ends])[np.argmin(
                 [np.hypot(*(xy - e[:2]).T) for e in bend.ends], axis=0)]
         under = low[i, j] + move < dem.z_many(*xy.T)
+        whole = [taken]
+        for s in pads.values():
+            on = shapely.contains_xy(s.polygon, *xy.T)
+            under[on] = low[i, j][on] - ON_LEVEL_M + move[on] < min(s.z) + fit[s.structure]
+            if under[on].any():
+                gave.add(s.n)
+            else:
+                whole.append(s.polygon)
+        taken = canonical_union(whole)
         for of in sorted(far.intersection(whose[under].tolist())):
             # (his floor as it will stand, less the shift the solve gives the cut)
             z, mask = np.full(low.shape, np.nan), np.zeros(low.shape, bool)
@@ -1074,8 +1091,17 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
             taken = canonical_union([taken, *(s.polygon for s in new)])
     if not new:
         return ground, ""
-    return _dc.replace(ground, shapes=(*ground.shapes, *new), between=ground.between.union(
-        s.key for s in new)), (
+    cut, rest = canonical_union([s.polygon for s in new]), {}
+    for k in sorted(k for k in gave if pads[k].polygon.intersection(cut).area > _SPECK_M2):
+        rest[k] = [q for q in _flat(pads[k].polygon.difference(cut), pads[k].structure, n,
+                                    pads[k].z[0]) if q.polygon.area >= LEAST_M2]
+        n = max([n, *(q.n for q in rest[k])])
+    return _dc.replace(
+        ground, shapes=(*(q for s in ground.shapes for q in rest.get(s.n, (s,))), *new),
+        pads=tuple({**p, "n": [m for k in p["n"] for m in (
+            [q.n for q in rest[k]] if k in rest else [k])]} for p in ground.pads),
+        added=(ground.added - rest.keys()).union(q.n for r in rest.values() for q in r),
+        between=ground.between.union(s.key for s in new)), (
         f"authored_track_cut: {sum(s.polygon.area for s in new):.0f} m2 of our ground lie under "
         f"the rail of {len({s.structure for s in new})} complex(es) that came down, between its "
         f"own walls, in {len(new)} piece(s)")

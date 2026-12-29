@@ -1599,35 +1599,25 @@ def test_a_floor_the_band_covers_whole_keeps_its_height():
     assert _walled_over(N(vertices=pm.vertices), law, set(at), set(), set(), whole) == []
 
 
-@pytest.mark.parametrize("wide, foot", [(4.0, True), (30.0, False)])
-def test_the_step_between_two_grounds_has_its_foot(wide, foot):
-    """KPHX 33.434790,-111.994930: a gap of the map between a road's ground and the
-    higher one had no level on its edge, which stood at the survey's height, a slab in front
-    of the wall; a field has its wall's top there.  KPHX 33.436040,-112.003520: the wall
-    of the low floor takes that floor's level, also where the high one is nearer."""
+def test_the_wall_of_a_low_floor_takes_its_level_where_the_high_one_is_nearer():
+    """KPHX 33.436040,-112.003520."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.constraints.object_floor import _walled_over
     from auto_patch_v2.geom.authored_ground import Ground, Shape
     from auto_patch_v2.law import Law
-    s = [Shape("floor", 1, k, ((x, y), (x + 20.0, y), (x + 20.0, y + 30.0), (x, y + 30.0)),
-               (z,) * 4) for k, x, y, z in ((0, 0.0, 0.0, 1.0), (1, 20.0 + wide, 0.0, 6.0),
-                                            (2, 0.0, 60.0, 1.0), (3, 20.2, 60.0, 6.0))]
-    # (the gap is 1-2-3-4, as wide as it is long; 5 and 6 are on the edge of the high floor)
-    at = {1: (20.0, 0.0), 2: (20.0, wide), 3: (20.0 + wide, wide), 4: (20.0 + wide, 0.0),
-          5: (20.2, 70.0), 6: (20.2, 75.0)}
-    pm = N(authored_ground=Ground("", "", "", tuple(s), {}), authored_shift={},
-           vertices={v: N(xy=p, incident_faces=({5: 1, 6: 2}.get(v, 0),), dem_z=4.0)
+    s = [Shape("floor", 1, k, ((x, 60.0), (x + 20.0, 60.0), (x + 20.0, 90.0), (x, 90.0)),
+               (z,) * 4) for k, x, z in ((2, 0.0, 1.0), (3, 20.2, 6.0))]
+    at = {5: (20.2, 70.0), 6: (20.2, 75.0)}         # (both on the edge of the high floor)
+    pm = N(authored_ground=Ground("", "", "", tuple(s), {}), authored_shift={}, edges={},
+           vertices={v: N(xy=p, incident_faces=({5: 1, 6: 2}[v],), dem_z=4.0)
                      for v, p in at.items()},
-           faces={0: N(role="retaining_wall", ref="w1#0"),
-                  1: N(role="retaining_wall", ref="object_floor_wall:ag1.2#1"),
-                  2: N(role="retaining_wall", ref="object_floor_wall:ag1.3")},
-           edges={k: N(a=a, b=b, left_face=0, right_face=None)
-                  for k, (a, b) in enumerate(((1, 2), (2, 3), (3, 4), (4, 1)))})
-    whole = {f"object_floor:ag1.{k}" for k in range(4)}
-    got = {r.v: r.z for r in _walled_over(pm, Law.for_airport(ICAO), set(at), set(), set(), whole)}
-    assert (got[5], got[6]) == (1.0, 6.0)
-    assert [got.get(v) for v in (1, 2, 3, 4)] == ([1.0, 1.0, 6.0, 6.0] if foot else [None] * 4)
+           faces={1: N(role="retaining_wall", ref="object_floor_wall:ag1.2#1"),
+                  2: N(role="retaining_wall", ref="object_floor_wall:ag1.3")})
+    whole = {f"object_floor:ag1.{k}" for k in (2, 3)}
+    got = {r.v: r.z for r in _walled_over(
+        pm, Law.for_airport(ICAO), set(at), set(), set(), whole)}
+    assert got == {5: 1.0, 6: 6.0}
 
 
 @pytest.mark.parametrize("up, role", [(0.9, "building"), (4.0, "groundside_pavement")])

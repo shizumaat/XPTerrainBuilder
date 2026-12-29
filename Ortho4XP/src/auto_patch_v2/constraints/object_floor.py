@@ -47,7 +47,6 @@ import typing as _t
 import numpy as np
 
 from ..geom.authored_ground import NEAR_M, STEP_M, on_triangles, undersides
-from ..geom.exact import hypot_array
 from ..geom.lowest_face import floor_z_at
 from ..geom.route_over_pad import RouteWitness
 from ..law import Law
@@ -347,25 +346,6 @@ def _authored_pins(planar: PlanarMap, ids: list[int], zs, done: set[int],
     return rows
 
 
-def _round_gaps(planar: PlanarMap, open_edges: list, wide: float) -> set[int]:
-    """The vertices of the ``open_edges`` round a gap in the map with no place further
-    than ``wide`` from the ground about it: no field, but the foot of the step between
-    two grounds of ours."""
-    import shapely
-    ends = shapely.linestrings([[planar.vertices[v].xy for v in (e.a, e.b)] for e in open_edges])
-    around = shapely.polygonize(ends)
-    gaps = [q for q in shapely.get_parts(around) if q.buffer(-wide).is_empty]
-    if not gaps:
-        return set()
-    # (a step off the edge's middle to the side no face is on)
-    xy = shapely.get_coordinates(ends).reshape(-1, 2, 2)
-    along = xy[:, 1] - xy[:, 0]
-    side = np.array([1.0 if e.left_face is None else -1.0 for e in open_edges])
-    off = np.c_[-along[:, 1], along[:, 0]] * (side * 1e-3 / hypot_array(*along.T))[:, None]
-    at = shapely.STRtree(gaps).query(shapely.points(xy.mean(1) + off), predicate="within")[0]
-    return {v for k in at.tolist() for v in (open_edges[k].a, open_edges[k].b)}
-
-
 def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], under: set[int],
                  left: set[str]) -> list[Row]:
     """The pins of the vertices only the ``walls`` carry inside a pack's
@@ -376,10 +356,7 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     33.43496,-111.98760: a rim that went up and down 3.5 m from point to point).
     So is his own edge where a wall alone stands on either side of it; with no
     face of the map beyond, the edge of a floor still there (``left``, the floors
-    with a face) is the wall's top at the field; round a gap the map leaves between two
-    grounds it is its foot (:func:`_round_gaps`: MEASURED KPHX 33.434790,-111.994930, the
-    edge of a road at the survey's 342.7 beside its floor at 338.9, a slab of ground 4 m
-    wide in front of the wall).  The level is that of a floor whose wall it is, before one
+    with a face) is the wall's top at the field.  The level is that of a floor whose wall it is, before one
     that is nearer (MEASURED KPHX 33.436040,-112.003520: a column 5.3 m up).
     MEASURED KPHX: three strips 0.6 m wide drawn 2.9-5.8 m over the file's."""
     g = getattr(planar, "authored_ground", None)
@@ -396,8 +373,7 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     shapely.prepare(whole)
     ok = shapely.contains(whole, at) & (shapely.distance(whole.boundary, at) > snap)
     open_edges = [e for e in planar.edges.values() if e.left_face is None or e.right_face is None]
-    open_side = {v for e in open_edges for v in (e.a, e.b)} - _round_gaps(
-        planar, open_edges, float(law.tables.structures.building_pad.author_object_pad_m))
+    open_side = {v for e in open_edges for v in (e.a, e.b)}
     edge = ~ok & shapely.dwithin(whole, at, snap) & np.array([all(
         planar.faces[f].role == "retaining_wall" for f in planar.vertices[int(v)].incident_faces)
         for v in ids])

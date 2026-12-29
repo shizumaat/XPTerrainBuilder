@@ -3274,3 +3274,104 @@ def test_the_knife_of_his_ground_is_the_ground_he_drew(world, far):
     left = sum(shapely.Polygon(c.ring, c.holes).area for c in got if c.ref.startswith("lot"))
     plan = shapely.union_all([shapely.Polygon(q) for q in his])
     assert left == pytest.approx(1050.0 ** 2 - plan.area, abs=0.5)
+
+
+def _faces_shown(*lines, z=(0.0, 5.0)):
+    """``Ground.walls``: an upright face along each line, drawn toward its right."""
+    out = []
+    for (x0, y0), (x1, y1) in (e for ln in lines for e in zip(ln, ln[1:], strict=False)):
+        a, b, c, d = (x0, y0, z[0]), (x1, y1, z[0]), (x1, y1, z[1]), (x0, y0, z[1])
+        out += [(b, a, d), (b, d, c)]
+    return np.array(out, float), np.ones(len(out), int)
+
+
+def _two_levels(walls, high=((20.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0, 20.0)),
+                low=((0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0))):
+    """``(low floor, step, high floor)`` of two of his levels 5 m apart (``high`` ``None``:
+    the low one's alone) as :func:`_steps` draws them with ``walls``."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import _AtWalls, _steps
+    g = SimpleNamespace(of=lambda *_k: [], outlines=(), added={1, 2}, bridge_ends=(),
+                        retaining=(), walls=walls)
+    s = [Shape("pad", 1, n, q, (z,) * len(q)) for n, q, z in ((1, low, 0.0), (2, high, 5.0))]
+    plans = [(q, 0, q.polygon) for q in s]
+    at = None if walls is None else _AtWalls(g, Law.for_airport(ICAO), 33.4, shapely.Polygon())
+    step, other = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, None, at)
+    assert other.is_empty
+    (a, _k, p), (b, _k, q) = plans
+    assert (a.at([(19.0, 9.0)])[0], b.at([(18.5, 9.0)])[0]) == (0.0, 5.0)
+    return p.difference(step), step, q
+
+
+@pytest.mark.parametrize("face", [17.9, 18.7, 19.6, 20.0, 20.3, 21.2])
+@pytest.mark.parametrize("thick", [0.0, 0.3])
+def test_both_levels_end_at_the_wall_between_them(face, thick):
+    """Noah 2026-12-29: the low side ends at the wall or just inside it, then a gap, then
+    the high side: whichever side of the wall the two were drawn to meet on."""
+    x = face + thick
+    walls = _faces_shown(((face, 30.0), (face, -10.0)), *(
+        [((x, -10.0), (x, 30.0))] if thick else []))
+    low, step, high = _two_levels(walls)
+    assert low.bounds[2] == pytest.approx(face, abs=0.05) and low.bounds[2] >= face
+    assert high.bounds[0] == pytest.approx(low.bounds[2] + 0.5, abs=0.01)
+    assert low.area + step.area + high.area == pytest.approx(800.0, abs=0.1)
+    assert all(q.geom_type == "Polygon" for q in (low, step, high))
+
+
+def test_the_step_follows_a_wall_that_bends_off_the_map_s_axes():
+    """A wall 30 degrees off, with a corner in it: every edge of the step lies on its line."""
+    c, s = np.cos(np.pi / 6.0), np.sin(np.pi / 6.0)
+
+    def at(*q):
+        return tuple((x * c - y * s, x * s + y * c) for x, y in q)
+    low = at((0, 0), (20, 0), (20, 20), (30, 20), (30, 40), (0, 40))
+    high = at((20, 0), (50, 0), (50, 40), (30, 40), (30, 20), (20, 20))
+    wall = at((29.2, 45), (29.2, 20.8), (19.2, 20.8), (19.2, -5))
+    floor, step, up = _two_levels(_faces_shown(wall), high, low)
+    line = shapely.LineString(wall)
+    near = [shapely.Point(p) for p in shapely.get_coordinates(floor.simplify(0.02)) if line.distance(
+        shapely.Point(p)) < 1.0]
+    assert len(near) >= 3 and max(p.distance(line) for p in near) < 0.05
+    assert floor.distance(up) == pytest.approx(0.5 / c, abs=0.02)
+    assert floor.area + step.area + up.area == pytest.approx(
+        shapely.Polygon(low).area + shapely.Polygon(high).area, abs=0.3)
+
+
+@pytest.mark.parametrize("walls", [
+    None, _faces_shown(((15.0, 30.0), (15.0, -10.0))), _faces_shown(((19.0, -10.0), (19.0, 30.0))),
+    _faces_shown(((19.0, 30.0), (19.0, -10.0)), z=(17.0, 22.0))])
+def test_with_no_face_at_the_step_it_stays_where_it_was(walls):
+    """None at all, one too far off, one drawn toward the high side alone, one up on a
+    facade: the strip a metre inside the lower level."""
+    low, step, high = _two_levels(walls)
+    assert (low.bounds[2], step.bounds[0], step.bounds[2], high.bounds[0]) == (19.0, 19.0, 20.0,
+                                                                               20.0)
+
+
+@pytest.mark.parametrize("role, edge, want", [
+    ("apron", 18.0, 19.53), ("apron", 21.5, 21.5), ("groundside_pavement", 21.5, 19.53),
+    ("groundside_pavement", 18.0, 19.53)])
+def test_the_pavement_over_a_wall_comes_to_its_back(world, role, edge, want):
+    """KPHX 33.435096,-112.010494: the low pad ended at the wall and the pavement over it 1.2 m
+    behind, the ground between them nobody's.  A road or a lot runs on to the wall; aircraft
+    pavement keeps the outline it is drawn with, less what the wall and the low level take."""
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import authored_ground_cells
+    z = FIELD - 5.0
+    pad = Shape("pad", 1, 1, _box(0, 0, 21, 40), (z,) * 4)
+    g = Ground("", "g", "", (pad, Shape("contact", 1, 2, ((0.0, 0.0), (0.0, 5.0)), (z, z),
+                                        meets="airside")), {}, outlines=(),
+               added=frozenset({1}), shut=shapely.box(20.0, -1.0, 22.0, 41.0),
+               walls=_faces_shown(((19.0, 50.0), (19.0, -10.0)), z=(z, FIELD)))
+    cell = Cell(0, role, "over", _box(edge, 0, 60, 40), (), None, None,
+                "airside" if role == "apron" else "groundside", "pavement", {})
+    ap = dataclasses.replace(world.airport, osm_ways=(), authored_ground=g)
+    got = authored_ground_cells(ap, Classification((cell,), (), {}, ()),
+                                Law.for_airport(ICAO), [])[0].cells
+    plan = {c.ref.split("#")[0].split(":")[0]: shapely.Polygon(c.ring, c.holes) for c in got}
+    assert plan["object_floor"].bounds[2] == pytest.approx(19.03, abs=0.02)
+    assert plan["over"].bounds[0] == pytest.approx(want, abs=0.02)

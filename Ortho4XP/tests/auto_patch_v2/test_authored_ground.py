@@ -3141,7 +3141,8 @@ def test_a_page_through_the_gap_between_two_walls_is_a_road(apart, roads):
 
     def page(i, box):
         return Pavement(i, "concrete", tuple(shapely.box(*box).exterior.coords)[:-1], ())
-    pages = (page("dsf:pol7", (-7.0, 1.0, 28.0, 8.6)), page("dsf:pol52", (-90.0, -50.0, 90.0, 50.0)))
+    pages = (page("dsf:pol7", (-7.0, 1.0, 28.0, 8.6)),
+             page("dsf:pol52", (-90.0, -50.0, 90.0, 50.0)))
     walls = [WallComponent((p,), 2.0, n, 0, top_y=0.2, seat_z=10.0)
              for n, p in (("a", lower), ("b", upper))]
     out, got = ramps_between(walls, pages, 15.0, 5.0, 10.0)

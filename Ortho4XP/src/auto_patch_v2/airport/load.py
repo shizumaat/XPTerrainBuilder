@@ -882,10 +882,10 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
             pavements = _sides.short_of_walls(ground.stood, pavements, _dem.on_survey(
                 _types.SimpleNamespace(dem=dem)).dem, float(own.shell_rim_ground_m),
                 0.5 * float(own.wall_face_max_thickness_m))
-            st = law.tables.structures
+            st, taxi = law.tables.structures, law.tables.zones.adjacent_ground.taxi
             pavements, ramps = _sides.ramps_between(
                 ground.stood, pavements,
-                2.0 * min(law.tables.zones.adjacent_ground.taxi.half_width_faa_m.by_letter.values()),
+                2.0 * min(taxi.half_width_faa_m.by_letter.values()),
                 float(st.cutout.wall_corridor.parallel_max_deg),
                 float(st.outline_groups.wall_min_len_m))
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import shapely
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "tools" / "harness"), str(HERE.parent / "tools")]
@@ -82,21 +83,45 @@ def test_a_cut_without_a_wall_face_reports_nothing():
     assert DW.wall_layer([("s", LAT, LON, 50.0)], [], np.zeros((0, 3, 3)), [], None, None) is None
 
 
-@pytest.mark.parametrize("why, low, high, gap", [
-    ("at the back of the wall", 0.03, THICK, None), ("in the wall", 0.03, 0.2, None),
-    ("a gap behind it", THICK + 1.0, THICK + 1.5, 1.5), ("no wall", 1.0, 1.5, None)])
-def test_the_upper_ground_reaches_the_back_of_the_wall(why, low, high, gap):
+@pytest.mark.parametrize("why, low, high, gap, tight", [
+    ("at the back of the wall", 0.03, THICK, None, None), ("in the wall", 0.03, 0.2, None, None),
+    ("a gap behind it", THICK + 1.0, THICK + 1.5, 1.5, None),
+    ("a thin wall's step needs that", 0.03, 0.5, None, 0.5),
+    ("no wall", 1.0, 1.5, None, None)])
+def test_the_upper_ground_reaches_the_back_of_the_wall(why, low, high, gap, tight):
     """KPHX 33.436200,-112.000876: the apron ended 1.5 m behind the wall along the road."""
     solids = np.concatenate([_walls(), *(_sheet([(s * (HALF + THICK), -0.5), (
         s * (HALF + THICK) + 1e-4, DEEP)]) for s in (-1, 1))])
+    if why.startswith("a thin"):
+        solids = np.concatenate([_sheet([(s * HALF, -0.5), (s * HALF + 1e-4, DEEP)])
+                                 for s in (-1, 1)])
     if why == "no wall":
         solids = solids + (0.0, 0.0, DEEP)
     # (one wall object on each side: x < 0 is the first)
     owner = (solids[:, :, 0].mean(axis=1) > 0).astype(int)
-    held, gaps = DW.gap_rows(_ground(low, high), solids, owner, ds.Frame(LAT, LON), 20.0)
+    held, gaps, tights = DW.gap_rows(_ground(low, high), solids, owner, ds.Frame(LAT, LON), 20.0)
     assert (held > 60) == (why != "no wall")
     assert [g["gap_m"] for g in gaps] == ([] if gap is None else [pytest.approx(gap, abs=0.06)] * 2)
+    assert [g["gap_m"] for g in tights] == (
+        [] if tight is None else [pytest.approx(tight, abs=0.06)] * 2)
     assert all(g["drop_m"] == pytest.approx(DEEP) and g["m"] > 30 for g in gaps)
+
+
+@pytest.mark.parametrize("why, faces, low, high, want", [
+    ("both ends at the wall", (0.0, 0.35), 0.0, 0.5, ("at", 0.0)),
+    ("a thick one", (0.0, 1.2), 0.0, 1.2, ("at", 0.0)),
+    ("the low ground a little inside it", (0.0, 1.2), 0.3, 1.2, ("at", 0.0)),
+    ("the strip in front of it", (0.0, 0.35), -1.0, 0.35, ("front", 1.0)),
+    ("the high ground short of it", (0.0, 0.35), 0.0, 1.5, ("behind", 1.0)),
+    ("no wall", (), 0.0, 1.0, ("none", 0.0))])
+def test_the_strip_of_the_map_stands_at_the_wall(why, faces, low, high, want):
+    solids = np.concatenate([np.zeros((0, 3, 3)), *(
+        _sheet([(x, -0.5), (x + 1e-4, DEEP)]) for x in faces)])
+    rows = DW.strip_rows(shapely.box(low, -10.0, high, 10.0), shapely.box(-20.0, -10.0, low, 10.0),
+                         lambda xy: np.zeros(len(xy)), lambda p, r: (solids, np.zeros(len(solids))))
+    assert len(rows) == 20
+    assert {q[2] for q in rows} == {want[0]}
+    assert all(q[3] == pytest.approx(want[1], abs=0.02) for q in rows)
 
 
 def test_moved_compares_with_a_control_that_read_the_layer():

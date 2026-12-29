@@ -106,7 +106,10 @@ def test_the_touching_low_apron_is_split_off_as_a_terrace(law):
     assert p not in pads.pad_frontage(pm, law)
     g = pad_fronting.analysis(pm, law, airport)["groups"][p]
     assert g["senior"]
+    from auto_patch_v2.geom.authored_ground import Ground
     rows = pad_fronting.pad_fronting_level(pm, law, airport)
+    assert len(rows) == len(pad_fronting.pad_fronting_level(pm, law, _dc.replace(
+        airport, authored_ground=Ground("", "", "", (), {}, stated=False))))
     assert rows and all(r.source.ruling.startswith(pads.LEVEL_RULING + " ") for r in rows)
 
 

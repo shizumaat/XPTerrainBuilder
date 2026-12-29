@@ -26,6 +26,8 @@ own DEM datum (09p (3)).
 """
 from __future__ import annotations
 
+import dataclasses as _dc
+
 import numpy as np
 import pytest
 
@@ -220,6 +222,16 @@ def test_a_pad_within_the_facing_reach_takes_the_apron_level(law):
     pm2, z, _rep = _solve(law, _gap_cells(gap))
     pad = sorted(_verts(pm2, "padA"))
     assert float(np.mean(z[pad])) >= 700.0 - DIP_M + 2.0, float(np.mean(z[pad]))
+
+
+def test_no_height_stated_a_pad_takes_none_of_an_apron_it_does_not_touch(law):
+    """KBIL 45.806058,-108.521591 (``Ground.stated``): two offices stood 2.9 m and
+    2.2 m over their parking lot, at the level of an apron 32 m away."""
+    from auto_patch_v2.geom.authored_ground import Ground
+    airport, pm = _map(law, _gap_cells(10.0))
+    for stated in (True, False):
+        ap = _dc.replace(airport, authored_ground=Ground("", "", "", (), {}, stated=stated))
+        assert bool(pad_fronting_level(pm, law, ap)) is stated
 
 
 # ── (2) the row is ONE-WAY IN CONSTRUCTION: the pavement never follows ───

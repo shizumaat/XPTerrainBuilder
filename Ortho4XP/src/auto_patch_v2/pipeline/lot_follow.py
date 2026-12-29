@@ -40,6 +40,13 @@ the roads round it are this pass's constants and the lot's ground pulls
 none of them (airside is king; MEASURED EKVG with the datum in stage 2:
 ``building4`` landing collars 0.41 m).
 
+WHERE THE PACK STATES NO HEIGHTS (``Ground.stated``) such a vertex IS its ground:
+the airport's own survey there, brought into the cap window its constants leave it, and
+is not solved (:func:`_on_survey`).  In the solve the ground was the weakest of some 25
+row families: MEASURED KBIL, 1,038 of 3,613 followers over 0.3 m off the survey with no
+row binding them, the lots at the terminal front 1.1 m under it.  Between two followers
+the survey decides, not their caps: it steps at walls and banks.
+
 THE BUILDING THAT FOLLOWS ITS GROUND (a pack that ships no ground; owner RULINGS
 2026-12-24a) is one too: its level moves with it, the higher ground round it is graded
 down to it (:func:`_stand`)."""
@@ -49,6 +56,9 @@ import dataclasses as _dc
 import heapq
 import typing as _t
 
+import numpy as np
+
+from ..airport.dem import on_survey
 from ..constraints.agp_level import hung
 from ..law.tables import family
 from ..model.constraints import ConstraintSet, Linear, Source
@@ -150,18 +160,36 @@ def _stand(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
 
 
 def with_buildings(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float], law: _t.Any,
-                   dem, moved: "_t.Mapping[int, float] | None"):
+                   airport, moved: "_t.Mapping[int, float] | None"):
     """The follower pass of a build: :func:`lot_follow_rewrite`, the buildings that hang
-    over the ground stage 2 solved (``moved`` by its rewrite) coming down with it."""
-    return lot_follow_rewrite(pm, cs, z, law, hung(pm, cs, z, moved or {}, law, dem))
+    over the ground stage 2 solved (``moved`` by its rewrite) coming down with it, and
+    where the pack states no heights the ground at the airport's own survey."""
+    own = airport if getattr(getattr(pm, "authored_ground", None), "stated", True) \
+        else on_survey(airport)
+    return lot_follow_rewrite(pm, cs, z, law, hung(pm, cs, z, moved or {}, law, airport.dem),
+                              None if own is airport else own.dem.survey_at)
+
+
+def _on_survey(pm: PlanarMap, survey, win: _t.Mapping[int, tuple[float, float]],
+               ground: _t.AbstractSet[int]) -> tuple[dict[int, float], dict]:
+    """``({vertex: level}, report)`` of the ``ground`` followers ``survey``
+    (``airport/dem.InsetSurvey``) covers: its height there within ``win``."""
+    ids = sorted(ground)
+    own = survey.z_many(*np.array([pm.vertices[v].xy for v in ids], float).reshape(-1, 2).T)
+    at = {v: float(s) for v, s in zip(ids, own, strict=True) if np.isfinite(s)}
+    out = {v: min(max(s, win[v][0]), win[v][1]) for v, s in at.items()}
+    off = sorted((v for v in out if out[v] != at[v]), key=lambda v: (-abs(out[v] - at[v]), v))
+    return out, {"on_survey": len(out), "clipped_by_caps": len(off), "worst_clipped": [
+        (*pm.vertices[v].key, round(out[v] - at[v], 2)) for v in off[:5]]}
 
 
 def lot_follow_rewrite(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
-                       law: _t.Any, by: "_t.Mapping[int, float] | None" = None
-                       ) -> tuple[ConstraintSet, dict[int, float], dict] | None:
+                       law: _t.Any, by: "_t.Mapping[int, float] | None" = None,
+                       survey=None) -> tuple[ConstraintSet, dict[int, float], dict] | None:
     """``(rows, constants, report)`` of the follower pass, or ``None`` when
     nothing follows (the pass does not run).  ``by``: the buildings that come down to
-    their ground (``constraints/agp_level.hung``; the report's ``restood``)."""
+    their ground (``constraints/agp_level.hung``; the report's ``restood``).  ``survey``:
+    what the ground followers take (:func:`_on_survey`); ``None``: they are solved."""
     from .lot_neck import neck_release
     from .stage_one_map import late_constraints
     levelled = _followers(pm)
@@ -193,6 +221,13 @@ def lot_follow_rewrite(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
             return None
     kept, dropped = late_constraints(cs, fixed)
     win = _cap_windows(kept, fixed, free)
+    said: dict = {}
+    if survey is not None and ground & free:
+        took, said = _on_survey(pm, survey, win, ground & free)
+        fixed.update(took)
+        free, ground = free - took.keys(), ground - took.keys()
+        kept, dropped = late_constraints(cs, fixed)
+        win = _cap_windows(kept, fixed, free)
     rows, clamped = [], 0
     for v, q in sorted(level.items()):
         lo, hi = win[v]
@@ -210,4 +245,4 @@ def lot_follow_rewrite(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
                          "ground_followers": len(ground & free), "neck_rows": necks,
                          "clamped_to_cap": clamped, "held_torn": len(torn),
                          "dropped": dropped, "restood": dict(by or {}),
-                         "road_keeps": sorted(road)}
+                         "road_keeps": sorted(road), **said}

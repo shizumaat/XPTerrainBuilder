@@ -26,6 +26,7 @@ import shapely.affinity
 from shapely.ops import unary_union
 
 from ..airport.deck_signature import is_bridge_way
+from ..airport.dem import on_survey
 from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
 from ..airport.underside_grid import ON_LEVEL_M, sight_m
 from ..airport.wall_sides import SideGround, sides_on_ground
@@ -97,7 +98,8 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
     ground = _sides(g, level) + [
         SideGround("airside", p) for p in aircraft_pavement(airport, cells, law, own)[0]] + [
         SideGround("road", p, line=ln) for ln, p in roads if p.area > 0.0]
-    walls, rows = sides_on_ground(g.stood, ground, airport.dem, level, 0.5 * float(
+    dem = (airport if g.stated else on_survey(airport)).dem
+    walls, rows = sides_on_ground(g.stood, ground, dem, level, 0.5 * float(
         law.tables.structures.tunnel.object.wall_face_max_thickness_m))
     to_ll = airport.frame.transformers()[1]
     total: dict[str, float] = {}

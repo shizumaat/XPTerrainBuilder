@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace as NS
 
+import numpy as np
 import pytest
 from shapely.geometry import box
 from tests.auto_patch_v2.test_sunk_frame2120 import CFG, _airport, _retaining
@@ -81,6 +82,13 @@ def test_wb_a_way_mapped_into_a_piece_is_two_parts_ending_on_its_faces():
     up = w.upper_face.interpolate(0.5 * w.upper_face.length)
     assert float(sample([lo.x], [lo.y])[0]) == pytest.approx(290.0)
     assert float(sample([up.x], [up.y])[0]) == pytest.approx(300.0)
+    # a coarse grid that draws half the step: near the wall the survey is read,
+    # and one the map's half-metre grid put just inside the face as one on it
+    half = smear_sampler(lambda x, y: np.full(len(x), 295.0), [w], ap.dem.z_many)
+    for p, z in ((lo, 290.0), (up, 300.0)):
+        assert float(half([p.x], [p.y + 0.3 * (0.5 * (y0 + y1) > p.y or -1)])[0]) == \
+            pytest.approx(z)
+    assert float(half([lo.x], [y1 + 200.0])[0]) == pytest.approx(295.0)
 
 
 def test_wb_the_cut_lines_keep_their_split():

@@ -38,6 +38,13 @@ ground: it grades between the two edges as a terrace (§31 (3)).
   would have had to outrank no longer exists, and the pad never faces
   the split apron back (``PlanarMap.pad_terraces``).
 
+A PACK THAT STATES NO HEIGHTS (``Ground.stated``): only a pad beside a
+declared terrace (28b) fronts across bare ground, and only the terrace's
+front apron; every other pad that touches no airside sits on its own ground
+(SEATING-CONTRACT; RULINGS 2026-12-08o).  MEASURED KBIL 45.806058,-108.521591:
+two offices 2.9 m and 2.2 m over their parking lot, at the level of an apron
+32 m away on higher ground.
+
 ONE-WAY, like every §20 row: the pad follows, the apron never moves for
 it (airside is king, 14ai).  The rows carry §20's own ruling heads
 (``pads.LEVEL_RULING`` / ``LEVEL_JUNIOR_RULING``), so the one-way,
@@ -164,6 +171,8 @@ def facing(planar: PlanarMap, law: Law, airport: Airport | None = None
     # no apron: it stands at its own ground (``constraints/pad_sunk_level``)
     sunk = getattr(planar, "sunk_pads", None) or {}
     ref_of = {f.id: str(f.ref) for f in planar.faces.values()}
+    stated = getattr(getattr(airport, "authored_ground", None), "stated", True)
+    front = {t.pad_ref: t.front_ref for t in planar.registries.terraces if t.kind == "apron"}
     for fid, _ref, group, poly in _pad_polys(planar, law):
         if str(_ref) in sunk:
             continue
@@ -173,7 +182,8 @@ def facing(planar: PlanarMap, law: Law, airport: Airport | None = None
         # a TERRACED apron (``planar/pad_terrace``, 28b) was split off this
         # pad at another level: the pad never faces it back
         split = terr.get(str(_ref), ())
-        cand = [a for a in cand if ref_of.get(a[0]) not in split]
+        cand = [a for a in cand if ref_of.get(a[0]) not in split
+                and (stated or ref_of.get(a[0]) == front.get(str(_ref)))]
         # an apron the pad already fronts (weld or 3 m) is §20's own
         cand = [a for a in cand if not (a[2] & pad_vs)
                 and a[3].distance(poly) > near]

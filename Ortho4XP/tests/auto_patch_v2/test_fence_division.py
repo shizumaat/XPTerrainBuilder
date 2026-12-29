@@ -117,6 +117,48 @@ def test_the_fences_are_the_packs_on_top_line_objects_only():
     assert [i for i, _l in fence_lines(ap2, RULES)] == ids
 
 
+def test_a_wall_of_a_pack_that_ships_its_ground_divides_before_planar_reads_it():
+    """``Airport.retaining_walls`` is filled in ``planar`` for such a pack; the walls its
+    models draw divide in ``classify`` where the survey steps at them, and only there
+    (KPHX states its heights: its walls divide nothing before ``planar`` reads them)."""
+    import numpy as np
+    from auto_patch_v2.airport.wall_class import WallComponent
+    wall = WallComponent((box(39.75, 0.0, 40.25, 60.0),), 6.0, "w.obj", 0, top_y=6.0, seat_z=10.0)
+
+    def lines(z_many, stated=False):
+        return fence_lines(types.SimpleNamespace(
+            edge_lines=(), osm_ways=(), dem=types.SimpleNamespace(z_many=z_many),
+            authored_ground=types.SimpleNamespace(stood=(wall,), stated=stated)), RULES)
+
+    def step(x, y):
+        return np.where(np.asarray(x) < 40.0, 10.0, 16.0)
+    (name, line), = lines(step)
+    assert lines(step, stated=True) == []
+    assert name == "w.obj" and line.length > 50.0 and abs(line.centroid.x - 40.0) < 1.0
+    assert lines(lambda x, y: np.full(np.shape(x), 10.0)) == []
+
+
+def test_a_low_wall_divides_where_the_survey_steps_and_the_grid_does_not():
+    """The walls are read on the airport's own survey (``airport/dem.on_survey``), the
+    reading ``planar/author_pads`` takes of the same walls: on the working grid, some
+    10 m, a step of 0.6-1.0 m at a wall is under ``retaining_wall_level_m``."""
+    import numpy as np
+    from auto_patch_v2.airport.wall_class import WallComponent
+    N = types.SimpleNamespace
+
+    def lines(step, survey):
+        wall = WallComponent((box(39.75, 0.0, 40.25, 60.0),), step, "w.obj", 0, top_y=step,
+                             seat_z=10.0)
+        fine = N(z_many=lambda x, y: np.where(np.asarray(x) < 40.0, 10.0, 10.0 + step))
+        grid = N(z_many=lambda x, y: 10.0 + step * np.clip((np.asarray(x) - 32.0) / 16.0, 0, 1),
+                 survey=lambda _posting: fine if survey else None)
+        return fence_lines(N(edge_lines=(), osm_ways=(), dem=grid,
+                             authored_ground=N(stood=(wall,), stated=False)), RULES)
+    for step in (0.6, 0.8, 1.0):
+        assert [i for i, _l in lines(step, True)] == ["w.obj"], step
+        assert lines(step, False) == [], step
+
+
 def test_a_barrier_inside_one_apron_page_is_no_division():
     """13y (1): "aprons may have concrete or other types of barriers ...
     areas of construction fenced off".  Airside on both sides inside ONE

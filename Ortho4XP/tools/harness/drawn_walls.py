@@ -15,16 +15,34 @@ lower half of the drop -- is read:
 * ``outside_cm`` the ground 0.1 m outside the wall's outside face less its
   level 1 m further out (bar 5 cm, where the wall is at least 3 s thick).
 
+And from above (owner 2026-12-29, KPHX 33.436200,-112.000876): does the upper ground
+reach the back of the wall?  Every metre of a step of the drawn ground
+``MIN_STEP_M`` or more, rim or none, is cut square to it, and where a wall
+that reaches from the low ground to the upper level stands ``GAP_M`` or more
+in front of the crest there is a gap behind that wall (:func:`gap_rows`).
+On its own over an area, on a tile or on a replay's patch::
+
+    venv/bin/python tools/harness/drawn_walls.py TILE.dsf|PATCH.osm --pack PACK \\
+        --site NAME=LAT,LON,R [--site ...] [--json OUT]
+
 A rim with no pack face is the class's own bank, not this law: no row.  A
 site with no row adds no layer to the report.  ``read_walls`` / ``measure``
 read one section (o, d) and reproduce the spec's tables on given lines.
 """
 from __future__ import annotations
 
+import argparse
+import json
 import math
 import os
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
+
+if __name__ == "__main__":      # (the harness adds these itself)
+    _HERE = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:0] = [os.path.join(_HERE, *q) for q in (("..", "..", "src"), ("..",), ())]
+    import auto_patch_v2  # noqa: F401
 
 import drawn_site as ds
 import numpy as np
@@ -32,7 +50,7 @@ import shapely
 from drawn_site import PAVEMENT_BAR_M
 
 __all__ = ["cell_diagonal_m", "section", "profile", "read_walls", "measure",
-           "patch_rims", "site_rows", "wall_layer", "layer_for_gate", "moved", "layer_lines"]
+           "patch_rims", "site_rows", "gap_rows", "wall_layer", "layer_for_gate", "moved", "layer_lines"]
 
 #: a cut every this far along a rim (spec section 7, L1)
 STATION_M = 3.0
@@ -46,6 +64,12 @@ HALF_M, STEP_M = 9.0, 0.01
 MIN_DROP_M, MIN_WALL_M = 0.3, 0.15
 #: ground this far over the visible floor is ground in front of the face
 OVER_M = 0.03
+#: a step of the drawn ground this high and this steep (rise over run) holds an
+#: upper level; the ground there reaches a wall within ``GAP_M`` of its back; a
+#: wall further off than ``AHEAD_M``, or thicker than ``THICK_M``, is not its wall
+MIN_STEP_M, STEEP, GAP_M, AHEAD_M, THICK_M = 1.5, 1.3, 0.4, 12.0, 3.5
+#: a gap shorter than this along the wall is a corner's
+GAP_RUN_M = 2.0
 
 
 def cell_diagonal_m(lat):
@@ -325,11 +349,89 @@ def _judged(row, cell):
     return dict(row, fails=fails, verdict="FAIL" if fails else "PASS")
 
 
+# -- behind the wall ---------------------------------------------------------
+
+def _crests(ground, radius_m):
+    """``(point, unit downhill)`` every metre along the top of each steep step."""
+    n = np.cross(ground[:, 1] - ground[:, 0], ground[:, 2] - ground[:, 0])
+    n *= np.where(n[:, 2] < 0.0, -1.0, 1.0)[:, None]
+    flat = np.hypot(n[:, 0], n[:, 1])
+    seen = set()
+    for i in np.flatnonzero((np.ptp(ground[:, :, 2], axis=1) >= MIN_STEP_M)
+                            & (flat > STEEP * n[:, 2]) & (flat > 1e-9)):
+        t, d = ground[i], n[i, :2] / flat[i]
+        top = t[t[:, 2] > t[:, 2].max() - 0.5, :2]
+        run = np.linalg.norm(top[1] - top[0]) if len(top) == 2 else 0.0
+        k = max(int(run), 1)
+        for f in (np.arange(k) + 0.5) / k:
+            p = top[0] + (top[1] - top[0]) * f if run else top[0]
+            key = (*np.floor(p + 1e-6).astype(int).tolist(), round(math.atan2(d[1], d[0]) / 0.8))
+            if key not in seen and math.hypot(*p) <= radius_m:
+                seen.add(key)
+                yield p, d
+
+
+def _gap(p, d, ground, solids, owner):
+    """``(gap, drop)`` at the crest ``p`` of a step that falls along ``d``: how far in
+    front of the ground's edge the back of the wall stands (0: in or at the wall), or
+    None where no wall holds the upper level."""
+    ss, zz = profile(_near(ground, p, AHEAD_M + 1.0), p, d, -3.0, AHEAD_M)
+    back = zz[(ss > -3.0) & (ss < -1.0)]
+    if not np.isfinite(back).any():
+        return None
+    up = float(np.nanmedian(back))
+    at = np.flatnonzero((ss >= -1.0) & ~(zz > up - 0.4))
+    if not len(at) or ss[at[0]] > 2.0:
+        return None
+    edge = float(ss[at[0]])
+    past = zz[(ss > edge) & (ss < edge + 2.0)]
+    low = float(np.nanmin(past)) if np.isfinite(past).any() else up
+    if up - low < MIN_STEP_M:
+        return None
+    lo, hi = solids[:, :, :2].min(1), solids[:, :, :2].max(1)
+    near = ((lo <= p + AHEAD_M) & (hi >= p - AHEAD_M)).all(1)
+    ahead = []
+    for k in np.unique(owner[near]):
+        s = [f[0] for f in _faces(section(solids[near & (owner == k)], p, d), 1.2)
+             if f[1] < low + 1.2 and up - 0.8 < f[2] < up + 2.5 and -THICK_M < f[0] < AHEAD_M]
+        behind, before = [q for q in s if q <= edge + 0.05], [q for q in s if q > edge + 0.05]
+        if behind and (not before or min(before) - max(behind) <= THICK_M):
+            return 0.0, up - low
+        ahead += before
+    return (min(ahead) - edge, up - low) if ahead else None
+
+
+def gap_rows(ground, solids, owner, frame, radius_m):
+    """``(metres of step a wall holds, the gaps behind walls)`` within ``radius_m``: each
+    gap ``GAP_RUN_M`` long or more, with its length, its place (where it is about its
+    median) and how wide and deep it is, the longest first.  ``owner`` numbers the object
+    of each of ``solids``."""
+    upright = np.cross(solids[:, 1] - solids[:, 0], solids[:, 2] - solids[:, 0])
+    keep = np.abs(upright[:, 2]) < 0.35 * np.linalg.norm(upright, axis=1)
+    solids, owner = solids[keep], owner[keep]
+    at = [(*p, *g) for p, d in _crests(ground, radius_m)
+          for g in [_gap(p, d, ground, solids, owner)] if g]
+    bad = np.array([q for q in at if q[2] > GAP_M]).reshape(-1, 4)
+    out = []
+    near = shapely.union_all(shapely.points(bad[:, :2]).tolist()).buffer(1.5)
+    for part in shapely.get_parts(near):
+        q = bad[shapely.intersects(part, shapely.points(bad[:, :2]))]
+        if len(q) < GAP_RUN_M:
+            continue
+        mid = q[np.argsort(q[:, 2])[len(q) // 2]]
+        lat, lon = frame.leave(*mid[:2])
+        out.append({"lat": round(float(lat), 7), "lon": round(float(lon), 7), "m": len(q),
+                    "gap_m": round(float(mid[2]), 2), "gap_max_m": round(float(q[:, 2].max()), 2),
+                    "drop_m": round(float(np.median(q[:, 3])), 2)})
+    return len(at), sorted(out, key=lambda w: -w["m"])
+
+
 # -- the gate's layer --------------------------------------------------------
 
 def _solids(picked, frame, sampler_z, radius_m):
-    """The solid triangles of the picked rows, placed, within ``radius_m``."""
-    out = [np.zeros((0, 3, 3))]
+    """``(triangles, owner)``: the solid triangles of the picked rows, placed, within
+    ``radius_m``, and the number of the row each is of."""
+    out, owner = [np.zeros((0, 3, 3))], [0]
     for q in picked:
         p = q["p"]
         z = sampler_z(getattr(p, "ground_lon", p.lon), getattr(p, "ground_lat", p.lat))
@@ -338,12 +440,13 @@ def _solids(picked, frame, sampler_z, radius_m):
         e, n = frame.enter(p.lat, p.lon)
         v = ds.placed_vertices(q["g"], float(e), float(n), p.heading_deg, ds.row_base(p, z))
         out.append(_near(v[q["g"].solid], np.zeros(2), radius_m))
-    return np.concatenate(out)
+        owner.append(len(out[-1]))
+    return np.concatenate(out), np.repeat(np.arange(len(owner)), owner)
 
 
 def wall_layer(sites, rims, ground_ll, rows, res, sampler_z):
     """The layer over ``sites`` (``(name, lat, lon, r)``), or None where no
-    rim near a site carries a pack face.  ``ground_ll`` the drawn triangles
+    rim near a site carries a pack face and no wall there has a gap behind it.  ``ground_ll`` the drawn triangles
     ``(m, 3, 3)`` (lon, lat, z); ``rows`` / ``res`` the written pack's rows
     and resources (``drawn_site.pack_rows`` / ``Resources``)."""
     out = []
@@ -353,19 +456,20 @@ def wall_layer(sites, rims, ground_ll, rows, res, sampler_z):
         ground = _near(np.stack([e, n, ground_ll[:, :, 2]], axis=2), np.zeros(2), r + 30.0)
         here = [rim for rim in rims if len(rim) > 3
                 and any(math.hypot(*frame.enter(*q)) <= r + 30.0 for q in rim)]
-        if not here:
-            continue
         picked = ds.select(rows, [site], [], {site: frame}, res, 3000.0)
-        got = site_rows(here, frame, r, ground, _solids(picked, frame, sampler_z, r + 10.0))
-        if not got:
+        solids, owner = _solids(picked, frame, sampler_z, r + AHEAD_M)
+        got = site_rows(here, frame, r, ground, solids)
+        held, gaps = gap_rows(ground, solids, owner, frame, r)
+        if not got and not gaps:
             continue
-        hid = np.array([w["hidden_cm"] for w in got])
+        hid = np.array([w["hidden_cm"] for w in got] or [0.0])
         out.append({"site": name, "lat": lat, "lon": lon, "cuts": len(got),
                     "failed": sum(w["verdict"] == "FAIL" for w in got),
                     "hidden_median_cm": round(float(np.median(hid)), 1),
                     "hidden_max_cm": round(float(hid.max()), 1),
-                    "reach_max_m": max(w["reach_m"] for w in got), "rows": got,
-                    "verdict": "FAIL" if any(w["fails"] for w in got) else "PASS"})
+                    "reach_max_m": max((w["reach_m"] for w in got), default=0.0), "rows": got,
+                    "held_m": held, "gaps": gaps,
+                    "verdict": "FAIL" if gaps or any(w["fails"] for w in got) else "PASS"})
     if not out:
         return None
     return {"sites": out, "failed": sum(s["failed"] for s in out),
@@ -409,11 +513,18 @@ def moved(layer, base, tol_m):
         if s["verdict"] == "FAIL" and b and (
                 s["failed"] > b["failed"]
                 or s["hidden_max_cm"] > b["hidden_max_cm"] + 100 * tol_m
-                or s["reach_max_m"] > b["reach_max_m"] + tol_m):
+                or s["reach_max_m"] > b["reach_max_m"] + tol_m
+                or _gap_m(s) > _gap_m(b)):
             out.append(f"walls {s['site']}: {b['failed']} -> {s['failed']} cuts FAIL, hidden "
                        f"{b['hidden_max_cm']} -> {s['hidden_max_cm']} cm, reach "
-                       f"{b['reach_max_m']} -> {s['reach_max_m']} m")
+                       f"{b['reach_max_m']} -> {s['reach_max_m']} m, gaps behind walls "
+                       f"{_gap_m(b)} -> {_gap_m(s)} m")
     return out
+
+
+def _gap_m(site):
+    """The metres of wall of a site of the layer that have a gap behind them."""
+    return sum(w["m"] for w in site.get("gaps", ()))
 
 
 def layer_lines(layer, top):
@@ -425,9 +536,59 @@ def layer_lines(layer, top):
     for s in layer["sites"]:
         out.append(f"     {s['verdict']} {s['site']}: {s['failed']} of {s['cuts']} cuts; "
                    f"hidden median {s['hidden_median_cm']:.0f} max {s['hidden_max_cm']:.0f} "
-                   f"cm; reach max {s['reach_max_m']:.2f} m")
+                   f"cm; reach max {s['reach_max_m']:.2f} m; gaps behind walls "
+                   f"{_gap_m(s)} of {s['held_m']} m")
+        out += [f"       @{w['lat']:.6f},{w['lon']:.6f} {w['m']} m of wall: the upper ground "
+                f"ends {w['gap_m']:.2f} m behind it (max {w['gap_max_m']:.2f}), "
+                f"{w['drop_m']:.1f} m down" for w in s["gaps"][:top]]
         for w in sorted((w for w in s["rows"] if w["fails"]),
                         key=lambda w: -w["hidden_cm"])[:top]:
             out.append(f"       @{w['lat']:.6f},{w['lon']:.6f} wall {w['thick_m']:.2f} m "
                        f"thick {w['height_m']:.2f} m tall: {'; '.join(w['fails'])}")
     return out
+
+
+def _patch_ground(patch, lat, lon, r):
+    """The faces of ``patch`` about a site as ground triangles ``(m, 3, 3)`` (lon, lat, z)."""
+    from patch_faces import PatchFaces
+    f = PatchFaces(patch, (lat, lon), r, dem=lambda _lat, _lon: float("nan"))
+    lon_, lat_ = lon + f.tris[:, :, 0] / f.kx, lat + f.tris[:, :, 1] / ds.K_LAT
+    return np.stack([lon_, lat_, f.tz], axis=2)
+
+
+def main(argv=None):
+    import O4_File_Names as FNAMES
+    ap = argparse.ArgumentParser(description="the wall-face layer alone (module doc)")
+    ap.add_argument("ground", help="a tile's DSF or an emitted patch")
+    ap.add_argument("--pack", required=True, help="the pack as written (its --pack-copy)")
+    ap.add_argument("--site", action="append", required=True, metavar="NAME=LAT,LON,R")
+    ap.add_argument("--xplane-root", default="", help="for library objects")
+    ap.add_argument("--json", metavar="OUT")
+    ap.add_argument("--top", type=int, default=40)
+    a = ap.parse_args(argv)
+    res, layers = ds.Resources(a.xplane_root, FNAMES.airport_mod_cache_root(), {}), []
+    tool, patch = ds.dsftool(), a.ground.endswith(".osm")
+    for s in (ds.parse_site(q, 200.0) for q in a.site):
+        pad = (s.radius_m + 40.0) / ds.K_LAT
+        box = (s.lon - 1.3 * pad, s.lat - pad, s.lon + 1.3 * pad, s.lat + pad)
+        ground = _patch_ground(a.ground, s.lat, s.lon, s.radius_m + 40.0) if patch else \
+            ds.tile_triangles(a.ground, box, tool, None)
+        ground = ground[(ground[:, :, 2] > -1000.0).all(1)]
+        mesh = ds.DrawnMesh.of_triangles({"": ground}, box)
+        with tempfile.TemporaryDirectory() as work:
+            rows = ds.pack_rows(a.pack, {ds.tile_of(s.lat, s.lon)}, work, tool)
+        layers.append(wall_layer(
+            [(s.name, s.lat, s.lon, s.radius_m)], patch_rims(a.ground) if patch else [], ground,
+            rows, res, lambda x, y, m=mesh: float(m.z(np.array([y]), np.array([x]))[0])))
+    got = [q for q in layers if q]
+    layer = {"sites": [s for q in got for s in q["sites"]], "failed": sum(q["failed"] for q in got),
+             "verdict": "FAIL" if any(q["verdict"] == "FAIL" for q in got) else "PASS"}
+    print("\n".join(layer_lines(layer, a.top)))
+    if a.json:
+        with open(a.json, "w", encoding="utf-8") as fh:
+            json.dump(layer, fh, indent=1)
+    return int(layer["verdict"] == "FAIL")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

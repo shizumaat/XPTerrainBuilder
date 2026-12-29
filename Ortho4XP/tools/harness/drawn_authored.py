@@ -1,16 +1,4 @@
-"""The drawn gate's AUTHORED-GROUND layer (owner 2026-12-20): does the drawn
-ground stand at the heights the pack's file states, moved with its
-structures?
-
-A pack that ships its authored ground (``auto_patch_v2.airport.
-authored_ground``, schema 2) has every fixed object moved by its structure's
-one shift, so the only thing that can float or bury one is the ground.  Each
-pad with a height and each floor is read at points :data:`IN_M` inside its
-edge (the edge itself is a wall or a step) and at one point in its middle:
-the drawn mesh against the stated height plus the shift the build recorded
-(the sidecar's ``authored_ground.shifts``).
-
-THE AUTHOR'S HEIGHTS, one command for an airport (goal card and spec
+"""THE AUTHOR'S HEIGHTS, one command for an airport (goal card and spec
 ``author-heights-20261221`` part 6): the pack's WRITTEN DSF rows and OBJ
 files, the tile DSFs' drawn mesh, the patch's roles and the survey raster,
 never the engine's plan.  Bars are absolute:
@@ -75,7 +63,7 @@ for _p in (_HERE, os.path.dirname(_HERE), os.path.join(_HERE, "..", "..", "src")
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-__all__ = ["BAR_M", "IN_M", "FLOOR_M", "HUMP_M", "OFF_M", "authored_layer", "Scene", "load",
+__all__ = ["BAR_M", "FLOOR_M", "HUMP_M", "OFF_M", "Scene", "load",
            "floors", "as_delivered", "on_ground", "under_deck", "deck_floors", "roads_clear",
            "survey", "reasons",
            "CHECKS", "main"]
@@ -83,10 +71,6 @@ __all__ = ["BAR_M", "IN_M", "FLOOR_M", "HUMP_M", "OFF_M", "authored_layer", "Sce
 #: the format's own step (``terrain_contract.STEP_M``): heights this close
 #: are one height
 BAR_M = 0.05
-#: how far inside a shape's edge it is read (m)
-IN_M = 2.0
-#: at most this many points of one shape
-_POINTS = 40
 #: an object the author stood on a floor stands this near it (goal card)
 FLOOR_M = 0.15
 #: a model's feet: its lowest point in each :data:`FOOT_CELL_M` square of its plan
@@ -123,66 +107,6 @@ NEAR_AUTHOR_M, OFF_M, EXPLAIN_M = 60.0, 1.0, 0.5
 #: the survey check's grid (m), and what the drawn ground may break a slope by
 #: between two cells before it is a step
 CELL_M, STEP_LEFT_M = 5.0, 0.25
-
-
-def _frame(lat0: float) -> _t.Callable[[float, float], tuple[float, float]]:
-    """Local metres from lon/lat, good over one airport."""
-    kx = 111_320.0 * math.cos(math.radians(lat0))
-    return lambda lon, lat: (lon * kx, lat * 111_320.0)
-
-
-def _points(shape) -> np.ndarray:
-    p = shape.polygon
-    inner = p.buffer(-IN_M)
-    mid = p.representative_point()
-    if inner.is_empty:
-        return np.array([[mid.x, mid.y]])
-    ring = shapely.get_coordinates(inner)
-    return np.vstack([[mid.x, mid.y], ring[::max(1, len(ring) // _POINTS)]])
-
-
-def authored_layer(pack_root: str, sidecar: str, mesh_z: _t.Callable[[float, float], float],
-                   top: int = 25) -> dict | None:
-    """The layer for the pack at ``pack_root`` (``None``: it ships no
-    authored ground, no layer).  ``mesh_z(lon, lat)`` the drawn ground."""
-    from auto_patch_v2.airport import authored_ground as AG
-    path = AG.path_in(pack_root)
-    if not path or AG.refused("", pack_root):
-        return None
-    with open(path, encoding="utf-8") as fh:
-        first = json.load(fh)["features"][0]["geometry"]["coordinates"]
-    while isinstance(first[0], list):
-        first = first[0]
-    to_xy = _frame(float(first[1]))
-    ground = AG.read(pack_root, to_xy)
-    try:
-        with open(sidecar, encoding="utf-8") as fh:
-            rec = json.load(fh)["authored_ground"]
-    except (OSError, ValueError, KeyError):
-        return {"verdict": "NOT MEASURED", "why": "the build recorded no shifts"}
-    if rec["file"] != ground.sha256:
-        return {"verdict": "NOT MEASURED", "why": "the build read another version of the file"}
-    if len(set(rec["shifts"].values())) > 1 and rec.get("models"):
-        return {"verdict": "NOT MEASURED", "why": "his ground holds at his objects only and moves "
-                "in groups of ours: ``group_integrity.py`` G10 and G11 read it"}
-    sites, n = [], 0
-    for s in ground.of("pad", "floor"):
-        if not s.z:
-            continue
-        xy = _points(s)
-        want = s.at(xy) + float(rec["shifts"][str(s.structure)])
-        ll = xy / np.array(to_xy(1.0, 1.0))
-        off = np.array([mesh_z(float(x), float(y)) for x, y in ll]) - want
-        n += int(np.isfinite(off).sum())
-        if np.isfinite(off).any():
-            k = int(np.nanargmax(np.abs(off)))
-            if abs(off[k]) > BAR_M:
-                sites.append({"shape": f"{s.kind} {s.structure}.{s.n}",
-                              "lat": round(float(ll[k][1]), 7), "lon": round(float(ll[k][0]), 7),
-                              "want_m": round(float(want[k]), 2), "off_m": round(float(off[k]), 2)})
-    sites.sort(key=lambda r: -abs(r["off_m"]))
-    return {"verdict": "FAIL" if sites else ("PASS" if n else "NOT MEASURED"), "bar_m": BAR_M,
-            "measured": n, "failed": len(sites), "sites": sites[:top]}
 
 
 # -- the products of one airport ----------------------------------------------

@@ -94,7 +94,7 @@ def test_oblique_view_sees_cube_and_ground(scene):
 
 def test_shadow_falls_off_the_floating_cube(scene):
     tris, _c, _m = scene
-    sm = CR.ShadowMap(tris, 50.0, size=400)
+    sm = CR.ShadowMap(tris, 50.0)
     s = CR.sun_vector()
     # the cube's shadow on the ground: from its centre away from the sun
     t = 10.0 / s[2]

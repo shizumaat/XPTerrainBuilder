@@ -50,7 +50,8 @@ import shapely
 from drawn_site import PAVEMENT_BAR_M
 
 __all__ = ["cell_diagonal_m", "section", "profile", "read_walls", "measure",
-           "patch_rims", "site_rows", "gap_rows", "wall_layer", "layer_for_gate", "moved", "layer_lines"]
+           "patch_rims", "site_rows", "step_at",
+           "step_runs", "gap_rows", "wall_layer", "layer_for_gate", "moved", "layer_lines"]
 
 #: a cut every this far along a rim (spec section 7, L1)
 STATION_M = 3.0
@@ -68,6 +69,11 @@ OVER_M = 0.03
 #: upper level; the ground there reaches a wall within ``GAP_M`` of its back; a
 #: wall further off than ``AHEAD_M``, or thicker than ``THICK_M``, is not its wall
 MIN_STEP_M, STEEP, GAP_M, AHEAD_M, THICK_M = 1.5, 1.3, 0.4, 12.0, 3.5
+#: faces this close along a section are one wall; it holds a step it stands over this
+#: share of; one far taller than the step holds it only this near its edge
+STACK_M, HELD, TALL_AHEAD_M = 0.5, 0.7, 3.0
+#: ground this steep (rise over run) is a wall, not a bank
+CLIFF = 3.0
 #: a gap shorter than this along the wall is a corner's
 GAP_RUN_M = 2.0
 
@@ -296,9 +302,10 @@ def _stations(ring):
         yield p, n
 
 
-def _near(tris, p, r):
+def _near(tris, p, r, owner=None):
     lo, hi = tris[:, :, :2].min(1), tris[:, :, :2].max(1)
-    return tris[((lo <= p + r) & (hi >= p - r)).all(1)]
+    k = ((lo <= p + r) & (hi >= p - r)).all(1)
+    return tris[k] if owner is None else (tris[k], owner[k])
 
 
 def site_rows(rims, frame, radius_m, ground, solids):
@@ -371,10 +378,32 @@ def _crests(ground, radius_m):
                 yield p, d
 
 
-def _gap(p, d, ground, solids, owner):
-    """``(gap, drop)`` at the crest ``p`` of a step that falls along ``d``: how far in
-    front of the ground's edge the back of the wall stands (0: in or at the wall), or
-    None where no wall holds the upper level."""
+def _wall_places(faces, low, up, edge):
+    """Where along a section one object's upright ``faces`` hold the step from ``low`` to
+    ``up``: faces within ``STACK_M`` of each other are one wall, and it holds the step
+    when together they stand over most of it (a wall drawn in courses, an abutment
+    under its deck).  A face far taller than the step is a building's, not the step's
+    wall, unless it stands at the step."""
+    out, k = [], 0
+    while k < len(faces):
+        j = k + 1
+        while j < len(faces) and faces[j][0] - faces[k][0] <= STACK_M:
+            j += 1
+        z = np.linspace(low + 0.3, up - 0.4, 12)
+        held = np.any([(z >= f[1]) & (z <= f[2]) for f in faces[k:j]], axis=0).mean()
+        top = max(f[2] for f in faces[k:j])
+        if held >= HELD and (top < up + 2.5 or faces[k][0] < edge + TALL_AHEAD_M):
+            out.append((faces[k][0], faces[j - 1][0]))
+        k = j
+    return out
+
+
+def step_at(p, d, ground, solids, owner):
+    """``(kind, size, drop)`` at the crest ``p`` of a step that falls along ``d``:
+    ``held`` by a wall; ``gap``, the back of the wall stands ``size`` in front of the
+    ground's edge and nothing covers the strip between; ``bare``, no wall within
+    ``AHEAD_M`` holds the upper level and the ground itself stands as steep as a wall.
+    None where there is no step."""
     ss, zz = profile(_near(ground, p, AHEAD_M + 1.0), p, d, -3.0, AHEAD_M)
     back = zz[(ss > -3.0) & (ss < -1.0)]
     if not np.isfinite(back).any():
@@ -388,31 +417,44 @@ def _gap(p, d, ground, solids, owner):
     low = float(np.nanmin(past)) if np.isfinite(past).any() else up
     if up - low < MIN_STEP_M:
         return None
-    lo, hi = solids[:, :, :2].min(1), solids[:, :, :2].max(1)
-    near = ((lo <= p + AHEAD_M) & (hi >= p - AHEAD_M)).all(1)
-    ahead = []
-    for k in np.unique(owner[near]):
-        s = [f[0] for f in _faces(section(solids[near & (owner == k)], p, d), 1.2)
-             if f[1] < low + 1.2 and up - 0.8 < f[2] < up + 2.5 and -THICK_M < f[0] < AHEAD_M]
-        behind, before = [q for q in s if q <= edge + 0.05], [q for q in s if q > edge + 0.05]
+    foot = ss[(ss > edge - 1.0) & (zz < low + 0.4)]
+    cliff = len(foot) and foot[0] - edge < (up - low) / CLIFF
+    near, whose = _near(solids, p, AHEAD_M, owner)
+    ahead, flat = [], []
+    for k in np.unique(whose):
+        segs = section(near[whose == k], p, d)
+        if not len(segs):
+            continue
+        flat.append(segs[np.ptp(segs[:, :, 1], axis=1) < 0.5 * np.ptp(segs[:, :, 0], axis=1)])
+        walls = _wall_places([f for f in _faces(segs) if -THICK_M < f[0] < AHEAD_M],
+                             low, up, edge)
+        behind = [q[1] for q in walls if q[0] <= edge + 0.05]
+        before = [q[0] for q in walls if q[0] > edge + 0.05]
         if behind and (not before or min(before) - max(behind) <= THICK_M):
-            return 0.0, up - low
+            return "held", 0.0, up - low
         ahead += before
-    return (min(ahead) - edge, up - low) if ahead else None
+    flat = np.concatenate(flat) if flat else np.zeros((0, 2, 2))
+    size = min(ahead) - edge if ahead else 1.0
+    if size <= GAP_M or _covered(flat, edge + np.array([0.3, 0.5, 0.7]) * size, up):
+        return "held", 0.0, up - low
+    if not ahead and not cliff:
+        return None
+    return "gap" if ahead else "bare", size, up - low
 
 
-def gap_rows(ground, solids, owner, frame, radius_m):
-    """``(metres of step a wall holds, the gaps behind walls)`` within ``radius_m``: each
-    gap ``GAP_RUN_M`` long or more, with its length, its place (where it is about its
-    median) and how wide and deep it is, the longest first.  ``owner`` numbers the object
-    of each of ``solids``."""
-    upright = np.cross(solids[:, 1] - solids[:, 0], solids[:, 2] - solids[:, 0])
-    keep = np.abs(upright[:, 2]) < 0.35 * np.linalg.norm(upright, axis=1)
-    solids, owner = solids[keep], owner[keep]
-    at = [(*p, *g) for p, d in _crests(ground, radius_m)
-          for g in [_gap(p, d, ground, solids, owner)] if g]
-    bad = np.array([q for q in at if q[2] > GAP_M]).reshape(-1, 4)
-    out = []
+def _covered(flat, at, up):
+    """Most of the places ``at`` of a section lie under a model's surface near ``up``."""
+    lo, hi = flat[:, :, 0].min(1), flat[:, :, 0].max(1)
+    z = flat[:, :, 1].mean(1)
+    level = (z > up - 1.2) & (z < up + 1.5)
+    return np.mean([(level & (lo <= s) & (hi >= s)).any() for s in at]) > 0.5
+
+
+def step_runs(steps, frame):
+    """The runs of ``steps`` (rows ``e, n, size, drop``) ``GAP_RUN_M`` long or more: each
+    with its length, its place (where it is about its median), places all ``along`` it and
+    its size, longest first."""
+    bad, out = np.asarray(steps, float).reshape(-1, 4), []
     near = shapely.union_all(shapely.points(bad[:, :2]).tolist()).buffer(1.5)
     for part in shapely.get_parts(near):
         q = bad[shapely.intersects(part, shapely.points(bad[:, :2]))]
@@ -422,8 +464,19 @@ def gap_rows(ground, solids, owner, frame, radius_m):
         lat, lon = frame.leave(*mid[:2])
         out.append({"lat": round(float(lat), 7), "lon": round(float(lon), 7), "m": len(q),
                     "gap_m": round(float(mid[2]), 2), "gap_max_m": round(float(q[:, 2].max()), 2),
-                    "drop_m": round(float(np.median(q[:, 3])), 2)})
-    return len(at), sorted(out, key=lambda w: -w["m"])
+                    "drop_m": round(float(np.median(q[:, 3])), 2),
+                    "along": np.round(np.column_stack(frame.leave(q[::4, 0], q[::4, 1])),
+                                      6).tolist()})
+    return sorted(out, key=lambda w: -w["m"])
+
+
+def gap_rows(ground, solids, owner, frame, radius_m):
+    """``(metres of step a wall holds, the gaps behind walls)`` within ``radius_m``
+    (:func:`step_runs`).  ``owner`` numbers the object of each of ``solids``."""
+    at = [(*p, g[0], *g[1:]) for p, d in _crests(ground, radius_m)
+          for g in [step_at(p, d, ground, solids, owner)] if g]
+    return (sum(q[2] != "bare" for q in at),
+            step_runs([(*q[:2], *q[3:]) for q in at if q[2] == "gap"], frame))
 
 
 # -- the gate's layer --------------------------------------------------------
@@ -446,7 +499,8 @@ def _solids(picked, frame, sampler_z, radius_m):
 
 def wall_layer(sites, rims, ground_ll, rows, res, sampler_z):
     """The layer over ``sites`` (``(name, lat, lon, r)``), or None where no
-    rim near a site carries a pack face and no wall there has a gap behind it.  ``ground_ll`` the drawn triangles
+    rim near a site carries a pack face and no wall there has a gap behind it.
+    ``ground_ll`` the drawn triangles
     ``(m, 3, 3)`` (lon, lat, z); ``rows`` / ``res`` the written pack's rows
     and resources (``drawn_site.pack_rows`` / ``Resources``)."""
     out = []

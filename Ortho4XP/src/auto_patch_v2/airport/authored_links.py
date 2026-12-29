@@ -55,6 +55,7 @@ from .outline_walls import is_wall
 from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
 from .wall_class import WallComponent
+from .wall_geometry import _band_polygon, _straight_runs, farthest_ends
 from .wall_sides import upper_ground
 
 __all__ = ["derived", "reads"]
@@ -1366,23 +1367,28 @@ def _nearest(ground: Ground, xy: np.ndarray, which: np.ndarray) -> np.ndarray:
 
 # ── his walls ────────────────────────────────────────────────────────────
 
-def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og) -> dict[int, WallComponent]:
+def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og, bends: tuple = ()
+                 ) -> dict[int, WallComponent]:
     """The models of ``placed``, by their place in it, that are one straight
-    standing wall (``outline_walls.is_wall``, its thickness the whole model's)."""
+    standing wall (``outline_walls.is_wall``, its thickness the whole model's); with
+    ``bends`` one that turns a corner too, as its straight pieces."""
     at = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
     of = [(i, at[(p.dsf, p.rows)]) for i, p in enumerate(placed)
           if p.size >= float(og.wall_min_len_m)]
     of = [(i, k) for i, k in of if len(pack.parts[k])]
-    got = pack.each(_as_wall, [(pack.at[k], pack.parts[k], og) for _i, k in of],
+    got = pack.each(_as_wall, [(pack.at[k], pack.parts[k], og, bends) for _i, k in of],
                     [(pack.parts[k],) for _i, k in of], "authored ground: walls")
-    return {i: WallComponent((shapely.Polygon(q),), hi - lo, placed[i].name, 0, top_y=hi,
+    return {i: WallComponent(tuple(map(shapely.Polygon, q)), hi - lo, placed[i].name, 0, top_y=hi,
                              seat_z=placed[i].z)
             for (i, _k), w in zip(of, got, strict=True) if w is not None for q, lo, hi in [w]}
 
 
-def _as_wall(g, task) -> "tuple[np.ndarray, float, float] | None":
-    """``(its rectangle, foot, top)`` of a model that is one straight wall."""
-    at, parts, og = task
+def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":
+    """``([its rectangle], foot, top)`` of a model that is one straight wall; with
+    ``bends`` (``wall_geometry._straight_runs``' own figures) of one round a corner a
+    rectangle per straight piece, end to end (MEASURED KBIL 45.803768,-108.542208: a wall of five
+    models, three of them bent, stood at its two ends alone)."""
+    at, parts, og, bends = task
     t = _placed(g, at, parts, 0.0)
     box = rotated_rectangle(shapely.multipoints(t.reshape(-1, 3)[:, :2]))
     if box.geom_type != "Polygon":          # (a sheet: no thickness)
@@ -1391,8 +1397,25 @@ def _as_wall(g, task) -> "tuple[np.ndarray, float, float] | None":
     if np.hypot(*(q[1] - q[0])) > np.hypot(*(q[2] - q[1])):
         q = np.roll(q, 1, axis=0)
     lo, hi = float(t[:, :, 2].min()), float(t[:, :, 2].max())
-    return (q, lo, hi) if is_wall(t[:, :, :2].reshape(-1, 6), lo, hi, og, np.inf, float(
-        np.hypot(*(q[1] - q[0])))) else None
+    plan = t[:, :, :2].reshape(-1, 6)
+    if is_wall(plan, lo, hi, og, np.inf, float(np.hypot(*(q[1] - q[0])))):
+        return [q], lo, hi
+    if not bends or not is_wall(plan, lo, hi, og, np.inf):
+        return None
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    up = t[np.abs(n[:, 2]) <= _undersides._LEVEL * np.linalg.norm(n, axis=1)]
+    ends, rows = farthest_ends(up[:, :, 0], up[:, :, 1])
+    segs = list(zip(map(shapely.LineString, ends), rows, strict=True))
+    got = [_band_polygon([segs[k][0] for k in run]) for run in _straight_runs(segs, *bends)]
+    if any(wide > bends[1] for _p, wide in got):                        # (rows, side by side)
+        return None
+    got = [p for p, wide in got if wide > 0.0]                                 # (no end face)
+    meet = np.array([[p.distance(q) <= _TOUCH_M for q in got] for p in got], int).reshape(
+        len(got), -1).sum(axis=0) - 1
+    # (one run from end to end: walls that close, or branch, are a building's)
+    if meet.sum() != 2 * len(got) - 2 or (meet > 2).any():
+        return None
+    return [shapely.get_coordinates(p)[:4] for p in got], lo, hi
 
 
 def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:
@@ -1444,7 +1467,9 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                       round(z, 3), float(pack.foot[k]), float(pack.size[k]),
                       tuple(map(float, pack.foot_xy[k])), over, False, float(pack.over[k]),
                       "our ground", k + 1)
-    walls = _stood_walls(pack, [as_placed(k, float(zero[k]), 0.0) for k in ids], og)
+    walls = _stood_walls(pack, [as_placed(k, float(zero[k]), 0.0) for k in ids], og, (
+        float(law.tables.structures.cutout.wall_corridor.parallel_max_deg),
+        float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)))
     placed, stood, shapes, pads, outlines, rows_of = [], [], [], [], [], []
     count = {"by the file": 0, "by their models": 0}
     for i, k in enumerate(ids):

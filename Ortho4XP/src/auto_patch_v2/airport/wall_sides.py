@@ -53,11 +53,12 @@ from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, substring, unary_union
 
 from ..geom.parts import polygon_parts_with_area
+from ..geom.rotated_rect import rectangle_axes
 from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear_m
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
            "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground", "overhang",
-           "short_of_walls", "upper_ground"]
+           "ramps_between", "short_of_walls", "upper_ground"]
 
 
 @_dc.dataclass(frozen=True)
@@ -356,8 +357,9 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
     stands free over it, or reaches over its top; else it stands on level
     ground: no step, no cut.  One
     with more of it under level ground than over it is ``undecided`` (its height
-    says a wall, no ground beside it does), and no wall stands where one
-    pavement runs through (``crossed``).  The step from one level to the other
+    says a wall, no ground beside it does), and none stands where one pavement runs
+    through (``crossed``) on ground that is level there: two levels of one apron part at
+    the wall between them (owner 2026-12-27, KBIL 45.803721,-108.542116).  The step from one level to the other
     is ``step`` wide and lies in the wall: one drawn thinner has the rest of it
     behind (the ground is cut to its foot).  A pad of ours that runs on under the
     wall is the ground of the side it runs further on, and so (``lap``)
@@ -369,7 +371,8 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
     for w in walls:
         top = float(w.seat_z) + float(w.top_y)
         reach, smear = wall_reach_m(w.height_m), wall_smear_m(w.height_m)
-        for piece in w.pieces:
+        first = len(out)        # (its longest piece says for the ones round a corner of it)
+        for piece in sorted(w.pieces, key=lambda q: -q.length):
             faces = _wall_faces(piece)
             if faces is None:
                 continue
@@ -397,14 +400,15 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                     sides[k].past = np.maximum(sides[k].past, run[k])
             for q, gs in zip(sides, here, strict=True):
                 q.read(gs, dem)
+            held = len(out) > first
             for r in np.split(np.arange(len(st)), np.flatnonzero(np.diff(through)) + 1):
                 z = [float(np.median(q.z[r])) for q in sides]
                 up, low = sides if z[0] >= z[1] else sides[::-1]
                 if abs(z[0] - z[1]) > level and (low.name[r] == "airside").all():
                     up.z = np.where(up.name == "", top, up.z)
                 hi, lo = float(np.median(up.z[r])), float(np.median(low.z[r]))
-                holds = not through[r[0]] and hi - lo > level and 0.5 < (hi - lo) / max(
-                    top - lo, 1e-9) < 2.0
+                holds = hi - lo > level and (
+                    held or 0.5 < (hi - lo) / max(top - lo, 1e-9) < 2.0)
                 deep = 2.0 * lo > 2.0 * top - w.height_m
                 case = ("airside on top" if "airside" in up.name[r] else
                         "airside at the foot" if "airside" in low.name[r] else
@@ -427,6 +431,70 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
     return tuple(out), rows
 
 
+def _between_walls(walls: _t.Sequence, wing_m: float, parallel_deg: float, least_m: float
+                   ) -> list[tuple[Polygon, np.ndarray]]:
+    """``(the ground between two standing walls, the way it runs)`` wherever they face each
+    other closer than ``wing_m``, parallel within ``parallel_deg``, for at least ``least_m``
+    (the models of a row that goes on are one wall)."""
+    pieces = [(i, p, np.array(rectangle_axes(p)[0])) for i, w in enumerate(walls)
+              for p in w.pieces]
+    tree, quads = shapely.STRtree([p for _i, p, _u in pieces]), []
+    for n, (i, p, u) in enumerate(pieces):
+        for m in tree.query(p, predicate="dwithin", distance=wing_m):
+            j, q, v = pieces[int(m)]
+            if m <= n or i == j or abs(u @ v) < math.cos(math.radians(parallel_deg)):
+                continue
+            to = np.array([u, (-u[1], u[0])])
+            (s, t), (s2, t2) = (to @ shapely.get_coordinates(g).T for g in (p, q))
+            lo, hi = max(s.min(), s2.min()), min(s.max(), s2.max())
+            a, b = min(t.max(), t2.max()), max(t.min(), t2.min())
+            if hi > lo and b > a:       # (else one goes on where the other ends)
+                quads.append((Polygon(np.array([(lo, a), (hi, a), (hi, b), (lo, b)]) @ to), u))
+    grown = unary_union([g.buffer(_JOINT_M, join_style="mitre") for g, _u in quads])
+    out = []
+    for g in polygon_parts_with_area(grown.buffer(-_JOINT_M, join_style="mitre")):
+        u = next(u for q, u in quads if q.intersects(g))
+        if np.ptp(shapely.get_coordinates(g) @ u) >= least_m:
+            out.append((g, u))
+    return out
+
+
+def ramps_between(walls: _t.Sequence, pavements: _t.Sequence, wing_m: float,
+                  parallel_deg: float, least_m: float) -> tuple[tuple, tuple[str, ...]]:
+    """``(pavements, the ids of the roads among them)``: a page the author drew through the
+    gap between two walls, both closer than the smallest wing, is no aircraft's: it is a
+    road, whole, as wide as the gap where it runs in it (:func:`_between_walls`); every
+    other page ends at it (MEASURED KBIL 45.803721,-108.542116: a 7.6 m ramp between walls
+    9.5 m apart, one apron with the yards above and below it, stood 0.8 m over its foot)."""
+    gaps = _between_walls(walls, wing_m, parallel_deg, least_m)
+    plans = [shapely.make_valid(Polygon(p.outer, p.holes)) for p in pavements] if gaps else []
+    road: dict[int, _t.Any] = {}
+    for gap, u in gaps:
+        long_m = np.ptp(shapely.get_coordinates(gap) @ u)
+        for k, q in enumerate(plans):
+            s = shapely.get_coordinates(q.intersection(gap)) @ u
+            if s.size and np.ptp(s) > long_m - _OUTER_M and q.buffer(-0.5 * wing_m).is_empty:
+                road[k] = unary_union([road.get(k, q), gap])
+    if not road:
+        return tuple(pavements), ()
+    taken = unary_union(list(road.values()))
+    out = []
+    for k, (p, q) in enumerate(zip(pavements, plans, strict=True)):
+        if k in road or q.intersection(taken).area >= 0.01:
+            out += _pages_of(p, road[k] if k in road else q.difference(taken))
+        else:
+            out.append(p)
+    return tuple(out), tuple(dict.fromkeys(pavements[k].id.split("#")[0] for k in road))
+
+
+def _pages_of(page, plan) -> list:
+    """``page`` over ``plan``: one per part of it, crumbs left out."""
+    return [_dc.replace(page, id=page.id if not k else f"{page.id}#w{k}",
+                        outer=tuple(g.exterior.coords)[:-1],
+                        holes=tuple(tuple(h.coords)[:-1] for h in g.interiors))
+            for k, g in enumerate(polygon_parts_with_area(plan)) if g.area > 1.0]
+
+
 def short_of_walls(walls: _t.Sequence, pavements: _t.Sequence, dem, level: float,
                    step: float) -> tuple:
     """``pavements`` without what is drawn of them over the top of a wall they stand at
@@ -447,10 +515,7 @@ def short_of_walls(walls: _t.Sequence, pavements: _t.Sequence, dem, level: float
         if not at or q.area - cut.area < 0.01:
             out.append(p)
             continue
-        out += [_dc.replace(p, id=p.id if not k else f"{p.id}#w{k}",
-                            outer=tuple(g.exterior.coords)[:-1],
-                            holes=tuple(tuple(h.coords)[:-1] for h in g.interiors))
-                for k, g in enumerate(polygon_parts_with_area(cut)) if g.area > 1.0]
+        out += _pages_of(p, cut)
     return tuple(out)
 
 
@@ -587,6 +652,9 @@ def _ground_out(dem, face: LineString, stations: _t.Sequence[float], out_m: floa
 #: end, where the next wall of a row stands (MEASURED KBIL ``dsf:pol75`` at
 #: ``KBIL_Wall_F6..8``: 0.2-0.4 m2, a 0.15 m sliver kept along the foot)
 _OUTER_M = 1.0
+
+#: the models of one row of walls meet within this (its joints are no opening)
+_JOINT_M = 0.05
 
 
 def overhang(g, w, ring_m: float):

@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import sys as _sys
+import types as _types
 import typing as _t
 
 from ..law import Law
@@ -850,6 +851,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         rep.notes.append("no elevation_root: DEM samples are NaN")
     rep.dem_provenance = dict(dem.provenance)
 
+    ramps: tuple[str, ...] = ()
     if ground is not None:
         # what each of his shapes is and what of it stands, moves together and
         # needs a pad of ours (``authored_links.derived``): read once, kept as
@@ -877,8 +879,15 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         buildings = _authored.buildings(ground, buildings)
         if not ground.stated:
             own = law.tables.structures.tunnel.object
-            pavements = _sides.short_of_walls(ground.stood, pavements, dem, float(
-                own.shell_rim_ground_m), 0.5 * float(own.wall_face_max_thickness_m))
+            pavements = _sides.short_of_walls(ground.stood, pavements, _dem.on_survey(
+                _types.SimpleNamespace(dem=dem)).dem, float(own.shell_rim_ground_m),
+                0.5 * float(own.wall_face_max_thickness_m))
+            st = law.tables.structures
+            pavements, ramps = _sides.ramps_between(
+                ground.stood, pavements,
+                2.0 * min(law.tables.zones.adjacent_ground.taxi.half_width_faa_m.by_letter.values()),
+                float(st.cutout.wall_corridor.parallel_max_deg),
+                float(st.outline_groups.wall_min_len_m))
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     if any(e.size_source == "global" or e.kind == "taxiway" for e in apt.taxi_edges):
         pack = _dc.replace(pack, taxi_size_stamp=_borrow.size_stamp(
@@ -889,7 +898,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         boundaries, startups, tuple(osm_ways), tuple(buildings),
         tuple(dsf_objects), pack, dem, law.ruleset_key,
         gap_sheets=tuple(gap_sheets), edge_lines=tuple(polys.edge_lines),
-        authored_ground=ground)
+        authored_ground=ground, role_overrides=tuple((i, "service_road") for i in ramps))
     airport = _dc.replace(airport, neighbours=_neighbour_ground.neighbour_grounds(
         icao, inputs.xplane_root, to_xy, law.tables.emit.cockpit.approach_km * 1000.0))
     # THE THRESHOLD WITNESS (#1359; owner RULINGS 2026-10-26q / 26v): a CIFP
@@ -941,7 +950,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         taken, refused = _user_roles.resolve(inputs.role_overrides, apt.pavements,
                                              frame.identity_dp,
                                              {p.id for p in airport.pavements})
-        airport = _dc.replace(airport, role_overrides=taken)
+        airport = _dc.replace(airport, role_overrides=(*airport.role_overrides, *taken))
         rep.role_override_lines = tuple(f"{icao}: a hand-set classification was not "
                                         f"applied: {why}" for why in refused)
     return airport, rep

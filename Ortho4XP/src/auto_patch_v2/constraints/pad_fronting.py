@@ -97,8 +97,9 @@ def pad_fronting_level(planar: PlanarMap, law: Law, airport: Airport) -> list[Ro
                     continue
                 dist = {v: poly.distance(Point(*planar.vertices[v].xy)) for v in edge}
                 cut = min(dist.values()) + _LEADER_NEAR_M
-                per += frontage_leaders(planar, _facing(planar, poly, rim, apron, reach, walls), edge,
-                                        near={v for v, d in dist.items() if d <= cut})
+                per += frontage_leaders(
+                    planar, _facing(planar, poly, rim, apron, reach, walls), edge,
+                    near={v for v, d in dist.items() if d <= cut})
         if not per:
             continue
         terms: dict[int, float] = {v: 1.0 / len(group) for v in group}

@@ -499,13 +499,24 @@ def step_runs(steps, frame):
     return sorted(out, key=lambda w: -w["m"])
 
 
+def _tree(tris):
+    """The boxes in plan of the triangles ``(m, 3, 3)``, to look them up by."""
+    return shapely.STRtree(shapely.box(*tris[:, :, :2].min(1).T, *tris[:, :, :2].max(1).T))
+
+
 def gap_rows(ground, solids, owner, frame, radius_m, high=None):
     """The steps within ``radius_m``: ``held_m``, the metres a wall holds; ``bare_m``, those
     with no wall; ``gaps`` behind walls and ``tight``, those the step needs
     (:func:`step_runs`); ``by_high``, the metres of ``gaps`` by what the upper ground is
     (``high(e, n)``).  ``owner`` numbers the object of each of ``solids``."""
-    at = [(*p, g[0], *g[1:], *(p - LEAST_M * d)) for p, d in _crests(ground, radius_m)
-          for g in [step_at(p, d, ground, solids, owner)] if g]
+    near, about = _tree(ground), _tree(solids)
+    at = []
+    for p, d in _crests(ground, radius_m):
+        box = shapely.box(*(p - AHEAD_M - 1.0), *(p + AHEAD_M + 1.0))
+        i = about.query(box)
+        g = step_at(p, d, ground[near.query(box)], solids[i], owner[i])
+        if g:
+            at.append((*p, *g, *(p - LEAST_M * d)))
     of = collections.Counter(q[2] for q in at)
     return {"held_m": len(at) - of["bare"], "bare_m": of["bare"], "tight_m": of["tight"],
             **{name: step_runs([(*q[:2], *q[3:5]) for q in at if q[2] == kind], frame)
@@ -582,7 +593,7 @@ def map_rows(planar, dem):
             plans.append(plan)
             refs.append(ref)
     tris, whose = np.asarray(ground.walls[0], float), np.asarray(ground.walls[1])
-    tree = shapely.STRtree(shapely.box(*tris[:, :, :2].min(1).T, *tris[:, :, :2].max(1).T))
+    tree = _tree(tris)
     faces = shapely.STRtree(plans)
 
     def near(p, r):

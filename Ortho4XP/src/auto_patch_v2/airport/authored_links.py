@@ -793,13 +793,14 @@ def _complexes(plans: _t.Sequence, apart: float, spans: _t.Sequence = ()) -> np.
     ``apart`` (m) from the next.  A bridge (``deck_signature.bridge_plans``) joins what it lands on,
     never a building beside it (owner RULINGS 2026-12-24c; MEASURED KPHX 33.43076,-112.03660
     and 33.43184,-112.03655: 19.9 m off a freeway bridge and 2.8 m off the track, 5
-    and 7 m up with the terminals); a wall beside it is its own."""
+    and 7 m up with the terminals; 33.434460,-111.983198: two garages 0.3 m off the
+    train's station, on a block 3 m over their lots); a wall beside it is its own."""
     one, tree = list(range(len(plans))), shapely.STRtree(plans)
     decks = bridge_plans(plans, spans)
     wide = 2.0 * shapely.area(plans) >= _LOOSE_M * shapely.length(plans)
     for i, j in tree.query(plans, "dwithin", distance=apart).T.tolist():
         if (i in decks) != (j in decks) and wide[j if i in decks else i] and (
-                plans[i].distance(plans[j]) > NEAR_M):
+                plans[i].distance(plans[j]) > _TOUCH_M):
             continue
         one[find_root(one, i)] = find_root(one, j)
     return np.unique([find_root(one, i) for i in range(len(plans))], return_inverse=True)[1].ravel()

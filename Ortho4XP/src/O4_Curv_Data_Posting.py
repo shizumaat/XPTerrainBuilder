@@ -78,17 +78,22 @@ def _finer_data_boxes(tile):
 
 def _ring_regions(tile):
     """``[(region, posting_m)]`` of the approach rings: each ring's reach
-    around the airports with an inset, at the ring's own class."""
+    around the airports with an inset, at the ring's own class; and the rough
+    cells the sharp ground was looked for in."""
     import O4_Elevation_Level as ELEVATION_LEVEL
     import O4_File_Names as FNAMES
+    import O4_Sharp_Ground as SHARP
     from shapely import wkt
+
+    looked = SHARP.looked_layer(tile)
+    rough = [] if looked is None else [(looked[1], SHARP.LOOK.resolution_m)]
 
     with open(FNAMES.apt_file(tile), "rb") as handle:
         dico_airports = pickle.load(handle)
     plan = ELEVATION_LEVEL.resolve_approach_ring_plan(tile, dico_airports)
     if plan is None:
-        return []
-    return [(wkt.loads(plan["regions"]["R%d" % index]), rung.resolution_m)
+        return rough
+    return rough + [(wkt.loads(plan["regions"]["R%d" % index]), rung.resolution_m)
             for (index, rung)
             in enumerate(ELEVATION_LEVEL.approach_rung_ladder(), start=1)]
 

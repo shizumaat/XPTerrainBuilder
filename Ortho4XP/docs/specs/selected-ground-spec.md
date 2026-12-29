@@ -67,7 +67,7 @@ rock should get it around those cliff edges".
   read at 10 m, the approach rings' own files.
 - Blocks of 250 m with 1,000 m2 over 50 degrees in the 10 m data, knife edges
   (the ridge rule above) not counted, are fetched at 1 m with 100 m around
-  them, at most 400 a tile. The log says how many were left out. At 250, which it
+  them, at most 400 a tile and 100 more (below). The log says how many were left out. At 250, which it
   was until 2026-12-26, the lone rocks and blunt tops below cost the Monterey
   tile 51 blocks within 1 km of the sea; at 400 five measured tiles keep all
   but one of the blocks they had.
@@ -84,6 +84,15 @@ rock should get it around those cliff edges".
   the block and its neighbours) ranks as if it were all at gentle ground:
   Pilot Rock has none at its foot and came 256th, after pieces of long
   mountainsides; by this 46th, and Table Rocks and the rims keep every block.
+- After those 400 come the 100 blocks with the most steep ground among the rest,
+  wherever they are (owner, 2026-12-29: "we don't seem to have detail at
+  Multnomah falls"). The wall there is the 16th of the Portland tile's 3,511 by
+  its cliff and came 1,188th: no airport within 10 km, no gentle ground beside
+  it at 10 m, more cliffs next to it. No block that had a place loses it.
+- The cells read at 10 m are laid whole into the working raster, over the rings,
+  handing back over 300 m, and the mesh reads them at 10 m. Until 2026-12-29
+  they were only looked at: ground that got no 1 m data kept the 90 m base,
+  which below the falls stood 94 m over the 10 m data.
 - The 1 m cells are the coastline band's own files, holding only the area
   asked for. A source is used only if it can read a part of a cell.
 - Laid into the working raster over the rings, and fitted inside the area like

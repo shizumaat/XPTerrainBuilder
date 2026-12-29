@@ -1318,17 +1318,15 @@ def _inside_gate(piece, gate, near_m: float = 0.0, pavement=None) -> bool:
     """A pad piece is admitted by the AREA it has inside ``gate``, never by
     one representative point (#68).
 
-    A BUILDING ON THE AIRPORT'S OWN PAVEMENT IS THE AIRPORT'S (#1961):
-    ``pavement`` (the apt.dat pavement union the mint already holds) is a
-    second reading of "inside the airport" — a piece standing on it by the
-    same ``PAD_GATE_MIN_FRACTION`` of its area is admitted wherever the
-    author drew the ``130`` boundary.  The site: LFMN's boundary stops at
-    the airside, so the Terminal 1 cluster pad (32,708 m2, 43.66492,
-    7.21257) — 100 % on the pack's own apt.dat apron, 254 m outside the
-    boundary — was dropped with 17 more terminal pieces (85,423 m2 in all),
-    and the terminal stood on the apron with no pad.  A piece on no
-    pavement of the airport (the city blocks of the same pack, 0.4–6 km
-    out) is still dropped.
+    A BUILDING AT THE AIRPORT'S OWN PAVEMENT IS THE AIRPORT'S (#1961; owner
+    2026-12-29, Noah: "this building should be at the same elevation as the
+    surrounding apron"): ``pavement`` (the apt.dat pavement union the mint already
+    holds) is a second reading of the gate, within the same ``near_m``, wherever
+    the author drew the ``130`` boundary.  MEASURED LFMN 43.66492,7.21257: the
+    Terminal 1 pad, all of it on the apron, 254 m outside the boundary; KPHX
+    33.436023,-112.015209: a building between two lots, 6 % of it inside, one
+    corner 0.44 m over the survey.  A piece at no pavement of the airport (the city
+    blocks of the same pack, 0.4-6 km out) is still dropped.
 
     A PACK BUILDING JUST OUTSIDE THE BOUNDARY GETS A PAD (owner RULINGS
     2026-10-04e (2), issue #336: "yes give the third cargo terminal a
@@ -1347,10 +1345,8 @@ def _inside_gate(piece, gate, near_m: float = 0.0, pavement=None) -> bool:
     inside = piece.intersection(gate).area if gate.intersects(piece) else 0.0
     if inside >= PAD_GATE_MIN_FRACTION * piece.area and inside > 0.0:
         return True
-    if pavement is not None and not pavement.is_empty and pavement.intersects(piece):
-        paved = piece.intersection(pavement).area
-        if paved > 0.0 and paved >= PAD_GATE_MIN_FRACTION * piece.area:
-            return True
+    if near_m > 0.0 and pavement is not None and piece.distance(pavement) <= near_m:
+        return True
     if near_m <= 0.0 or piece.distance(gate) > near_m:
         return False
     return inside == 0.0 or not piece.intersects(gate.buffer(-near_m))

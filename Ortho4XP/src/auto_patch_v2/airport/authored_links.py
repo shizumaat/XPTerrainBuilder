@@ -33,7 +33,7 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Shape
+from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Shape, on_triangles
 from ..geom.fixed_overlay import canonical_union
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rotated_rectangle
@@ -264,7 +264,7 @@ class _Pack:
         self.rows: list[tuple] = []             # (dsf, rows, file names, lat, lon, xy)
         self.at: list[np.ndarray] = []          # east, north, and the two plan axes
         self.other = 0                          # (placements of no .obj)
-        level, kind = [], []
+        level, kind, said = [], [], []
         by: dict[tuple, int] = {}
         for dsf in sorted(ground.objects):
             lines = texts.get(dsf, "").splitlines()
@@ -285,9 +285,12 @@ class _Pack:
                     self.at.append(np.r_[e[0], nn[0], e[1:] - e[0], nn[1:] - nn[0]])
                     level.append(0.0 if flat else float(t[4]))
                     kind.append(t[0] == KIND_MSL)
+                    said.append(ground.objects[dsf].over.get(r, np.nan))
                 self.rows[n][1].append(r)
                 self.rows[n][2].append(name)
         self.over, self.fixed = np.array(level, float), np.array(kind, bool)
+        #: how far over his ground he placed a fixed one (nan: he states its height)
+        self.said = np.array(said, float)
         self.xy = np.array([a[:2] for a in self.at], float).reshape(-1, 2)
         files = sorted({f for _d, _r, fs, *_ in self.rows for f in fs})
         with WorkPool(_law, (law,), workers=workers) as pool:
@@ -508,13 +511,23 @@ class _Heights:
     (5) HIS GROUND AT A ROAD'S END: of the heights he states, the best that sets the
     deck of a road's bridge (``roads``) on the ground he drew under its ends
     (:data:`_COARSE_M`), where he drew one (MEASURED KPHX 33.436261,-111.991638: a
-    road bridge 3 m over the pad it ends on, for the walls beside it)."""
+    road bridge 3 m over the pad it ends on, for the walls beside it).
+
+    (6) NO WALL STANDS THROUGH A DECK (:meth:`_through`).  One that would, at a height
+    found here or worked out by the file (:attr:`DsfRows.over`), is read again under it,
+    by (2) or (3): at the edge of a pad his ground is not yet at the pad's level, which
+    is what such a height counts from.  MEASURED KPHX 33.435111,-111.991571 and
+    33.436251,-111.987874: walls placed 2 and 2.8 m under the ground at the edge of a pad
+    stood 4 m through the road bridges they carry."""
 
     def __init__(self, pack: _Pack, ground: Ground, dem, votes: _t.Mapping, z, here,
                  ends: _t.Callable, roads: _t.Callable,
-                 lone: _t.Iterable[int]) -> None:
+                 lone: _t.Iterable[int], driven: _t.Callable,
+                 walls: _t.Mapping[int, tuple]) -> None:
+        self.driven, self.walls = driven, walls
+        self.under: dict[int, float] = {}       # (per wall read again its highest zero)
         self.pack, self.votes, self.z, self.here = pack, votes, z.copy(), here
-        self.over = np.where(pack.fixed, 0.0, pack.over)
+        self.over = np.where(pack.fixed, np.nan_to_num(pack.said), pack.over)
         self.ends, self.roads = ends, roads
         self.survey = lambda q: np.asarray(dem.z_many(*np.asarray(q, float).reshape(-1, 2).T),
                                            float)
@@ -598,7 +611,7 @@ class _Heights:
         lost = sorted(k for k in self.beside if np.isnan(self.z[k]))
         one, own = list(range(len(self.z))), {k: float(self.z[k]) for k in self.beside}
         loops = []
-        for a, b in self._drawn():
+        for a, b in (q for q in self._drawn() if np.isnan(self.z[list(q)]).any()):
             p, q = find_root(one, a), find_root(one, b)
             d = own[q] - own[p]
             if p == q or abs(d) > STEP_M:
@@ -616,7 +629,8 @@ class _Heights:
                 how.update(dict.fromkeys(of, "drawn with"))
         rest = [(of, s) for r, of in sets.items() if np.isnan(own[r])
                 for s in [self._scores(of)] if s is not None]
-        rest = [(of, self._on_his_road(of, s)) for of, s in rest]
+        rest = [(of, [q for q in self._on_his_road(of, s) if q[1] <= min(
+            self.under.get(k, np.inf) for k in of)] or s) for of, s in rest]
         for of, s in rest:
             self.z[of] = max(s)[1]
         ends = {of[0]: self._at_ends(of) for of, _s in rest}
@@ -635,7 +649,31 @@ class _Heights:
                 how.update(dict.fromkeys(of, "its ends" if off else "his level"))
             if np.array_equal(was, self.z, equal_nan=True):
                 break
+        if not self.under:                      # (6), once
+            self.under = {k: z for k in self.walls.keys() & self.beside.keys()
+                          for z in [self._through(k)] if z is not None}
+            if self.under:
+                self.z[[*self.under, *how]] = np.nan
+                return self.found()
         return self.z, how, loops
+
+    def _through(self, k: int) -> "float | None":
+        """The highest zero at which the straight wall ``k`` is under the deck (the faces
+        one drives on) of a model beside it that it stands :data:`_STANDS_M` or more
+        through, over most of its length (``None``: it does not)."""
+        pack, (q, low, top) = self.pack, self.walls[k]
+        ends = 0.5 * (q[[0, 1]] + q[[3, 2]])
+        at = ends[0] + np.linspace(0.1, 0.9, 9)[:, None] * (ends[1] - ends[0])
+        for b in self.beside[k]:
+            if np.isfinite(self.z[b]):
+                t = self.driven(*pack.rows[b][:2])
+                on = np.unique(shapely.STRtree(shapely.polygons(t[:, :, :2])).query(
+                    shapely.points(at), "dwithin", distance=NEAR_M)[0])
+                deck = on_triangles(t, at[on]) + self.z[b] if len(on) else np.zeros(0)
+                deck = deck[deck > self.z[k] + low + _STANDS_M]
+                if 2 * len(deck) > len(at) and np.median(deck) < self.z[k] + top - _STANDS_M:
+                    return float(np.median(deck)) - top
+        return None
 
     def _down(self, of: list[int], z: float) -> bool:
         """Whether the lowest parts of one of the models ``of``, their zero at
@@ -869,6 +907,7 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
              ends: _t.Callable = lambda *_model: (),
              roads: _t.Callable = lambda *_model: (), spans: _t.Sequence = (),
              rails: _t.Sequence = (),
+             driven: _t.Callable = lambda *_model: np.zeros((0, 3, 3)),
              stood_on: _t.Callable = lambda ground: (ground, "")
              ) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: ``ground`` with every
@@ -879,6 +918,7 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     authored_ground.deck_ends``); ``roads``: that a road does (``road_ends``), a
     witness of its height alone; ``spans``: the mapped road and rail bridges
     (:func:`_complexes`); ``rails``: the mapped railways (:func:`_tracks`);
+    ``driven``: the faces of a model one drives on (``Models.driven``);
     ``stood_on``: the ground with its outlines cut to where a deck on columns stands
     on it, for what is nobody's."""
     t1 = time.perf_counter()
@@ -892,12 +932,24 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     ask = solid & np.isfinite(here) & (known | (pack.size >= _MATCH_M))
     parts = _Parts(pack, np.flatnonzero(ask), here, his, law)
     big = parts.joins & (pack.size[parts.owner] >= _MATCH_M)
+    # (a wall whose height he does not state may be read again: ``_Heights`` (6))
+    unsaid = np.flatnonzero(solid & (~pack.fixed | np.isfinite(pack.said)) & (
+        pack.size >= _MATCH_M) & (pack.high > storey_m(law)))
+    og = law.tables.structures.outline_groups
+    free = {k: w for k, w in zip(unsaid.tolist(), pack.each(
+        _as_wall, [(pack.at[k], pack.parts[k], og) for k in unsaid],
+        [(pack.parts[k],) for k in unsaid], "authored ground: free walls"), strict=True) if w}
+    sure = known.copy()
+    sure[[*free]] = False
     votes = _votes(pack, {k: v for k, v in parts.near(big, np.inf).items()
-                          if not known[list(k)].all()}, here)
+                          if not sure[list(k)].all()}, here)
     asked = np.unique([k for q in votes for k in q]).astype(int)
     z, how, loops = _Heights(pack, ground, dem, votes, np.where(known, z, np.nan), here,
                               ends, roads,
-                             np.unique(parts.owner[big & ~known[parts.owner]])).found()
+                             np.unique(parts.owner[big & ~known[parts.owner]]),
+                             driven, free).found()
+    # (from here on a fixed one that was read again stands where it was found)
+    pack.over = np.where(pack.fixed & np.isfinite(z), z, pack.over)
     found = np.isfinite(z)
     if how:
         parts = _Parts(pack, np.flatnonzero(solid & found), np.where(found, z, 0.0), his, law)
@@ -1272,8 +1324,8 @@ def _moving(ground: Ground, pack: _Pack, group: np.ndarray, piece: _t.Mapping[in
                              float(np.nan_to_num(pack.foot[k])), float(np.nan_to_num(pack.size[k])),
                              tuple(map(float, pack.foot_xy[k])), float(over[k]),
                              bool(pack.fixed[k]), 0.0 if pack.fixed[k] else float(pack.over[k]),
-                             "fixed" if pack.fixed[k] else
-                             how.get(k, "his ground"), int(group[k])))
+                             how.get(k, "fixed" if pack.fixed[k] else "his ground"),
+                             int(group[k])))
     return _dc.replace(ground, shapes=shapes, objects=_rows_of(ground, placed),
                        placed=tuple(placed))
 
@@ -1351,10 +1403,11 @@ def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:
     """His rows per DSF by the group of the model each is of (:class:`DsfRows`)."""
     objects = {}
     for name, d in ground.objects.items():
-        row = {r: p.group for p in placed if p.dsf == name for r in p.rows if p.fixed}
+        row = {r: p.group for p in placed if p.dsf == name for r in p.rows if p.how == "fixed"}
+        own = {r for p in placed if p.dsf == name for r in p.rows} - row.keys()
         runs: dict[int, list] = {}
         for a, b in sorted(q for v in d.fixed.values() for q in v):
-            for r in range(a, b + 1):
+            for r in (r for r in range(a, b + 1) if r not in own):
                 g = row.get(r, 0)
                 if runs.get(g) and runs[g][-1][1] == r - 1:
                     runs[g][-1][1] = r
@@ -1362,7 +1415,7 @@ def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:
                     runs.setdefault(g, []).append([r, r])
         over: dict[int, list] = {}
         for p in placed:
-            if p.dsf == name and not p.fixed:
+            if p.dsf == name and p.how != "fixed":
                 over.setdefault(p.group, []).extend((r, p.z) for r in p.rows)
         objects[name] = _dc.replace(d, fixed={g: tuple(map(tuple, v)) for g, v in runs.items()},
                                     joined={g: tuple(sorted(v)) for g, v in over.items()})
@@ -1551,6 +1604,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
                                      spans=[ln for _w, ln in bridge_lines(osm_ways)],
                                      rails=[ln for _w, ln in bridge_lines(
                                          osm_ways, lambda t: "railway" in t)],
+                                     driven=models.driven,
                                      stood_on=lambda g: _authored.stood_on(
                                          g, models, dem, ways, law))
             ground = _authored.walled(ground, models, dem, law)

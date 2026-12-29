@@ -199,7 +199,8 @@ def read(pack_root: str | None, to_xy: _t.Callable[[float, float], tuple[float, 
         objects = {str(name): DsfRows(
             str(d["sha256"]), int(d["rows"]), int(d["msl_rows"]),
             {int(k): tuple((int(a), int(b)) for a, b in runs)
-             for k, runs in d["fixed"].items()})
+             for k, runs in d["fixed"].items()},
+            over={int(r): float(h) for r, h in d.get("stated_over_ground", {}).items()})
             for name, d in (doc.get("objects") or {}).items()}
         rings = [(p, (str(m["tile"]), tuple(map(int, m["rows"]))))
                  for m in doc.get("model_outlines", ()) for ring in m["outline"]
@@ -1597,7 +1598,8 @@ def bent_splits(dsf: _t.Mapping[str, _t.Any], seats: _t.Sequence[MslSeat], pack_
 def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSeat, ...]:
     """The rows of the pristine dump ``text`` of the DSF ``name`` that move
     with a structure: the fixed ones each at its authored elevation plus its
-    structure's shift, those over the ground at the height stated for them
+    structure's shift, those over the ground, and a fixed one whose height was found
+    anew (``authored_links``, (6)), at the height stated for them
     (``dsf``: its entry of :func:`seat_rows`).  Raises :class:`AuthoredGroundError` where the dump
     is not the one the file numbers."""
     lines = text.splitlines()
@@ -1608,7 +1610,7 @@ def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSe
     at = {i: float(rows[i][4]) + s for a, b, s in runs for i in range(a, b + 1)
           if i < len(rows) and rows[i][0] == KIND_MSL}
     over = {int(i): float(h) for i, h in dsf.get("joined", ()) if int(i) < len(rows)
-            and rows[int(i)][0] != KIND_MSL}
+            and int(i) not in at}
     if (len(rows), n_msl) != (dsf["rows"], dsf["msl_rows"]) or len(at) != sum(
             b - a + 1 for a, b, _s in runs) or len(over) != len(dsf.get("joined", ())):
         raise AuthoredGroundError(other_file(

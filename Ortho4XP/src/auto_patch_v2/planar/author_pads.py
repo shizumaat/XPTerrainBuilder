@@ -306,16 +306,17 @@ def _road_walls(g, roads, lies, thick: float) -> tuple[np.ndarray, ...]:
     return tuple(q[near] for q in (at, half, away, z.min(axis=1)[r], z.max(axis=1)[r]))
 
 
-def _own_walls(g, level: float):
+def _own_walls(g, level: float, storey: float):
     """``g`` of a pack that states no heights with the walls of a model's own that its
-    ground under its zero stands behind (``Ground.shut``): the simulator drops the model
-    with its zero on our ground, so what of it lies under that is in the ground, and an
-    upright face of it from there up to ``level`` over it or more holds the ground beside.
+    ground a ``storey`` under its zero stands behind (``Ground.shut``): the simulator
+    drops the model with its zero on our ground, so what of it lies under that is in the
+    ground, and an upright face of it from there up to ``level`` over it or more holds
+    the ground beside.  (Less deep is a loading dock: its yard comes down to it.)
     MEASURED KMSO 46.919811,-114.084779: a ramp and a yard between walls of the terminal's
     own model, the apron drawn down over the wall to them, 60 m of it."""
     zero = {p.group: p.z for p in g.placed}
     low = [s for s in g.ground() if s.n in g.added
-           and min(s.z) < zero.get(s.structure, -np.inf) - level]
+           and min(s.z) < zero.get(s.structure, -np.inf) - storey]
     if g.stated or g.walls is None or not low:
         return g
     tris, of = g.walls
@@ -461,7 +462,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
     aircraft = unary_union([p for r, p in polys if r not in ROAD_ROLES])
     g = _landings(_abutments(g, aircraft, roads, law, notes), airport, aircraft, roads, law, notes)
-    drive, g = family(law, "road_cross_section").roles, _own_walls(g, level)
+    drive, g = family(law, "road_cross_section").roles, _own_walls(g, level, storey_m(law))
     g = _to_walls(g, airport, unary_union([p for r, p in polys if r in drive]),
                   unary_union([p for _r, p in polys]), law, level, notes)
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])

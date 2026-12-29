@@ -1366,7 +1366,8 @@ def test_his_low_ground_runs_on_to_the_wall_a_road_stands_behind(why, runs_on):
 
 @pytest.mark.parametrize("why, walled", [
     ("the building's own wall", True), ("a pack that states heights", False),
-    ("a kerb", False), ("another building's", False), ("a level floor", False)])
+    ("a kerb", False), ("another building's", False), ("a level floor", False),
+    ("a loading dock", False)])
 def test_the_ground_beside_a_ramp_of_a_model_is_held_by_the_model_s_wall(why, walled):
     """KMSO 46.919811,-114.084779: the pack states no height; the terminal's own walls stand
     along its ramp, and the apron ran down over them to it."""
@@ -1376,7 +1377,7 @@ def test_the_ground_beside_a_ramp_of_a_model_is_held_by_the_model_s_wall(why, wa
     from auto_patch_v2.law import Law
     from auto_patch_v2.planar.author_pads import _own_walls
     from auto_patch_v2.planar.object_floor_cells import _storey_edges
-    low = 10.0 if "level" in why else 6.0
+    low = 10.0 if "level" in why else 8.5 if "dock" in why else 6.0
     ramp = _box_shape(3, 0.0, 0.0, 11.0, 53.0, (10.0, 10.0, low, low), kind="floor")
     top = low + 0.3 if "kerb" in why else 11.0
     a, b, c, d = ((11.4, y, z) for z, y in ((low, 0.0), (low, 53.0), (top, 53.0), (top, 0.0)))
@@ -1384,7 +1385,7 @@ def test_the_ground_beside_a_ramp_of_a_model_is_held_by_the_model_s_wall(why, wa
     g = Ground("", "", "", (ramp,), {}, outlines=(), added=frozenset({3}),
                stated="states" in why, walls=(faces, np.full(2, 2 if "another" in why else 1)),
                placed=(N(group=1, z=10.0),))
-    got = _own_walls(g, 0.5)
+    got = _own_walls(g, 0.5, 3.0)
     if not walled:
         assert got is g
         return

@@ -204,6 +204,34 @@ def test_every_steep_block_gets_its_10_m_data_under_the_sharp_ground(
     assert laid[0][2] == SHARP.LOOK_FEATHER_M == 300.0
 
 
+def test_the_10_m_data_never_covers_finer_or_the_users_own_ground(
+        tile, monkeypatch):
+    import O4_Custom_Patch_Ground as CUSTOM_GROUND
+
+    SHARP.ensure(tile, {})
+    folder = FNAMES.approach_ring_directory(tile.lat, tile.lon)
+    os.makedirs(folder)
+    open(os.path.join(folder, "cell_03_04_x_10.31m.tif"), "w",
+         encoding="utf-8", newline="\n").close()
+    monkeypatch.setattr(LEVEL, "_approach_ring_layer_vrt",
+                        lambda tile, layer, paths: layer["ring"])
+    (corner, middle) = (shapely.Point(at) for at in (
+        (-109.6988, 40.4988), (-109.6488, 40.4488)))
+    band = corner.buffer(0.001)
+    monkeypatch.setattr(LEVEL, "_coastline_band_finer_footprint",
+                        lambda tile, class_m: band)
+    # no band is laid unless the tile asks for one
+    assert SHARP.looked_layer(tile)[1].contains(corner)
+    tile.elevation_level = "coastline"
+    area = SHARP.looked_layer(tile)[1]
+    assert area.contains(middle) and not area.intersects(corner)
+    assert SHARP.sharp_layer(tile)[1].contains(corner)
+    monkeypatch.setattr(CUSTOM_GROUND, "left_out",
+                        lambda tile: {"XXXX": middle.buffer(0.001)})
+    for layer in (SHARP.looked_layer, SHARP.sharp_layer):
+        assert not layer(tile)[1].intersects(middle)
+
+
 def test_steep_blocks_move_the_meshs_points_and_add_none(tile, monkeypatch):
     """Portland: counted in the weights, 10 m data round the steep blocks took
     the tile from 3.8 M to 5.5 M triangles."""

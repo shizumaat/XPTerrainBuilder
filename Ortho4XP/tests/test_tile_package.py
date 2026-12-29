@@ -456,6 +456,16 @@ def test_an_exact_package_trims_the_rings_to_its_airport(machines, tmp_path):
     assert INSTALL.read_manifest(whole)["kind"] == "tile"
 
 
+def test_an_exact_package_keeps_the_cells_of_the_tiles_cliffs(machines, tmp_path):
+    a, _b = machines
+    _boxes_and_rings(a)
+    a.write(RINGS.replace("approach_rings", "coastline_band") + "sharp_ground.json",
+            json.dumps({"look_cells": ["cell_08_08_cop_30m.tif"]}).encode())
+    names = _members(_save(a, tmp_path, "heca.xptb", airports=["HECA"], kind="exact"))
+    assert any(n.endswith("/cell_08_08_cop_30m.tif") for n in names)
+    assert any(n.endswith("/sharp_ground.json") for n in names)
+
+
 def test_an_airport_with_no_inset_box_keeps_every_ring(machines, tmp_path):
     a, _b = machines
     _boxes_and_rings(a)

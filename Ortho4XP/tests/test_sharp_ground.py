@@ -99,8 +99,15 @@ def tile(monkeypatch, tmp_path):
     score = numpy.zeros((SHARP.BLOCKS, SHARP.BLOCKS))
     score[0, 0] = 5000.0            # the north-west corner of the cell
     score[20, 20:23] = (3000.0, 2000.0, 10.0)
-    monkeypatch.setattr(SHARP, "_look", lambda *a: (
-        (score, score), ["cell_03_04_x_10.31m.tif"]))
+
+    def look(tile, *_):
+        folder = FNAMES.approach_ring_directory(tile.lat, tile.lon)
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "cell_03_04_x_10.31m.tif")
+        open(path, "w", encoding="utf-8", newline="\n").close()
+        return ((score, score), [path])
+
+    monkeypatch.setattr(SHARP, "_look", look)
     walked = []
 
     def walk(tile, column, row, _rung, _level, _path, outcomes, failed,
@@ -126,6 +133,12 @@ def test_only_the_sharp_blocks_are_fetched_and_only_once(tile):
     assert area.contains(shapely.Point(-109.6488, 40.4488))
     assert area.area < 0.0001
     assert SHARP.ensure(tile, {}) == 4 and len(tile.asked) == 4
+    # a lost 10 m file is looked for again, like a lost 1 m one
+    (name,) = SHARP.look_cells(tile)
+    path = os.path.join(FNAMES.approach_ring_directory(40, -110), name)
+    os.remove(path)
+    SHARP.ensure(tile, {})
+    assert os.path.isfile(path)
 
 
 def test_the_sharpest_blocks_come_first(tile, monkeypatch):
@@ -182,10 +195,6 @@ def test_every_steep_block_gets_its_10_m_data_under_the_sharp_ground(
     monkeypatch.setattr(SHARP, "MOST_BLOCKS", 1)
     monkeypatch.setattr(SHARP, "MOST_TALLEST", 0)
     SHARP.ensure(tile, {})
-    folder = FNAMES.approach_ring_directory(tile.lat, tile.lon)
-    os.makedirs(folder)
-    open(os.path.join(folder, "cell_03_04_x_10.31m.tif"), "w",
-         encoding="utf-8", newline="\n").close()
     monkeypatch.setattr(LEVEL, "_approach_ring_layer_vrt",
                         lambda tile, layer, paths: layer["ring"])
     laid = []
@@ -209,10 +218,6 @@ def test_the_10_m_data_never_covers_finer_or_the_users_own_ground(
     import O4_Custom_Patch_Ground as CUSTOM_GROUND
 
     SHARP.ensure(tile, {})
-    folder = FNAMES.approach_ring_directory(tile.lat, tile.lon)
-    os.makedirs(folder)
-    open(os.path.join(folder, "cell_03_04_x_10.31m.tif"), "w",
-         encoding="utf-8", newline="\n").close()
     monkeypatch.setattr(LEVEL, "_approach_ring_layer_vrt",
                         lambda tile, layer, paths: layer["ring"])
     (corner, middle) = (shapely.Point(at) for at in (

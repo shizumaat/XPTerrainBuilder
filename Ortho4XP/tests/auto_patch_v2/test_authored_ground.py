@@ -1919,6 +1919,24 @@ def test_our_ground_under_a_drawn_road_stands_clear_of_an_apron(monkeypatch):
         ids.weld_spacing_m + 0.9 * ids.min_distinct_spacing_m)
 
 
+@pytest.mark.parametrize("low, wide", [(-1.0, 0.0), (0.65, 1.0)])
+def test_our_ground_under_his_road_ends_at_its_edge_below_a_higher_face(low, wide):
+    """KPHX 33.435278,-111.991713: his apron stands 0.65 m over our ground under a taxiway's
+    bridge; with no strip in it the ground climbed through the edge of the deck."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.planar.object_floor_cells import _beside_roads
+    ring = ((0.0, 0.0), (20.0, 0.0), (20.0, 30.0), (0.0, 30.0))
+    his = Shape("pad", 1, 0, ring, (10.0,) * 4)
+    under = shapely.box(-8.0, 5.0, 0.0, 25.0)
+    faces = np.array([[(*q, 10.0 - low) for q in t.exterior.coords[:3]]
+                      for t in shapely.constrained_delaunay_triangles(under).geoms])
+    notes = []
+    strip, = _beside_roads([(his, "pad", his.polygon)], [shapely.Polygon()], [SimpleNamespace(
+        footprint=under, faces=faces, id="r")], 1.0, 0.3, notes, lambda x, y: (y, x))
+    assert strip.symmetric_difference(shapely.box(0.0, 5.0, wide, 25.0)).area < 0.5
+    assert len(notes) == bool(wide)
+
+
 def test_a_bridge_has_a_face_only_where_it_meets_the_ground():
     """KPHX 33.432635,-111.978092: the ground passes under his bridge 7.5 m
     down, and a face of ours under all of it stood 1.6 m over the survey a metre

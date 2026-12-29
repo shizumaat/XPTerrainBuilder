@@ -359,9 +359,9 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
     with more of it under level ground than over it is ``undecided`` (its height
     says a wall, no ground beside it does), and none stands where one pavement runs
     through (``crossed``) on ground that is level there: two levels of one apron part at
-    the wall between them (owner 2026-12-27, KBIL 45.803721,-108.542116).  The step from one level to the other
-    is ``step`` wide and lies in the wall: one drawn thinner has the rest of it
-    behind (the ground is cut to its foot).  A pad of ours that runs on under the
+    the wall between them (owner 2026-12-27, KBIL 45.803721,-108.542116).  The step
+    from one level to the other is ``step`` wide and lies in the wall: one drawn thinner
+    has the rest of it behind (the ground is cut to its foot).  A pad of ours that runs on under the
     wall is the ground of the side it runs further on, and so (``lap``)
     is a pavement that ends in the band of the other (:func:`overhang`); behind the wall the
     ground past it is read (KPHX Terminal 4: the road-level pad ran on 9 m

@@ -1198,7 +1198,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
         FIELD if why.endswith("street") or "between" in why else z,) * 2, meets="airside")
     of = {"contact": [] if "no contact" in why else [kept]}
     g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
-          landings=(), banks=(), bridge_ends=(),
+          landings=(), banks=(), railed=(), uncut=(), bridge_ends=(),
           roads={3} if "road" in why and "up" not in why and not why.endswith("alone") else (),
           retaining=(
               N(poly=shapely.box(39.75, 0.0, 40.25, 8.0)),) * ("model" in why),
@@ -1507,9 +1507,9 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
     met = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (FIELD - moves,) * 2,
                 meets="airside")
     of = {"contact": [met]}
-    g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), between=(), shut=None,
-          on_road=lambda *_s: False, retaining=(), of=lambda *k: of.get(k[0], []),
-          shapes=(s, t, met), placed=(), bridges=(), moving=lambda: (1,))
+    g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
+          between=(), shut=None, on_road=lambda *_s: False, retaining=(),
+          of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(), moving=lambda: (1,))
     dem = Dem()
     dem.z_many = lambda x, y: FIELD + slopes * np.minimum(np.asarray(x, float), 0.0)
     way = OsmWay(-7, "airport_small_roads", ((40.0 + out, -60.0), (40.0 + out, 80.0)), False,
@@ -1534,7 +1534,7 @@ def test_walls_that_end_by_one_another_make_one_line():
     z = (FIELD - 5.0,) * 4
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
-    g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), between=(),
+    g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(), between=(),
           on_road=lambda *_s: False, shut=None,
           retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
@@ -1798,7 +1798,7 @@ def test_a_street_beside_a_slab_takes_the_margin_of_its_pad(why, want):
     line = ((50.0, -20.0), (50.0, 20.0)) if "into" in why else ((-20.0, -1.0), (120.0, -1.0))
     met = Shape("contact", 1, 4, ((0.0, 40.0), (0.0, 45.0)), (
         106.0 if "down" in why else 100.0,) * 2, meets="airside")
-    g = N(outlines=(slab,), landings=(), banks=(), added=frozenset(),
+    g = N(outlines=(slab,), landings=(), banks=(), railed=(), uncut=(), added=frozenset(),
           on_road=lambda _s: False, ground=lambda: [s],
           of=lambda _k: [met], shapes=(s, met), placed=(), bridges=(), moving=lambda: (1,))
     ap = N(osm_ways=(N(id=-1, points=line, tags={"highway": "service"}),),
@@ -2971,6 +2971,19 @@ def test_a_landing_does_not_move_the_ground_it_is_laid_at():
     got = dataclasses.replace(alone, shapes=(*his, laid), added=frozenset({2}))
     assert ground_fit(got, dem, **figures) != want
     assert ground_fit(dataclasses.replace(got, landings=frozenset({2})), dem, **figures) == want
+    # nor a cut under his track, 1 km off, that took part of a pad of ours: KPHX's station
+    # and its yard went up 0.47 m, their south slope with them (33.435610,-112.025308)
+    def far(n, x0, x1):
+        return dataclasses.replace(pad(n, x0, x1), pts=tuple(
+            (x, y + 100.0) for x, y in pad(n, x0, x1).pts))
+    ours = dataclasses.replace(alone, shapes=(*his, far(3, 11.0, 200.0)), added=frozenset({3}))
+    whole = ground_fit(ours, dem, **figures)
+    cut = dataclasses.replace(far(4, 41.0, 200.0), kind="floor", cls="cut", z=(6.0,) * 4)
+    railed = dataclasses.replace(ours, shapes=(*his, far(3, 11.0, 41.0), cut),
+                                 railed=frozenset({3, 4}), uncut=(far(3, 11.0, 200.0),))
+    assert ground_fit(railed, dem, **figures) == whole
+    assert ground_fit(dataclasses.replace(railed, railed=frozenset(), uncut=()), dem,
+                      **figures) != whole
 
 
 def test_a_landing_shifts_no_other_number():

@@ -1169,6 +1169,8 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
         pads=tuple({**p, "n": [m for k in p["n"] for m in (
             [q.n for q in rest[k]] if k in rest else [k])]} for p in ground.pads),
         added=(ground.added - rest.keys()).union(q.n for r in rest.values() for q in r),
+        railed=frozenset(s.n for s in (*new, *(q for r in rest.values() for q in r))),
+        uncut=tuple(pads[k] for k in rest),
         between=ground.between.union(s.key for s in new)), (
         f"authored_track_cut: {sum(s.polygon.area for s in new):.0f} m2 of our ground lie under "
         f"the rail of {len({s.structure for s in new})} complex(es) that came down, between its "

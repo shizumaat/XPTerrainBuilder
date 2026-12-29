@@ -544,7 +544,8 @@ def strip_rows(strip, own, beside, near):
             if (over is not None and over[0] < z - LOWER_M) if here[2] == own else (
                     over is None or over[0] - LOWER_M <= z):
                 continue
-            up = over[0] if over and over[1] == "plan" and over[0] > z + LOWER_M else z + MIN_STEP_M
+            up = over[0] if over and over[1] == "plan" and over[0] > z + LOWER_M else (
+                z + MIN_STEP_M)
             solids, whose = near(p, THICK_M + 1.0)
             off = min((_off_wall(_wall_places(
                 [f for f in _faces(section(solids[whose == k], p, n)) if abs(f[0]) <= THICK_M],
@@ -763,7 +764,8 @@ def layer_lines(layer, top):
                    f"the wall and the step need), no wall {s['bare_m']} m; the upper ground "
                    f"at the gaps: {_by_high(s['by_high'])}")
         out += [f"       @{w['lat']:.6f},{w['lon']:.6f} {w['m']} m of wall: the upper ground "
-                f"ends {w['gap_m']:.2f} m further behind it than it is thick (max {w['gap_max_m']:.2f}), "
+                f"ends {w['gap_m']:.2f} m further behind it than it is thick "
+                f"(max {w['gap_max_m']:.2f}), "
                 f"{w['drop_m']:.1f} m down" for w in s["gaps"][:top]]
         for w in sorted((w for w in s["rows"] if w["fails"]),
                         key=lambda w: -w["hidden_cm"])[:top]:

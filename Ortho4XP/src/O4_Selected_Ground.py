@@ -110,9 +110,9 @@ SAMPLE = 7
 #: about this round, on a lattice at least this fine.
 ROUND_M = 13.0
 ROUND_LATTICE_M = 12.0
-#: ... and in the sharp ground this round: its 1 m data has every tooth of a
-#: rock fin, and ROUND_M would take the fin itself (Smith Rock).
-SHARP_ROUND_M = 8.0
+#: ... and in the sharp ground this round, one lattice step: its 1 m data
+#: follows the real skyline in photos, and more takes real pinnacles.
+SHARP_ROUND_M = 3.0
 #: Beside a road, a pin or the tile's edge the rounding fades out over this.
 ROUND_EASE_M = 45.0
 _WATER = 1 | 2 | 4

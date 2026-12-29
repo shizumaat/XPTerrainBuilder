@@ -317,7 +317,7 @@ def test_the_sharp_grounds_ridges_are_rounded_and_an_airports_are_not(
         numpy.zeros((1, 3, 3)), numpy.zeros(1, int)))
     SELECTED._choose([box], "", "", "", "", 0)
     lost = ridge[100, 100] - seen[0][100, 100]
-    assert 3.0 < lost < 12.0 if sharp else lost == 0.0
+    assert 1.0 < lost < 9.0 if sharp else lost == 0.0
 
 
 def test_weather_wears_what_stands_out_and_fills_nothing():

@@ -1270,7 +1270,7 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
     wall = WallComponent((shapely.box(39.75, 0.0, 40.25, 60.0),), 6.0, "w", 0, top_y=6.0,
                          seat_z=10.0)
     from types import SimpleNamespace as N
-    walls, rows = sides_on_ground((wall,), ground, N(z_many=z_many), 0.5, 1.0)
+    walls, rows = sides_on_ground((wall,), ground, N(z_many=z_many), 0.5)
     (got, m, _xy, top, high, low), = rows
     assert (got, top) == (case, 16.0) and m == pytest.approx(60.0)
     assert high == pytest.approx(hi)
@@ -1279,28 +1279,26 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
     for w in walls:
         assert (w.upper_face.centroid.x > w.lower_face.centroid.x) == (w.height_m > 0)
         assert w.upper.centroid.x > 40.0 > w.lower.centroid.x
-        # (0.5 m thick: the rest of the metre the step takes lies behind it)
-        assert w.poly.bounds[::2] == pytest.approx((39.75, 40.75))
+        assert w.poly.bounds[::2] == pytest.approx((39.75, 40.25))
 
 
-@pytest.mark.parametrize("why, east", [("by its edge", 28.5), ("a level ground", 40.0),
-                                       ("his own", 40.0), ("at its foot", 28.5),
-                                       ("two of ours meet in the wall", 28.5)])
-def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
-    """KPHX Terminal 4: the road-level pad ran on 9 m behind the side walls; it
-    goes on under the wall, so the step is not in front of it.  So does a level drawn in
+@pytest.mark.parametrize("why, holds", [
+    ("by its edge", True), ("a level ground", False), ("his own", False), ("at its foot", True),
+    ("two of ours meet in the wall", True)])
+def test_a_wall_a_pad_of_ours_runs_on_behind_holds_the_upper_level(why, holds):
+    """KPHX Terminal 4: the road-level pad ran on 9 m behind the side walls.  A level drawn in
     two pads that meet inside the wall (33.436200,-112.000876): each alone was the ground
-    of its own side, and the upper level began 1.5 m behind the wall."""
+    of its own side."""
     from types import SimpleNamespace as N
 
     from auto_patch_v2.airport.wall_class import WallComponent
     from auto_patch_v2.geom.authored_ground import Ground, Shape
     from auto_patch_v2.law import Law
-    from auto_patch_v2.planar.author_pads import _at_walls, _pads_ended
+    from auto_patch_v2.planar.author_pads import _at_walls
     end = 27.5 if "foot" in why else 40.0
     s = Shape("pad", 1, 3, ((0.0, 0.0), (end, 0.0), (end, 30.0), (0.0, 30.0)), (10.0,) * 4)
-    shapes, two = (s,), "two" in why
-    if two:
+    shapes = (s,)
+    if "two" in why:
         shapes = tuple(dataclasses.replace(s, n=n, pts=((a, 0.0), (b, 0.0), (b, 30.0), (a, 30.0)))
                        for n, a, b in ((3, 0.0, 28.0), (4, 28.0, 40.0)))
     g = Ground("", "", "", shapes, {}, added=frozenset() if why == "his own" else frozenset({3, 4}),
@@ -1310,11 +1308,7 @@ def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
            osm_ways=(), taxi_nodes={}, taxi_edges=(), authored_ground=g,
            frame=N(transformers=lambda: (None, lambda x, y: (x, y))))
     notes = []
-    got = _pads_ended(dataclasses.replace(
-        g, retaining=_at_walls(g, ap, (), Law.for_airport(ICAO), 0.5, notes)), notes, 0.5, 2.0)
-    assert max(q.polygon.bounds[2] for q in got.ground()) == pytest.approx(east)
-    assert len(got.ground()) == 1 + two
-    assert bool(got.retaining) == (why in ("by its edge", "at its foot") or two)
+    assert bool(_at_walls(g, ap, (), Law.for_airport(ICAO), 0.5, notes)) == holds
     assert "authored_walls" in notes[-1]
 
 
@@ -1422,31 +1416,6 @@ def _walled(shapes, added, walls, ways=()):
 def _box_shape(n, x0, y0, x1, y1, z=(10.0,) * 4, **kw):
     from auto_patch_v2.geom.authored_ground import Shape
     return Shape(kw.pop("kind", "pad"), 1, n, ((x0, y0), (x1, y0), (x1, y1), (x0, y1)), z, **kw)
-
-
-@pytest.mark.parametrize("why", ["a part of the wall", "a thin model on its face", "his own"])
-def test_the_low_side_goes_on_under_the_part_of_a_wall_it_fronts(why):
-    """KPHX Terminal 4's side walls (33.434830,-111.996980): the step is in the
-    wall and none is drawn in front of it, whatever share of the wall is fronted."""
-    walls = [shapely.box(27.5, -1.0, 29.5, 31.0)]
-    if "thin" in why:
-        walls.append(shapely.box(27.4, -1.0, 27.6, 31.0))
-    top = 10.0 if "part" in why else 30.0
-    got, _notes = _walled([_box_shape(3, 0.0, 0.0, 27.5, top)],
-                          () if why == "his own" else {3}, walls)
-    low = shapely.union_all([s.polygon for s in got.ground()])
-    assert shapely.box(0.0, 0.0, 29.5, top).difference(low).area < 0.5
-    assert low.difference(shapely.box(0.0, -1.0, 29.6, top + 1.0)).area < 0.5
-    assert all(z == 10.0 for s in got.ground() for z in s.z)
-
-
-def test_what_a_wall_leaves_of_the_low_level_behind_it_is_the_upper_side_s():
-    """KPHX 33.436240,-111.997500: a garage's slab runs on under the road behind its
-    wall; the sliver left there drew that road 5.6 m down."""
-    got, _notes = _walled([_box_shape(3, 0.0, 0.0, 27.5, 30.0),
-                           _box_shape(4, 32.0, 0.0, 34.0, 8.0)], {3, 4},
-                          [shapely.box(27.5, -1.0, 28.5, 31.0)])
-    assert max(s.polygon.bounds[2] for s in got.ground()) == pytest.approx(28.5)
 
 
 @pytest.mark.parametrize("why, top", [("planted", 10.0), ("a road along it", 13.0),
@@ -3103,13 +3072,13 @@ def test_pavement_drawn_over_a_wall_s_top_ends_at_the_wall():
     def page(east):
         return Pavement("p", "asphalt", (
             (0.0, -9.0), (east, -9.0), (east, 69.0), (0.0, 69.0)), ())
-    out, = short_of_walls((wall,), (page(41.5),), dem, 0.5, 1.0)
+    out, = short_of_walls((wall,), (page(41.5),), dem, 0.5)
     cut = shapely.Polygon(out.outer)
     assert not cut.intersects(shapely.box(40.3, 1.0, 45.0, 59.0))
     assert cut.contains(shapely.box(1.0, -8.0, 39.0, 68.0))
     whole = page(90.0)
-    assert short_of_walls((wall,), (whole,), dem, 0.5, 1.0) == (whole,)
-    assert short_of_walls((), (whole,), dem, 0.5, 1.0) == (whole,)
+    assert short_of_walls((wall,), (whole,), dem, 0.5) == (whole,)
+    assert short_of_walls((), (whole,), dem, 0.5) == (whole,)
 
 
 def test_a_pack_with_nothing_to_stand_builds_and_the_switch_gives_the_old_path(
@@ -3152,7 +3121,7 @@ def test_the_ground_behind_a_wall_stands_over_the_apron_as_solved():
     dem = SimpleNamespace(z_many=lambda x, y: 13.0 + 3.0 * np.clip(
         (np.asarray(x) - 40.0) / 6.0, -1.0, 1.0))
     held, _rows = sides_on_ground((wall,), [SideGround(
-        "airside", shapely.box(0.0, -9.0, 39.5, 69.0))], dem, 0.5, 1.0)
+        "airside", shapely.box(0.0, -9.0, 39.5, 69.0))], dem, 0.5)
     at = {0: (0.0, -9.0), 1: (39.5, -9.0), 2: (39.5, 69.0), 3: (0.0, 69.0), 4: (40.75, 30.0),
           5: (41.5, -5.0), 6: (41.5, 65.0)}
     pm = SimpleNamespace(

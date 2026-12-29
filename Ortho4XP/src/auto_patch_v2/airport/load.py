@@ -878,7 +878,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         if not ground.stated:
             own = law.tables.structures.tunnel.object
             pavements = _sides.short_of_walls(ground.stood, pavements, dem, float(
-                own.shell_rim_ground_m), 0.5 * float(own.wall_face_max_thickness_m))
+                own.shell_rim_ground_m))
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     if any(e.size_source == "global" or e.kind == "taxiway" for e in apt.taxi_edges):
         pack = _dc.replace(pack, taxi_size_stamp=_borrow.size_stamp(

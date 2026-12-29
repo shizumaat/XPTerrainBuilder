@@ -101,8 +101,7 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
         SideGround("airside", p) for p in aircraft_pavement(airport, cells, law, own)[0]] + [
         SideGround("road", p, line=ln) for ln, p in roads if p.area > 0.0]
     dem = (airport if g.stated else on_survey(airport)).dem
-    walls, rows = sides_on_ground(g.stood, ground, dem, level, 0.5 * float(
-        law.tables.structures.tunnel.object.wall_face_max_thickness_m))
+    walls, rows = sides_on_ground(g.stood, ground, dem, level)
     to_ll = airport.frame.transformers()[1]
     total: dict[str, float] = {}
     for case, m, xy, top, hi, lo in rows:
@@ -150,33 +149,16 @@ def _banks_flat(g, airport, law: Law, level: float, notes: list[str]):
     return _dc.replace(g, shapes=tuple(out))
 
 
-def _under(w, line):
-    """The part of the wall ``w`` behind ``line``, a stretch of its lower face."""
-    wide = 2.0 * w.poly.area / w.lower_face.length
-    return line.buffer(wide, cap_style="flat").intersection(w.poly)
-
-
-def _low_at(w, z: float) -> bool:
-    """Whether the level ``z`` is nearer to that at the wall's foot than at its top."""
-    return abs(z - np.mean([t[1] for t in w.top_profile])) >= abs(
-        z - np.mean([t[1] for t in w.foot_profile]))
-
-
 def _pads_ended(g, notes: list[str], level: float, thick: float):
-    """``g`` with its pads of ours ended at the walls that hold ground: a pad
-    stays on the side of a wall whose level is the nearer to its own, the lower
-    one going on under the part of the wall it fronts to its upper face (the step is
-    in the wall, never in front of it), one of ours under it where the ground in front
-    is his.  What is left of a level of the complex (``Ground.levels``) behind the
-    wall it ends at is the upper side's (:func:`_behind_walls`).  And at a road the
-    pack draws lower than the pad (``Ground.limits``): the model stands over the road,
-    not on the ground there
+    """``g`` with its pads of ours ended at a road the pack draws lower than the pad
+    (``Ground.limits``): the model stands over the road, not on the ground there
     (MEASURED KPHX 33.434818,-112.001239: 1.9-2.4 m of ground on the road under
     a pier).  The end of a bridge of its structure more than ``level`` over it holds
     ground too, ``thick`` wide, behind it and between it and the next: what stands
     there is a foot of the bridge, no floor (MEASURED KPHX 33.436260,-111.991679: a
-    pad 1.5 m wide, 6 m down beside the road)."""
-    limits, walls, buried = g.limits(), g.retaining, 0.0
+    pad 1.5 m wide, 6 m down beside the road).  At a wall the map ends it
+    (``object_floor_cells``)."""
+    limits, buried = g.limits(), 0.0
     ends = {k: [e for e in g.bridge_ends if e.structure == k] for k in {
         e.structure for e in g.bridge_ends}}
     over = shapely.STRtree([q.polygon for q in limits])
@@ -186,19 +168,14 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
         if s.n not in g.added or not s.z:
             out.append(s)
             continue
-        z, here = np.mean(s.z), s.polygon.buffer(_SAME_M)
+        z = np.mean(s.z)
         off = [limits[i].polygon for i in over.query(s.polygon, predicate="intersects").tolist()
                if min(limits[i].z2) < z]
         buried += unary_union(off).intersection(s.polygon).area
-        low = [w for w in walls if _low_at(w, z)]
-        off += [shapely.union(w.poly, w.lower) for w in walls if not _low_at(w, z)]
-        # (a thin model on the face of a thicker wall: the wall behind it is no upper side)
-        under = unary_union([_under(w, w.lower_face.intersection(here)) for w in low])
-        off += [w.upper.difference(under) for w in low]
         over_it = [e for e in ends.get(s.structure, ()) if min(e.z) - z > level]
         off += [_below(e, *q) for e in over_it for q in ((thick,), (-_LAP_M, thick))]
         off.append(_between(over_it, thick))
-        cut = under.union(s.polygon).difference(unary_union(off))
+        cut = s.polygon.difference(unary_union(off))
         if foot := [e.line for e in over_it if e.meets == "road"
                     and e.line.dwithin(s.polygon, thick)]:
             # (nor is a corner of it no wider than a wall, left beside the deck: MEASURED
@@ -219,65 +196,11 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
             added.add(out[-1].n)
             for same in (roads, levels):
                 same.update({out[-1].n} if s.n in same else ())
-    out = _behind_walls(out, levels & added, walls, level)
-    for s, q, z in _under_his(out, added, walls, 0.5 * thick):
-        n += 1
-        out.append(Shape("pad", s.structure, n, q, z))
-        added.add(n)
-        roads.update({n} if g.on_road(s) else ())
     if buried:
         notes.append(f"authored_pad_over_road: {buried:.0f} m2 of our pads left to the lower "
                      f"road the pack draws under the model")
     return _dc.replace(g, shapes=tuple(out), added=frozenset(added), roads=frozenset(roads),
                        levels=frozenset(levels))
-
-
-def _under_his(shapes: list, added: _t.Collection[int], walls, step: float) -> list[tuple]:
-    """``(his shape, a plan, its heights)`` of the parts of the walls that his own low
-    ground fronts and nothing of ours (``added``) lies under, where the ``step`` up to
-    the upper side has room there: at his height along the wall's foot."""
-    taken, out = unary_union([s.polygon for s in shapes if s.n in added]), []
-    for s in shapes:
-        if not s.z or s.kind not in ("pad", "floor") or s.derived or s.n in added:
-            continue
-        here = s.polygon.buffer(_SAME_M)
-        for w in walls:
-            front = w.lower_face.intersection(here)
-            if not front.length or not _low_at(w, float(np.mean(
-                    s.at(shapely.get_coordinates(front))))):
-                continue
-            free = _under(w, front).difference(unary_union([taken, s.polygon]))
-            for q in hole_free_parts(free, _SAME_M):
-                if q.buffer(-0.5 * step).is_empty:
-                    continue
-                xy = shapely.get_coordinates(q.exterior)[:-1]
-                foot = shapely.line_interpolate_point(
-                    w.lower_face, shapely.line_locate_point(w.lower_face, shapely.points(xy)))
-                out.append((s, tuple(map(tuple, xy.tolist())),
-                            tuple(s.at(shapely.get_coordinates(foot)).tolist())))
-                taken = taken.union(q)
-    return out
-
-
-def _behind_walls(shapes: list, low: _t.Collection[int], walls, level: float) -> list:
-    """``shapes`` without the pieces of a level of the complex that are left behind the
-    walls it ends at: pads of ours on it (``low``), one against the other, that come to the
-    upper side of such a wall and to no lower side (MEASURED KPHX 33.436240,-111.997500: a
-    garage's slab runs on 10 m under the road behind its wall, and what of it was
-    left there drew the road between it and the apron 5.6 m down)."""
-    k = [i for i, s in enumerate(shapes) if s.n in low]
-    if not k or not walls:
-        return shapes
-    plans, z = [shapes[i].polygon for i in k], [float(np.mean(shapes[i].z)) for i in k]
-    behind, before = set(), set()
-    for side, of in ("upper", behind), ("lower", before):
-        bands = [getattr(w, side) for w in walls]
-        for i, j in shapely.STRtree(bands).query(plans, "dwithin", distance=NEAR_M).T.tolist():
-            if _low_at(walls[j], z[i]):
-                of.add(i)
-    lost = {k[i] for q in _on_one_level(plans, z, level)
-            if not behind.isdisjoint(q) and before.isdisjoint(q) for i in q}
-    return [s for i, s in enumerate(shapes) if i not in lost]
 
 
 def _road_walls(g, roads, lies, thick: float) -> tuple[np.ndarray, ...]:

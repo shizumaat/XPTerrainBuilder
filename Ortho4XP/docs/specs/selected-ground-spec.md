@@ -97,6 +97,9 @@ rock should get it around those cliff edges".
   ground that got no 1 m data kept the 90 m base, which below the falls stood
   94 m over the 10 m data. Not the
   whole 0.1 degree cells: the steep blocks are a tenth of that tile.
+- An airport's own elevation, whatever its class, is laid after all of this. The
+  10 m data stays off a coastline band finer than itself, and both layers off
+  an airport left on the base raster its custom patch was made for.
 - The 1 m cells are the coastline band's own files, holding only the area
   asked for. A source is used only if it can read a part of a cell.
 - Laid into the working raster over the rings, and fitted inside the area like

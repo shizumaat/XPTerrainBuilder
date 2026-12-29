@@ -410,7 +410,10 @@ def ensure(tile, dico_airports):
 
 def _layer(tile, rung, folder, cells, area):
     """``(raster, area)`` of one class of the index: a mosaic of its cells on
-    disk and the EPSG:4326 geometry they hold; ``None`` when there is none."""
+    disk and the EPSG:4326 geometry they hold, off the airports standing on
+    the base raster their custom patch was made for; ``None`` when there is
+    none."""
+    import O4_Custom_Patch_Ground as CUSTOM_GROUND
     import shapely
 
     if not _enabled(tile):
@@ -423,7 +426,8 @@ def _layer(tile, rung, folder, cells, area):
         return None
     raster = LEVEL._approach_ring_layer_vrt(
         tile, {"ring": rung.label, "class_m": rung.resolution_m}, paths)
-    return raster and (raster, shapely.from_wkt(index[area]))
+    return raster and (raster, shapely.from_wkt(index[area]).difference(
+        shapely.union_all(list(CUSTOM_GROUND.left_out(tile).values()))))
 
 
 def sharp_layer(tile):
@@ -433,10 +437,14 @@ def sharp_layer(tile):
 
 
 def looked_layer(tile):
-    """The 10 m data around every steep block, taken or not
-    (:func:`_layer`)."""
-    return _layer(tile, LOOK, FNAMES.approach_ring_directory,
-                  "look_cells", "looked")
+    """The 10 m data around every steep block, taken or not (:func:`_layer`),
+    off a finer coastline band; the airports' own elevation is laid later."""
+    layer = _layer(tile, LOOK, FNAMES.approach_ring_directory,
+                   "look_cells", "looked")
+    finer = layer and LEVEL.is_coastline_mode(
+        getattr(tile, "elevation_level", "auto")
+    ) and LEVEL._coastline_band_finer_footprint(tile, LOOK.resolution_m)
+    return (layer[0], layer[1].difference(finer)) if finer else layer
 
 
 def bake(tile):

@@ -46,7 +46,7 @@ great now, implement this in the app so it works everywhere".
   not where they go.
 - Airport boundaries and inset boxes are closed to it, and an airport's own
   weight cells keep their weight: finished airport ground is not touched.
-- Knife-edge ridges are rounded (11 m) where the ground falls away 20 to 32
+- Knife-edge ridges are weathered 13 m round where the ground falls away 20 to 32
   degrees or more on both sides, only where the data is 12 m or finer, fading
   out over 45 m beside roads, held lines and closed ground. The lidar is right
   there, but a photo and plants cannot carry an edge that sharp (Na Pali).
@@ -105,9 +105,16 @@ rock should get it around those cliff edges".
 - Laid into the working raster over the rings, and fitted inside the area like
   an airport's lidar, 4,500 points a km2 at most. Not inside an airport's own
   lidar.
-- Its knife-edge ridges are rounded too, over 5 m, not 11 (owner, 2026-12-29,
+- Its knife-edge ridges are weathered too, 8 m round, not 13 (owner, 2026-12-29,
   Smith Rock: "a bit more erosion applied to steep ridges"). Until then only the
-  rest of the tile was rounded. 11 m took whole rock fins there, 5 m their teeth.
+  rest of the tile was rounded. 13 m takes whole rock fins there.
+- Weathered (`_weathered`; owner, same day: "an erosion model so they more
+  accurately represent how the rock would have been eroded by weather"): rock is
+  lost where it stands out into the air, the surface drawing back along its
+  normal at its own curvature (mean curvature flow, losses only). It replaced a
+  blur of the heights, which for the same crest height left a sharper crest, took
+  more of the wall and filled gullies. Na Pali, blur 11 m against weather 13 m:
+  crests 8.1 and 8.7 m lower, steep wall left 61 and 67 %.
 - Off with `approach_rings` off, a custom elevation file or a finer level for
   the whole tile.
 

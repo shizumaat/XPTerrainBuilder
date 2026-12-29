@@ -317,7 +317,24 @@ def test_the_sharp_grounds_ridges_are_rounded_and_an_airports_are_not(
         numpy.zeros((1, 3, 3)), numpy.zeros(1, int)))
     SELECTED._choose([box], "", "", "", "", 0)
     lost = ridge[100, 100] - seen[0][100, 100]
-    assert 3.0 < lost < 9.0 if sharp else lost == 0.0
+    assert 3.0 < lost < 12.0 if sharp else lost == 0.0
+
+
+def test_weather_wears_what_stands_out_and_fills_nothing():
+    """A rock fin with a gully beside it: the crest is worn round, the walls
+    and the gully's floor stay."""
+    across = numpy.arange(200) * 3.0
+    ground = numpy.interp(across, (0, 270, 290, 310, 330, 420, 450, 480, 600),
+                          (0, 0, 80, 80, 0, 0, -30, 0, 0))
+    z = numpy.tile(ground, (60, 1))
+    worn = SELECTED._weathered(z, 3.0, 8.0, 1.0)[30]
+    assert (worn <= ground + 1e-9).all()
+    assert worn[150] == pytest.approx(-30.0)
+    assert worn[100] == pytest.approx(80.0, abs=2.0)
+    assert ground[97] - worn[97] > 1.0                      # its edge is round
+    steep = [numpy.abs(numpy.diff(g))[:115].max() for g in (ground, worn)]
+    assert steep[1] > 0.85 * steep[0]
+    assert (SELECTED._weathered(z, 3.0, 8.0, 0.0) == z).all()
 
 
 def test_a_road_on_a_ridge_keeps_its_ground():

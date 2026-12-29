@@ -34,8 +34,8 @@ gentle ground alone.  The ground may be missed by :data:`NEAR_MISS_M` beside
 an airport and by :data:`TILE_MISS_M` far from one.  Inside an airport's
 boundary and an inset's box nothing of this applies.  Where the data is fine
 enough to draw a knife edge, a ridge that falls away steeply on BOTH sides is
-rounded (:func:`_rounded`): a cliff's edge falls away on one side only and
-stays sharp.  The SHARP GROUND (:mod:`O4_Sharp_Ground`) is fitted to its own
+rounded as weather does it (:func:`_rounded`): a cliff's edge falls away on
+one side only and stays sharp.  The SHARP GROUND (:mod:`O4_Sharp_Ground`) is fitted to its own
 1 m data as an airport's box is, inside its area only, its ridges rounded less.
 """
 
@@ -106,13 +106,13 @@ TILE_PAD_M = 200.0
 TILE_SHARE = 0.9
 #: Every so many-th block tells the tolerance that affords.
 SAMPLE = 7
-#: A knife-edge ridge's heights are smoothed over ROUND_M, on a lattice at
-#: least this fine.
-ROUND_M = 11.0
-#: ... and in the sharp ground over this: its 1 m data has every tooth of a
-#: rock fin, and ROUND_M would take the fin itself (Smith Rock).
-SHARP_ROUND_M = 5.0
+#: A knife-edge ridge is weathered (:func:`_weathered`) until its edges are
+#: about this round, on a lattice at least this fine.
+ROUND_M = 13.0
 ROUND_LATTICE_M = 12.0
+#: ... and in the sharp ground this round: its 1 m data has every tooth of a
+#: rock fin, and ROUND_M would take the fin itself (Smith Rock).
+SHARP_ROUND_M = 8.0
 #: Beside a road, a pin or the tile's edge the rounding fades out over this.
 ROUND_EASE_M = 45.0
 _WATER = 1 | 2 | 4
@@ -344,9 +344,36 @@ def plan_tile(tile, weight_array, insets):
     return boxes
 
 
-def _rounded(box, raster, kept, over_m=ROUND_M):
-    """``raster`` with its knife-edge ridges rounded over ``over_m`` (module
-    doc); as it is on and beside ``kept`` ground and along the tile's edge."""
+def _weathered(z, lattice, radius_m, share):
+    """``z`` after weather has worn it, ``share`` (0 to 1) of it at a point:
+    rock is lost where it stands out into the air, the faster the more, so
+    the surface draws back along its normal at its own curvature.  Walls
+    stay steep, gullies are not filled, and an edge ends about ``radius_m``
+    round."""
+    lasts = radius_m ** 2 / 2.0
+    steps = int(numpy.ceil(lasts / (0.2 * lattice ** 2)))
+    z = z.astype(numpy.float64)
+    for _step in range(steps):
+        p = numpy.pad(z, 1, mode="edge")
+        (north, south) = (p[:-2, 1:-1], p[2:, 1:-1])
+        (west, east) = (p[1:-1, :-2], p[1:-1, 2:])
+        (x, y) = ((east - west) / (2 * lattice), (south - north) / (2 * lattice))
+        xx = (east - 2 * z + west) / lattice ** 2
+        yy = (south - 2 * z + north) / lattice ** 2
+        xy = (p[2:, 2:] - p[2:, :-2] - p[:-2, 2:] + p[:-2, :-2]) / (
+            4 * lattice ** 2)
+        area = 1.0 + x * x + y * y
+        lost = -((1 + y * y) * xx - 2 * x * y * xy + (1 + x * x) * yy) / area
+        # a point thinner than the lattice is as sharp as the lattice shows
+        z -= lasts / steps * share * numpy.clip(
+            lost, 0.0, 2.0 / lattice * numpy.sqrt(area))
+    return z
+
+
+def _rounded(box, raster, kept, radius_m=ROUND_M):
+    """``raster`` with its knife-edge ridges weathered ``radius_m`` round
+    (module doc); as it is on and beside ``kept`` ground and along the tile's
+    edge."""
     from scipy.ndimage import distance_transform_edt, gaussian_filter
 
     lattice = box.lattice
@@ -371,7 +398,7 @@ def _rounded(box, raster, kept, over_m=ROUND_M):
             return
         ridge = numpy.minimum(1.3 * gaussian_filter(ridge, 10.0 / lattice),
                               1.0) * share[padded]
-        done = z + ridge * (gaussian_filter(z, over_m / lattice) - z)
+        done = _weathered(z, lattice, radius_m, ridge)
         out[core] = done[tuple(
             slice(s.start - p.start, s.stop - p.start)
             for (s, p) in zip(core, padded, strict=True))]

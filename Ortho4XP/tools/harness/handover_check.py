@@ -842,6 +842,9 @@ def _read_json(path):
 
 
 def main(argv=None):
+    # the console is UTF-8 before anything prints (#171, #125)
+    import O4_Console_Encoding as _o4console
+    _o4console.configure_console_streams()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("icao")
     ap.add_argument("--tile", nargs=3, action="append", required=True,

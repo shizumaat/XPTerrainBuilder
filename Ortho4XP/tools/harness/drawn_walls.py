@@ -721,6 +721,9 @@ def _patch_ground(patch, lat, lon, r):
 
 
 def main(argv=None):
+    # the console is UTF-8 before anything prints (#171, #125)
+    import O4_Console_Encoding as _o4console
+    _o4console.configure_console_streams()
     import O4_File_Names as FNAMES
     ap = argparse.ArgumentParser(description="the wall-face layer alone (module doc)")
     ap.add_argument("ground", nargs="?", help="a tile's DSF or an emitted patch")

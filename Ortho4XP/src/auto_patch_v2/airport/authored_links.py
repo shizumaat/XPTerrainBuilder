@@ -1505,6 +1505,7 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
             mine = _undersides.floor_pads([(shapely.transform(q, to), h if not np.ndim(
                 h) else np.dstack([to(h[..., :2].reshape(-1, 2)).reshape(-1, 3, 2), h[..., 2]]))
                 for q, h in floors], np.c_[to(feet), feet[:, 2]], float(
+                    pad.low_level_min_step_m), float(
                     law.tables.structures.walled_plate.under_clearance_m))
         else:
             mine = said

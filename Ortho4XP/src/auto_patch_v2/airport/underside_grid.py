@@ -245,16 +245,16 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
 
 
 def floor_pads(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], feet: np.ndarray,
-               under: float) -> list[Shape]:
+               storey: float, under: float) -> list[Shape]:
     """The ``floors`` of :func:`floors_of`, laid out, as pads (of no structure yet): each
     at its level, and at its corners no lower than the ``feet`` ``(east, north, height)``;
-    a ramp at the height of its own triangles, up to the walls beside it.  A floor off the
-    model's zero is drawn over our ground, which stays ``under`` it; at the zero the model
-    stands on our ground, and would go down with it (MEASURED KMSO 46.919846,-114.084908:
-    slab and ground at one height, each showing through the other)."""
+    a ramp at the height of its own triangles, up to the walls beside it.  Our
+    ground stays ``under`` such a ramp and a floor over a ``storey`` down (MEASURED KMSO
+    46.919846,-114.084908: slab and ground at one height, each showing through the other);
+    nearer the zero a floor meets the aprons, which would go down with it (KBIL's docks)."""
     out = []
     for plan, h in floors:
-        if np.ndim(h) or abs(h) > ON_LEVEL_M:
+        if np.ndim(h) or h < -storey:
             h = h - (np.array([0.0, 0.0, under]) if np.ndim(h) else under)
         if np.ndim(h):
             for p in hole_free_parts(plan, _SPECK_M2):

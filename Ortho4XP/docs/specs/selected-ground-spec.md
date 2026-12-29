@@ -105,6 +105,9 @@ rock should get it around those cliff edges".
 - Laid into the working raster over the rings, and fitted inside the area like
   an airport's lidar, 4,500 points a km2 at most. Not inside an airport's own
   lidar.
+- Its knife-edge ridges are rounded too, over 5 m, not 11 (owner, 2026-12-29,
+  Smith Rock: "a bit more erosion applied to steep ridges"). Until then only the
+  rest of the tile was rounded. 11 m took whole rock fins there, 5 m their teeth.
 - Off with `approach_rings` off, a custom elevation file or a finer level for
   the whole tile.
 

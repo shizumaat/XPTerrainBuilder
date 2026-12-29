@@ -269,15 +269,16 @@ def test_a_skirt_keeps_clear_of_a_retaining_wall():
 
 # ── a pad's kerb (with_pad_kerbs) ───────────────────────────────────────
 
-def _pad_on_apron(west: float, added: bool = True):
-    """An apron round a 20 m square pad of level 5, its west rim at ``west``."""
+def _pad_on_apron(west: float, added: bool = True,
+                  pad=((0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0))):
+    """An apron round a pad (a 20 m square) of level 5, its west rim at ``west``."""
     apron = [(-50.0, -50.0), (70.0, -50.0), (70.0, 70.0), (-50.0, 70.0)]
-    pad = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)]
+    of_pad = tuple(range(4, 4 + len(pad)))
     verts = tuple(SurfaceVertex(i, _ll(*p), z) for i, (p, z) in enumerate(
         [(p, 5.0) for p in apron] + [(p, west if p[0] == 0.0 else 5.0) for p in pad]))
-    faces = (SurfaceFace(0, "apron", "a", (0, 1, 2, 3), ((4, 5, 6, 7),), "airside"),
-             SurfaceFace(1, "object_pad", "object_floor:ag2.9", (4, 5, 6, 7), (), "airside"))
-    shape = Shape("pad", 2, 9, tuple(pad), (4.0,) * 4)
+    faces = (SurfaceFace(0, "apron", "a", (0, 1, 2, 3), (of_pad,), "airside"),
+             SurfaceFace(1, "object_pad", "object_floor:ag2.9", of_pad, (), "airside"))
+    shape = Shape("pad", 2, 9, tuple(pad), (4.0,) * len(pad))
     planar = NS(authored_ground=NS(shapes=(shape,), added=frozenset({9} if added else ())),
                 authored_shift={2: 1.0})
     return GradedSurface("ZZZZ", "faa", (0.0, 0.0), "", 11, verts, faces, (), {}), planar
@@ -297,6 +298,19 @@ def test_a_pad_over_its_pavement_is_flat_to_a_kerb_inside_its_edge():
     assert "object_floor:ag2.9 0.70 m" in said[0]
     body, _ways, _nodes = render_patch_body(out, LAW)
     assert body.count("v='pad_kerb'") == 1 and body.count("v='object_floor:ag2.9'") == 2
+
+
+def test_a_kerb_never_runs_back_over_itself_in_a_neck_two_insets_wide():
+    """KBDN 44.0969,-121.2025: the tile dropped six such rings of one pad."""
+    from shapely.geometry import Polygon
+    w = 2.0 * float(LAW.tables.emit.identity.min_distinct_spacing_m) + 2e-6
+    s, planar = _pad_on_apron(4.0, pad=(
+        (0.0, 0.0), (8.0, 0.0), (8.0, 3.7), (12.0, 3.7), (12.0, 0.0), (20.0, 0.0),
+        (20.0, 9.0), (12.0, 9.0), (12.0, 3.7 + w), (8.0, 3.7 + w), (8.0, 9.0), (0.0, 9.0)))
+    out = with_pad_kerbs(s, planar, _airport(lambda x, y: 0.0), LAW, lambda _ln: None)
+    at = {v.id: tuple(round(c, 5) for c in _xy(v.ll)) for v in out.vertices}
+    rings = [Polygon([at[v] for v in k.vertices]) for k in out.breaklines]
+    assert len(rings) == 2 and all(r.is_valid and r.area > 50.0 for r in rings)
 
 
 @pytest.mark.parametrize("west, added", [(4.8, True), (6.0, True), (4.3, False)])

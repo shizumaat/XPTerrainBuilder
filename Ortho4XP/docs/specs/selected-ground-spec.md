@@ -91,10 +91,12 @@ rock should get it around those cliff edges".
   it at 10 m, more cliffs next to it. No block that had a place loses it.
 - The 10 m data read to pick them goes into the working raster over the rings, in
   and 300 m around every steep block, taken or not, handing back over those
-  300 m; the mesh reads it at 10 m. Until 2026-12-29 it was only looked at:
+  300 m. The mesh's points may gather there on a 10 m lattice, but it adds none:
+  counted in the weights that say how many points a tile has, it took the
+  Portland tile from 3.82 M triangles to 5.5 M. Until 2026-12-29 it was only looked at:
   ground that got no 1 m data kept the 90 m base, which below the falls stood
-  94 m over the 10 m data. Not the whole 0.1 degree cells: on the Portland tile
-  that took 5.21 M triangles against 3.82 M.
+  94 m over the 10 m data. Not the
+  whole 0.1 degree cells: the steep blocks are a tenth of that tile.
 - The 1 m cells are the coastline band's own files, holding only the area
   asked for. A source is used only if it can read a part of a cell.
 - Laid into the working raster over the rings, and fitted inside the area like

@@ -78,22 +78,17 @@ def _finer_data_boxes(tile):
 
 def _ring_regions(tile):
     """``[(region, posting_m)]`` of the approach rings: each ring's reach
-    around the airports with an inset, at the ring's own class; and the rough
-    cells the sharp ground was looked for in."""
+    around the airports with an inset, at the ring's own class."""
     import O4_Elevation_Level as ELEVATION_LEVEL
     import O4_File_Names as FNAMES
-    import O4_Sharp_Ground as SHARP
     from shapely import wkt
-
-    looked = SHARP.looked_layer(tile)
-    rough = [] if looked is None else [(looked[1], SHARP.LOOK.resolution_m)]
 
     with open(FNAMES.apt_file(tile), "rb") as handle:
         dico_airports = pickle.load(handle)
     plan = ELEVATION_LEVEL.resolve_approach_ring_plan(tile, dico_airports)
     if plan is None:
-        return rough
-    return rough + [(wkt.loads(plan["regions"]["R%d" % index]), rung.resolution_m)
+        return []
+    return [(wkt.loads(plan["regions"]["R%d" % index]), rung.resolution_m)
             for (index, rung)
             in enumerate(ELEVATION_LEVEL.approach_rung_ladder(), start=1)]
 
@@ -125,15 +120,21 @@ def _grid_m(tile):
 
 def finest_posting_m(tile):
     """The posting (m) the ground's data carries in every weight cell, never
-    finer than the working grid's."""
+    finer than the working grid's.  The 10 m data round the steep blocks
+    counts here and not in :func:`apply_data_posting_weights`: those weights
+    say how many points the tile has, this where they may go."""
+    import O4_Sharp_Ground as SHARP
+
     factor = int(getattr(tile, "working_grid_factor", 1) or 1)
     grid_m = _grid_m(tile)
     if factor <= 1:
         return numpy.full((WEIGHT_CELLS, WEIGHT_CELLS), grid_m,
                           dtype=numpy.float32)
+    looked = SHARP.looked_layer(tile)
+    steep = [] if looked is None else [(looked[1], SHARP.LOOK.resolution_m)]
     return numpy.maximum(_posting_cells(
-        tile, grid_m * factor, _finer_data_boxes(tile), _ring_regions(tile)),
-        numpy.float32(grid_m))
+        tile, grid_m * factor, _finer_data_boxes(tile),
+        _ring_regions(tile) + steep), numpy.float32(grid_m))
 
 
 def _posting_multiplier(tile, grid_m, base_m, boxes, regions=()):

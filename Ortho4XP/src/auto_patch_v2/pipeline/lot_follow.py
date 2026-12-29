@@ -41,8 +41,9 @@ none of them (airside is king; MEASURED EKVG with the datum in stage 2:
 ``building4`` landing collars 0.41 m).
 
 WHERE THE PACK STATES NO HEIGHTS (``Ground.stated``) such a vertex IS its ground:
-the airport's own survey there, brought into the cap window its constants leave it, and
-is not solved (:func:`_on_survey`).  In the solve the ground was the weakest of some 25
+the airport's own survey there, brought into the window its constants leave it where a
+lot may climb as steeply as a service road, and is not solved (:func:`_on_survey`).
+In the solve the ground was the weakest of some 25
 row families: MEASURED KBIL, 1,038 of 3,613 followers over 0.3 m off the survey with no
 row binding them, the lots at the terminal front 1.1 m under it.  Between two followers
 the survey decides, not their caps: it steps at walls and banks.
@@ -60,9 +61,9 @@ import numpy as np
 
 from ..airport.dem import on_survey
 from ..constraints.agp_level import hung
-from ..law.tables import family
+from ..law.tables import family, role_cap
 from ..model.constraints import ConstraintSet, Linear, Source
-from ..model.lot_ground import lot_follower_vertices
+from ..model.lot_ground import LOT_DATUM_ROLE, lot_follower_vertices
 from ..model.planar import PlanarMap, face_vertex_set
 from ..model.platform import stage_air_vertices
 from ..model.structures import structure_said, with_structures_moved
@@ -170,10 +171,17 @@ def with_buildings(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float], law:
                               None if own is airport else own.dem.survey_at)
 
 
-def _on_survey(pm: PlanarMap, survey, win: _t.Mapping[int, tuple[float, float]],
-               ground: _t.AbstractSet[int]) -> tuple[dict[int, float], dict]:
+def _on_survey(pm: PlanarMap, cs: ConstraintSet, fixed: _t.Mapping[int, float],
+               free: _t.AbstractSet[int], ground: _t.AbstractSet[int], survey, law: _t.Any
+               ) -> tuple[dict[int, float], dict]:
     """``({vertex: level}, report)`` of the ``ground`` followers ``survey``
-    (``airport/dem.InsetSurvey``) covers: its height there within ``win``."""
+    (``airport/dem.InsetSurvey``) covers: its height there within its cap window, a cap
+    of the lot's or more at the service road's (the ground is real, the window only keeps
+    it from tearing off what is fixed.  MEASURED KBIL 45.803758,-108.535071: it climbs
+    10.3 % from the apron to the lot over the wall, which 5 % held half a metre low)."""
+    lot, road = (role_cap(law, r).longitudinal for r in (LOT_DATUM_ROLE, "service_road"))
+    win = _cap_windows(_dc.replace(cs, diffs=tuple(
+        _dc.replace(d, cap=road) if lot <= d.cap < road else d for d in cs.diffs)), fixed, free)
     ids = sorted(ground)
     own = survey.z_many(*np.array([pm.vertices[v].xy for v in ids], float).reshape(-1, 2).T)
     at = {v: float(s) for v, s in zip(ids, own, strict=True) if np.isfinite(s)}
@@ -220,14 +228,13 @@ def lot_follow_rewrite(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
         if not free:
             return None
     kept, dropped = late_constraints(cs, fixed)
-    win = _cap_windows(kept, fixed, free)
     said: dict = {}
     if survey is not None and ground & free:
-        took, said = _on_survey(pm, survey, win, ground & free)
+        took, said = _on_survey(pm, kept, fixed, free, ground & free, survey, law)
         fixed.update(took)
         free, ground = free - took.keys(), ground - took.keys()
         kept, dropped = late_constraints(cs, fixed)
-        win = _cap_windows(kept, fixed, free)
+    win = _cap_windows(kept, fixed, free)
     rows, clamped = [], 0
     for v, q in sorted(level.items()):
         lo, hi = win[v]

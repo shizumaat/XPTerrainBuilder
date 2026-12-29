@@ -3296,12 +3296,13 @@ def _two_levels(walls, high=((20.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0, 20.0
                         retaining=(), walls=walls)
     s = [Shape("pad", 1, n, q, (z,) * len(q)) for n, q, z in ((1, low, 0.0), (2, high, 5.0))]
     plans = [(q, 0, q.polygon) for q in s]
-    at = None if walls is None else _AtWalls(g, Law.for_airport(ICAO), 33.4, shapely.Polygon())
+    at = None if walls is None else _AtWalls(g, Law.for_airport(ICAO), 33.4, shapely.Polygon(),
+                                             plans)
     step, other = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, None, at)
     assert other.is_empty
     (a, _k, p), (b, _k, q) = plans
     assert (a.at([(19.0, 9.0)])[0], b.at([(18.5, 9.0)])[0]) == (0.0, 5.0)
-    return p.difference(step), step, q
+    return shapely.set_precision(p.difference(step), 0.001), step, q
 
 
 @pytest.mark.parametrize("face", [17.9, 18.7, 19.6, 20.0, 20.3, 21.2])

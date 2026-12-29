@@ -456,7 +456,8 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
 
 
 def strip_faces(ring: _t.Sequence, upper: _t.Sequence, lower: _t.Callable, tris, s: float,
-                step_m: float, thick_m: float, rise_m: float, reach_m: float | None = None
+                step_m: float, thick_m: float, rise_m: float, reach_m: float | None = None,
+                foot_m: float = math.inf
                 ) -> tuple[list[CutFace], list[tuple]]:
     """``(the walls along the ground left open between two levels, per station the way from
     that ground to its wall)``: ``ring`` its outline
@@ -464,7 +465,8 @@ def strip_faces(ring: _t.Sequence, upper: _t.Sequence, lower: _t.Callable, tris,
     level there (``None``: the lower one's own edge), ``lower`` that one's height beside a
     point; ``tris`` the upright faces the models draw (``geom/cut_faces``), looked for
     half a wall ``thick_m`` and a lattice step either way (``reach_m``: this far; a level
-    drawn on past its wall ends a wall's whole thickness behind it).  A wall goes on past the end of
+    drawn on past its wall ends a wall's whole thickness behind it), its foot ``foot_m`` over the
+    lower level at most.  A wall goes on past the end of
     the edge it was found from as far as it is drawn, up to ``thick_m`` (MEASURED KPHX
     33.436054,-112.003471: the open ground turned off in front of it)."""
     hits: list = []
@@ -479,7 +481,7 @@ def strip_faces(ring: _t.Sequence, upper: _t.Sequence, lower: _t.Callable, tris,
             low = lower(p)
             if high - low > rise_m:
                 got = shown_face(tris, p, np.array([b[1] - a[1], a[0] - b[0]]) / size, low, high,
-                                 reach)
+                                 reach, foot_m)
         hits.append(got and FaceHit(t, k, got[0], got[0], *got[1:], 0.0, 0.0))
         if got:
             ways.append((tuple(p), got[0]))

@@ -813,7 +813,7 @@ class _Weld(RingJogs, RimOffFloor):
         """No ring the cut touched is left folded: what was inserted into one
         that is goes, then its moves, each named.  The rings folded even so."""
         left = []
-        keys = {*own, *(k for i in place for k in self.carriers[i])} | {
+        keys = {*own, *(k for i in place for k in self.carriers.get(i, ()))} | {
             k for new in self.extra.values() for i in new for k in self.carriers.get(i, ())}
         for key in sorted(keys):
             while not self._simple(self.seqs[key], key, True):

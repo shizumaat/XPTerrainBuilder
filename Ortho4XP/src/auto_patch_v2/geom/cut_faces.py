@@ -328,12 +328,14 @@ def _skin(sec: _Section, columns, head: float, mid: float, depth_m: float, cap: 
         and nxt[0] - head <= depth_m + TOUCH_M else (cap, -math.inf)
 
 
-def shown_face(tris: _CutTriangles, p, n, low: float, high: float, reach: float
+def shown_face(tris: _CutTriangles, p, n, low: float, high: float, reach: float,
+               foot_m: float = math.inf
                ) -> "tuple[XY, float, XY, tuple[XY, ...]] | None":
     """The wall a step from ``low`` up to ``high`` at the plan point ``p`` stands at, as
     whoever stands below sees it (``n`` points up the step): ``(foot, lean, tangent,
     span)`` of :class:`FaceHit`.  Of the faces drawn toward the low side within ``reach``
-    it is the nearest that covers nearly as much of the step as any, and at least half."""
+    it is the nearest that covers nearly as much of the step as any, and at least half;
+    one with its foot over ``low`` + ``foot_m`` is the front of a floor above."""
     sec = tris.section(p, n, -reach, reach, high)
     k = np.flatnonzero(sec.wall & (sec.out < 0.0) & (np.abs(sec.segs[:, 0, 0]) <= reach)
                        & (sec.segs[:, 1, 1] > low + TOUCH_M) & (sec.segs[:, 0, 1] < high - TOUCH_M))
@@ -346,7 +348,10 @@ def shown_face(tris: _CutTriangles, p, n, low: float, high: float, reach: float
         for a, b in sorted(sec.segs[col, :, 1].tolist()):
             covers += max(0.0, min(b, high) - max(a, top))
             top = max(top, min(b, high))
-        faces.append((covers, col))
+        if sec.segs[col, 0, 1].min() <= low + foot_m:
+            faces.append((covers, col))
+    if not faces:
+        return None
     most = max(c for c, _col in faces)
     if most < 0.5 * (high - low):
         return None

@@ -51,9 +51,9 @@ from ..airport.runway_strip import strip_band
 from ..classify.pad_cut_corridor import is_covered
 from ..classify.roles import Cell
 from ..classify.rules import load_rules
+from ..geom import cut_faces as _cut_faces
 from ..geom import cut_lines as _cut_lines
 from ..geom.authored_ground import NEAR_M, PAD_ROLE, ROLE_OF, STEP_M, ground_fit, on_triangles
-from ..geom.cut_faces import _CutTriangles
 from ..geom.dsf_cell import cell_diagonal_m
 from ..geom.fixed_overlay import OVERLAY_GRID_M, fixed_difference
 from ..geom.parts import areal_part, densified_parts, line_parts, polygon_parts_with_area
@@ -206,9 +206,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     near = shapely.STRtree([s.polygon for s in shapes])
     # (MEASURED KPHX 33.43140,-112.03660: a ramp out of the cut under the freeway up
     # to a plain he drew 7.6 m over the ground, and the road through it over the hump)
-    climbs, lies = g.out_of_cuts(), {}
-    if climbs:
-        lies = lies_over(airport, g, law)
+    climbs, lies = g.out_of_cuts(), lies_over(airport, g, law)
     for i, s in enumerate(shapes):
         p = g.own(s)
         if s.n in climbs:
@@ -243,13 +241,12 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     walls = None if deriving() or not g.walls or not len(g.walls[0]) else _AtWalls(
         g, law, float(airport.frame.origin[0]), unary_union([
             p for p, c in zip(polys, cells, strict=True) if c.role not in ROAD_ROLES
-            and role_side(law, c.role) == "airside"]).difference(his))
+            and role_side(law, c.role) == "airside"]).difference(his), plans,
+        lambda s, xy: airport.dem.z_many(*xy.T) - lies.get(s.structure, 0.0))
     inside = _steps(g, plans, band, float(
         law.tables.emit.identity.min_distinct_spacing_m) * 2.0 ** 0.5, level, notes, to_ll,
         _storey_edges(airport, g, plans, (paved, street), law, band, notes, to_ll, walls), walls)
-    if walls is not None:
-        own = unary_union([q for _s, _k, q in plans])
-        cells, polys = _up_to_walls(cells, polys, walls.behind, own, law, notes, to_ll)
+    own = unary_union([q for _s, _k, q in plans])
     inside = [areal_part(v.difference(through)) for v in inside]
     # a wall holds its own line where the author's ground is at its foot; where
     # ours is, his edge has no contact (MEASURED KDFW: an apron tip took the
@@ -306,7 +303,8 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     # a wall with our ground at its foot: the band is ours, outside his face
     at = shapely.STRtree([q for _s, _k, q in plans])
     sides = unary_union([q for _s, q in beside_road])
-    taken = unary_union([own, off_runway, decks, through, sides])
+    taken = unary_union([own, off_runway, decks, through, sides,
+                         *(walls.behind if walls is not None else ())])
     foot = [areal_part(fixed_difference(s.low_strip(band), taken)) for s in g.of("wall")]
     beside = [at.query_nearest(s.line.interpolate(0.5, normalized=True), max_distance=band)
               for s in g.of("wall")]
@@ -337,6 +335,8 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
                           letters.get(ref), role_side(law, role), "structure", {}))
     out, n_cut = knife_cells(cells, polys, knife, law, _RUNWAY_FAMILY, cut_pads=True,
                              mark=MARK, new_cells=fresh)
+    if walls is not None and walls.behind:
+        out = _up_to_walls(out, walls.behind, law, notes)
     notes.append(f"{len(plans)} face(s) of {len(g.ground())} pad(s) and floor(s), "
                  f"{len(bridges)} bridge(s): {own.area:.0f} m2 of ground, {n_cut} cell(s) cut")
     cl = _dc.replace(classification, cells=tuple(out),
@@ -677,15 +677,22 @@ class _AtWalls:
     side of the wall the two were drawn to meet on.  Aircraft pavement keeps the ground it
     has (``still``)."""
 
-    def __init__(self, g, law, lat: float, still):
+    def __init__(self, g, law, lat: float, still, plans, survey=None):
         ident, ob = law.tables.emit.identity, law.tables.structures.tunnel.object
         self.s, self.step = cell_diagonal_m(lat), float(ident.min_distinct_spacing_m)
         self.thick = float(ob.wall_face_max_thickness_m)
+        self.near = 0.5 * self.thick + self.step / 2.0 ** 0.5
         self.reach = self.thick + self.step / 2.0 ** 0.5
-        self.tris = _CutTriangles(g.walls[0], float(
+        self.level = float(ob.shell_rim_ground_m)
+        self.foot = float(law.tables.structures.outline_groups.wall_min_h_m)
+        self.tris = _cut_faces._CutTriangles(g.walls[0], float(
             law.tables.structures.walled_plate.wall_normal_y_max))
-        self.still = still
-        #: ``(low face, high face or None, along their edge, the step, what lies behind it, before it)``
+        self.still, self.plans = still, plans
+        #: the survey round points as a structure's own heights read it
+        self.survey = survey
+        self.tree = shapely.STRtree([q for _s, _k, q in plans])
+        #: ``(low face, high face or None, along their edge, the low side of it, the step,
+        #: what lies behind it, before it)``
         self.moves: list[tuple] = []
         #: behind the walls our own cells stand over
         self.behind: list = []
@@ -705,24 +712,66 @@ class _AtWalls:
     def _both(a, b):
         return areal_part(shapely.intersection(a, b, grid_size=OVERLAY_GRID_M))
 
-    def meet(self, i: int, j: "int | None", p, run, low, up) -> list:
-        """Face ``i`` (``p``, at heights ``low``) under face ``j`` (``None``: our cells), at
-        ``up`` along ``run``: the step at the walls there; what of ``run`` has no wall."""
+    def over(self, s, xy) -> np.ndarray:
+        """What stands over the lower side of the wall ``s`` he states: its top, or the ground
+        behind it (MEASURED KPHX 33.435813,-112.024499: the top at the floor, the ground 6 m up)."""
+        xy = np.asarray(xy, float)
+        turn = np.arange(8) * np.pi / 4.0
+        ring = self.reach * np.column_stack([np.cos(turn), np.sin(turn)])
+        return s.at(xy) if self.survey is None else np.maximum(s.at(xy), np.max(
+            [self.survey(s, xy + q) for q in ring], axis=0))
+
+    def _low(self, k: int, at, z: float) -> bool:
+        """Is face ``k`` at the point ``at`` on the lower level ``z`` too?"""
+        return float(self.plans[k][0].at(at.coords)[0]) <= z + self.level
+
+    def _solid(self, run, line, low, up) -> bool:
+        """Is what stands between ``line`` and the edge ``run`` behind it one solid, thick
+        enough to hold the whole step where it is?"""
+        seen = []
+        for d in np.arange(0.5, run.length, 1.0):
+            at = run.interpolate(d)
+            if line.distance(at) > self.reach + self.step:
+                continue
+            a, b = (np.array(run.interpolate(d + e).coords[0]) for e in (-0.1, 0.1))
+            n = np.array([a[1] - b[1], b[0] - a[0]]) / np.hypot(*(b - a))   # (to the low side)
+            xy = np.array(at.coords)
+            seen.append(line.distance(at) >= 2.0 * self.step and _cut_faces.shown_face(
+                self.tris, xy[0], n, float(low(xy)[0]), float(up(xy)[0]), self.step) is not None)
+        return 2 * sum(seen) > len(seen)
+
+    def meet(self, i: int, j: "int | None", run, up) -> list:
+        """Face ``i`` of the plans under face ``j`` (``None``: our cells), at ``up`` along
+        their edge ``run``: the step at the walls there; what of ``run`` has no wall."""
         ring = list(run.coords)             # (less where one edge turns round the other's corner)
         while len(ring) > 2 and np.hypot(*np.subtract(ring[0], ring[1])) <= 2.0 * _SAME_M:
             del ring[0]
         while len(ring) > 2 and np.hypot(*np.subtract(ring[-1], ring[-2])) <= 2.0 * _SAME_M:
             del ring[-1]
-        run = shapely.LineString(ring)
+        run, (s, _k, p) = shapely.LineString(ring), self.plans[i]
         if self._side(run, _SAME_M).intersection(p).area < self._side(
                 run, -_SAME_M).intersection(p).area:
             run = run.reverse()             # (the walls' own reading: the low side on the left)
+        # (between two pieces of the lower level no wall is looked for, and none stands there
+        # but where the further one leaves the map no room for its own)
+        mid = run.interpolate(0.5, normalized=True)
+        z = float(s.at(mid.coords)[0])
+        inner = unary_union([self.plans[int(k)][2].buffer(_SAME_M) for k in self.tree.query(
+            run, predicate="dwithin", distance=_SAME_M) if k not in (i, j) and self._low(
+                int(k), mid, z)])
+        rest = [q for q in _lines(run.intersection(inner)) if fixed_difference(self._side(
+            q, -self.step * 2.0 ** 0.5), inner).area > _SAME_M * q.length]
+        for part in _lines(run.difference(inner)):
+            rest += self._met(i, j, part, s.at, up) if part.length > self.thick / 2.0 else [part]
+        return [q for q in rest if q.length > 2.0 * _SAME_M]
+
+    def _met(self, i: int, j: "int | None", run, low, up) -> list:
         ring = list(run.coords)
         top = up(np.array(ring))
         faces, _ways = _cut_lines.strip_faces(
             ring, [*zip(top[:-1], top[1:], strict=True), None],
             lambda q: float(low(np.asarray(q)[None])[0]), self.tris, self.s, self.step,
-            self.thick, 2.0 * _SAME_M, self.reach)
+            self.thick, 2.0 * _SAME_M, self.reach, self.foot)
         lines: list = []
         for f in sorted(faces, key=lambda f: run.project(shapely.Point(f.low[0]))):
             # (two walls that end no further apart than one is thick are a corner)
@@ -732,41 +781,53 @@ class _AtWalls:
             else:
                 lines.append(f.low)
         here = run.buffer(self.reach + self.s, cap_style="flat", join_style="mitre")
+        left = self._side(run, self.reach + self.s)
         rest = run
         for line in map(shapely.LineString, lines):
-            strip = self._strip(line)
+            before = self._both(self._side(line, self.reach), here)
+            front = areal_part(unary_union([q for q in polygon_parts_with_area(
+                                                fixed_difference(before, left))
+                                            if q.dwithin(run, _SAME_M)]))
+            if self._both(front, self.still).area > _SAME_M or front.area > \
+                    self.near * line.length or self._solid(run, line, low, up):
+                continue        # (aircraft pavement stands before the wall, or it is far behind)
+            strip = areal_part(self._strip(line))
             back = fixed_difference(self._both(self._side(line, -self.reach), here), strip)
-            front = [q for q in _parts(self._side(line, self.reach).intersection(here)
-                                       .difference(p)) if q.dwithin(run, _SAME_M)]
-            front = areal_part(unary_union(front))
-            if front.intersects(self.still) and front.intersection(self.still).area > _SAME_M:
-                continue                    # (aircraft pavement stands before the wall)
-            self.moves.append((i, j, here, areal_part(strip), back, front))
+            self.moves.append((i, j, here, left, strip, back, front))
             rest = rest.difference(self._side(line, self.reach + self.step).union(
                 self._side(line, -self.reach - self.step)))
-        return [q for q in _lines(rest) if q.length > 2.0 * _SAME_M]
+        return _lines(rest)
 
-    def drawn(self, plans) -> list:
-        """The steps per face, ``plans`` changed to end at them."""
-        tree = shapely.STRtree([q for _s, _k, q in plans])
+    def drawn(self) -> list:
+        """The steps per face, the plans changed to end at them."""
+        plans = self.plans
         add: dict[int, list] = {}
         less: dict[int, list] = {}
         steps: list[list] = [[] for _ in plans]
-        for i, j, here, strip, back, front in self.moves:
-            own = unary_union([plans[k][2] for k in (i, j) if k is not None])
-            others = unary_union([self.still, *(plans[int(k)][2] for k in tree.query(
-                shapely.box(*unary_union([strip, back, front]).bounds)) if k not in (i, j))])
-            strip, back, front = (fixed_difference(q, others) for q in (strip, back, front))
+        for i, j, here, left, strip, back, front in self.moves:
+            hit = [int(k) for k in self.tree.query(shapely.box(*unary_union(
+                [strip, back, front]).bounds)) if k != i and k != j]
+            z = float(plans[i][0].at(left.representative_point().coords)[0])
+            under = self._both(back, left)
+            mates = [k for k in hit for q in [self._both(plans[k][2], unary_union([under, strip]))]
+                     if q.area > 0.0 and self._low(k, q.representative_point(), z)]
+            others = unary_union([self.still, *(plans[k][2] for k in hit if k not in mates)])
+            strip, back, front, under = (fixed_difference(q, others)
+                                         for q in (strip, back, front, under))
+            front = fixed_difference(front, unary_union([plans[k][2] for k in mates]))
             # (a wall that goes on past where the two meet parts nothing there)
-            strip = self._both(strip, unary_union([own, here]))
+            strip = self._both(strip, unary_union([here, *(
+                plans[k][2] for k in (i, j) if k is not None)]))
             if j is None:
                 self.behind.append(back)
-                back = self._both(back, own)
             else:
-                add.setdefault(j, []).append(back)
+                add.setdefault(j, []).append(unary_union([under, fixed_difference(
+                    back, unary_union([plans[k][2] for k in (i, *mates)]))]))
                 less.setdefault(j, []).extend((strip, front))
             add.setdefault(i, []).extend((strip, front))
-            less.setdefault(i, []).append(back)
+            less.setdefault(i, []).append(under)
+            for k in mates:
+                less.setdefault(k, []).extend((under, strip))
             steps[i].append(strip)
         taken: list = []
         for i in sorted({*add, *less}):
@@ -779,35 +840,40 @@ class _AtWalls:
         return steps
 
 
-def _up_to_walls(cells, polys, behind, own, law, notes: list[str], to_ll) -> tuple[list, list]:
-    """``(cells, polys)``: the ground ``behind`` a wall that no cell of ours and none of the
-    author's ``own`` ground covers is the road's or the lot's along most of its edge.
-    (Beside aircraft pavement, whose outline stays, it is the open ground's.)"""
-    cells, polys = list(cells), list(polys)
+def _up_to_walls(cells, behind, law, notes: list[str]) -> list:
+    """``cells`` with the ground ``behind`` a wall that none of them covers given to the road
+    or the lot along most of its edge.  (Beside aircraft pavement, whose outline stays, it is
+    the open ground's.)"""
+    cells = list(cells)
+    polys = [shapely.make_valid(shapely.Polygon(c.ring, c.holes)) for c in cells]
     tree = shapely.STRtree(polys)
     free = unary_union(behind)
-    free = fixed_difference(free, unary_union([own, *(
-        polys[int(i)] for i in tree.query(free, predicate="intersects"))]))
-    ours = [c.role in ROAD_ROLES or c.role == "groundside_pavement" for c in cells]
+    free = fixed_difference(free, unary_union([
+        polys[int(i)] for i in tree.query(free, predicate="intersects")]))
+    ours = [c.role in (*ROAD_ROLES, "groundside_pavement")
+            and not c.ref.startswith(FLOOR_REF + "ag") for c in cells]
     given = left = 0.0
     gap = float(law.tables.emit.identity.min_distinct_spacing_m)
     for q in _parts(free):
-        near = q.buffer(gap)
-        along = {int(i): polys[int(i)].boundary.intersection(near).length
-                 for i in tree.query(near, predicate="intersects") if ours[int(i)]}
+        near = q.buffer(gap, join_style="mitre")
+        by = [int(i) for i in tree.query(near, predicate="intersects")]
+        along = {i: polys[i].boundary.intersection(near).length for i in by if ours[i]}
         i = max(along, key=lambda i: (along[i], -i), default=None)
-        got = None if i is None else unary_union([polys[i], near.intersection(
-            polys[i].buffer(gap)).difference(own), q])
-        if got is None or got.geom_type != "Polygon":
+        if i is not None:
+            # (to its edge, across what the map would close)
+            to = fixed_difference(near.intersection(polys[i].buffer(gap, join_style="mitre")),
+                                  unary_union([polys[k] for k in by if k != i]))
+            got = max(_parts(unary_union([polys[i], to, q])), key=lambda g: g.area)
+            given += got.area - polys[i].area
+            polys[i] = got
+            cells[i] = _dc.replace(cells[i], ring=tuple(got.exterior.coords)[:-1],
+                                   holes=tuple(tuple(h.coords)[:-1] for h in got.interiors))
+        else:
             left += q.area
-            continue
-        polys[i], given = got, given + q.area
-        cells[i] = _dc.replace(cells[i], ring=tuple(got.exterior.coords)[:-1],
-                               holes=tuple(tuple(h.coords)[:-1] for h in got.interiors))
     if given or left:
         notes.append(f"authored_wall_top: {given:.0f} m2 behind the walls to the road or lot on "
                      f"them, {left:.0f} m2 open ground")
-    return cells, polys
+    return cells
 
 
 def _near(ground):
@@ -931,10 +997,9 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     faces = shapely.STRtree([q for _s, _k, q in plans])
     left = []       # (what of a face's edge with the pavement has no wall yet)
 
-    def wall(i, run, dz):
-        s, _k, p = plans[i]
+    def wall(i, run, dz, rise):
         rest = [run] if walls is None or dz < 0.0 else walls.meet(
-            i, None, p, run, s.at, lambda xy: s.at(xy) + dz)
+            i, None, run, lambda xy: plans[i][0].at(xy) + rise(xy))
         out[i] += [q.buffer(band, cap_style="square", join_style="mitre") for q in rest]
         notes.append(f"authored_storey_wall: {run.length:.1f} m of {_named(plans[i][0])} at "
                      f"{_ll(to_ll, run)}, the pavement {dz:+.2f} m off it")
@@ -971,7 +1036,7 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         open_ = fixed_difference(unary_union(
             [q for over_it, q in gaps if not (low and over_it)]), ends_at)
         # (of a lot a taxiway comes down on, the sides alone)
-        runs = [(q, dz) for at, off in (
+        runs = [(q, dz, rise) for at, off in (
                     (behind, 0.0 if s.meets == "wall" else rim_m),
                     (fixed_difference(edge, behind), storey_m(law)))
                 for ln in _lines(fixed_difference(at, open_))
@@ -979,19 +1044,19 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
                 if s.n not in g.added and g.on_road(s, shapely.get_coordinates(q)) or
                 s.n in g.added and (off <= rim_m or (s.n in g.roads if dz > 0 else len(down.query(
                     q.buffer(past_m).difference(p), predicate="intersects"))))]
-        runs += [(q, dz) for ln in _lines(street_edge.difference(open_))
+        runs += [(q, dz, over) for ln in _lines(street_edge.difference(open_))
                  for q, dz in _higher_runs(ln, over, storey_m(law), 2.0 * band)
                  if (dz > 0 and s.n in g.roads if s.n in g.added else dz < 0)]
         # (as far as the road leaves no room, the level a storey up somewhere: the shift is a
         # guess yet, and a side does not end where the drop is a hand's breadth less)
-        runs += [(q, dz) for ln in _lines(sheer.difference(open_))
+        runs += [(q, dz, fall) for ln in _lines(sheer.difference(open_))
                  for q, dz in _higher_runs(ln, fall, rim_m, 2.0 * band) if dz < 0]
         if low and s.key in g.between:      # (its sides, as far as they are in the ground)
-            runs += [(q, dz) for ln in _lines(
+            runs += [(q, dz, rise) for ln in _lines(
                          fixed_difference(p.boundary, unary_union([on, open_])))
                      for q, dz in _higher_runs(ln, rise, rim_m, 2.0 * band) if dz > 0]
-        for run, dz in runs:
-            wall(i, run, dz)
+        for run, dz, off in runs:
+            wall(i, run, dz, off)
         # (his own floor meets the pavement where he drew it, in its reach)
         his = [c.line.buffer(_SAME_M) for c in g.of("contact")
                if s.n not in g.added and c.structure == s.structure and c.line.intersects(edge)]
@@ -1008,7 +1073,7 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
             for q, dz in _higher_runs(ln, rise, rim_m, 2.0 * band):
                 if shapely.dwithin(shapely.boundary(q), line, _SAME_M) and (
                         s.n not in g.added or q.length <= 2.0 * band):
-                    wall(i, q, dz)
+                    wall(i, q, dz, rise)
     return out
 
 
@@ -1042,8 +1107,19 @@ def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], t
                 line, predicate="intersects") if int(j) != i and plans[int(j)][2].intersection(
                     strip).area < _SAME_M}
             j = max(behind, key=lambda j: (behind[j], -j), default=None)
-            rest = [q for run in runs for q in at_walls.meet(i, j, p, run, a.at, s.at)]
+            rest = [q for run in runs for q in at_walls.meet(
+                i, j, run, lambda xy, s=s: at_walls.over(s, xy))]
             out[i] += [strip.intersection(q.buffer(band, cap_style="square")) for q in rest]
+        for i in map(int, tree.query(line, predicate="intersects") if at_walls is not None else ()):
+            a, p = plans[i][0], plans[i][2]
+            if p.intersection(strip).area >= _SAME_M:
+                continue
+            # (his wall down from a floor that lies in the ground: that ground is over it)
+            for ln in _lines(p.boundary.intersection(line)):
+                for run, dz in _higher_runs(ln, lambda xy, a=a: at_walls.over(a, xy) - a.at(xy),
+                                            level, 2.0 * band):
+                    if dz > 0.0:
+                        at_walls.meet(i, None, run, lambda xy, a=a: at_walls.over(a, xy))
     for i, (a, _k, p) in enumerate(plans):
         for j in tree.query(p, predicate="dwithin", distance=weld):
             j = int(j)
@@ -1065,7 +1141,7 @@ def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], t
                                             2.0 * band):
                     low, high = (j, i) if dz > 0 else (i, j)
                     rest = [run] if at_walls is None else at_walls.meet(
-                        low, high, plans[low][2], run, plans[low][0].at, plans[high][0].at)
+                        low, high, run, plans[high][0].at)
                     for part in rest:
                         strip = part.buffer(band, cap_style="flat", join_style="mitre")
                         under = areal_part(strip.intersection(plans[high][2]))
@@ -1073,7 +1149,7 @@ def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], t
                             else low].append(strip)
                     notes.append(f"authored_edge_no_wall: {run.length:.1f} m between {_named(a)} "
                                  f"and {_named(b)} at {_ll(to_ll, run)}, {abs(dz):.2f} m apart")
-    steps = [[] for _ in plans] if at_walls is None else at_walls.drawn(plans)
+    steps = [[] for _ in plans] if at_walls is None else at_walls.drawn()
     void = [areal_part(unary_union([*v, *w]).intersection(q))
             for v, w, (_s, _k, q) in zip(out, steps, plans, strict=True)]
     reach = np.array([weld if s.n in g.added else _SAME_M for s, _k, _q in plans])

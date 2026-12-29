@@ -49,7 +49,7 @@ from .deck_signature import bridge_lines, bridge_plans
 from .dsf_rows import placement_rows
 from .file_readings import file_shas
 from .line_object import is_line_outline, is_line_shaped, line_law
-from .obj8 import parse_obj8, solid_components, stand_in
+from .obj8 import solid_components
 from .obj8_split import has_motion
 from .outline_walls import is_wall
 from .pool import SharedArrays, WorkPool, attach
@@ -235,11 +235,7 @@ def _bins(d: np.ndarray) -> np.ndarray:
 def _read(law, path: str) -> "tuple | None":
     """A file's solid parts drawn over the terrain and seen from near by:
     ``(corners (n, 3, 3), triangles per part, class, line-shaped, moving)``."""
-    try:
-        if stand_in(path):
-            return None
-        g = parse_obj8(path, at_rest=True)
-    except (OSError, ValueError, IndexError):
+    if (g := _undersides.ground_model(path)) is None:
         return None
     parts, rules = solid_components(g), _on._rules(law)
     if not parts:

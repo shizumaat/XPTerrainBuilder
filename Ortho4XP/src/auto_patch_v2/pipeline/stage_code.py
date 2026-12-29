@@ -4889,3 +4889,12 @@ for _stage in ("road_profile", "classify", "jetway_strip", "verify"):
 for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.model.structures" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.wall_lines")}))
+
+# lplants (2026-12-29): a model says something of the ground through one door, which asks
+# whether it is a plant (``airport/underside_grid.ground_model``)
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods("airport.underside_grid")}))
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.airport.underside_grid" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
+            "airport.dsf_additions airport.pack_climate airport.pack_trees "
+            "airport.pack_trees_map")}))

@@ -31,12 +31,13 @@ from ..geom.place_matrix import anchor_at, place
 from ..law.tables import ground_fit_figures, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import ON_TERRAIN, placement_rows
-from .obj8 import parse_obj8, stand_in
+from .obj8 import ObjGeometry, parse_obj8, stand_in
+from .pack_trees import flat_trees
 from .pool import map_files
 from .road_ways import low_roads, off_ground
 
-__all__ = ["Area", "among", "floor_pads", "floors_of", "on_columns", "on_roads", "one_level",
-           "under_tracks", "undersides_of", "ways_off", "with_lead", "with_pads"]
+__all__ = ["Area", "among", "floor_pads", "floors_of", "ground_model", "on_columns", "on_roads",
+           "one_level", "under_tracks", "undersides_of", "ways_off", "with_lead", "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0
@@ -98,6 +99,20 @@ class Area(_t.NamedTuple):
     #: the ground there)``; ``None``: at a height of the file's; no row: it drives a path
     #: laid on the terrain, and stays on it
     rows: tuple = ()
+
+
+def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
+    """THE ONE DOOR by which a model of the pack may say anything of the ground: its
+    geometry at rest; ``None`` for one that does not parse, a plant (``pack_trees.
+    flat_trees``: it follows our ground, docs/SEATING-CONTRACT.md) and, but with
+    ``afar``, a stand-in drawn from afar alone.  MEASURED 3S7 45.6982,-123.9296: 868
+    rows of bushes had 880 pads of the 883."""
+    try:
+        if not afar and stand_in(path) or flat_trees(path) is not None:
+            return None
+        return parse_obj8(path, at_rest=True)
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def floors_of(t: np.ndarray, survey: _t.Callable, storey: float
@@ -872,12 +887,8 @@ def _points(_state, path: str) -> "np.ndarray | None":
     """``(n, 5)`` points over a model's solid triangles as it is drawn from
     near by, x, y, z, kind and how far down its face runs (:func:`_runs_down_to`),
     one per half cell and :data:`_SLICE_M` of height; ``None`` for a small one
-    or none (a stand-in for afar)."""
-    try:
-        if stand_in(path):
-            return None
-        g = parse_obj8(path, at_rest=True)
-    except (OSError, ValueError, IndexError):
+    or none (:func:`ground_model`)."""
+    if (g := ground_model(path)) is None:
         return None
     f = g.solid[~g.under_terrain] if len(g.under_terrain) else g.solid
     if not len(f):

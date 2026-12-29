@@ -1012,10 +1012,8 @@ def _file_plan(_state, path: str):
 def _solid(_state, path: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | None":
     """``(corners, triangles, hard ones)`` of a model's solid faces drawn over
     the terrain."""
-    from .obj8 import parse_obj8
-    try:
-        g = parse_obj8(path, at_rest=True)
-    except (OSError, ValueError, IndexError):
+    from .underside_grid import ground_model
+    if (g := ground_model(path, afar=True)) is None:
         return None
     over = ~g.under_terrain if len(g.under_terrain) else np.ones(len(g.solid), bool)
     f = g.solid[over]

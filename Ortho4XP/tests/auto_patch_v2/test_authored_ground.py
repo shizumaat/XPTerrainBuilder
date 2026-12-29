@@ -2920,15 +2920,19 @@ NATIVE = "Earth nav data/+10+020/+10+020.dsf"
 
 
 def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), **models):
-    """``(ground, warnings, log)`` of a pack of ``models`` (``name -> (slabs, (x, y))``),
-    1e-5 of a degree a metre, no file but the ``listed`` one; the survey ``100 + rise``."""
+    """``(ground, warnings, log)`` of a pack of ``models`` (``name -> (slabs or text,
+    (x, y))``), 1e-5 of a degree a metre, no file but the ``listed`` one; the survey is
+    ``100 + rise``."""
     from auto_patch_v2.airport.authored_links import derived
     from auto_patch_v2.law import Law
     from test_underside_grid import model
     (tmp_path / NATIVE).parent.mkdir(parents=True)
     (tmp_path / NATIVE).write_bytes(b"dsf")
     for name, (slabs, _at) in models.items():
-        model(tmp_path / f"{name}.obj", *slabs)
+        if isinstance(slabs, str):
+            (tmp_path / f"{name}.obj").write_text(slabs, encoding="utf-8", newline="\n")
+        else:
+            model(tmp_path / f"{name}.obj", *slabs)
     text = "\n".join([f"OBJECT_DEF {n}.obj" for n in (*models, "lib/tree")] + [
         f"OBJECT {k} {x * 1e-5:.8f} {y * 1e-5:.8f} 0.0"
         for k, (_s, (x, y)) in enumerate(models.values())] + [f"OBJECT {len(models)} 0.0 0.0 0.0"])
@@ -2969,6 +2973,24 @@ def test_a_building_of_a_pack_with_no_file_stands_on_the_floors_it_is_drawn_with
     assert sorted(p.name for p in g.placed) == ["hall.obj", "split.obj"]
     assert any("2 building(s)" in s for s in said)
     assert any("left on the ground as today" in s and "1 of models that are not" in s for s in said)
+
+
+def test_a_plant_beside_a_building_has_no_pad_and_leaves_the_building_its_own(tmp_path):
+    """3S7 45.6982,-123.9296: 868 rows of bushes, 13 m of crossed quads each, had 880 pads
+    of ours.  A plant says nothing of the ground; the same quads by another name do, and a
+    building with bushes drawn into it is that building."""
+    from test_pack_trees import _billboards
+    at = [(x, z, 3.0) for x in range(0, 16, 2) for z in range(0, 16, 2)]
+    alone, *_said = _native(tmp_path / "a", hall=(HALL, (0.0, 0.0)))
+    g, *_said = _native(tmp_path / "b", hall=(HALL, (0.0, 0.0)), bushes=(
+        _billboards(at, tex="sheet.dds"), (45.0, 0.0)))
+    assert g.shapes == alone.shapes and g.pads == alone.pads and g.placed == alone.placed
+    named, *_said = _native(tmp_path / "c", hall=(HALL, (0.0, 0.0)), racks=(
+        _billboards(at, tex="sheet.dds"), (45.0, 0.0)))
+    assert len(named.pads) == 2
+    whole, *_said = _native(tmp_path / "d", bush_hall=([*HALL, *(
+        (x, z, x + 1.0, z, h, "walls") for x, z, h in at)], (0.0, 0.0)))
+    assert [p["m2"] for p in whole.pads] == [p["m2"] for p in alone.pads]
 
 
 def test_a_file_that_lists_some_models_replaces_what_is_read_off_those_alone(tmp_path):

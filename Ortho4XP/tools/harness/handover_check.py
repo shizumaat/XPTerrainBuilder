@@ -47,12 +47,15 @@ MARGIN_M = 150.0
 PLACERS = 6
 #: the placed triangles are kept in squares of this size
 CELL_M = 32.0
+#: the airport's box ends on whole steps of this (degrees), so two builds of it are read
+#: on one grid: a grid that moved half a metre found faults the ground did not have
+BOX_DEG = 0.002
 
 
 # -- the products, read once and shared --------------------------------------
 
 def patch_box(patches):
-    """``(west, south, east, north)`` of the airport's patches."""
+    """``(west, south, east, north)`` of the airport's patches, out to :data:`BOX_DEG`."""
     lo, hi = np.full(2, np.inf), np.full(2, -np.inf)
     for path in patches:
         with open(path, encoding="utf-8") as fh:
@@ -60,7 +63,8 @@ def patch_box(patches):
         for k, key in enumerate(("lon", "lat")):
             v = np.array(re.findall(rf"\b{key}=['\"]([-\d.]+)", text), float)
             lo[k], hi[k] = min(lo[k], v.min()), max(hi[k], v.max())
-    return tuple(float(v) for v in (*lo, *hi))
+    return tuple(float(v) for v in np.round(
+        [*np.floor(lo / BOX_DEG) * BOX_DEG, *np.ceil(hi / BOX_DEG) * BOX_DEG], 6))
 
 
 def read_tile(out, tile_dir, pack, box):
@@ -570,13 +574,19 @@ def buildings_off_their_apron(grid):
 
 #: a deck's slab is this thick at most; less room than this under a deck lets nothing by
 SLAB_M, PASS_M = 1.0, 3.5
+#: narrower than this, without a step of this, it is the top of a wall, no way across
+WAY_M, STEP_M = 4, 0.5
 
 
 def deck_ends_off_the_ground(grid):
     """A deck that meets level ground at one side (its slab at least) and, straight across
     it, stands off level ground at the other by less than anything could pass under,
-    over lower ground between: a way across, not a canopy or a slab."""
+    over lower ground between: a way across, not a canopy, a slab or the top of a wall."""
+    from scipy import ndimage as nd
     deck = (grid.who >= 0) & (grid.top - grid.ground > -0.1)
+    even = nd.maximum_filter(grid.top, WAY_M) - nd.minimum_filter(grid.top, WAY_M) < STEP_M
+    way = nd.binary_dilation(nd.binary_erosion(deck, np.ones((WAY_M, WAY_M))) & even,
+                             np.ones((WAY_M, WAY_M)))
     calm = _calm(grid.ground)
     bad, size = np.zeros(deck.shape, bool), np.zeros(deck.shape)
     for a in np.arange(16) * np.pi / 8:
@@ -598,7 +608,7 @@ def deck_ends_off_the_ground(grid):
             met = on & flush[q[:, 0], q[:, 1]] & (s >= 4) & (low < beside - 1.0)
             bad[r[go][met], c[go][met]], size[r[go][met], c[go][met]] = True, off[go][met]
             on &= ~met
-    return _hits(grid, bad, size, 3, lambda r, c, n, v: (
+    return _hits(grid, bad & way, size, 3, lambda r, c, n, v: (
         f"level ground {v:+.1f} m off the end of {grid.name(grid.who[r, c])}, {n} m2 of its "
         f"edge, while the side across meets the ground"))
 

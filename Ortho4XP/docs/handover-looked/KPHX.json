@@ -153,4 +153,5 @@
   {"check": "ground", "lat": 33.437739, "lon": -112.035039, "size": 0.31, "why": "the model's edge runs into the ground, nothing is cut off to the eye"},
   {"check": "ground", "lat": 33.435287, "lon": -112.003123, "size": 0.61, "why": "the model's edge runs into the ground, nothing is cut off to the eye"},
   {"check": "ground", "lat": 33.435709, "lon": -111.987892, "size": 0.75, "why": "the model's edge runs into the ground, nothing is cut off to the eye"},
-  {"check": "ground", "lat": 33.437784, "lon": -112.012811, "size": 0.29, "why": "the model's edge runs into the ground, nothing is cut off to the eye"}]}
+  {"check": "ground", "lat": 33.437784, "lon": -112.012811, "size": 0.29, "why": "the model's edge runs into the ground, nothing is cut off to the eye"},
+  {"check": "deck_ends", "lat": 33.435797, "lon": -112.024625, "size": 2.47, "why": "the pad beside the Sky Train and the slope to its track look as they did in 1.0.648; both moved together"}]}

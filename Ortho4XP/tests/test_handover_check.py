@@ -88,6 +88,26 @@ def test_ground_off_one_end_of_a_deck_is_found(tmp_path, west, faults):
         assert got[0]["size"] == pytest.approx(3.0)
 
 
+def test_the_top_of_a_wall_is_no_deck(tmp_path):
+    """KPHX 33.436185,-112.001950: a parapet 1 m over the apron behind it."""
+    grid = _airport(tmp_path, lambda e, n: 109.0 if abs(n) > 26 or e > 1 else 104.0,
+                    {"wall": _box(-1.2, -26, 1.2, 26, 100, 110),
+                     "low": _level(-9, -26, -1, 26, 105)})
+    assert HC.deck_ends_off_the_ground(grid) == []
+
+
+def test_two_builds_of_an_airport_are_read_on_one_grid(tmp_path):
+    """KPHX 33.436553,-111.987633: a patch half a metre wider moved the grid."""
+    box = []
+    for k in range(2):
+        (tmp_path / f"{k}.osm").write_text("".join(
+            f"<node lat='{a}' lon='{b + k * 5e-6}'/>" for a, b in ((33.4217, -112.0471),
+                                                                  (33.4449, -111.9773))),
+                                           encoding="utf-8", newline="\n")
+        box.append(HC.patch_box([tmp_path / f"{k}.osm"]))
+    assert box[0] == box[1] == (-112.048, 33.42, -111.976, 33.446)
+
+
 def test_a_canopy_over_level_ground_is_no_deck(tmp_path):
     grid = _airport(tmp_path, lambda e, n: 107.0, {"canopy": DECK})
     assert HC.deck_ends_off_the_ground(grid) == []

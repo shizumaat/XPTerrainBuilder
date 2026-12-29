@@ -64,6 +64,8 @@ _RAMP = 1e6
 _SEAM_POINTS = 12
 #: two points this near are one (m)
 _SAME_M = 0.1
+#: two faces of a wall no nearer than this, metres, are two
+_FACE_M = 0.02
 #: a slice of the map smaller than this holds no ground down (m2)
 _SPECK_M2 = 4.0
 #: an underside this far over the survey (m) asks nothing of ground that is
@@ -1343,14 +1345,19 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
     levels: list[tuple[float, dict[int, Shape]]] = []
     for z, level in floors:
         of = next(iter(level.values())).structure
-        more, barred = _in_sight(ground, level, z, walls, law)
+        more, barred, past = _in_sight(ground, level, z, walls, law)
         if np.nanmedian(_under(canonical_union([more, *(
                 s.polygon for s in level.values())]), z, dem)) < storey_m(law):
             continue
+        # (a pad of ours drawn on this level before ends at the wall too)
+        for s in [s for s in level.values() if s.n in ground.added and s.polygon.intersects(past)]:
+            hidden.add(s.n)
+            level.pop(s.n)
+            new += [_dc.replace(s, n=q.n, pts=q.pts, z=q.z, z2=s.z2 and tuple(
+                s.at(np.array(q.pts), second=True).tolist())) for q in _flat(
+                    shapely.difference(s.polygon, past), of, n + len(new), s.z[0])]
         levels.append((z, level))
-        for p in hole_free_parts(shapely.difference(more, taken), _SPECK_M2):
-            pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
-            new.append(Shape("pad", of, n + len(new) + 1, pts, (round(z, 3),) * len(pts)))
+        new += _flat(shapely.difference(more, taken), of, n + len(new), round(z, 3))
         taken = canonical_union([taken, more])
         shut.append(barred)
         hidden |= _behind(ground, of, z, canonical_union([
@@ -1359,8 +1366,9 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
         return ground, ""
     mine = frozenset(s.n for s in new)
     return _dc.replace(ground, shapes=(*(s for s in ground.shapes if s.n not in hidden), *new),
-                       added=ground.added | mine,
-                       roads=ground.roads | mine, levels=mine.union(*(q for _z, q in levels)),
+                       added=ground.added - hidden | mine,
+                       roads=ground.roads - hidden | mine,
+                       levels=mine.union(*(q for _z, q in levels)),
                        shut=shapely.union_all(shut)), (
         f"{sum(s.polygon.area for s in new):.0f} m2 among the objects of a complex are at "
         f"their level, in {len(new)} pad(s), at {len(levels)} level(s) a storey under the survey "
@@ -1404,7 +1412,7 @@ def _behind(ground: Ground, of: int, z: float, trench, floor, barred, law) -> se
 
 
 def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np.ndarray, law):
-    """``(plan, the walls it ends at)``: what lies BETWEEN the floor at ``z``,
+    """``(plan, the walls it ends at, what is past those)``: what lies BETWEEN the floor at ``z``,
     the shapes ``level`` by number, and the walls that stand on it: on a straight
     line no longer than :func:`_far` from
     the floor to a wall or to more floor, over no wall and no ground of another
@@ -1427,7 +1435,7 @@ def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np
                                        np.maximum(hi[:-1], hi[1:])] for p, lo_, hi in (
         (np.array(s.pts, float), np.array(s.z2, float), np.array(s.z, float))
         for s in ground.of("wall")))])
-    wall = _stands(q, z, float(og.wall_min_h_m), lo, size)
+    wall, stands = _stands(q, z, float(og.wall_min_h_m), lo, size)
     lab, n = ndimage.label(wall, np.ones((3, 3)))
     side = np.array([False, *(max(s.stop - s.start for s in b) * CELL_M >= least
                               for b in ndimage.find_objects(lab))])
@@ -1443,14 +1451,59 @@ def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np
     whole |= np.isin(holes, np.setdiff1d(beside, np.r_[0, np.unique(holes[shut])]))
     # (as far as the wall itself: its thickness holds the step)
     whole |= thick & ~shut & ndimage.binary_dilation(whole)
-    return tuple(_plan(m & ndimage.binary_dilation(whole), lo) for m in (whole | wall, thick))
+    plan, barred = (_plan(m & ndimage.binary_dilation(whole), lo) for m in (whole | wall, thick))
+    plan, past = _to_far_faces(plan, q[stands], thick, lo)
+    return plan, barred, past
 
 
-def _stands(q: np.ndarray, z: float, tall: float, corner, size) -> np.ndarray:
-    """The cells where the upright faces ``q`` make a wall ``tall`` or more over the level
-    ``z``: from a foot less than that over it (a gap no higher than the least wall is
-    no opening: the foot of a retaining wall stands on its own verge) up without a gap,
-    one wall being often drawn as a base and what stands on it."""
+def _to_far_faces(plan, faces: np.ndarray, near: np.ndarray, corner):
+    """``(plan, what is past the walls)``: ``plan``, drawn by whole cells, ended at the
+    far face of each wall it runs up to: what lies behind that is the ground's behind
+    (owner 2026-12-29, KPHX: the upper ground ended 1 to 3 m short of the walls of the
+    central road).  Along each of the
+    ``faces`` that stand in the cells ``near`` it reaches the face and goes no farther,
+    where it is narrower behind than a floor that sees (three cells, :func:`_in_sight`);
+    not where another face stands that near behind: it ends in the solid."""
+    deep = 3.0 * CELL_M
+    lines = shapely.linestrings(faces[:, :4].reshape(-1, 2, 2))
+    shapely.prepare(plan)
+    p, of = shapely.get_coordinates(shapely.segmentize(
+        lines[shapely.dwithin(plan.boundary, lines, deep)], 0.5 * CELL_M), return_index=True)
+    a, b = p[:-1], p[1:]
+    at = np.floor((0.5 * (a + b) - corner) / CELL_M).astype(int)
+    here = (of[1:] == of[:-1]) & (np.hypot(*(b - a).T) > 1e-3) & (
+        (at >= 0) & (at < near.shape)).all(axis=1)
+    here[here] = near[tuple(at[here].T)] & shapely.dwithin(
+        plan, shapely.points(0.5 * (a + b)[here]), 0.75 * CELL_M)
+    if not here.any():
+        return plan, shapely.Polygon()
+    a, b = np.concatenate([a[here], b[here]]), np.concatenate([b[here], a[here]])
+    long = np.hypot(*(b - a).T)[:, None]
+    out = deep * (b - a)[:, ::-1] * (1.0, -1.0) / long
+    back, front = (shapely.polygons(np.stack([a, b, b + q, a + q], axis=1)) for q in (out, -out))
+    behind, floor = (shapely.area(shapely.intersection(plan, q)) for q in (back, front))
+    mid = 0.5 * (a + b)
+    ends = (behind < floor) & ~shapely.intersects(plan, shapely.linestrings(
+        np.stack([a + out, b + out], axis=1)))
+    on = shapely.linestrings(np.stack([mid + _FACE_M / deep * out, mid + out], axis=1)[ends])
+    ends[ends] = ~np.isin(np.arange(len(on)), shapely.STRtree(lines).query(
+        on, predicate="intersects")[0])
+    if not ends.any():
+        return plan, shapely.Polygon()
+    past, up_to = (shapely.union_all(shapely.buffer(q, 0.5 * _FACE_M, join_style="mitre"))
+                   for q in (back[ends], front[ends & (floor > (deep - CELL_M) * long[:, 0])]))
+    # (a crumb between the strips of two walls that meet is behind both)
+    return shapely.simplify(canonical_union([
+        q for q in shapely.get_parts(shapely.difference(shapely.union(plan, up_to), past))
+        if q.area > _SPECK_M2 or not q.dwithin(past, _FACE_M)]), 0.5 * _FACE_M), past
+
+
+def _stands(q: np.ndarray, z: float, tall: float, corner, size) -> tuple[np.ndarray, np.ndarray]:
+    """``(cells, faces)``: where the upright faces ``q`` make a wall ``tall`` or more over
+    the level ``z``, and which of them come down to it: from a foot less than that over it (a gap no
+    higher than the least wall is no opening: the foot of a retaining wall stands on its
+    own verge) up without a gap, one wall being often drawn as a base and what stands on
+    it."""
     lines = shapely.segmentize(shapely.linestrings(q[:, :4].reshape(-1, 2, 2)), 0.5 * CELL_M)
     xy, of = shapely.get_coordinates(lines, return_index=True)
     at = np.floor((xy - corner) / CELL_M).astype(int)
@@ -1461,7 +1514,9 @@ def _stands(q: np.ndarray, z: float, tall: float, corner, size) -> np.ndarray:
     while (more := ~on & ((lo < z + tall) | (lo <= top[cell] + ON_LEVEL_M))).any():
         np.maximum.at(top, cell[more], hi[more])
         on |= more
-    return top.reshape(size) >= z + tall
+    wall = top >= z + tall
+    return wall.reshape(size), np.isin(
+        np.arange(len(q)), of[inside][on & (lo < z + tall) & wall[cell]])
 
 
 def _sight(floor: np.ndarray, thick: np.ndarray, shut: np.ndarray, far: float) -> np.ndarray:

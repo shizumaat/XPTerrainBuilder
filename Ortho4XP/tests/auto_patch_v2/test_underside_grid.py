@@ -393,7 +393,7 @@ def test_a_pad_between_his_ramp_and_his_level_runs_from_one_to_the_other(sunk, e
     assert got == pytest.approx(want, abs=0.02)
 
 
-def _trench(tmp_path, *shapes, ways=(), more=(), survey=106.0):
+def _trench(tmp_path, *shapes, ways=(), more=(), survey=106.0, ours=(1,)):
     """A trench along x between two walls 60 m apart, 6 m deep in a ``survey`` at 106;
     the pads of ours in it are 10 m wide, along its middle."""
     from types import SimpleNamespace as N
@@ -410,7 +410,7 @@ def _trench(tmp_path, *shapes, ways=(), more=(), survey=106.0):
         f"OBJECT {names.index(n)} {e} {no} 0" for n, e, no in rows)])
     pad = Shape("pad", 1, 1, ((-90.0, -5.0), (90.0, -5.0), (90.0, 5.0), (-90.0, 5.0)),
                 (100.0,) * 4)
-    ground = Ground("", "", "", (pad, *shapes), {}, outlines=(), added=frozenset({1}),
+    ground = Ground("", "", "", (pad, *shapes), {}, outlines=(), added=frozenset(ours),
                     placed=tuple(Placed("a", (k,), n, 0.0, 0.0, (e, no), 100.0, 0.0, 200.0,
                                         (e, no), 0.0, True, 0.0, "fixed", 0)
                                  for k, (n, e, no) in enumerate(rows)))
@@ -527,8 +527,63 @@ def test_a_wall_stands_on_the_level_its_foot_comes_down_to(foot, held):
     from auto_patch_v2.airport.underside_grid import _stands
     q = np.array([[2.5, 0.0, 2.5, 9.0, 100.0 + foot, 101.0 + foot],
                   [2.5, 0.0, 2.5, 9.0, 101.0 + foot, 106.0]])
-    got = _stands(q, 100.0, 2.0, np.zeros(2), (6, 9))
+    got, stands = _stands(q, 100.0, 2.0, np.zeros(2), (6, 9))
     assert got.any() == held and not got[[0, 1, 3, 4, 5]].any()
+    assert stands.tolist() == [held, held and foot < 1.0]   # (what stands on it comes no nearer)
+
+
+def _upright(x, y0=-5.0, y1=25.0):
+    return [x, y0, x, y1, 0.0, 5.0]
+
+
+@pytest.mark.parametrize("why, walls, edge", [
+    ("two faces", [_upright(20.30), _upright(20.54)], 20.54),
+    ("one face", [_upright(20.30)], 20.30),
+    ("thicker than a cell: inside it as it was", [_upright(20.30), _upright(22.50)], 21.30),
+    ("a free wall in the floor is no end", [
+        _upright(8.30, 5.0, 15.0), _upright(8.54, 5.0, 15.0), _upright(20.30)], 20.30),
+    ("no wall: as far as the floor", [], 14.30)])
+def test_a_trench_ends_at_the_far_face_of_its_wall(why, walls, edge):
+    """Owner 2026-12-29, KPHX 33.434863,-112.001121: "the ground drops down leaving a gap".
+    The floor ended at the far side of the metre the wall falls in, and the upper ground with
+    it, 1 to 3 m behind the wall."""
+    plan, barred, _past = _end_of_a_trench(walls)
+    x = plan.intersection(shapely.box(-50.0, 1.0, 50.0, 19.0)).bounds[2]
+    assert x == pytest.approx(edge, abs=0.02)
+    assert plan.geom_type == "Polygon" and not plan.interiors
+    assert plan.covers(shapely.box(0.5, 1.0, 14.2, 19.0))
+    assert (barred.bounds[2] > 21.0) == bool(walls)        # (the wall it ends at: whole cells)
+
+
+def test_a_pad_of_ours_on_the_level_of_a_trench_ends_at_the_wall_too(tmp_path):
+    """KPHX 33.435986,-112.007369: a building's own pad, drawn by the same metre, ran on 0.9 m
+    behind the wall.  His ground stays as he drew it."""
+    for n in (2, 3):
+        pad = Shape("pad", 1, n, ((-20.0, 20.0), (20.0, 20.0), (20.0, 31.4), (-20.0, 31.4)),
+                    (100.0,) * 4)
+        g = _trench(tmp_path, pad, ways=[ALONG], ours={1, 2})[0]
+        floor = shapely.union_all([s.polygon for s in g.ground()])
+        assert floor.bounds[3] == pytest.approx(30.5 if n == 2 else 31.4, abs=0.02)
+        assert (n in g.added | {s.n for s in g.ground()}) == (n == 3)
+
+
+def test_a_trench_ends_at_a_wall_aslant_to_the_map_without_stairs():
+    far = shapely.LineString([(7.26, -7.47), (27.26, 27.17)])
+    near = shapely.offset_curve(far, 0.3)
+    plan, _barred, _past = _end_of_a_trench([
+        [*q.coords[0], *q.coords[-1], 0.0, 5.0] for q in (near, far)])
+    here = shapely.box(-50.0, 2.0, 50.0, 18.0)
+    edge = plan.exterior.intersection(here).difference(shapely.box(-9.0, -9.0, 2.0, 30.0))
+    assert edge.hausdorff_distance(far.intersection(here)) < 0.05
+
+
+def _end_of_a_trench(walls):
+    from auto_patch_v2.airport.underside_grid import _in_sight
+    from auto_patch_v2.law import Law
+    floor = Shape("pad", 1, 1, ((0.3, 0.3), (14.3, 0.3), (14.3, 19.7), (0.3, 19.7)), (0.0,) * 4)
+    ground = Ground("", "", "", (floor,), {}, outlines=())
+    return _in_sight(ground, {1: floor}, 0.0, np.array(walls, float).reshape(-1, 6),
+                     Law.for_airport("TEST"))
 
 
 def test_a_model_of_the_file_s_height_that_moves_alone_has_a_pad_at_the_level_it_stands_on(

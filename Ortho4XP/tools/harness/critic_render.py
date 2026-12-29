@@ -23,6 +23,8 @@ SUN_AZ_DEG, SUN_EL_DEG = 135.0, 45.0
 AMBIENT, DIFFUSE, SHADOW = 0.42, 0.58, 0.55
 #: shadow-map depth bias, metres
 SHADOW_BIAS_M = 0.35
+#: the shadow map is drawn no finer than this (a close-up needs no more)
+SHADOW_CELL_M = 0.14
 SKY = (196, 214, 232)
 
 
@@ -170,8 +172,8 @@ def normals(tris: np.ndarray) -> np.ndarray:
 class ShadowMap:
     """The scene's depth seen from the sun (an ortho view along it)."""
 
-    def __init__(self, tris: np.ndarray, radius_m: float, size: int = 1400):
-        s = sun_vector()
+    def __init__(self, tris: np.ndarray, radius_m: float):
+        s, size = sun_vector(), min(1400, int(3.2 * radius_m / SHADOW_CELL_M))
         self.cam = Camera("ortho", s * 5000.0, -s, size, size, mpp=3.2 * radius_m / size)
         xy, key, _q = self.cam.project(tris)
         ids, lam = rasterise(xy, key, size, size)

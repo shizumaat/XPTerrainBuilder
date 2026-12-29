@@ -99,6 +99,18 @@ def test_a_difference_geos_refuses_on_the_grid_is_taken_in_full_precision(monkey
     assert got.symmetric_difference(want).area < 1e-9
 
 
+def test_the_shared_ground_of_a_bank_whose_parts_lap_is_read():
+    """KPDX: "side location conflict", a bank's plan of two parts that lap, lost the
+    airport's patch."""
+    from auto_patch_v2.geom.fixed_overlay import fixed_intersection
+    bank, ground = shapely.MultiPolygon([shapely.box(0, 0, 5, 5), shapely.box(3, 0, 8, 5)]), \
+        shapely.box(1, -1, 9, 3)
+    with pytest.raises(shapely.errors.GEOSException):
+        shapely.intersection(bank, ground, grid_size=1e-6)
+    got = fixed_intersection(bank, ground)
+    assert got.is_valid and got.area == pytest.approx(21.0)
+
+
 def test_a_ribbon_is_cut_by_a_set_back_that_nests_in_itself():
     """KTUS: a pad's mitred set-back came back with a shell inside a shell,
     GEOS refused the first road's cut and the airport lost its patch.  The

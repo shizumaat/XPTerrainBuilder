@@ -39,9 +39,9 @@ from shapely.geometry import LineString, Point
 
 from ..airport.runway_strip import strip_band
 from ..geom.fixed_overlay import (
-    OVERLAY_GRID_M,
     canonical_union,
     fixed_difference,
+    fixed_intersection,
     is_hairline,
 )
 from ..law.tables import storey_m
@@ -210,9 +210,8 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         # -112.035970: 73 m of a pad 7.9 m up had neither)
         meet = near.query(bank, predicate="intersects")
         half = 0.5 * min(his[j][1] for j in meet)
-        wide = _areal(shapely.intersection(bank, canonical_union([his[j][2] for j in meet]).buffer(
-            -half, join_style="mitre").buffer(half, join_style="mitre", mitre_limit=2.0),
-            grid_size=OVERLAY_GRID_M))
+        wide = _areal(fixed_intersection(bank, canonical_union([his[j][2] for j in meet]).buffer(
+            -half, join_style="mitre").buffer(half, join_style="mitre", mitre_limit=2.0)))
         whole += [wide, *(q for q in shapely.get_parts(_areal(fixed_difference(bank, wide)))
                           if _joins(q) or tall and sum(his[j][2].intersection(q).area
                                                        for j in meet) < 1.5 * q.area)]

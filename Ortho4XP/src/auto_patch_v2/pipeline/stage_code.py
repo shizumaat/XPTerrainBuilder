@@ -4793,6 +4793,11 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.airport.dem" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.trend")}))
 
+# the aprons of a deck are cut on the fixed grid (``geom.fixed_overlay``) in ``geom.deck_ground``
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.geom.deck_ground" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.fixed_overlay geom.parts")}))
+
 # lloadonce (2026-12-24, #2487): the ground derived from a pack's file and models
 # (``airport/authored_links.derived``), entered by ``airport/load`` before the airport is
 CODE_MODULES["authored_ground"] = _mods("""

@@ -1509,7 +1509,8 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
     of = {"contact": [met]}
     g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
           between=(), shut=None, on_road=lambda *_s: False, retaining=(),
-          of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(), moving=lambda: (1,))
+          of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(),
+          moving=lambda: (1,))
     dem = Dem()
     dem.z_many = lambda x, y: FIELD + slopes * np.minimum(np.asarray(x, float), 0.0)
     way = OsmWay(-7, "airport_small_roads", ((40.0 + out, -60.0), (40.0 + out, 80.0)), False,

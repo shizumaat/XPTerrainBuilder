@@ -21,7 +21,7 @@ from shapely.geometry import Polygon
 from .parts import areal_part
 
 __all__ = ["OVERLAY_GRID_M", "canonical_union", "fixed_difference",
-           "is_hairline"]
+           "fixed_intersection", "is_hairline"]
 
 #: The grid the overlays are rounded to.  1e-6 m is the value the frame's
 #: union ladder was measured at (``airport/frame_entry.union``): on 1 mm
@@ -74,6 +74,15 @@ def fixed_difference(a, b, grid: float = OVERLAY_GRID_M):
         # (as the union's.  MEASURED KPDX: "unable to assign free hole to a shell")
         out = _on_grid(shapely.difference(_valid(a), _valid(b)), grid)
     return areal_part(out) if shapely.get_dimensions(a) == 2 else out
+
+
+def fixed_intersection(a, b, grid: float = OVERLAY_GRID_M):
+    """What ``a`` and ``b`` share, on ``grid``."""
+    try:
+        return shapely.intersection(a, b, grid_size=grid)
+    except shapely.errors.GEOSException:
+        # (as the union's.  MEASURED KPDX 1.0.648: "side location conflict")
+        return _on_grid(shapely.intersection(_valid(a), _valid(b)), grid)
 
 
 def is_hairline(poly, width_m: float) -> bool:

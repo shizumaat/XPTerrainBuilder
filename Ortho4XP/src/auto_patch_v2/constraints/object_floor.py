@@ -356,8 +356,8 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     33.43496,-111.98760: a rim that went up and down 3.5 m from point to point).
     So is his own edge where a wall alone stands on either side of it; with no
     face of the map beyond, the edge of a floor still there (``left``, the floors
-    with a face) is the wall's top at the field.  The level is that of a floor whose wall it is, before one
-    that is nearer (MEASURED KPHX 33.436040,-112.003520: a column 5.3 m up).
+    with a face) is the wall's top at the field.  The level is that of a floor whose wall
+    it is, before one that is nearer (MEASURED KPHX 33.436040,-112.003520: a column 5.3 m up).
     MEASURED KPHX: three strips 0.6 m wide drawn 2.9-5.8 m over the file's."""
     g = getattr(planar, "authored_ground", None)
     if g is None or not walls:

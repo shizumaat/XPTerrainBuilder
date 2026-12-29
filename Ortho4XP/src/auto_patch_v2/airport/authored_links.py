@@ -935,7 +935,7 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
         pack.size >= _MATCH_M) & (pack.high > storey_m(law)))
     og = law.tables.structures.outline_groups
     free = {k: w for k, w in zip(unsaid.tolist(), pack.each(
-        _as_wall, [(pack.at[k], pack.parts[k], og) for k in unsaid],
+        _as_wall, [(pack.at[k], pack.parts[k], og, ()) for k in unsaid],
         [(pack.parts[k],) for k in unsaid], "authored ground: free walls"), strict=True) if w}
     sure = known.copy()
     sure[[*free]] = False

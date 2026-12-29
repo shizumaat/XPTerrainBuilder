@@ -82,11 +82,30 @@ def test_a_cut_without_a_wall_face_reports_nothing():
     assert DW.wall_layer([("s", LAT, LON, 50.0)], [], np.zeros((0, 3, 3)), [], None, None) is None
 
 
+@pytest.mark.parametrize("why, low, high, gap", [
+    ("at the back of the wall", 0.03, THICK, None), ("in the wall", 0.03, 0.2, None),
+    ("a gap behind it", THICK + 1.0, THICK + 1.5, 1.5), ("no wall", 1.0, 1.5, None)])
+def test_the_upper_ground_reaches_the_back_of_the_wall(why, low, high, gap):
+    """KPHX 33.436200,-112.000876: the apron ended 1.5 m behind the wall along the road."""
+    solids = np.concatenate([_walls(), *(_sheet([(s * (HALF + THICK), -0.5), (
+        s * (HALF + THICK) + 1e-4, DEEP)]) for s in (-1, 1))])
+    if why == "no wall":
+        solids = solids + (0.0, 0.0, DEEP)
+    # (one wall object on each side: x < 0 is the first)
+    owner = (solids[:, :, 0].mean(axis=1) > 0).astype(int)
+    held, gaps = DW.gap_rows(_ground(low, high), solids, owner, ds.Frame(LAT, LON), 20.0)
+    assert (held > 60) == (why != "no wall")
+    assert [g["gap_m"] for g in gaps] == ([] if gap is None else [pytest.approx(gap, abs=0.06)] * 2)
+    assert all(g["drop_m"] == pytest.approx(DEEP) and g["m"] > 30 for g in gaps)
+
+
 def test_moved_compares_with_a_control_that_read_the_layer():
     site = {"site": "s", "verdict": "FAIL", "failed": 3, "hidden_max_cm": 50.0, "reach_max_m": 0.5}
     layer = {"sites": [site]}
     assert DW.moved(layer, None, 0.05) == [] == DW.moved(layer, layer, 0.05)
     assert DW.moved(layer, {"sites": [dict(site, hidden_max_cm=40.0)]}, 0.05)
+    more = {"sites": [dict(site, gaps=[{"m": 9}])]}
+    assert DW.moved(more, layer, 0.05) and not DW.moved(layer, more, 0.05)
 
 
 # -- the law family ----------------------------------------------------------

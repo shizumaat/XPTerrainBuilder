@@ -1,6 +1,8 @@
 """``O4_Sharp_Ground``: which blocks are worth 1 m data, and that the pick is
 fetched once.  Synthetic ground; no network, no X-Plane."""
 
+import os
+import pickle
 import types
 
 import numpy
@@ -84,6 +86,13 @@ def test_a_rough_cell_is_named_by_its_place_in_the_tile():
     assert SHARP._rough_cells(dem, (80000.0, 111000.0)) == [(2, 1)]
 
 
+def _pickled(tile):
+    path = os.path.join(FNAMES.Elevation_dir, "airports.apt")
+    with open(path, "wb") as handle:
+        pickle.dump({}, handle)
+    return path
+
+
 @pytest.fixture
 def tile(monkeypatch, tmp_path):
     """A tile with one rough cell, a cliff in it, and a fake fetch."""
@@ -98,7 +107,8 @@ def tile(monkeypatch, tmp_path):
     score = numpy.zeros((SHARP.BLOCKS, SHARP.BLOCKS))
     score[0, 0] = 5000.0            # the north-west corner of the cell
     score[20, 20:23] = (3000.0, 2000.0, 10.0)
-    monkeypatch.setattr(SHARP, "_look", lambda *a: (score, score))
+    monkeypatch.setattr(SHARP, "_look", lambda *a: (
+        (score, score), ["cell_03_04_x_10.31m.tif"]))
     walked = []
 
     def walk(tile, column, row, _rung, _level, _path, outcomes, failed,
@@ -128,6 +138,7 @@ def test_only_the_sharp_blocks_are_fetched_and_only_once(tile):
 
 def test_the_sharpest_blocks_come_first(tile, monkeypatch):
     monkeypatch.setattr(SHARP, "MOST_BLOCKS", 1)
+    monkeypatch.setattr(SHARP, "MOST_TALLEST", 0)
     SHARP.ensure(tile, {})
     area = shapely.union_all([cell[2] for cell in tile.asked])
     assert area.contains(shapely.Point(-109.6988, 40.4988))
@@ -143,8 +154,9 @@ def test_a_gentler_cliff_by_an_airport_comes_before_a_far_canyon(
     looks = {(3, 4): (canyon, canyon), (6, 7): (rims, rims)}
     monkeypatch.setattr(SHARP, "_rough_cells", lambda dem, scale: list(looks))
     monkeypatch.setattr(SHARP, "_look",
-                        lambda tile, column, row, *_: looks[column, row])
+                        lambda tile, column, row, *_: (looks[column, row], []))
     monkeypatch.setattr(SHARP, "MOST_BLOCKS", 1)
+    monkeypatch.setattr(SHARP, "MOST_TALLEST", 0)
     SHARP.ensure(tile, {})
     assert {cell[:2] for cell in tile.asked} == {(3, 4)}
     tile.asked.clear()
@@ -154,6 +166,53 @@ def test_a_gentler_cliff_by_an_airport_comes_before_a_far_canyon(
                   {"column": 3, "row": 4, "reach_ring": "ring2"}]})
     SHARP.ensure(tile, {})
     assert {cell[:2] for cell in tile.asked} == {(6, 7)}
+
+
+def test_the_tallest_cliff_gets_a_place_wherever_it_is(monkeypatch):
+    """Multnomah Falls 45.5765, -122.1158: the 16th by its cliff, no gentle
+    ground by it and no airport, came 1,188th."""
+    monkeypatch.setattr(SHARP, "MOST_BLOCKS", 2)
+    monkeypatch.setattr(SHARP, "MOST_TALLEST", 1)
+    (rims, wall) = numpy.zeros((2, SHARP.BLOCKS, SHARP.BLOCKS))
+    rims[20, 20:24] = (5000.0, 4000.0, 3000.0, 2000.0)
+    wall[:, 10:30] = 8000.0         # a long mountainside
+    wall[20, 20] = 46000.0
+    found = SHARP._in_order({(3, 4): (rims, rims),
+                             (8, 5): (numpy.zeros(wall.shape), wall)}, [(3, 4)])
+    assert found[:3] == [(3, 4, 20, 20), (3, 4, 20, 21), (8, 5, 20, 20)]
+    assert found[3] == (3, 4, 20, 22)       # the rest in its own order
+    assert len(found) == len(set(found)) == 804
+
+
+def test_the_rough_cells_are_laid_whole_under_the_sharp_ground(
+        tile, monkeypatch):
+    """Below the falls the base ground stood 94 m over the 10 m data."""
+    SHARP.ensure(tile, {})
+    folder = FNAMES.approach_ring_directory(tile.lat, tile.lon)
+    os.makedirs(folder)
+    open(os.path.join(folder, "cell_03_04_x_10.31m.tif"), "w",
+         encoding="utf-8", newline="\n").close()
+    monkeypatch.setattr(LEVEL, "_approach_ring_layer_vrt",
+                        lambda tile, layer, paths: layer["ring"])
+    laid = []
+    monkeypatch.setattr(
+        LEVEL, "bake_overlay_layer_into_alt_dem",
+        lambda tile, raster, *, region, label, feather_m:
+        laid.append((raster, region, feather_m)) or {"blended": True})
+    tile.dem = types.SimpleNamespace(alt_dem=numpy.zeros((2, 2)))
+    assert SHARP.bake(tile)
+    assert [entry[0] for entry in laid] == ["look", "sharp"]
+    assert laid[0][1].equals(shapely.box(-109.7, 40.4, -109.6, 40.5))
+    assert laid[0][2] == SHARP.LOOK_FEATHER_M == 300.0
+
+
+def test_the_far_ground_reads_at_the_rough_cells_posting(tile, monkeypatch):
+    import O4_Curv_Data_Posting as POSTING_MAP
+
+    area = shapely.box(-109.7, 40.4, -109.6, 40.5)
+    monkeypatch.setattr(SHARP, "looked_layer", lambda tile: ("x.vrt", area))
+    monkeypatch.setattr(FNAMES, "apt_file", lambda tile: _pickled(tile))
+    assert POSTING_MAP._ring_regions(tile) == [(area, SHARP.LOOK.resolution_m)]
 
 
 def test_an_airports_own_lidar_is_left_out(tile, monkeypatch):

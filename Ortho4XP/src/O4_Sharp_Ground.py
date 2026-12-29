@@ -9,7 +9,10 @@ all; those are read at 10 m, and the blocks of about 250 m whose 10 m ground
 is steep become the areas to fetch at 1 m, at most :data:`MOST_BLOCKS` a
 tile: first near an airport, where it is seen from low down, and there first
 where the steep ground starts at gentle ground (a mesa's rim, a gully) or
-stands alone (a rock on a hill), then plain steep mountainsides.  Knife-edge
+stands alone (a rock on a hill), then plain steep mountainsides; and
+:data:`MOST_TALLEST` more, the most cliff of what is left (a waterfall's wall).
+The cells read at 10 m are laid whole into the working raster, 1 m or not: the
+base heights beside a cliff are out by as much as it is high.  Knife-edge
 ridges do not count: finer data makes them look worse, not better (owner 2026-12-24, Na Pali).
 
 This module only PICKS.  The cells are the coastline band's and the approach
@@ -32,8 +35,8 @@ import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 from elevation_access.downloads import _write_refused_by_armed_guard
 
-__all__ = ["bake", "ensure", "index_path", "ridges", "score_blocks", "sharp_layer",
-           "unanswered"]
+__all__ = ["bake", "ensure", "index_path", "looked_layer", "ridges", "score_blocks",
+           "sharp_layer", "unanswered"]
 
 #: A cell of the base elevation is read at 10 m when this much of it (m2)
 #: is steeper than this (degrees).  Low on purpose: 90 m data flattens a
@@ -57,6 +60,9 @@ ALONE_SHARE = 0.9
 #: Pilot Rock's rule took half of Big Sur's sea cliffs off the Monterey tile).
 BLOCKS = 40
 MOST_BLOCKS = 400
+#: And so many more, the most steep ground first wherever they are: the wall of
+#: Multnomah Falls, 16th of 3,511 by its cliff, came 1,188th (2026-12-29).
+MOST_TALLEST = 100
 #: The fetched area reaches this far past its blocks.
 MARGIN_M = 100.0
 #: The classes asked for: 10 m to look, 1 m to build, never coarser than
@@ -65,6 +71,8 @@ LOOK = LEVEL.ApproachRung(float("inf"), round(LEVEL.grid_posting_metres(3), 2),
                           "look")
 FINE = LEVEL.ApproachRung(float("inf"), 1.0, "sharp")
 COARSEST_FINE_M = 2.0
+#: The rough cells hand back to the base heights over this (ring 1's own).
+LOOK_FEATHER_M = LEVEL.approach_ring_feathers_m()["ring1_m"]
 #: A knife-edge ridge: the ground falls away on both sides, at each of these
 #: distances, by an angle (degrees) in this ramp.
 RIDGE_REACH_M = (30.0, 60.0)
@@ -94,7 +102,7 @@ def _rule(tile, near):
     """What the pick depends on: another rule picks again."""
     return repr((ROUGH_DEG, ROUGH_M2, STEEP_DEG, STEEP_M2, GENTLE_DEG, EDGE_M,
                  ALONE_WITHIN, ALONE_SHARE,
-                 BLOCKS, MOST_BLOCKS, MARGIN_M, COARSEST_FINE_M, near,
+                 BLOCKS, MOST_BLOCKS, MOST_TALLEST, MARGIN_M, COARSEST_FINE_M, near,
                  getattr(tile, "airport_elevation_providers", "auto")))
 
 
@@ -194,6 +202,10 @@ def _in_order(looks, near):
     shows = numpy.where(around >= ALONE_SHARE * wide, steep, edges)
     at = numpy.nonzero(steep >= STEEP_M2)
     order = numpy.lexsort((-steep[at], -shows[at], ~first[at]))
+    rest = order[MOST_BLOCKS:]
+    tallest = rest[numpy.argsort(-steep[at][rest], kind="stable")][:MOST_TALLEST]
+    order = numpy.concatenate((
+        order[:MOST_BLOCKS], tallest, rest[~numpy.isin(rest, tallest)]))
     return [(int(x // BLOCKS), int(9 - y // BLOCKS), int(y % BLOCKS),
              int(x % BLOCKS))
             for (y, x) in numpy.transpose(at)[order]]
@@ -258,7 +270,8 @@ def _walk(tile, column, row, rung, level_m, cell_path, outcomes, failed,
 
 
 def _look(tile, column, row, scale, outcomes, failed):
-    """The blocks' scores of one rough cell from its 10 m data."""
+    """``(scores, paths)``: the blocks' scores of one rough cell and the 10 m
+    rasters they were read from."""
     import O4_Rock_Mesh as ROCK_MESH
 
     paths = _walk(tile, column, row, LOOK, None, FNAMES.approach_ring_cell_dem,
@@ -276,8 +289,8 @@ def _look(tile, column, row, scale, outcomes, failed):
     if not numpy.isfinite(z).any():
         return None
     z = numpy.where(numpy.isfinite(z), z, numpy.nanmin(z))
-    return score_blocks(z, (scale[1] / 10.0 / shape[0],
-                            scale[0] / 10.0 / shape[1]))
+    return (score_blocks(z, (scale[1] / 10.0 / shape[0],
+                             scale[0] / 10.0 / shape[1])), paths)
 
 
 def _areas(tile, picked, scale):
@@ -348,12 +361,12 @@ def ensure(tile, dico_airports):
                          for key in ("cells", "fills_asked"))
     failed = []
     with ThreadPoolExecutor(_WORKERS) as pool:
-        looks = list(pool.map(
-            lambda cell: _look(tile, *cell, scale, outcomes, failed), rough))
-        found = _in_order({
-            cell: look for (cell, look) in zip(rough, looks, strict=True)
-            if look is not None}, near)
-        picked = found[:MOST_BLOCKS]
+        looks = {cell: look for (cell, look) in zip(rough, pool.map(
+            lambda cell: _look(tile, *cell, scale, outcomes, failed), rough),
+            strict=True) if look is not None}
+        found = _in_order({cell: look[0] for (cell, look) in looks.items()},
+                          near)
+        picked = found[:MOST_BLOCKS + MOST_TALLEST]
         area = _areas(tile, picked, scale)
         wanted = [(column, row, part) for column in range(10)
                   for row in range(10)
@@ -384,36 +397,59 @@ def ensure(tile, dico_airports):
             "rule": None if failed else _rule(tile, near), "area": area.wkt,
             "cells": [os.path.basename(path) for cell in held
                       for path in cell],
+            "looked": shapely.union_all([
+                shapely.box(*LEVEL.approach_ring_cell_box(
+                    tile.lat, tile.lon, *cell)) for cell in looks]).wkt,
+            "look_cells": [os.path.basename(path)
+                           for look in looks.values() for path in look[1]],
             "blocks": len(picked), "blocks_left_out": len(found) - len(picked),
             "checked": datetime.date.today().isoformat()}, out, indent=2)
     return sum(map(len, held))
 
 
-def sharp_layer(tile):
-    """``(raster, area)`` of the tile's sharp ground on disk: a mosaic of its
-    1 m cells and the EPSG:4326 geometry they were fetched for; ``None``
-    when there is none."""
+def _layer(tile, rung, folder, cells, area):
+    """``(raster, area)`` of one class of the index: a mosaic of its cells on
+    disk and the EPSG:4326 geometry they hold; ``None`` when there is none."""
     import shapely
 
     if not _enabled(tile):
         return None
     index = _read_index(tile)
-    folder = FNAMES.coastline_band_directory(tile.lat, tile.lon)
-    paths = [path for name in index.get("cells", ())
-             if os.path.isfile(path := os.path.join(folder, name))]
+    paths = [path for name in index.get(cells, ())
+             if os.path.isfile(path := os.path.join(
+                 folder(tile.lat, tile.lon), name))]
     if not paths:
         return None
     raster = LEVEL._approach_ring_layer_vrt(
-        tile, {"ring": FINE.label, "class_m": FINE.resolution_m}, paths)
-    return raster and (raster, shapely.from_wkt(index["area"]))
+        tile, {"ring": rung.label, "class_m": rung.resolution_m}, paths)
+    return raster and (raster, shapely.from_wkt(index[area]))
+
+
+def sharp_layer(tile):
+    """The tile's sharp ground, 1 m (:func:`_layer`)."""
+    return _layer(tile, FINE, FNAMES.coastline_band_directory,
+                  "cells", "area")
+
+
+def looked_layer(tile):
+    """The rough cells the sharp ground was looked for in, 10 m
+    (:func:`_layer`)."""
+    return _layer(tile, LOOK, FNAMES.approach_ring_directory,
+                  "look_cells", "looked")
 
 
 def bake(tile):
-    """Lay the sharp ground into the working raster, over the rings."""
-    layer = sharp_layer(tile)
-    if layer is None or tile.dem is None or tile.dem.alt_dem is None:
+    """Lay the rough cells' 10 m data into the working raster, over the rings,
+    and the 1 m sharp ground over that."""
+    if tile.dem is None or tile.dem.alt_dem is None:
         return False
-    return LEVEL.bake_overlay_layer_into_alt_dem(
-        tile, layer[0], region=layer[1], label="sharp ground",
-        feather_m=float(getattr(tile, "airport_elevation_inset_feather_m",
-                                60.0)))["blended"]
+    feather_m = float(getattr(tile, "airport_elevation_inset_feather_m", 60.0))
+    done = False
+    for (layer, label, hand_back_m) in (
+            (looked_layer(tile), "rough ground", LOOK_FEATHER_M),
+            (sharp_layer(tile), "sharp ground", feather_m)):
+        if layer is not None:
+            done |= LEVEL.bake_overlay_layer_into_alt_dem(
+                tile, layer[0], region=layer[1], label=label,
+                feather_m=hand_back_m)["blended"]
+    return done

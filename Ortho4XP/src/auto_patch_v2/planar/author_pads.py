@@ -50,6 +50,8 @@ __all__ = ["at_objects"]
 _SAME_M = 0.1
 #: our pavement drawn on under the end of a bridge reaches no further than this (m)
 _LAP_M = 15.0
+#: the edge of a pad read on the grid of undersides is this near the wall it stands at (m)
+_WALL_M = 1.5
 
 
 def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
@@ -276,6 +278,34 @@ def _road_walls(g, roads, lies, thick: float) -> tuple[np.ndarray, ...]:
     return tuple(q[near] for q in (at, half, away, z.min(axis=1)[r], z.max(axis=1)[r]))
 
 
+def _own_walls(g, level: float):
+    """``g`` of a pack that states no heights with the walls of a model's own that its
+    ground under its zero stands behind (``Ground.shut``): the simulator drops the model
+    with its zero on our ground, so what of it lies under that is in the ground, and an
+    upright face of it from there up to ``level`` over it or more holds the ground beside.
+    MEASURED KMSO 46.919811,-114.084779: a ramp and a yard between walls of the terminal's
+    own model, the apron drawn down over the wall to them, 60 m of it."""
+    zero = {p.group: p.z for p in g.placed}
+    low = [s for s in g.ground() if s.n in g.added
+           and min(s.z) < zero.get(s.structure, -np.inf) - level]
+    if g.stated or g.walls is None or not low:
+        return g
+    tris, of = g.walls
+    side = np.roll(tris[..., :2], -1, axis=1).astype(float) - tris[..., :2]
+    k = np.arange(len(tris)), np.linalg.norm(side, axis=2).argmax(axis=1)
+    lines = shapely.linestrings(np.stack([tris[..., :2][k], tris[..., :2][k] + side[k]], axis=1))
+    tree, shut = shapely.STRtree(lines), []
+    for s in low:
+        i = tree.query(s.polygon.boundary, "dwithin", distance=_WALL_M)
+        i = i[of[i] == s.structure]
+        z = s.at(shapely.get_coordinates(shapely.line_interpolate_point(
+            lines[i], 0.5, normalized=True))) if len(i) else np.zeros(0)
+        shut += lines[i[(tris[i, :, 2].min(1) <= z + level)
+                        & (tris[i, :, 2].max(1) >= z + level)]].tolist()
+    return _dc.replace(g, shut=unary_union([*([] if g.shut is None else [g.shut]), *shut])
+                       ) if shut else g
+
+
 def _to_walls(g, airport, roads, held, law: Law, level: float, notes: list[str]):
     """``g`` with his low ground run on, level across, to the wall that a road stands
     behind: the step from the one to the other is in the wall, and no bank of ours climbs
@@ -403,7 +433,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
     aircraft = unary_union([p for r, p in polys if r not in ROAD_ROLES])
     g = _landings(_abutments(g, aircraft, roads, law, notes), airport, aircraft, roads, law, notes)
-    drive = family(law, "road_cross_section").roles
+    drive, g = family(law, "road_cross_section").roles, _own_walls(g, level)
     g = _to_walls(g, airport, unary_union([p for r, p in polys if r in drive]),
                   unary_union([p for _r, p in polys]), law, level, notes)
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])

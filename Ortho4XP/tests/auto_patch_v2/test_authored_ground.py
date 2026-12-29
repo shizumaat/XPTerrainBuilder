@@ -1356,6 +1356,40 @@ def test_his_low_ground_runs_on_to_the_wall_a_road_stands_behind(why, runs_on):
         face).length == pytest.approx(40.0, abs=2.0)
 
 
+@pytest.mark.parametrize("why, walled", [
+    ("the building's own wall", True), ("a pack that states heights", False),
+    ("a kerb", False), ("another building's", False), ("a level floor", False)])
+def test_the_ground_beside_a_ramp_of_a_model_is_held_by_the_model_s_wall(why, walled):
+    """KMSO 46.919811,-114.084779: the pack states no height; the terminal's own walls stand
+    along its ramp, and the apron ran down over them to it."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _own_walls
+    from auto_patch_v2.planar.object_floor_cells import _storey_edges
+    low = 10.0 if "level" in why else 6.0
+    ramp = _box_shape(3, 0.0, 0.0, 11.0, 53.0, (10.0, 10.0, low, low), kind="floor")
+    top = low + 0.3 if "kerb" in why else 11.0
+    a, b, c, d = ((11.4, y, z) for z, y in ((low, 0.0), (low, 53.0), (top, 53.0), (top, 0.0)))
+    faces = np.array([(a, b, c), (a, c, d)])
+    g = Ground("", "", "", (ramp,), {}, outlines=(), added=frozenset({3}),
+               stated="states" in why, walls=(faces, np.full(2, 2 if "another" in why else 1)),
+               placed=(N(group=1, z=10.0),))
+    got = _own_walls(g, 0.5)
+    if not walled:
+        assert got is g
+        return
+    face = shapely.LineString([(11.4, 0.0), (11.4, 53.0)])
+    assert got.shut.intersection(face.buffer(0.01)).length == pytest.approx(53.0, abs=1.0)
+    apron = shapely.box(11.0, -10.0, 60.0, 60.0)
+    ap = N(osm_ways=(), dem=N(z_many=lambda x, y: np.full(np.shape(x), 10.0)))
+    strip, = _storey_edges(ap, got, [(ramp, 0, ramp.polygon)], (apron, shapely.Polygon()),
+                           Law.for_airport(ICAO), 1.0, [], lambda *p: p)
+    # (as far as the apron is a step over it: all but its head)
+    assert 40.0 < shapely.union_all(strip).buffer(0.5).intersection(face).length < 53.0
+
+
 def _walled(shapes, added, walls, ways=()):
     """``author_pads`` on ``shapes`` at the foot (10 m) of ``walls`` (top 16 m)."""
     from types import SimpleNamespace as N

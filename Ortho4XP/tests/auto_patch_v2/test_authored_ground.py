@@ -2363,7 +2363,8 @@ def test_his_blend_is_a_bank_unless_a_wall_model_holds_the_drop(tmp_path):
     assert not AG.walled(soft, None, dem, law).of("wall")
     for top, length in ((5.0, 60.0), (1.5, 0.0)):       # (of a drop of 5 m, along one side)
         model(tmp_path / "wall.obj", (0, -0.25, 60, 0.25, top, "walls"))
-        models = AG.Models(soft, str(tmp_path), {"a": "OBJECT_DEF wall.obj\nOBJECT_MSL 0 300 0 5 0"},
+        models = AG.Models(soft, str(tmp_path),
+                           {"a": "OBJECT_DEF wall.obj\nOBJECT_MSL 0 300 0 5 0"},
                            lambda lon, lat: (lon, lat))
         at = Placed("a", (0,), "wall.obj", 0.0, 300.0, (300.0, 0.0), 5.0, 0.0, 60.0,
                     (300.0, 0.0), 0.0, True, 0.0, "fixed", 0)

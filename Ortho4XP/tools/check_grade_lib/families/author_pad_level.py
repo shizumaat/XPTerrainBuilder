@@ -74,7 +74,8 @@ def check_author_pad_level(rec, hard: bool) -> List[Violation]:
         z = p.get("level")
         if z is None:
             continue
-        share, _n, lo, hi = p["contact"]
+        # a pad no object of the author's touches has no contact to judge
+        share, _n, lo, hi = p["contact"] or (1.0, 0, z, z)
         if hard:
             if p.get("own_shift"):
                 row(p["ll"], 0.0, "a", z)

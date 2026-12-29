@@ -49,12 +49,13 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..geom.parts import nonempty_polygon_parts
+from ..geom.route_over_pad import without_aircraft
 from ..geom.valid_area import valid_area
 from ..law.tables import role_side
 from ..model.helipad import helipad_rings
 
 __all__ = ["BEYOND", "NO_PAD", "unreachable_after_pads",
-           "without_aircraft", "zone_cells"]
+           "helipads", "zone_cells"]
 
 from ..model.planar import BEYOND  # noqa: E402  (re-exported)
 
@@ -270,7 +271,8 @@ def _author_islands(regions: list, law, airport, pad_regions: _t.Sequence
         return regions, {}
     read = {i for i, _q in cells}
     alone = without_aircraft([q for _i, q in cells], [
-        q for i, q in cells if regions[i].role in ("runway", "runway_crossing")], airport, law,
+        q for i, q in cells if regions[i].role in ("runway", "runway_crossing")]
+        + helipads(airport), airport, law,
         [] if deriving() else [
          valid_area(r.polygon) for i, r in enumerate(regions) if r.source == "cell"
          and i not in read and r.polygon is not None and not r.polygon.is_empty])
@@ -298,7 +300,8 @@ def zone_cells(cells: tuple, airport, law) -> tuple:
     if not rolled:
         return cells
     alone = without_aircraft([q for _i, q in rolled], [
-        q for i, q in rolled if cells[i].role in ("runway", "runway_crossing")], airport, law)
+        q for i, q in rolled if cells[i].role in ("runway", "runway_crossing")]
+        + helipads(airport), airport, law)
     served = {i for (i, _q), gone in zip(rolled, alone, strict=True) if not gone}
     lost = {i for i, _q in rolled} - served
     lot = "groundside_pavement"
@@ -306,26 +309,9 @@ def zone_cells(cells: tuple, airport, law) -> tuple:
                  for i, c in enumerate(cells))
 
 
-def without_aircraft(pavement: _t.Sequence, runway: list, airport, law,
-                     parting: _t.Sequence = ()) -> list[bool]:
-    """Per part of ``pavement`` whether the connected body it belongs to has no
-    ``runway``, taxi route, stand or helipad on it and no airside contact of
-    the authored file.  A body runs on across a gap the map welds, but over none of the
-    ground ``parting``."""
-    import shapely
-
-    from ..classify.sources import taxi_routes
-    weld = float(law.tables.emit.identity.weld_spacing_m)
-    paved = unary_union(list(pavement))
-    bodies = nonempty_polygon_parts(unary_union(
-        [paved, paved.buffer(weld).difference(unary_union(list(parting)))]))
-    marks = [*runway, *taxi_routes(airport).geoms]
-    marks += [Point(s.xy) for s in getattr(airport, "startups", ()) or ()]
-    marks += [shapely.Polygon(r) for r in helipad_rings(airport)]
-    marks += [s.line for s in airport.authored_ground.of("contact") if s.meets == "airside"]
-    served, tree = STRtree(marks), STRtree(bodies)
-    alone = [not len(served.query(b, predicate="intersects")) for b in bodies]
-    return [alone[int(tree.nearest(q.representative_point()))] for q in pavement]
+def helipads(airport) -> list:
+    """The helipads' plans."""
+    return [Polygon(r) for r in helipad_rings(airport)]
 
 
 def _is_beyond_lot(q, unreach: list, r0: float, stands: list) -> bool:

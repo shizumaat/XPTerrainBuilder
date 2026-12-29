@@ -45,10 +45,12 @@ from __future__ import annotations
 import math
 
 from ..geom import exact
+from ..geom.route_over_pad import without_aircraft
 from ..law import Law
 from ..law.tables import is_rigid_role, is_value_role, role_side
 from ..model.airport import Airport
 from ..model.constraints import Diff, Linear, Row, Source
+from ..model.helipad import helipad_rings
 from ..model.planar import PlanarMap, page_of
 from .precedence import view
 from .roads import road_family_roles
@@ -212,7 +214,7 @@ def airside_sliver_pairs(planar: PlanarMap, law: Law, airport: Airport) -> list[
 def _cut_off_rows(planar: PlanarMap, law: Law, airport: Airport, vw, faces, caps) -> list[Row]:
     """A PIECE OF A PAGE THE AUTHOR'S GROUND CUTS OFF KEEPS THE PAGE'S LEVEL (owner
     2026-12-29: flat, at one height on both sides of the ramp): a face with no aircraft on
-    its body (``planar/reach_after_pads.without_aircraft``) follows the nearest edge of the
+    its body (``geom/route_over_pad.without_aircraft``) follows the nearest edge of the
     faces of its page that have some, across his ground, to within its own cap over what a
     vertex is further from there than the cut is wide.  One-way: the page leads.  MEASURED
     KPHX 33.434695,-112.006252: 88 m2 beside a ramp a small bridge crosses, with no level
@@ -224,13 +226,12 @@ def _cut_off_rows(planar: PlanarMap, law: Law, airport: Airport, vw, faces, caps
     if ground is None or all(len(p) < 2 for p in pages.values()):
         return []
     import shapely
-
-    from ..planar.reach_after_pads import without_aircraft
-    from .unrouted_pavement import _face_poly
-    polys = {f: q for f in faces if (q := _face_poly(planar, f)) is not None}
+    polys = {f: shapely.make_valid(shapely.Polygon(
+        [vw.xy[v] for v in vw.rings[f]], [[vw.xy[v] for v in h] for h in vw.holes[f] if len(h) > 2]
+        )) for f in faces if len(vw.rings[f]) > 2}
     alone = {f for f, gone in zip(polys, without_aircraft(list(polys.values()), [
-        polys[f] for f in polys if planar.faces[f].role in ("runway", "runway_crossing")],
-        airport, law), strict=True) if gone}
+        polys[f] for f in polys if planar.faces[f].role in ("runway", "runway_crossing")]
+        + [shapely.Polygon(r) for r in helipad_rings(airport)], airport, law), strict=True) if gone}
     rows: list[Row] = []
     for fids in pages.values():
         edges = [(a, b, f) for f in fids if f in polys and f not in alone
@@ -253,5 +254,5 @@ def _cut_off_rows(planar: PlanarMap, law: Law, airport: Airport, vw, faces, caps
                 tol = caps[f] * max(0.0, over.length - wide)
                 rows.append(Linear(((v, 1.0), (a, t - 1.0), (b, -t)), -tol, tol, Source(
                     GEN, CUT_OFF_RULING, (planar.faces[f].ref, planar.faces[o].ref)),
-                    follows=(v,)))
+                    follows=v))
     return rows

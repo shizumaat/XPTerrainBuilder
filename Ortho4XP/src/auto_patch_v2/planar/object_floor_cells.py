@@ -526,10 +526,10 @@ def aircraft_pavement(airport, cells, law, own, on=None, neck_m: float = 0.0
                       ) -> tuple[list, list]:
     """The airside pavement outside the author's ground (``own``), its
     connected parts: those with aircraft on them, and those without, which the
-    arrangement makes groundside (``reach_after_pads.without_aircraft``); what
+    arrangement makes groundside (``geom/route_over_pad.without_aircraft``); what
     lies on the ground ``on`` and hangs on by a neck no wider than ``neck_m`` is a
     part of its own."""
-    from .reach_after_pads import without_aircraft
+    from .reach_after_pads import helipads, without_aircraft
     polys = [(shapely.make_valid(shapely.Polygon(c.ring, c.holes)), c.role) for c in cells
              if role_side(law, c.role) == "airside" and not is_rigid_role(law, c.role)]
     parts = _parts(unary_union([p for p, _r in polys]).difference(own))
@@ -544,7 +544,8 @@ def aircraft_pavement(airport, cells, law, own, on=None, neck_m: float = 0.0
         # (a sliver no wider than the neck is of what it lies on)
         apart = [*(q if (p := q.difference(off.buffer(half))).is_empty else p for q in rest),
                  *loose]
-    alone = without_aircraft(apart, [p for p, r in polys if r in _RUNWAY_FAMILY], airport, law)
+    alone = without_aircraft(apart, [p for p, r in polys if r in _RUNWAY_FAMILY]
+                             + helipads(airport), airport, law)
     return ([p for p, a in zip(parts, alone, strict=True) if not a],
             [p for p, a in zip(parts, alone, strict=True) if a])
 

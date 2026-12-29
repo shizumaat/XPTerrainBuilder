@@ -36,7 +36,7 @@ boundary and an inset's box nothing of this applies.  Where the data is fine
 enough to draw a knife edge, a ridge that falls away steeply on BOTH sides is
 rounded (:func:`_rounded`): a cliff's edge falls away on one side only and
 stays sharp.  The SHARP GROUND (:mod:`O4_Sharp_Ground`) is fitted to its own
-1 m data as an airport's box is, inside its area only.
+1 m data as an airport's box is, inside its area only, its ridges rounded less.
 """
 
 from __future__ import annotations
@@ -109,6 +109,9 @@ SAMPLE = 7
 #: A knife-edge ridge's heights are smoothed over ROUND_M, on a lattice at
 #: least this fine.
 ROUND_M = 11.0
+#: ... and in the sharp ground over this: its 1 m data has every tooth of a
+#: rock fin, and ROUND_M would take the fin itself (Smith Rock).
+SHARP_ROUND_M = 5.0
 ROUND_LATTICE_M = 12.0
 #: Beside a road, a pin or the tile's edge the rounding fades out over this.
 ROUND_EASE_M = 45.0
@@ -341,9 +344,9 @@ def plan_tile(tile, weight_array, insets):
     return boxes
 
 
-def _rounded(box, raster, kept):
-    """``raster`` with its knife-edge ridges rounded (module doc); as it is
-    on and beside ``kept`` ground and along the tile's edge."""
+def _rounded(box, raster, kept, over_m=ROUND_M):
+    """``raster`` with its knife-edge ridges rounded over ``over_m`` (module
+    doc); as it is on and beside ``kept`` ground and along the tile's edge."""
     from scipy.ndimage import distance_transform_edt, gaussian_filter
 
     lattice = box.lattice
@@ -368,7 +371,7 @@ def _rounded(box, raster, kept):
             return
         ridge = numpy.minimum(1.3 * gaussian_filter(ridge, 10.0 / lattice),
                               1.0) * share[padded]
-        done = z + ridge * (gaussian_filter(z, ROUND_M / lattice) - z)
+        done = z + ridge * (gaussian_filter(z, over_m / lattice) - z)
         out[core] = done[tuple(
             slice(s.start - p.start, s.stop - p.start)
             for (s, p) in zip(core, padded, strict=True))]
@@ -716,11 +719,13 @@ def _choose(boxes, alt_file, poly_file, node_path, ele_path, given):
         fresh = ~held[r, c]
         held_z[r[fresh], c[fresh]] = lines[fresh, 2]
         held[r, c] = True
+        kept = held & ((bits & _WATER) == 0)
         if box.lidar is None:
             if box.lattice <= ROUND_LATTICE_M:
-                kept = held & ((bits & _WATER) == 0) | box.closed
-                raster = lidar = _rounded(box, raster, kept)
+                raster = lidar = _rounded(box, raster, kept | box.closed)
             rest.append((box, lines))
+        elif box.area is not None:
+            lidar = _rounded(box, lidar, kept | box.closed, SHARP_ROUND_M)
         _set_target(box, raster, lidar, edited, held, held_z)
         if box.lidar is not None:
             _fit_boxes([(box, lines)], box.most)

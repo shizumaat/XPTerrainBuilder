@@ -284,6 +284,42 @@ def test_a_ridge_is_rounded_and_a_cliff_edge_is_not():
                - edge).max() < 0.2
 
 
+@pytest.mark.parametrize("sharp", (True, False))
+def test_the_sharp_grounds_ridges_are_rounded_and_an_airports_are_not(
+        monkeypatch, sharp):
+    """Smith Rock: a rock fin loses its teeth, not its height."""
+    ridge = numpy.tile(300.0 - 1.7 * numpy.abs(numpy.arange(200) - 100.0)
+                       * SELECTED.LATTICE_M, (200, 1))
+    box = _box(ridge)
+    if sharp:
+        (box.area, box.closed) = (shapely.box(0, 0, 1, 1),
+                                  numpy.zeros(ridge.shape, dtype=bool))
+    node = numpy.zeros((3, 6))
+    node[:, :2] = ((-2, -2), (-1, -2), (-2, -1))
+    monkeypatch.setattr(SELECTED.TRI_BIN, "read_node",
+                        lambda path: types.SimpleNamespace(values=node))
+    monkeypatch.setattr(
+        SELECTED.TRI_BIN, "read_ele", lambda path: types.SimpleNamespace(
+            triangles=numpy.array([[1, 2, 3]]), attributes=numpy.zeros((1, 1))))
+    monkeypatch.setattr(SELECTED.TRI_IO, "read_poly_segments",
+                        lambda path: (numpy.zeros((0, 2), int), numpy.zeros(0)))
+    monkeypatch.setattr(SELECTED, "_raster_window", lambda path, box: (
+        ridge, ridge, numpy.zeros(ridge.shape, dtype=bool)))
+    monkeypatch.setattr(SELECTED, "_drape", lambda box, corners: (
+        ridge, numpy.zeros(box.shape, int)))
+    monkeypatch.setattr(SELECTED, "_held_lines",
+                        lambda *a: numpy.zeros((0, 3)))
+    seen = []
+    monkeypatch.setattr(SELECTED, "_set_target",
+                        lambda box, raster, lidar, *rest: seen.append(lidar))
+    monkeypatch.setattr(SELECTED, "_fit_boxes", lambda boxes, most: None)
+    monkeypatch.setattr(SELECTED, "_faces_near", lambda *a: (
+        numpy.zeros((1, 3, 3)), numpy.zeros(1, int)))
+    SELECTED._choose([box], "", "", "", "", 0)
+    lost = ridge[100, 100] - seen[0][100, 100]
+    assert 3.0 < lost < 9.0 if sharp else lost == 0.0
+
+
 def test_a_road_on_a_ridge_keeps_its_ground():
     ridge = numpy.tile(200.0 - numpy.abs(numpy.arange(200) - 100.0) * 6.3,
                        (200, 1))

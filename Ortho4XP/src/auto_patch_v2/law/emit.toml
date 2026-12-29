@@ -1076,7 +1076,7 @@ level_carves = ["cut", "pad"]
 # else conforms): water, the tile seam, a threshold, a bridge end, the author where his
 # ground meets the pavement, and an end-around taxiway's own level (RULINGS 2026-10-16d);
 # a level of another tier stops the build.  On the stand-in pavement of a bridge its two
-# ends alone (counted).
+# ends alone (any other is left out, and named).
 stage1_level_tiers = ["water", "seam", "threshold", "touch", "author", "pad", "eat"]
 stage1_fill_tiers = ["water", "seam", "threshold", "touch"]
 level_ranks = [

@@ -12,6 +12,7 @@ its two returns as ``drop`` / ``fixed`` and nothing re-derives them;
 """
 from __future__ import annotations
 
+import dataclasses as _dc
 import typing as _t
 
 from ..law import Law
@@ -83,20 +84,24 @@ def level_rows(cs: ConstraintSet, law: Law) -> list["Pin | Band"]:
 
 
 def stage_one_entry(planar: PlanarMap, cs: ConstraintSet, law: Law,
-                    air: _t.AbstractSet[int]) -> list[tuple[str, tuple[float, float]]]:
+                    air: _t.AbstractSet[int]
+                    ) -> tuple[ConstraintSet, list[tuple[str, tuple[float, float]]]]:
     """WHAT STATES A LEVEL ON THE AIRSIDE IN STAGE 1 (``[design]
     stage1_level_tiers``; docs/SEATING-CONTRACT.md, "The order"): a level of
     another tier on a vertex of ``air`` RAISES and is named -- nothing is locked
-    yet, so the pavement would bend to it.  Returned, who and where: the levels
-    on the fill of a withheld deck (``model/deck_withheld.FILL_MARK``) that are
-    not its ends' (``stage1_fill_tiers``); :func:`level_lines` says them."""
+    yet, so the pavement would bend to it.  On the fill of a withheld deck
+    (``model/deck_withheld.FILL_MARK``) its two ends alone state one
+    (``stage1_fill_tiers``): the author's ground there is what the deck spans.
+    Returned: ``cs`` without any other, and those, who and where
+    (:func:`level_lines` says them).  MEASURED KPHX: a floor 5.7 m under a taxi
+    bridge met its corner, and the apron beside it was solved 1.26 m down."""
     d = design_law(law)
     may, on_fill = ({d.level_tiers.index(t) for t in q}
                     for q in (d.stage1_level_tiers, d.stage1_fill_tiers))
     fill = {v for f in planar.faces.values() if FILL_MARK in f.ref
             for ring in (f.ring, *f.holes) for v in planar.ring_vertices(ring)}
     tiers: dict[tuple[str, str, bool], int] = {}
-    out = []
+    out, off = [], set()
     for r in level_rows(cs, law):
         if r.v not in air:
             continue
@@ -111,7 +116,11 @@ def stage_one_entry(planar: PlanarMap, cs: ConstraintSet, law: Law,
                 f"{next(iter(r.source.inputs), 'no input')} (docs/SEATING-CONTRACT.md, the order)")
         if r.v in fill and k not in on_fill:
             out.append((_said(r), planar.vertices[r.v].xy))
-    return out
+            off.add(id(r))
+    if off:
+        cs = _dc.replace(cs, pins=tuple(r for r in cs.pins if id(r) not in off),
+                         bands=tuple(r for r in cs.bands if id(r) not in off))
+    return cs, out
 
 
 def _said(row: "Pin | Band") -> str:
@@ -200,7 +209,7 @@ def level_lines(off: _t.Sequence[_LevelOff], of: int, pm: PlanarMap, to_ll: _t.C
         out.append(f"    ... and {len(groups) - limit} more")
     if on_fill is not None:
         out.append("; ".join([f"stage 1: {len(on_fill)} level(s) on a bridge's stand-in "
-                              "pavement that are not its ends'", *(
+                              "pavement left out, not its ends'", *(
             "{} at {:.6f},{:.6f}".format(who, *to_ll(*xy)) for who, xy in on_fill[:10])]))
     return out
 
@@ -408,6 +417,8 @@ def stage_one_on(stage1: _t.Any, law: Law, solve1: _t.Callable, yield_heads
     from .pin_yield import stage1_read_pins
     strip_rep = None
     with stage1.scope():
+        stage1.cs, stage1.on_fill = stage_one_entry(
+            stage1.pm, stage1.cs, law, airside_stage_vertices(stage1.pm, law))
         pm1, cs1, got, pass1a, yielded1 = stage_one(stage1.pm, stage1.cs, law,
                                                     stage1.hold, solve1)
         drop, levels1 = got[2], got[4]

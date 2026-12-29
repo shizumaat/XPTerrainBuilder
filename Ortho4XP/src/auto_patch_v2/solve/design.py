@@ -110,7 +110,7 @@ _LAG_OFF = 1.0e9
 from .design_ground import ground_datum_vertices, ground_rim_vertices, ground_roles  # noqa: E402
 from .design_stage import stage_split  # noqa: E402  (re-export: the §20b split)
 from .design_stage import (  # noqa: E402
-    _groundside_minter, _welded_faces, held_as, level_rows, stage_one_entry, stage_one_on,
+    _groundside_minter, _welded_faces, held_as, level_rows, stage_one_on,
     stage_two_levels)
 from .design_roles import (  # noqa: E402  (re-export)
     airside_stage_roles, airside_stage_vertices, conforming_rulings, groundside_pin_rulings, bend_roles, pavement_roles, bend_class, apron_roles, taxi_body_roles, datum_roles, one_way_rulings, foot_row_rulings, pad_flat_rulings, pad_level_rulings, hard_rulings, ruling_head, is_hard)
@@ -427,8 +427,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
     rep2.stages["stage0"] = first.bend(levels if stage1 is None else levels1)
     if stage1 is not None:
         rep2.stages["stage1_map"] = dict(stage1.report)   # #100 option (c)
-    pm1 = planar if stage1 is None else stage1.pm
-    on_fill = stage_one_entry(pm1, s1_cs, law, airside_stage_vertices(pm1, law))
+    on_fill = () if stage1 is None else stage1.on_fill
     # THE ORDER'S BAR (docs/SEATING-CONTRACT.md; ``design_stage.levels_off``): every
     # level as generated, before a rewrite moved it, a bridge's own, and the lock's
     rep2.levels = {

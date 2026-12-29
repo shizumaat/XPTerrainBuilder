@@ -2712,7 +2712,7 @@ def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
     air = airside_stage_vertices(pm, law)
     assert any(FILL_MARK in f.ref and set(pm.ring_vertices(f.ring)) <= air
                for f in pm.faces.values())
-    assert stage_one_entry(pm, cs, law, air) == []
+    assert stage_one_entry(pm, cs, law, air) == (cs, [])
 
 
 def _cut_under_a_bridge(world, *shapes, bridges=None):

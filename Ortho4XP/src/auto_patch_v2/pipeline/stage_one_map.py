@@ -273,6 +273,9 @@ class StageOne:
     #: deck_floor_follow``)
     solved: dict = _dc.field(default_factory=dict)
     report: dict = _dc.field(default_factory=dict)
+    #: the levels on a withheld deck's fill that were left out, who and where
+    #: (``solve/design_stage.stage_one_entry``)
+    on_fill: list = _dc.field(default_factory=list)
     #: the FULL map's registries (:meth:`bind`): stage 1's hold report is
     #: carried into them at every :meth:`scope` exit
     full: _t.Any = None

@@ -1,6 +1,8 @@
 """WHO WINS WHERE TWO LEVELS MEET (docs/SEATING-CONTRACT.md, "The order";
 ``[design] level_ranks``): one register, one resolver, one check."""
 import ast
+import dataclasses as dc
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -9,11 +11,13 @@ from auto_patch_v2 import constraints
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import level_rank, standing_levels
 from auto_patch_v2.model.constraints import Band, ConstraintSet, Flat, Pin, Source
+from auto_patch_v2.model.deck_withheld import FILL_MARK
 from auto_patch_v2.solve.design_stage import (
     held_as,
     level_lines,
     levels_off,
     stage_one_entry,
+    stage_one_on,
     stage_split,
     stage_two_levels,
 )
@@ -186,13 +190,34 @@ def test_the_first_solves_tiers_are_tiers(law):
     assert set(d.stage1_fill_tiers) < set(d.stage1_level_tiers) < set(d.level_tiers)
 
 
-def test_a_level_on_a_bridges_fill_is_counted_but_its_ends(law):
+def test_a_level_on_a_bridges_fill_is_left_out_but_its_ends(law):
     ring = NS(ring="r", holes=(), ref="taxiwayA#deck_fill:author7.0.0", role="primary_parallel")
     pm = NS(faces={0: ring}, ring_vertices=lambda _r: [0, 1],
             vertices=[NS(xy=(1.0, 2.0), incident_faces=(0,))] * 3)
     end = Source("deck_anchor", "structures.deck end line anchor", ())
     cs = ConstraintSet(pins=(Pin(0, 6.0, end), Pin(1, 0.0, HIS), Pin(2, 6.0, HIS)))
-    got = stage_one_entry(pm, cs, law, {0, 1, 2})
+    kept, got = stage_one_entry(pm, cs, law, {0, 1, 2})
+    assert [p.v for p in kept.pins] == [0, 2], "his level beside the fill stays"
     assert got == [("authored_ground.level object_floor:ag1.2", (1.0, 2.0))]
     assert level_lines([], 0, pm, lambda x, y: (x, y), on_fill=got)[-1].startswith(
         "stage 1: 1 level(s)")
+
+
+def test_his_floor_at_a_bridges_corner_never_reaches_the_first_solve(law, flat_field):
+    """MEASURED KPHX: his floor 5.7 m under a taxi bridge met the bridge's corner, and
+    the apron beside it was solved 1.26 m down and locked there."""
+    fid, face = next((i, f) for i, f in flat_field.faces.items() if f.role == "apron")
+    fill = dc.replace(face, ref=f"{face.ref}#{FILL_MARK}:author7.0.0")
+    pm = dc.replace(flat_field, faces={**flat_field.faces, fid: fill})
+    corner, other = pm.ring_vertices(fill.ring)[:2]
+    end = Source("deck_anchor", "structures.deck end line anchor", ())
+    s1 = NS(pm=pm, hold=None, strips=None, scope=nullcontext, report={}, to_full=lambda v: v,
+            cs=ConstraintSet(pins=(Pin(corner, 94.3, HIS), Pin(other, 100.0, end))))
+    seen = []
+
+    def solve1(_pm, cs):
+        seen.append([p.v for p in cs.pins])
+        return NS(z={}), NS(), frozenset(), {}, {}, {}
+    stage_one_on(s1, law, solve1, frozenset())
+    assert seen == [[other]] and [p.v for p in s1.cs.pins] == [other], "nor does it lock"
+    assert [who for who, _xy in s1.on_fill] == ["authored_ground.level object_floor:ag1.2"]

@@ -89,10 +89,12 @@ rock should get it around those cliff edges".
   Multnomah falls"). The wall there is the 16th of the Portland tile's 3,511 by
   its cliff and came 1,188th: no airport within 10 km, no gentle ground beside
   it at 10 m, more cliffs next to it. No block that had a place loses it.
-- The cells read at 10 m are laid whole into the working raster, over the rings,
-  handing back over 300 m, and the mesh reads them at 10 m. Until 2026-12-29
-  they were only looked at: ground that got no 1 m data kept the 90 m base,
-  which below the falls stood 94 m over the 10 m data.
+- The 10 m data read to pick them goes into the working raster over the rings, in
+  and 300 m around every steep block, taken or not, handing back over those
+  300 m; the mesh reads it at 10 m. Until 2026-12-29 it was only looked at:
+  ground that got no 1 m data kept the 90 m base, which below the falls stood
+  94 m over the 10 m data. Not the whole 0.1 degree cells: on the Portland tile
+  that took 5.21 M triangles against 3.82 M.
 - The 1 m cells are the coastline band's own files, holding only the area
   asked for. A source is used only if it can read a part of a cell.
 - Laid into the working raster over the rings, and fitted inside the area like

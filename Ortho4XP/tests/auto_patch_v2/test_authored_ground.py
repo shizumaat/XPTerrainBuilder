@@ -1934,7 +1934,7 @@ def test_our_ground_under_his_road_ends_at_its_edge_below_a_higher_face(low, wid
     notes = []
     strip, = _beside_roads([(his, "pad", his.polygon)], [shapely.Polygon()], [SimpleNamespace(
         footprint=under, faces=faces, id="r")], 1.0, 0.3, notes, lambda x, y: (y, x))
-    assert strip.symmetric_difference(shapely.box(0.0, 5.0, wide, 25.0)).area < 0.5
+    assert strip.symmetric_difference(shapely.box(0.0, 5.0 - wide, wide, 25.0 + wide)).area < 0.5
     assert len(notes) == bool(wide)
 
 

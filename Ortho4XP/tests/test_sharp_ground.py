@@ -184,9 +184,11 @@ def test_the_tallest_cliff_gets_a_place_wherever_it_is(monkeypatch):
     assert len(found) == len(set(found)) == 804
 
 
-def test_the_rough_cells_are_laid_whole_under_the_sharp_ground(
+def test_every_steep_block_gets_its_10_m_data_under_the_sharp_ground(
         tile, monkeypatch):
     """Below the falls the base ground stood 94 m over the 10 m data."""
+    monkeypatch.setattr(SHARP, "MOST_BLOCKS", 1)
+    monkeypatch.setattr(SHARP, "MOST_TALLEST", 0)
     SHARP.ensure(tile, {})
     folder = FNAMES.approach_ring_directory(tile.lat, tile.lon)
     os.makedirs(folder)
@@ -202,11 +204,15 @@ def test_the_rough_cells_are_laid_whole_under_the_sharp_ground(
     tile.dem = types.SimpleNamespace(alt_dem=numpy.zeros((2, 2)))
     assert SHARP.bake(tile)
     assert [entry[0] for entry in laid] == ["look", "sharp"]
-    assert laid[0][1].equals(shapely.box(-109.7, 40.4, -109.6, 40.5))
+    (looked, sharp) = (entry[1] for entry in laid)
+    left_out = shapely.Point(-109.6488, 40.4488)
+    assert looked.contains(left_out) and not sharp.intersects(left_out)
+    assert looked.contains(sharp)
+    assert not looked.intersects(shapely.Point(-109.62, 40.42))
     assert laid[0][2] == SHARP.LOOK_FEATHER_M == 300.0
 
 
-def test_the_far_ground_reads_at_the_rough_cells_posting(tile, monkeypatch):
+def test_the_mesh_reads_the_steep_blocks_at_10_m(tile, monkeypatch):
     import O4_Curv_Data_Posting as POSTING_MAP
 
     area = shapely.box(-109.7, 40.4, -109.6, 40.5)

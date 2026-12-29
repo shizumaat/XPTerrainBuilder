@@ -11,8 +11,9 @@ tile: first near an airport, where it is seen from low down, and there first
 where the steep ground starts at gentle ground (a mesa's rim, a gully) or
 stands alone (a rock on a hill), then plain steep mountainsides; and
 :data:`MOST_TALLEST` more, the most cliff of what is left (a waterfall's wall).
-The cells read at 10 m are laid whole into the working raster, 1 m or not: the
-base heights beside a cliff are out by as much as it is high.  Knife-edge
+The 10 m data goes into the working raster around EVERY such block, 1 m or
+not: the base heights beside a cliff are out by as much as it is high.
+Knife-edge
 ridges do not count: finer data makes them look worse, not better (owner 2026-12-24, Na Pali).
 
 This module only PICKS.  The cells are the coastline band's and the approach
@@ -71,7 +72,8 @@ LOOK = LEVEL.ApproachRung(float("inf"), round(LEVEL.grid_posting_metres(3), 2),
                           "look")
 FINE = LEVEL.ApproachRung(float("inf"), 1.0, "sharp")
 COARSEST_FINE_M = 2.0
-#: The rough cells hand back to the base heights over this (ring 1's own).
+#: The 10 m data reaches this far past every steep block and hands back to the
+#: base heights over it (ring 1's own).
 LOOK_FEATHER_M = LEVEL.approach_ring_feathers_m()["ring1_m"]
 #: A knife-edge ridge: the ground falls away on both sides, at each of these
 #: distances, by an angle (degrees) in this ramp.
@@ -102,7 +104,8 @@ def _rule(tile, near):
     """What the pick depends on: another rule picks again."""
     return repr((ROUGH_DEG, ROUGH_M2, STEEP_DEG, STEEP_M2, GENTLE_DEG, EDGE_M,
                  ALONE_WITHIN, ALONE_SHARE,
-                 BLOCKS, MOST_BLOCKS, MOST_TALLEST, MARGIN_M, COARSEST_FINE_M, near,
+                 BLOCKS, MOST_BLOCKS, MOST_TALLEST, MARGIN_M, COARSEST_FINE_M,
+                 LOOK_FEATHER_M, near,
                  getattr(tile, "airport_elevation_providers", "auto")))
 
 
@@ -293,18 +296,18 @@ def _look(tile, column, row, scale, outcomes, failed):
                              scale[0] / 10.0 / shape[1])), paths)
 
 
-def _areas(tile, picked, scale):
-    """The picked blocks (``(column, row, block row, block column)``) with
-    their margin as one EPSG:4326 geometry, off the airports' own lidar."""
+def _areas(tile, blocks, scale, margin_m=MARGIN_M):
+    """The blocks (``(column, row, block row, block column)``) with
+    ``margin_m`` around them as one EPSG:4326 geometry, off the airports' own lidar."""
     import O4_Airport_Elevation_Insets as INSETS
     import shapely
 
     side = 0.1 / BLOCKS
     boxes = []
-    for (column, row, down, right) in picked:
+    for (column, row, down, right) in blocks:
         west = tile.lon + column * 0.1 + right * side
         north = tile.lat + (row + 1) * 0.1 - down * side
-        (east_m, north_m) = (MARGIN_M / scale[0], MARGIN_M / scale[1])
+        (east_m, north_m) = (margin_m / scale[0], margin_m / scale[1])
         boxes.append(shapely.box(west - east_m, north - side - north_m,
                                  west + side + east_m, north + north_m))
     held = [shapely.box(*box) for (box, resolution_m, _path)
@@ -397,9 +400,7 @@ def ensure(tile, dico_airports):
             "rule": None if failed else _rule(tile, near), "area": area.wkt,
             "cells": [os.path.basename(path) for cell in held
                       for path in cell],
-            "looked": shapely.union_all([
-                shapely.box(*LEVEL.approach_ring_cell_box(
-                    tile.lat, tile.lon, *cell)) for cell in looks]).wkt,
+            "looked": _areas(tile, found, scale, LOOK_FEATHER_M).wkt,
             "look_cells": [os.path.basename(path)
                            for look in looks.values() for path in look[1]],
             "blocks": len(picked), "blocks_left_out": len(found) - len(picked),
@@ -432,21 +433,21 @@ def sharp_layer(tile):
 
 
 def looked_layer(tile):
-    """The rough cells the sharp ground was looked for in, 10 m
+    """The 10 m data around every steep block, taken or not
     (:func:`_layer`)."""
     return _layer(tile, LOOK, FNAMES.approach_ring_directory,
                   "look_cells", "looked")
 
 
 def bake(tile):
-    """Lay the rough cells' 10 m data into the working raster, over the rings,
+    """Lay the 10 m data of the steep blocks into the working raster, over the rings,
     and the 1 m sharp ground over that."""
     if tile.dem is None or tile.dem.alt_dem is None:
         return False
     feather_m = float(getattr(tile, "airport_elevation_inset_feather_m", 60.0))
     done = False
     for (layer, label, hand_back_m) in (
-            (looked_layer(tile), "rough ground", LOOK_FEATHER_M),
+            (looked_layer(tile), "steep ground", LOOK_FEATHER_M),
             (sharp_layer(tile), "sharp ground", feather_m)):
         if layer is not None:
             done |= LEVEL.bake_overlay_layer_into_alt_dem(

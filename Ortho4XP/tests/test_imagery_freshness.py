@@ -224,6 +224,44 @@ def test_discard_removes_jpegs_records_and_base_textures(tile):
     assert left == [n for n in left if n.endswith("_airport_fade.dds")] and left
 
 
+def _sharper_square(build_dir, zl=ZL + 2):
+    """An airport's sharper square beside the tile's own texture: its JPEG
+    and its texture."""
+    til_x, til_y = TEXTURE[0] * 4, TEXTURE[1] * 4
+    texture = os.path.join(build_dir, "textures", FNAMES.dds_file_name_from_attributes(
+        til_x, til_y, zl, "TST"))
+    open(texture, "wb").close()
+    folder = FNAMES.jpeg_file_dir_from_attributes(LAT, LON, zl, _provider())
+    os.makedirs(folder)
+    jpeg = os.path.join(folder, FNAMES.jpeg_file_name_from_attributes(
+        til_x, til_y, zl, "TST"))
+    Image.new("RGB", (256, 256)).save(jpeg)
+    return jpeg, texture
+
+
+def test_update_reaches_the_airports_sharper_squares(tile):
+    """KPDX 45.5887, -122.5970: the zoom 16 photos came anew, the airports'
+    zoom 18 and 19 ones of three weeks before stayed."""
+    build_dir, jpeg = tile
+    sharp = _sharper_square(build_dir)
+    removed = FRESH.discard_tile_imagery(LAT, LON, build_dir, "TST", ZL,
+                                         providers={"TST": _provider()})
+    assert removed == {"jpegs": 2, "textures": 2}
+    assert not any(os.path.exists(path) for path in (jpeg, *sharp))
+
+
+def test_the_check_asks_for_the_sharper_squares_at_their_own_zoom(tile):
+    build_dir, _jpeg = tile
+    _sharper_square(build_dir)
+    server = Server(lambda key, h: Answer(200, _jpeg_bytes((250, 250, 250)))
+                    if key.startswith("%d/" % (ZL + 2)) else _same(key, h))
+    answer = _check(build_dir, server)
+    assert answer["status"] == FRESH.NEWER
+    assert (answer["sampled"], answer["changed"]) == (4, 2)
+    assert {url.split("/")[3] for _k, url, _h in server.requests} == {
+        str(ZL), str(ZL + 2)}
+
+
 def test_the_command_completes_through_its_event(monkeypatch):
     import o4_engine.imagery_commands as CMDS
     from o4_engine import events as EV

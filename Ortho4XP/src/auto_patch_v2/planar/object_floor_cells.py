@@ -347,7 +347,9 @@ def _beside_roads(plans, inside, roads, band: float, level: float, notes: list[s
     a surface he drives on (``roads``, :func:`_under_roads`) that lies more than ``level``
     lower: in his face, the higher, for under his surface to its very edge our ground stays
     under it (MEASURED KPHX 33.435278,-111.991713: with no strip the ground climbed 0.65 m
-    under the edge of a taxiway's bridge, 0.5 m through its deck)."""
+    under the edge of a taxiway's bridge, 0.5 m through its deck).  It runs a strip's width
+    past that ground, whose last corner is no corner of his face then, or takes its height
+    (33.435303,-111.991719: 0.4 m through the deck, down the whole edge)."""
     out, tree = list(inside), shapely.STRtree([q for _s, _k, q in plans])
     for fl in roads:
         near = fl.footprint.buffer(2.0 * _SAME_M)
@@ -358,7 +360,7 @@ def _beside_roads(plans, inside, roads, band: float, level: float, notes: list[s
                         fl.faces, xy), level, 2.0 * band):
                     if dz > 0.0:
                         out[i] = areal_part(out[i].union(run.buffer(
-                            band, cap_style="flat", join_style="mitre").intersection(p)))
+                            band, cap_style="square", join_style="mitre").intersection(p)))
                         notes.append(f"authored_road_edge: {run.length:.1f} m of {_named(s)} at "
                                      f"{_ll(to_ll, run)}, {dz:.2f} m over our ground under {fl.id}")
     return out

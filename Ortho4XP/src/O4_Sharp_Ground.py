@@ -36,8 +36,8 @@ import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 from elevation_access.downloads import _write_refused_by_armed_guard
 
-__all__ = ["bake", "ensure", "index_path", "looked_layer", "ridges", "score_blocks",
-           "sharp_layer", "unanswered"]
+__all__ = ["bake", "ensure", "index_path", "look_cells", "looked_layer", "ridges",
+           "score_blocks", "sharp_layer", "unanswered"]
 
 #: A cell of the base elevation is read at 10 m when this much of it (m2)
 #: is steeper than this (degrees).  Low on purpose: 90 m data flattens a
@@ -327,6 +327,12 @@ def _read_index(tile):
         return {}
 
 
+def look_cells(tile):
+    """The file names of the 10 m rasters :func:`looked_layer` lays, in the
+    tile's approach ring folder: a package of one airport carries them too."""
+    return set(_read_index(tile).get("look_cells", ()))
+
+
 def unanswered(tile):
     """A source of the tile's sharp ground did not answer the last build:
     the vector step runs again and :func:`ensure` asks again."""
@@ -346,8 +352,12 @@ def ensure(tile, dico_airports):
     folder = FNAMES.coastline_band_directory(tile.lat, tile.lon)
     near = _near_airports(tile, dico_airports)
     if index.get("rule") == _rule(tile, near) and all(
-            os.path.isfile(os.path.join(folder, name))
-            for name in index["cells"]):
+            os.path.isfile(os.path.join(held, name))
+            for (held, names) in (
+                (folder, index["cells"]),
+                (FNAMES.approach_ring_directory(tile.lat, tile.lon),
+                 index.get("look_cells", ())))
+            for name in names):
         return len(index["cells"])
     if _write_refused_by_armed_guard(index_path(tile)):
         UI.vprint(1, "   Sharp ground: not picked yet, and this harness build"

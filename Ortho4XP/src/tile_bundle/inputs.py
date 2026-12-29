@@ -29,7 +29,8 @@ specific airport"; 16:10Z: the kinds of :mod:`.kinds`) is of one of two
 kinds.  EXACT narrows three of these to the chosen airports: the tile's
 airport insets (and the inset index's rows for them; the tile's inset
 completion stamp is left out, since it settles the airports NOT carried
-too), the approach-ring cells the airports use (:mod:`.rings`), and the
+too), the approach-ring cells the airports use (:mod:`.rings`) and those
+the tile's cliffs are shaped with (``O4_Sharp_Ground.look_cells``), and the
 user's own airport files.  The rest — OSM layers, base rasters, band
 cells — is what any rebuild of the tile reads whichever airport it
 grades, and is carried whole.  PATCH carries only the chosen airports'
@@ -52,6 +53,7 @@ Only :data:`ALLOWED` file kinds go in or come out — data, never code.
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 
 import O4_File_Names as FNAMES
 
@@ -225,12 +227,22 @@ def _ring_regions(lat: int, lon: int, airports, kind: str):
     return _rings.reach_boxes(boxes.values())
 
 
-def _keep_elevation(path: str, lat: int, lon: int, airports, regions) -> bool:
+def _keep_elevation(path: str, lat: int, lon: int, airports, regions,
+                    cliffs=frozenset()) -> bool:
+    """``cliffs``: the stems of the ring cells the tile's cliffs are shaped
+    with, kept wherever they lie (``O4_Sharp_Ground.look_cells``)."""
     if not _keep_inset(path, airports):
         return False
     if regions is not None and FNAMES.APPROACH_RING_DIR_SUFFIX + os.sep in path:
-        return _rings.keep_cell(lat, lon, path, regions)
+        return (os.path.splitext(os.path.basename(path))[0] in cliffs
+                or _rings.keep_cell(lat, lon, path, regions))
     return True
+
+
+def _cliff_cells(lat: int, lon: int) -> set:
+    import O4_Sharp_Ground as SHARP
+    return {os.path.splitext(name)[0]
+            for name in SHARP.look_cells(SimpleNamespace(lat=lat, lon=lon))}
 
 
 def _patch_member(path: str, lat: int, lon: int) -> str:
@@ -254,9 +266,10 @@ def files(lat: int, lon: int, airports=None, kind=None) -> list:
     out += [(_data_member(p, "OSM_data"), p)
             for p in _walk(FNAMES.osm_dir(lat, lon))]
     regions = _ring_regions(lat, lon, airports, kind)
+    cliffs = _cliff_cells(lat, lon)
     out += [(_data_member(p, "Elevation_data"), p)
             for p in _cell_entries(lat, lon, whole=True)
-            if _keep_elevation(p, lat, lon, airports, regions)]
+            if _keep_elevation(p, lat, lon, airports, regions, cliffs)]
     for cell in _neighbours(lat, lon):
         out += [(_data_member(p, "Elevation_data"), p)
                 for p in _cell_entries(*cell, whole=False)]

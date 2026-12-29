@@ -111,6 +111,26 @@ def test_the_touching_low_apron_is_split_off_as_a_terrace(law):
         assert {v for v, _c in r.terms} <= b | padv and set(r.follows) <= padv
 
 
+@pytest.mark.parametrize("shade", [True, False])
+def test_a_retaining_wall_between_the_pad_and_its_front_apron_holds_no_level(law, shade):
+    """The wall is the step between two levels, whether its plan
+    (``Airport.wall_shade``, a capped block's cover) or its fill face stands in
+    the gap: the terraced pad takes no level from the apron beyond (KATL
+    ``building44`` / ``building40``, 10.6 m over their own ground)."""
+    from auto_patch_v2.model.wall_reach import WALL_FILL_MARK, WALL_SLOPE_REF_PREFIX
+    from shapely.geometry import Polygon
+    gap = _rect(25.0, 190.0, 45.0, 410.0)
+    pm, airport = _built(law, _cells(lower_pad=False) + ([] if shade else [
+        Cell(9, "graded_strip", "gap", gap, (), None, None, "groundside", "gap", {})]))
+    assert pad_fronting.pad_fronting_level(pm, law, airport)          # bare ground: held
+    if shade:
+        object.__setattr__(airport, "wall_shade", Polygon(gap))
+    else:
+        i = _fid(pm, "gap")
+        pm.faces[i] = _dc.replace(pm.faces[i], ref=f"{WALL_SLOPE_REF_PREFIX}w.obj{WALL_FILL_MARK}0")
+    assert pad_fronting.pad_fronting_level(pm, law, airport) == []
+
+
 def test_the_lower_pad_at_the_corner_is_split_from_the_upper_pad(law):
     """The lower pad touches the low apron and shared P's rim: the rim is
     split (two vertex sets), and the lower pad still fronts its apron."""

@@ -51,6 +51,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import split, unary_union
 from shapely.strtree import STRtree
 
+from ..airport.dem import on_survey
 from ..airport.line_solidity import ON_TOP, kind_of
 from ..airport.wall_sides import sides_on_ground
 from ..geom.valid_area import valid_area
@@ -87,7 +88,7 @@ def _walls(airport, rules: Rules) -> tuple:
     walls = getattr(airport, "retaining_walls", ()) or ()
     if walls or ground is None or not ground.stood or getattr(airport, "dem", None) is None:
         return tuple(walls)
-    return sides_on_ground(ground.stood, (), airport.dem,
+    return sides_on_ground(ground.stood, (), on_survey(airport).dem,
                            float(rules.service.retaining_wall_level_m), 0.0)[0]
 
 

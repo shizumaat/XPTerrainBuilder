@@ -14,39 +14,48 @@ placed on terrain").  The wider rule of 2026-09-27a (9), every pad within 50 m
 of an apron across bare ground, raised two offices at KBIL 2.9 m and 2.2 m
 over their parking lot because an apron 32 m away stands on higher ground.
 
+NEVER ACROSS A RETAINING WALL: the wall is the step between two levels, so a
+pad behind one stands on its own ground (MEASURED KATL: ``building44`` took
+``pav4``'s level 10.6 m over its own ground across ``katl126_wall``'s fill,
+``building40`` 10.7 m across its cover).
+
 The rows carry §20's own ruling heads (``pads.LEVEL_RULING`` /
 ``LEVEL_JUNIOR_RULING``): the pad's plate weight, or the law's where the pad
 also touches a pavement, whose level is then senior."""
 from __future__ import annotations
 
 from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import nearest_points
+from shapely.ops import nearest_points, unary_union
 
 from ..law import Law
 from ..law.tables import design as design_law
 from ..model.airport import Airport
 from ..model.constraints import Row, Source
 from ..model.planar import PlanarMap
+from ..model.wall_reach import is_wall_slope_ref
 from .precedence import view
 
 __all__ = ["pad_fronting_level", "STATS"]
 
 #: The generator's statistics (published beside its row count).
 STATS: dict[str, dict[str, int]] = {}
-#: A segment may graze the pad's own ring by this much (the arrangement's
+#: A segment may graze the pad's own ring or a wall by this much (the arrangement's
 #: 0.5 m identity lattice) and still face out.  A geometric epsilon.
 _GRAZE_M = 0.5
 
 
-def _facing(planar: PlanarMap, pad: Polygon, rim, apron: Polygon, reach: float) -> list[int]:
+def _facing(planar: PlanarMap, pad: Polygon, rim, apron: Polygon, reach: float,
+            walls) -> list[int]:
     """The pad's ``rim`` vertices whose segment to the ``apron``'s nearest
-    point is within ``reach`` and does not run back through the pad."""
+    point is within ``reach`` and runs neither back through the pad nor
+    across ``walls``."""
+    shut = unary_union([pad, walls])
     out = []
     for v in rim:
         p = Point(*planar.vertices[v].xy)
         q = nearest_points(apron, p)[0]
         if p.distance(q) <= reach and \
-                LineString([p, q]).intersection(pad).length <= _GRAZE_M:
+                LineString([p, q]).intersection(shut).length <= _GRAZE_M:
             out.append(v)
     return out
 
@@ -58,6 +67,7 @@ def pad_fronting_level(planar: PlanarMap, law: Law, airport: Airport) -> list[Ro
     from .pads import (GEN_LEVEL, LEVEL_JUNIOR_RULING, LEVEL_RULING, _LEADER_NEAR_M,
                        _pad_polys, _two_sided, frontage_leaders, is_lower_level,
                        pad_frontage_leaders, pad_shared)
+    from .unrouted_pavement import _face_poly
     front_of = {t.pad_ref: t.front_ref for t in planar.registries.terraces
                 if t.kind == "apron"}
     STATS["pad_fronting_level"] = {"senior": 0, "junior": 0}
@@ -69,6 +79,10 @@ def pad_fronting_level(planar: PlanarMap, law: Law, airport: Airport) -> list[Ro
     aprons = [(str(f.ref), {v for r in (vw.rings[f.id], *vw.holes[f.id]) for v in r},
                Polygon([vw.xy[v] for v in vw.rings[f.id]]))
               for f in planar.faces.values() if str(f.ref) in front_of.values()]
+    # a retaining wall's plan (its cover too), and its slope and fill faces
+    walls = unary_union([g for g in (getattr(airport, "wall_shade", None), *(
+        _face_poly(planar, i) for i, f in planar.faces.items() if is_wall_slope_ref(f.ref)))
+        if g is not None])
     touch, shared = pad_frontage_leaders(planar, law), pad_shared(planar, law)
     rows: list[Row] = []
     for gid, ref, group, fids in plane_groups(planar, law, airport):
@@ -83,7 +97,7 @@ def pad_fronting_level(planar: PlanarMap, law: Law, airport: Airport) -> list[Ro
                     continue
                 dist = {v: poly.distance(Point(*planar.vertices[v].xy)) for v in edge}
                 cut = min(dist.values()) + _LEADER_NEAR_M
-                per += frontage_leaders(planar, _facing(planar, poly, rim, apron, reach), edge,
+                per += frontage_leaders(planar, _facing(planar, poly, rim, apron, reach, walls), edge,
                                         near={v for v, d in dist.items() if d <= cut})
         if not per:
             continue

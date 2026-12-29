@@ -587,6 +587,20 @@ def test_our_ground_stays_under_a_track_that_came_down(tmp_path, plain, cut):
     s, = (s for s in under_tracks(ground, models, Dem(), law, [lot, short])[0].shapes if s.n != 1)
     assert s.polygon.intersection(shapely.Polygon(lot.outer)).area < 1e-3
     assert under_tracks(dataclasses.replace(ground, tracks=()), models, Dem(), law)[1] == ""
+    # a level pad of ours the track comes down into gives way to it, never one it stays over
+    own = Shape("pad", 1, 2, ((120.0, -30.0), (180.0, -30.0), (180.0, 20.0), (120.0, 20.0)),
+                (plain - 1.0,) * 4)
+    for at, gives in ((own, True), (dataclasses.replace(own, z=(plain - 5.0,) * 4), False)):
+        g = dataclasses.replace(ground, shapes=(yard, at), added=frozenset({2}),
+                                pads=({"n": [2]},))
+        got = under_tracks(g, models, Dem(), law)[0]
+        cut = shapely.union_all([s.polygon for s in got.shapes if s.cls == "cut"])
+        left = [s for s in got.shapes if s.n in got.added]
+        assert cut.contains(shapely.box(125, -9, 175, -1)) is gives
+        assert (at in got.shapes) is not gives and sorted(got.pads[0]["n"]) == sorted(
+            s.n for s in left)
+        assert left and {z for s in left for z in s.z} == {at.z[0]}
+        assert not gives or all(s.polygon.intersection(cut).area < 1.0 for s in left)
 
 
 @pytest.mark.parametrize("over", [None, 0.5])

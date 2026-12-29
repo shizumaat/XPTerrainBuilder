@@ -313,6 +313,27 @@ def _behind_walls(pm, decks, banks) -> set[int]:
     return out
 
 
+def _over_lower_ground(pm, law) -> _t.Callable:
+    """``crosses(a, b, z)``: does the way from ``a`` to ``b`` cross ground of the pack or a
+    pad of ours that lies under ``z``?  An embankment from the pavement at ``b`` runs down
+    to that ground, never on over it to ``a`` (MEASURED KPHX 33.434720,-112.004270: a mound
+    3 m high in front of a wall, thrown over the wall by the taxiway behind it)."""
+    import shapely
+
+    from ..model.planar import stood
+    g = getattr(pm, "authored_ground", None)
+    ground = [s for s in (g.ground() if g is not None else ()) if s.z]
+    level = np.array([max(s.z) + stood(pm, 0.0, s.structure) for s in ground])
+    tree = shapely.STRtree([s.polygon for s in ground])
+    step = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+
+    def crosses(a, b, z: float) -> bool:
+        way = shapely.LineString([a, b])
+        return any(level[k] < z - step and ground[k].polygon.intersection(way).length > _SNAP_M
+                   for k in tree.query(way, predicate="intersects").tolist())
+    return crosses
+
+
 def _road_ends(decks, tops, roads, law) -> list[tuple]:
     """``(end, outward, half width, level)`` of every generated road deck
     that spans a deck's cut (``geom/road_span``): its ends land at the
@@ -768,7 +789,7 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     walled = _behind_walls(pm, decks, [b for i, b in bank_of.items() if not floor_v[i]])
     gen_tn, pack_tn = _tunnel_regions(pm, {d.object_id for d in decks
                                            if getattr(d, "carve", None) is not None})
-    kerb = _kerb(pm, air, {**values, **fixed})
+    kerb, crosses = _kerb(pm, air, {**values, **fixed}), _over_lower_ground(pm, law)
     rings = [(prep(deck_polygon(d)), tops[d.object_id], floors[d.object_id]) for d in decks
              if d.object_id in floors and tops.get(d.object_id) is not None]
     out: dict[int, float] = {}
@@ -870,7 +891,9 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
             # bank is a wall
             tree, kz = kerb
             d, j = tree.query(vx.xy, k=min(_KERB_K, len(kz)))
-            lo = float(np.max(np.atleast_1d(kz[j]) - bank * np.atleast_1d(d)))
+            lo = max((h for h, k in zip((np.atleast_1d(kz[j]) - bank * np.atleast_1d(d)).tolist(),
+                                        np.atleast_1d(j).tolist(), strict=True)
+                      if h > cut and not crosses(vx.xy, tree.data[k], h)), default=-math.inf)
             if lo > cut:
                 n_fill += 1
                 cut = lo if inside else min(g, lo)

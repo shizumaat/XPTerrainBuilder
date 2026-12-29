@@ -808,9 +808,12 @@ def test_a_ramp_between_its_walls_is_a_floor_of_its_own_down_to_its_yard():
     (plan, ramp), = [f for f in floors if np.ndim(f[1])]
     assert sorted(levels) == [-4.0, 0.0] and plan.area == pytest.approx(11 * 53, rel=0.1)
     assert ramp[..., 2].min() == -4.0 and ramp[..., 2].max() == 0.0
-    pad, = [s for s in floor_pads(floors, feet) if s.kind == "floor"]
-    assert pad.at([(5.0, 22.0), (5.0, 46.5), (5.0, 71.0)]) == pytest.approx(
-        [-0.15, -2.0, -3.85], abs=0.05)
+    # (5 cm under the slab he draws, and level with it where the model stands on us)
+    pads = floor_pads(floors, feet, 0.05)
+    pad, = [s for s in pads if s.kind == "floor"]
+    run = np.array([(x, y) for x in (1.5, 5.0, 9.5) for y in np.arange(21.5, 71.5, 0.5)])
+    assert pad.at(run) == pytest.approx((20.0 - run[:, 1]) * 4.0 / 53.0 - 0.05, abs=0.005)
+    assert sorted(s.z[0] for s in pads if s.kind == "pad") == [-4.05, 0.0]
     assert not any(np.ndim(h) for _q, h in built(-2.0)[0])          # (3.8 %: a lot)
     assert not any(np.ndim(h) for _q, h in built(-0.2, 2.0)[0])     # (22 m2: a kerb)
 

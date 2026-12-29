@@ -1504,7 +1504,8 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                 continue
             mine = _undersides.floor_pads([(shapely.transform(q, to), h if not np.ndim(
                 h) else np.dstack([to(h[..., :2].reshape(-1, 2)).reshape(-1, 3, 2), h[..., 2]]))
-                for q, h in floors], np.c_[to(feet), feet[:, 2]])
+                for q, h in floors], np.c_[to(feet), feet[:, 2]], float(
+                    law.tables.structures.walled_plate.under_clearance_m))
         else:
             mine = said
         count["by their models" if said is None else "by the file"] += 1

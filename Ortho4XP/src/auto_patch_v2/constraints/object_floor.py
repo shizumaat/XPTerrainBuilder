@@ -47,6 +47,7 @@ import typing as _t
 import numpy as np
 
 from ..geom.authored_ground import NEAR_M, STEP_M, on_triangles, undersides
+from ..geom.exact import hypot_array
 from ..geom.lowest_face import floor_z_at
 from ..geom.route_over_pad import RouteWitness
 from ..law import Law
@@ -360,7 +361,7 @@ def _round_gaps(planar: PlanarMap, open_edges: list, wide: float) -> set[int]:
     xy = shapely.get_coordinates(ends).reshape(-1, 2, 2)
     along = xy[:, 1] - xy[:, 0]
     side = np.array([1.0 if e.left_face is None else -1.0 for e in open_edges])
-    off = np.c_[-along[:, 1], along[:, 0]] * (side * 1e-3 / np.hypot(*along.T))[:, None]
+    off = np.c_[-along[:, 1], along[:, 0]] * (side * 1e-3 / hypot_array(*along.T))[:, None]
     at = shapely.STRtree(gaps).query(shapely.points(xy.mean(1) + off), predicate="within")[0]
     return {v for k in at.tolist() for v in (open_edges[k].a, open_edges[k].b)}
 

@@ -3152,6 +3152,22 @@ def test_a_building_of_a_pack_with_no_file_stands_on_the_floors_it_is_drawn_with
     assert any("left on the ground as today" in s and "1 of models that are not" in s for s in said)
 
 
+def test_what_stands_on_a_floor_a_model_draws_over_our_cut_keeps_the_floor_s_height(tmp_path):
+    """Owner 2026-12-29: our ground lies well under the floor of a yard a storey down; a cart
+    on it, which the simulator would drop on our ground, stays on the floor, and one on the
+    apron stays on the ground."""
+    cart = [(0, 0, 2, 1, 1.0)]
+    g, _warn, said = _native(
+        tmp_path, rise=lambda x, y: np.where(np.asarray(x) > 40.0, -4.0, 0.0),
+        yard=([*HALL, (40, 0, 80, 20, 0.0, -4.0), (40, 0, 80, 20, -4.0)], (0.0, 0.0)),
+        cart=(cart, (60.0, -10.0)), other=(cart, (-60.0, -10.0)))
+    assert {float(min(s.z)) for s in g.shapes if s.kind == "pad"} == {100.0, 95.5}
+    row, = [r for d in g.objects.values() for rows in d.joined.values() for r in rows
+            if r[0] not in {q for p in g.placed for q in p.rows}]
+    assert row[1] == 96.0
+    assert any("cart.obj" in s and "96.00 m" in s for s in said)
+
+
 def test_a_plant_beside_a_building_has_no_pad_and_leaves_the_building_its_own(tmp_path):
     """3S7 45.6982,-123.9296: 868 rows of bushes, 13 m of crossed quads each, had 880 pads
     of ours.  A plant says nothing of the ground; the same quads by another name do, and a

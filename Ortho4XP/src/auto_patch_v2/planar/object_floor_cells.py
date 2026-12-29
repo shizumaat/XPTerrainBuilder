@@ -240,7 +240,10 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     inside = _steps(g, plans, band, float(
         law.tables.emit.identity.min_distinct_spacing_m) * 2.0 ** 0.5, level, notes, to_ll,
         _storey_edges(airport, g, plans, (paved, street), law, band, notes, to_ll))
-    inside = [areal_part(v.difference(through)) for v in inside]
+    below = ([], shapely.Polygon(), []) if deriving() else _under_roads(
+        airport, g, unary_union([own, decks]), (cells, polys, runway), law, band, notes, to_ll)
+    inside = [areal_part(v.difference(through)) for v in _beside_roads(
+        plans, inside, below[0], band, level, notes, to_ll)]
     # a wall holds its own line where the author's ground is at its foot; where
     # ours is, his edge has no contact (MEASURED KDFW: an apron tip took the
     # top of a bridge approach, 6.7 m over the stands 11 m away); a sliver is
@@ -309,9 +312,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
         floors = [f for f in floors if f.id in flush]
         new = [c for c in new if c[1] in flush]
     else:
-        roads, limited, road_cells = _under_roads(
-            airport, g, unary_union([own, decks]),
-            (cells, polys, runway), law, band, notes, to_ll)
+        roads, limited, road_cells = below
         new += road_cells
         floors += roads
         knife = valid_area(unary_union([knife, limited]))
@@ -338,6 +339,29 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     walled, wall_notes = authored_cuts(airport, law, g, plans, floors)
     notes += wall_notes
     return cl, floors, walled
+
+
+def _beside_roads(plans, inside, roads, band: float, level: float, notes: list[str], to_ll
+                  ) -> list:
+    """The strips ``inside`` the faces ``plans``, with those along the ground of ours under
+    a surface he drives on (``roads``, :func:`_under_roads`) that lies more than ``level``
+    lower: in his face, the higher, for under his surface to its very edge our ground stays
+    under it (MEASURED KPHX 33.435278,-111.991713: with no strip the ground climbed 0.65 m
+    under the edge of a taxiway's bridge, 0.5 m through its deck)."""
+    out, tree = list(inside), shapely.STRtree([q for _s, _k, q in plans])
+    for fl in roads:
+        near = fl.footprint.buffer(2.0 * _SAME_M)
+        for i in tree.query(near, predicate="intersects"):
+            s, _k, p = plans[i]
+            for ln in _lines(p.boundary.intersection(near)):
+                for run, dz in _higher_runs(ln, lambda xy, s=s, fl=fl: s.at(xy) - on_triangles(
+                        fl.faces, xy), level, 2.0 * band):
+                    if dz > 0.0:
+                        out[i] = areal_part(out[i].union(run.buffer(
+                            band, cap_style="flat", join_style="mitre").intersection(p)))
+                        notes.append(f"authored_road_edge: {run.length:.1f} m of {_named(s)} at "
+                                     f"{_ll(to_ll, run)}, {dz:.2f} m over our ground under {fl.id}")
+    return out
 
 
 def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str], to_ll

@@ -485,6 +485,10 @@ class Ground:
     #: his ramps, roads, banks and cuts between the walls of his models, by
     #: :attr:`Shape.key` (``airport/authored_ground._lies_between_walls``)
     between: frozenset = frozenset()
+    #: the cuts of ours under his rail tracks and what they left of our pads, by number,
+    #: and those pads whole (``underside_grid.under_tracks``): :func:`ground_fit` reads these
+    railed: frozenset = frozenset()
+    uncut: tuple[Shape, ...] = ()
     #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
     pads: tuple = ()
     #: the models that state no height and hold our ground down, with the height we took for
@@ -797,14 +801,16 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     What meets the airside is read there alone: the touch points set the height.
     A bridge: where its ends meet the survey (:func:`_ends_terrain`).  Never a
     landing of ours: it takes his height, and would hide the edge it is laid at
-    (MEASURED KPHX: the whole east bridge 0.35 m lower); nor a bank (:attr:`Ground.banks`),
-    which this fit found.
+    (MEASURED KPHX: the whole east bridge 0.35 m lower); nor a bank (:attr:`Ground.banks`)
+    or a cut under his track (:attr:`Ground.railed`), which this fit found: a pad of ours is
+    read as it was before one took part of it (MEASURED KPHX: a cut at 33.431704,-112.036386
+    lifted a station, its yard and 1 km of track 0.47 m).
     The spread is infinite where nothing could be read.  The figures are the law's
     (``law.tables.ground_fit_figures``)."""
     by: dict[int, list] = {}
-    ours = {*g.landings, *(s.n for s in g.banks)}
-    for s in g.shapes:
-        if s.z and not s.derived and s.n not in ours:
+    ours = {*g.landings, *(s.n for s in g.banks), *g.railed}
+    for s in (*(s for s in g.shapes if s.n not in ours), *g.uncut):
+        if s.z and not s.derived:
             by.setdefault(s.structure, []).append(s)
     out = {}
 

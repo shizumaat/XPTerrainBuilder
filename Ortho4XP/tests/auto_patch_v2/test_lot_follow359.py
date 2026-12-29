@@ -89,7 +89,8 @@ def test_no_lot_no_pass(law):
 def test_where_no_height_is_stated_the_lot_is_its_survey_inside_the_caps():
     """KBIL 45.802676,-108.536094: a lot beside an apron, 1.5 m of step at a wall in it.
     Solved, it stood at half the step; now each vertex is the survey's, the one beside the
-    apron as near as its 5 % leaves it, one off the survey solved, the apron as it was."""
+    apron as near as a service road's 10 % leaves it (its own cap is 5 %), one off the
+    survey solved, the apron as it was."""
     import types
 
     import numpy as np
@@ -106,7 +107,7 @@ def test_where_no_height_is_stated_the_lot_is_its_survey_inside_the_caps():
                   for v in range(6)])
     src = Source("test", "common.roles longitudinal", ())
     cs = ConstraintSet.from_rows([Diff(v, v + 1, 0.05, 10.0, src) for v in range(5)])
-    level = np.array([90.0, 90.0, 101.0, 100.5, 102.0, np.nan])
+    level = np.array([90.0, 90.0, 101.5, 100.5, 102.0, np.nan])
     survey = types.SimpleNamespace(z_many=lambda x, y: level[np.rint(x / 10.0).astype(int)])
     was = Solution((100.0,) * 6, Status.OPTIMAL, None)
     calls = []
@@ -120,9 +121,9 @@ def test_where_no_height_is_stated_the_lot_is_its_survey_inside_the_caps():
         return solve_follow(cs, was, lambda c, z: lot_follow_rewrite(
             pm, c, z, law, survey=survey), solve)
     sol, rep = run()
-    assert sol.z == pytest.approx((100.0, 100.0, 100.5, 100.5, 101.5, 102.0))
+    assert sol.z == pytest.approx((100.0, 100.0, 101.0, 100.5, 102.0, 102.0))
     assert calls == [[5]] and rep["kept"] and rep["on_survey"] == 3
-    assert rep["clipped_by_caps"] == 2 and rep["worst_clipped"][0] == (45.0, 2.0, -0.5)
+    assert rep["clipped_by_caps"] == 1 and rep["worst_clipped"][0] == (45.0, 2.0, -0.5)
     level[5] = 102.0                                   # every one known: nothing to solve
     sol, rep = run()
     assert sol.z[5] == 102.0 and calls == [[5]] and rep["kept"]

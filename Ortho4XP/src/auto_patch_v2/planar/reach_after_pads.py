@@ -50,10 +50,10 @@ from shapely.strtree import STRtree
 
 from ..geom.parts import nonempty_polygon_parts
 from ..geom.valid_area import valid_area
-from ..law.tables import role_side
+from ..law.tables import role_side, taxi_half_width_m
 from ..model.helipad import helipad_rings
 
-__all__ = ["BEYOND", "NO_PAD", "unreachable_after_pads",
+__all__ = ["BEYOND", "NO_PAD", "cut_off_at_decks", "unreachable_after_pads",
            "without_aircraft", "zone_cells"]
 
 from ..model.planar import BEYOND  # noqa: E402  (re-exported)
@@ -201,7 +201,6 @@ def _beyond_passages(regions: list, law, airport, pad_regions: _t.Sequence = ()
     terrace).  MEASURED EFHK: welded, the 8 m lot between the pier and the
     kerb road climbed to the pad (47.46 m) and lifted the road's edge --
     29 more ``road_cross_section`` rows."""
-    from ..law.tables import taxi_half_width_m
     from .reach_under_covers import room_pieces, split_beyond
     r0 = taxi_half_width_m(law, None)
     aprons = [i for i, r in enumerate(regions) if r.role == "apron" and r.source == "cell"
@@ -312,20 +311,50 @@ def without_aircraft(pavement: _t.Sequence, runway: list, airport, law,
     ``runway``, taxi route, stand or helipad on it and no airside contact of
     the authored file.  A body runs on across a gap the map welds, but over none of the
     ground ``parting``."""
-    import shapely
-
-    from ..classify.sources import taxi_routes
     weld = float(law.tables.emit.identity.weld_spacing_m)
     paved = unary_union(list(pavement))
     bodies = nonempty_polygon_parts(unary_union(
         [paved, paved.buffer(weld).difference(unary_union(list(parting)))]))
-    marks = [*runway, *taxi_routes(airport).geoms]
-    marks += [Point(s.xy) for s in getattr(airport, "startups", ()) or ()]
-    marks += [shapely.Polygon(r) for r in helipad_rings(airport)]
-    marks += [s.line for s in airport.authored_ground.of("contact") if s.meets == "airside"]
-    served, tree = STRtree(marks), STRtree(bodies)
+    served, tree = _aircraft(runway, airport), STRtree(bodies)
     alone = [not len(served.query(b, predicate="intersects")) for b in bodies]
     return [alone[int(tree.nearest(q.representative_point()))] for q in pavement]
+
+
+def _aircraft(runway: list, airport) -> STRtree:
+    """Where aircraft are: the ``runway``, the taxi routes, the stands, the helipads
+    and the airside contacts of the authored file."""
+    from ..classify.sources import taxi_routes
+    return STRtree([
+        *runway, *taxi_routes(airport).geoms,
+        *(Point(s.xy) for s in getattr(airport, "startups", ()) or ()),
+        *(Polygon(r) for r in helipad_rings(airport)),
+        *(s.line for s in airport.authored_ground.of("contact") if s.meets == "airside")])
+
+
+def cut_off_at_decks(pavement, runway: list, airport, ends: _t.Sequence, law) -> tuple:
+    """``(the cut-off ground, the ends on it)``: the rolled ``pavement`` a ROAD bridge of
+    the pack ends on (``ends``) that aircraft reach only through a passage narrower than
+    the narrowest taxiway, or not at all (:attr:`Ground.cut_off`; ``None``: none).
+    MEASURED KPHX 33.434638,-112.006162: the ground at both ends of a small bridge,
+    joined to the apron at two corners and by an opening of 4.3 m, solved as apron 3.1
+    and 0.9 m under the deck.  Only pavement at such an end is asked: a stand's own pad
+    may hang on by less."""
+    half = taxi_half_width_m(law, "A")
+    near = float(law.tables.structures.building_pad.author_object_pad_m)
+    ends = [e for e in ends if e.meets == "road" and e.line.dwithin(pavement, near)]
+    if not ends or not half:
+        return None, ()
+    weld = 0.5 * float(law.tables.emit.identity.weld_spacing_m)
+    paved = valid_area(valid_area(pavement).buffer(weld, join_style="mitre").buffer(
+        -weld, join_style="mitre"))
+    served = _aircraft(runway, airport)
+    rooms = [r.buffer(half, join_style="mitre") for r in nonempty_polygon_parts(
+        paved.buffer(-half, join_style="mitre"))]
+    swept = unary_union([r for r in rooms if len(served.query(r, predicate="intersects"))])
+    ends = tuple(e for e in ends if not e.line.dwithin(swept, near))
+    off = [q for q in nonempty_polygon_parts(valid_area(paved.difference(swept)))
+           if any(e.line.dwithin(q, near) for e in ends)]
+    return (unary_union(off), ends) if off else (None, ())
 
 
 def _is_beyond_lot(q, unreach: list, r0: float, stands: list) -> bool:

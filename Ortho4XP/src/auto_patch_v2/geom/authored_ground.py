@@ -500,6 +500,10 @@ class Ground:
     #: the ground of ours at the ends of a road's bridges, at the deck's or his level
     #: (``planar/author_pads``), by number
     landings: frozenset = frozenset()
+    #: the pavement at the ends of a road's bridges that no aircraft reaches
+    #: (``planar/reach_after_pads.cut_off_at_decks``): aircraft pavement until every
+    #: height of his is set (``constraints/authored_ground.with_shift``), then none
+    cut_off: _t.Any = None
     #: the banks his models draw and the walls at their foot (``airport/authored_ground.
     #: on_banks``): ground of his on the full map alone (:meth:`banked`)
     banks: tuple[Shape, ...] = ()

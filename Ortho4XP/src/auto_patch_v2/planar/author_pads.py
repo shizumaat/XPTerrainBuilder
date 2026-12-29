@@ -39,10 +39,11 @@ from ..geom.rotated_rect import rectangle_axes
 from ..geom.union_find import find_root
 from ..geom.valid_area import valid_area
 from ..law import Law
-from ..law.tables import family, groundside_ramp_max, storey_m
+from ..law.tables import family, groundside_ramp_max, is_rigid_role, role_side, storey_m
 from ..model.planar import ROAD_ROLES
 from ..model.wall_reach import wall_reach_m
 from .object_floor_cells import aircraft_pavement, lies_over
+from .reach_after_pads import cut_off_at_decks
 
 __all__ = ["at_objects"]
 
@@ -456,8 +457,17 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
         g = _banks_flat(g, airport, law, level, notes)
         g = _dc.replace(g, retaining=_at_walls(g, airport, cells, law, level, notes))
     thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
-    g = _pads_ended(g, notes, level, thick)
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
+    # (the ends of a road's bridge no aircraft reaches: laid last, once all else is as it
+    # is without them, so no height is read off them)
+    drawn = unary_union([s.polygon for s in g.ground()])
+    off, small = cut_off_at_decks(unary_union([
+        p for r, p in polys if role_side(law, r) == "airside" and not is_rigid_role(law, r)
+    ]).difference(drawn), [p for r, p in polys if r in ("runway", "runway_crossing")],
+        airport, g.bridge_ends, law)
+    ends, g = g.bridge_ends, _dc.replace(g, bridge_ends=tuple(
+        e for e in g.bridge_ends if e not in small))
+    g = _pads_ended(g, notes, level, thick)
     was = g.added
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
     aircraft = unary_union([p for r, p in polys if r not in ROAD_ROLES])
@@ -546,7 +556,17 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     notes.append(f"author_ground_at_objects: {own.area:.0f} m2 of his ground; "
                  f"{far['airside']:.0f} m of contact with aircraft pavement, "
                  f"{far['road']:.0f} m with roads")
-    g = _landings_last(_dc.replace(g, shapes=(*g.shapes, *met)), n)
+    g = _dc.replace(g, shapes=(*g.shapes, *met))
+    if small:
+        # (on none of the ground laid by now; what of the page is left there is a line of
+        # no width along the deck's end)
+        was, g = g.added, _abutments(
+            _dc.replace(g, bridge_ends=small, added=frozenset(), cut_off=off),
+            aircraft.difference(unary_union([off, drawn]).buffer(_SAME_M)), roads, law, notes)
+        g = _dc.replace(g, bridge_ends=ends, added=was | g.added, ours=g.ours.difference(
+            unary_union([s.polygon for s in g.ground() if s.n in g.added])))
+        n = max(s.n for s in (*g.shapes, *ends))
+    g = _landings_last(g, n)
     if (street := _street_margins(g, airport, law, notes)).is_empty:
         return g
     on = street.buffer(_SAME_M)
@@ -600,7 +620,9 @@ def _abutments(g, aircraft, roads, law: Law, notes: list[str]):
     deep = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     fall = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     reach = float(law.tables.structures.building_pad.author_object_pad_m)
-    landing = float(law.tables.structures.deck_gen.end_landing_m)
+    # (where no aircraft is near, as far as the ground at a bridge's end is made ours)
+    landing = reach if g.cut_off is not None else float(
+        law.tables.structures.deck_gen.end_landing_m)
     kinds = {"road": areal_part(roads), "": areal_part(aircraft)}
     his = unary_union([s.polygon for s in g.ground() if s.n not in g.added])
     ours = unary_union([s.polygon for s in g.ground() if s.n in g.added])
@@ -628,7 +650,8 @@ def _abutments(g, aircraft, roads, law: Law, notes: list[str]):
                 far = shapely.distance(shapely.points(xy), e.line)
                 lands = e.meets == "road" and not drop
                 n += not lands
-                new.append(Shape("floor", e.structure, -1 - len(flat) if lands else n,
+                new.append(Shape("floor", e.structure,
+                                 -1 - len(g.landings) - len(flat) if lands else n,
                                  tuple(map(tuple, xy.tolist())), tuple((
                                      e.at(xy) - drop * np.minimum(far / deep, 1.0)
                                  ).round(3).tolist())))

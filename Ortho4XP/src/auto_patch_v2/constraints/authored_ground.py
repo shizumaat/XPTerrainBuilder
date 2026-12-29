@@ -41,7 +41,7 @@ from ..law import Law
 from ..law.tables import ground_fit_figures, road_family_roles, rolled_on_roles, storey_m
 from ..model.airport import Airport
 from ..model.constraints import Diff
-from ..model.planar import PlanarMap
+from ..model.planar import PlanarMap, face_cycles
 from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF
 
 __all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "restood", "record",
@@ -637,7 +637,8 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
     (module doc), the undersides our ground stays under (``Shape.derived``)
     with their area's: a reader of those adds none.  A contact that was corrected
     (:attr:`Ground.corrected`) is at its corrected height, and his floor's edge there
-    with it: the floor slopes from it to his own level."""
+    with it: the floor slopes from it to his own level.  The pavement cut off at the end
+    of a road's bridge is a road's from here on, on every map."""
     way = {n: (shapely.LineString([q[:2] for q in was]), [q[2] for q in was])
            for n, was in pm.authored_ground.corrected}
     of_his: dict[int, list] = {}
@@ -693,7 +694,18 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
                 (s, z + by.get(i, 0.0)) for i, (s, z) in enumerate(p.terrain)))
         return d if d.carve is None else _dc.replace(d, carve=_dc.replace(
             d.carve, paths=tuple(map(path, d.carve.paths))))
+
+    def rolled(f):
+        # (:attr:`Ground.cut_off`: with his heights set it is the roads')
+        if f.side != "airside" or ground.cut_off is None:
+            return f
+        ring, *holes = ([pm.vertices[v].xy for v in c] for c in face_cycles(pm, f))
+        plan = shapely.make_valid(shapely.Polygon(ring, holes))
+        return f if 2.0 * plan.intersection(ground.cut_off).area <= plan.area else _dc.replace(
+            f, role="groundside_pavement", side="groundside", code_number=None,
+            code_letter=None, default_road=True)
     return _dc.replace(pm, authored_shift=dict(of),
+                       faces={k: rolled(f) for k, f in pm.faces.items()},
                        decks=tuple(map(carved, pm.decks)),
                        authored_ground=ground,
                        object_floors=tuple(floor(f) for f in pm.object_floors),

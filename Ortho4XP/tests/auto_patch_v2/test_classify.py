@@ -646,3 +646,20 @@ def test_a_hand_set_role_is_final(law):
                                  law).cells if c.ref == "pav9"]
     assert {(c.role, c.side) for c in after} == {("apron", "airside")}
     assert after[0].evidence["classified_as"] == "groundside_pavement"
+
+
+def test_a_page_handed_over_as_a_road_leaves_the_apron_round_it(law):
+    """KBIL ``dsf:pol7`` (the ramp between two walls): a page inside an apron is one cell
+    with it; handed over as a service road it has its own, groundside, and stays a road
+    between two aprons."""
+    ap = _synthetic(gate=True)
+    ap = dataclasses.replace(ap, pavements=(*ap.pavements, Pavement(
+        "pav9", Surface.CONCRETE, _rect(600.0, 380.0, 635.0, 388.0), ())))
+    spot = Point(617.0, 384.0)
+
+    def at(a):
+        return [(c.role, c.side) for c in classify(a, law).cells
+                if Polygon(c.ring, c.holes).contains(spot)]
+    assert at(ap) == [("apron", "airside")]
+    assert at(dataclasses.replace(ap, role_overrides=(("pav9", "service_road"),))) == [
+        ("service_road", "groundside")]

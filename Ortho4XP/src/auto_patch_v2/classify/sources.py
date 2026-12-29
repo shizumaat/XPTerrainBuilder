@@ -252,6 +252,7 @@ def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None
                             if his is not None else [])
     half = min((h for c in "ABCDEF" if (h := taxi_half_width_m(law, c)) is not None),
                default=0.0) if law is not None else 0.0
+    handed = {i for i, role in airport.role_overrides if role == "service_road"}
     out: list[SourceRecord] = []
     cut: dict[str, Polygon] = {}
     cands: list[int] = []
@@ -275,6 +276,8 @@ def classify_sources(airport: Airport, ev: Evidence, rules: Rules, law=None
         rec = _helipad_rung(rec, poly, pad_tree, rules)
         rec = _rail_rung(rec, poly, rail_tree, rails, rules)
         rec = _his_road_rung(rec, poly, his_roads, half, rules)
+        if base in handed:      # (one page with the apron round it, it has no cell of its own)
+            rec = _dc.replace(rec, cls="strip", reason="handed over as a service road")
         rec, candidate = _network_evidence(rec, poly, net_tree, network, rules)
         out.append(rec)
         if candidate:

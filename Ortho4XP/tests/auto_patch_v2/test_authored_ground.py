@@ -3099,9 +3099,68 @@ def test_a_wall_s_top_stands_at_the_ground_it_holds(tmp_path):
     assert np.isinf(p.over)                       # (what a wall stands over is not its foot)
 
 
+def test_a_run_of_walls_with_a_bent_one_in_it_divides_one_apron(tmp_path):
+    """KBIL 45.803768,-108.542208: one wall of three models, the middle one round a corner,
+    inside one apron page, the survey a metre higher in the corner: the bent one was no
+    wall, and the run had a gap in it.  All three hold ground, and the page is open along
+    all of it; on level ground it is crossed (no cut)."""
+    from auto_patch_v2.airport.wall_sides import short_of_walls
+    from auto_patch_v2.model.airport import Pavement
+
+    def rise(x, y):
+        inside = (np.asarray(x) < 40.0) & (np.asarray(y) > 0.0)
+        return np.where(inside, 1.0, 0.0)
+    straight = [(0.0, -0.2, 15.0, 0.2, 0.2, -2.0)]
+    corner = [(0.0, -0.2, 10.0, 0.2, 0.2, -2.0), (9.6, -10.0, 10.0, 0.2, 0.2, -2.0)]
+    up = [(-0.2, -15.0, 0.2, 0.0, 0.2, -2.0)]
+    g, *_ = _native(tmp_path, rise=rise, a=(straight, (15.0, 0.0)), b=(corner, (30.0, 0.0)),
+                    c=(up, (39.8, 10.0)), shell=(
+        [(0.0, 0.0, 12.0, 0.4, 0.2, -2.0), (0.0, 0.0, 0.4, 12.0, 0.2, -2.0),
+         (11.6, 0.0, 12.0, 12.0, 0.2, -2.0), (0.0, 11.6, 12.0, 12.0, 0.2, -2.0)], (300.0, 0.0)))
+    assert sorted(len(w.pieces) for w in g.stood) == [1, 1, 2]      # (walls that close: none)
+    page = Pavement("p", "concrete", ((-60.0, -60.0), (100.0, -60.0), (100.0, 90.0),
+                                      (-60.0, 90.0)), ())
+    dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(x, y))
+    got = short_of_walls(g.stood, (page,), dem, 0.5, 1.0)
+    plan = shapely.union_all([shapely.Polygon(p.outer, p.holes) for p in got])
+    run = shapely.LineString([(16.0, 0.0), (39.8, 0.0), (39.8, 24.0)])
+    assert plan.intersection(run).length < 0.5
+    level = SimpleNamespace(z_many=lambda x, y: np.full(np.shape(x), 100.0))
+    assert short_of_walls(g.stood, (page,), level, 0.5, 1.0) == (page,)
+
+
+@pytest.mark.parametrize("apart, roads", [(9.5, ("dsf:pol7",)), (20.0, ())])
+def test_a_page_through_the_gap_between_two_walls_is_a_road(apart, roads):
+    """KBIL 45.803721,-108.542116: a 7.6 m page drawn between two walls 9.5 m apart, laid
+    over an apron, is a road whole, and the apron ends at it; between walls an aircraft
+    fits through nothing changes, nor between the pieces of one wall."""
+    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.airport.wall_sides import ramps_between
+    from auto_patch_v2.model.airport import Pavement
+    lower, upper = shapely.box(0.0, -0.4, 40.0, 0.0), shapely.box(10.0, apart, 26.0, apart + 0.4)
+
+    def page(i, box):
+        return Pavement(i, "concrete", tuple(shapely.box(*box).exterior.coords)[:-1], ())
+    pages = (page("dsf:pol7", (-7.0, 1.0, 28.0, 8.6)), page("dsf:pol52", (-90.0, -50.0, 90.0, 50.0)))
+    walls = [WallComponent((p,), 2.0, n, 0, top_y=0.2, seat_z=10.0)
+             for n, p in (("a", lower), ("b", upper))]
+    out, got = ramps_between(walls, pages, 15.0, 5.0, 10.0)
+    assert got == roads
+    one = [WallComponent((lower, upper), 2.0, "a", 0, top_y=0.2, seat_z=10.0)]
+    assert ramps_between(one, pages, 15.0, 5.0, 10.0) == (pages, ())
+    if not roads:
+        assert out == pages
+        return
+    plan = {p.id: shapely.Polygon(p.outer, p.holes) for p in out}
+    want = shapely.box(-7.0, 1.0, 28.0, 8.6).union(shapely.box(10.0, 0.0, 26.0, apart))
+    assert plan["dsf:pol7"].symmetric_difference(want).area < 0.1
+    assert plan["dsf:pol52"].area == pytest.approx(180.0 * 100.0 - want.area, abs=0.1)
+
+
 def test_pavement_drawn_over_a_wall_s_top_ends_at_the_wall():
     """KBIL 45.801594,-108.521909: a taxiway drawn 1 m over a wall it lies at the foot of
-    leaves the ground behind no step; one that runs on past the wall is left whole."""
+    leaves the ground behind no step; one that runs on past the wall is left whole where
+    the ground is level there, and has the wall's own plan out of it where it is not."""
     from auto_patch_v2.airport.wall_class import WallComponent
     from auto_patch_v2.airport.wall_sides import short_of_walls
     from auto_patch_v2.model.airport import Pavement
@@ -3118,7 +3177,11 @@ def test_pavement_drawn_over_a_wall_s_top_ends_at_the_wall():
     assert not cut.intersects(shapely.box(40.3, 1.0, 45.0, 59.0))
     assert cut.contains(shapely.box(1.0, -8.0, 39.0, 68.0))
     whole = page(90.0)
-    assert short_of_walls((wall,), (whole,), dem, 0.5, 1.0) == (whole,)
+    level = SimpleNamespace(z_many=lambda x, y: np.full(np.shape(x), 16.0))
+    assert short_of_walls((wall,), (whole,), level, 0.5, 1.0) == (whole,)
+    parted, = short_of_walls((wall,), (whole,), dem, 0.5, 1.0)
+    assert shapely.Polygon(parted.outer).area == shapely.Polygon(whole.outer).area
+    assert [shapely.Polygon(h).bounds for h in parted.holes] == [(39.75, 0.0, 40.75, 60.0)]
     assert short_of_walls((), (whole,), dem, 0.5, 1.0) == (whole,)
 
 

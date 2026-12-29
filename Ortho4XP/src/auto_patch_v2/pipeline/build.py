@@ -679,7 +679,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         _say(f"  [load] {_line}", out)
     # #1697: the user's hand-set classifications, applied and refused
     if airport.role_overrides:
-        _say(f"  [load] {len(airport.role_overrides)} pavement(s) classified by hand: "
+        _say(f"  [load] {len(airport.role_overrides)} pavement(s) given a role (by hand, or a ramp between walls): "
              + ", ".join(f"{src}={role}" for src, role in airport.role_overrides), out)
     for _line in getattr(lrep, "role_override_lines", ()):
         _say(f"  [load] {_line}", out)

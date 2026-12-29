@@ -780,3 +780,36 @@ def test_a_pad_past_our_ground_follows_the_one_its_model_stands_on(why, led):
         f"object_floor:ag{s.structure}.{s.n}", "x"))),))
     moved, by = restand(pm, cs, dict.fromkeys(corners, 102.3))
     assert by == {s.structure: 1.5} and moved.pins[0].z == pytest.approx(102.3)
+
+
+def test_a_ramp_between_its_walls_is_a_floor_of_its_own_down_to_its_yard():
+    """KMSO 46.919811,-114.084779: a hall at the zero, beside it a ramp 53 m long down to a
+    yard at -4, walls on both sides: read as one floor, ramp and yard lay at their middle,
+    3 m under the ramp's head and 1 m over the yard's floor.  A floor no steeper than a car
+    lot stays one level, and so does a slab of a few metres."""
+    from auto_patch_v2.airport.underside_grid import floor_pads, floors_of
+
+    def quad(a, b, c, d):
+        return [(a, b, c), (a, c, d)]
+
+    def slab(x0, z0, x1, z1, near, far):
+        return quad((x0, near, z0), (x1, near, z0), (x1, far, z1), (x0, far, z1))
+
+    def built(foot, long=53.0):
+        end = 20.0 + long
+        t = slab(-40, 0, -1, 90, 0.0, 0.0) + slab(0, 20, 11, end, 0.0, foot) + slab(
+            0, end, 24, end + 20, foot, foot)
+        for x in (0.0, 11.0):                       # (down to the slab, up to 1 m)
+            t += quad((x, 0.0, 20), (x, foot, end), (x, 1.0, end), (x, 1.0, 20))
+        return floors_of(np.array(t, float), lambda q: np.clip(
+            (20.0 - np.asarray(q)[:, 1]) / 53.0, -1.0, 0.0) * -0.9 * foot, 3.0, 0.05)
+    floors, feet = built(-4.0)
+    levels = [h for _q, h in floors if not np.ndim(h)]
+    (plan, ramp), = [f for f in floors if np.ndim(f[1])]
+    assert sorted(levels) == [-4.0, 0.0] and plan.area == pytest.approx(11 * 53, rel=0.1)
+    assert ramp[..., 2].min() == -4.0 and ramp[..., 2].max() == 0.0
+    pad, = [s for s in floor_pads(floors, feet) if s.kind == "floor"]
+    assert pad.at([(5.0, 22.0), (5.0, 46.5), (5.0, 71.0)]) == pytest.approx(
+        [-0.15, -2.0, -3.85], abs=0.05)
+    assert not any(np.ndim(h) for _q, h in built(-2.0)[0])          # (3.8 %: a lot)
+    assert not any(np.ndim(h) for _q, h in built(-0.2, 2.0)[0])     # (22 m2: a kerb)

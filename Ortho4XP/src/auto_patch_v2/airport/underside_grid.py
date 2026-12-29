@@ -24,7 +24,7 @@ from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import Ground, Shape, ground_fit
+from ..geom.authored_ground import Ground, Shape, ground_fit, on_triangles
 from ..geom.fixed_overlay import canonical_union, fixed_difference
 from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
@@ -55,6 +55,10 @@ _FLAT, _TERRACE_M = 0.98, 1.0
 #: what is drawn at one height on less than this is a column's foot, and a level of less
 #: is a landing or a kerb, no level (m2)
 _FLOOR_M2, _LANDING_M2 = 9.0, 40.0
+#: a triangle smaller than this in plan says no height beside it (m2)
+_GRAIN_M2 = 0.01
+#: no level is this high: from here on the number of a ramp
+_RAMP = 1e6
 #: the least points of a seam with the author's ground that say a level
 _SEAM_POINTS = 12
 #: two points this near are one (m)
@@ -100,11 +104,16 @@ class Area(_t.NamedTuple):
     rows: tuple = ()
 
 
-def floors_of(t: np.ndarray, survey: _t.Callable, storey: float
-              ) -> tuple[list[tuple[_t.Any, float]], np.ndarray]:
+def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
+              ) -> tuple[list[tuple[_t.Any, "float | np.ndarray"]], np.ndarray]:
     """``(floors, feet)`` of one model's solid triangles ``t`` over its own zero, in its
     own axes: the plans it stands on the ground with, each with its level, and per cell
     along their outer edge ``(x, z, height)`` the foot of the wall there.
+
+    A floor steeper than a ``lot`` may be is a RAMP from one level to another, with its
+    own triangles ``(x, z, height)`` for a level (MEASURED KMSO 46.919811,-114.084779: 53 m
+    at 7.5 % down to a yard, read as one floor with it at their middle: a pit 3 m deep
+    under the ramp's head, the yard's floor 1 m under the ground).
 
     Per cell the lowest floor, else the foot of a wall with none by it.  Those at or
     under the zero (with none, the lowest) are on the ground, and from each what lies no
@@ -115,7 +124,8 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float
     nearer to it than to the zero, else it is a cellar."""
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     up = np.abs(n[:, 1]) / np.maximum(np.linalg.norm(n, axis=1), 1e-9)
-    p = _spread(t[up >= _FLAT], _UP)[:, :3]
+    p = _spread(t[up >= _FLAT], _UP, up[up >= _FLAT])
+    p, leans = p[:, :3], p[:, 4] < math.cos(math.atan(lot))
     e = t[up <= _LEVEL][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2, 3)
     reps = np.clip(np.ceil(2.0 * np.hypot(*(e[:, 1] - e[:, 0])[:, [0, 2]].T)).astype(int), 1, 2000)
     of = np.repeat(np.arange(len(e)), reps + 1)
@@ -143,12 +153,23 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float
                 foot[i, j] = np.where(foot[i, j] < -storey, np.inf, foot[i, j])
     z = np.where(floor <= foot + _TERRACE_M, floor, foot)
     known = np.isfinite(z)
+    cell = tuple(((p[:, [0, 2]] - corner) / CELL_M).astype(int).T)
+    here = p[:, 1] <= z[cell] + _SAME_M
+    leaning = np.zeros(size, bool)
+    for of_it in (True, False):         # (a level floor in the cell is the ground there)
+        leaning[tuple(q[here & (leans == of_it)] for q in cell)] = of_it
+    ramps, k = ndimage.label(leaning)
+    for m, at_ in enumerate(ndimage.find_objects(ramps), 1):
+        on_it = ramps[at_] == m
+        if on_it.sum() * CELL_M ** 2 < _LANDING_M2 or np.ptp(z[at_][on_it]) <= ON_LEVEL_M:
+            ramps[at_][on_it] = 0
     num = np.arange(z.size).reshape(size)
     a = np.concatenate([num[:-1].ravel(), num[:, :-1].ravel()])
     b = np.concatenate([num[1:].ravel(), num[:, 1:].ravel()])
-    h = z.ravel()
+    h, r = z.ravel(), ramps.ravel()
     with np.errstate(invalid="ignore"):
-        one = np.abs(h[a] - h[b]) <= _SAME_M
+        one = (np.abs(h[a] - h[b]) <= _SAME_M) | (r[a] > 0)
+    one &= r[a] == r[b]
     _n, lab = connected_components(sparse.coo_matrix(
         (np.ones(int(one.sum())), (a[one], b[one])), shape=(z.size,) * 2), directed=False)
     lab = lab.reshape(size)
@@ -170,6 +191,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float
     while more := {int(q) for a_, b_ in pairs for q, r in ((a_, b_), (b_, a_))
                    if int(r) in on and int(q) not in on}:
         on |= more
+    ramp = {k: ramps[lab == k][0] for k in on if ramps[lab == k][0]}
     mine = np.isin(lab, list(on))
     whole = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(mine, 2), iterations=2)
                                       )[2:-2, 2:-2]
@@ -179,33 +201,47 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float
     feet = rim & np.isfinite(foot)
     # (the ground is at the foot of the wall outside, not at the floor in it: MEASURED
     # KBIL 45.8039,-108.5427, a loading dock's floor 1 m up)
-    for k in on:
+    for k in on - ramp.keys():
         if len(out := foot[feet & (of_ == k)]):
             level[k] = min(level[k], np.median(out))
     # (one floor however many rooms it is drawn as: the largest first)
     levels: list[float] = []
     size_of = {k: int(np.count_nonzero(of_ == k)) for k in on}
-    for k in sorted(on, key=lambda k: -size_of[k]):
+    for k in sorted(on - ramp.keys(), key=lambda k: -size_of[k]):
         same = [q for q in levels if abs(q - level[k]) <= ON_LEVEL_M]
         if not same:
             levels.append(float(level[k]))
         level[k] = same[0] if same else level[k]
     area = {q: sum(size_of[k] for k in on if level[k] == q) * CELL_M ** 2 for q in levels}
     levels = [q for q in levels if area[q] >= min(_LANDING_M2, max(area.values()))]
+    for k in sorted(ramp):              # (each a floor of its own, under no level's name)
+        level[k] = _RAMP + k
+        levels.append(level[k])
     kept = whole & np.isin(level[of_], levels)
     near = ndimage.distance_transform_edt(~kept, return_distances=False, return_indices=True)
     own = np.where(whole, level[of_[tuple(near)]], np.nan)
     plans = shapely.coverage_simplify([_cells(own == q, corner) for q in levels], 0.75 * CELL_M)
-    i, j = np.nonzero(feet & (foot <= own + _TERRACE_M))
-    return [(shapely.make_valid(q), round(v, 3)) for q, v in zip(plans, levels, strict=True)
+    i, j = np.nonzero(feet & (foot <= own + _TERRACE_M) & (own < _RAMP))
+    lean = t[(up >= _FLAT) & (up < math.cos(math.atan(lot)))][:, :, [0, 2, 1]]
+    lean = lean[shapely.area(shapely.polygons(lean[:, :, :2])) > _GRAIN_M2]
+    return [(shapely.make_valid(q), round(v, 3) if v < _RAMP else lean[shapely.intersects(
+        shapely.polygons(lean[:, :, :2]), q)]) for q, v in zip(plans, levels, strict=True)
             ], np.c_[corner + CELL_M * (np.c_[i, j] + 0.5), foot[i, j]]
 
 
-def floor_pads(floors: _t.Sequence[tuple[_t.Any, float]], feet: np.ndarray) -> list[Shape]:
+def floor_pads(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], feet: np.ndarray
+               ) -> list[Shape]:
     """The ``floors`` of :func:`floors_of`, laid out, as pads (of no structure yet): each
-    at its level, and at its corners no lower than the ``feet`` ``(east, north, height)``."""
+    at its level, and at its corners no lower than the ``feet`` ``(east, north, height)``;
+    a ramp at the height of its own triangles, up to the walls beside it."""
     out = []
     for plan, h in floors:
+        if np.ndim(h):
+            for p in hole_free_parts(plan, _SPECK_M2):
+                xy = shapely.get_coordinates(p.exterior.segmentize(SMALL_M))[:-1]
+                out.append(Shape("floor", _NONE, 0, tuple(map(tuple, xy.tolist())),
+                                 tuple(on_triangles(h, xy).round(3).tolist()), meets="wall"))
+            continue
         down = np.c_[feet[:, :2], np.clip(feet[:, 2] - h, -_TERRACE_M, 0.0)]
         for p in hole_free_parts(plan, _SPECK_M2):
             xy = shapely.get_coordinates(p.exterior)[:-1]

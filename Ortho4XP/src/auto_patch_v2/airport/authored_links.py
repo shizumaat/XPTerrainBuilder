@@ -1474,12 +1474,15 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                 return np.c_[a[0] + q[:, 0] * a[2] + q[:, 1] * a[3],
                              a[1] + q[:, 0] * a[4] + q[:, 1] * a[5]]
             floors, feet = _undersides.floors_of(t, lambda q, k=k, to=to: np.asarray(
-                dem.z_many(*to(q).T), float) - zero[k], float(pad.low_level_min_step_m))
+                dem.z_many(*to(q).T), float) - zero[k], float(pad.low_level_min_step_m), float(
+                    law.tables.common.roles["parking_lot"].longitudinal))
             if sum(q.area for q, _h in floors) < _undersides.LEAST_M2 or min(
-                    h for _q, h in floors) > _undersides.ON_LEVEL_M:
+                    np.min(h if np.ndim(h) == 0 else h[..., 2]) for _q, h in floors
+                    ) > _undersides.ON_LEVEL_M:
                 continue
-            mine = _undersides.floor_pads(
-                [(shapely.transform(q, to), h) for q, h in floors], np.c_[to(feet), feet[:, 2]])
+            mine = _undersides.floor_pads([(shapely.transform(q, to), h if not np.ndim(
+                h) else np.dstack([to(h[..., :2].reshape(-1, 2)).reshape(-1, 3, 2), h[..., 2]]))
+                for q, h in floors], np.c_[to(feet), feet[:, 2]])
         else:
             mine = said
         count["by their models" if said is None else "by the file"] += 1

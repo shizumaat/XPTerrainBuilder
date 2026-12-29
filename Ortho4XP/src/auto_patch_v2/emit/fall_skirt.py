@@ -677,8 +677,11 @@ def with_pad_kerbs(surface: GradedSurface, planar, airport, law: Law,
             continue
         # a neck two insets wide shrinks to a sliver, whose line would run back over itself
         plan = shapely.Polygon(rings[0], rings[1:]).buffer(
-            -inset - _TOUCH_M, join_style="mitre").buffer(_TOUCH_M, join_style="mitre")
-        for ring in (r for p in shapely.get_parts(plan.simplify(_TOUCH_M))
+            -inset - _TOUCH_M, join_style="mitre").buffer(
+                _TOUCH_M, join_style="mitre").simplify(_TOUCH_M)
+        if plan.is_empty:           # (a pad all of it narrower than that has no inside: KPDX)
+            continue
+        for ring in (r for p in shapely.get_parts(plan)
                      for r in (p.exterior, *p.interiors)):
             xy = shapely.get_coordinates(ring)[:-1]
             run = [next_v + len(new_v) + k for k in range(len(xy))]

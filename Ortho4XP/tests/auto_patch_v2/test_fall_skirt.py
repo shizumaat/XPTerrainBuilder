@@ -300,6 +300,12 @@ def test_a_pad_over_its_pavement_is_flat_to_a_kerb_inside_its_edge():
     assert body.count("v='pad_kerb'") == 1 and body.count("v='object_floor:ag2.9'") == 2
 
 
+def test_a_pad_all_of_it_narrower_than_two_insets_has_no_kerb():
+    """KPDX: such a pad has no inside, and its empty line lost the airport's patch."""
+    s, planar = _pad_on_apron(4.0, pad=((0.0, 0.0), (20.0, 0.0), (20.0, 0.9), (0.0, 0.9)))
+    assert with_pad_kerbs(s, planar, _airport(lambda x, y: 0.0), LAW, lambda _ln: None) is s
+
+
 def test_a_kerb_never_runs_back_over_itself_in_a_neck_two_insets_wide():
     """KBDN 44.0969,-121.2025: the tile dropped six such rings of one pad."""
     from shapely.geometry import Polygon

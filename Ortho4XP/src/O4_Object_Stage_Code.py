@@ -427,6 +427,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.geom.cluster_outline",
     "auto_patch_v2.geom.coons_patch",
     "auto_patch_v2.geom.deck_end_edge",
+    "auto_patch_v2.geom.deck_plan",
     "auto_patch_v2.geom.deg_metres",
     "auto_patch_v2.geom.diameter",
     "auto_patch_v2.geom.dsf_cell",

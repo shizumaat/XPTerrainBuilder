@@ -1412,9 +1412,9 @@ def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":
         return None
     got = [p for p, wide in got if wide > 0.0]                                 # (no end face)
     meet = np.array([[p.distance(q) <= _TOUCH_M for q in got] for p in got], int).reshape(
-        len(got), -1).sum(axis=0) - 1
+        len(got), len(got)).sum(axis=0) - 1
     # (one run from end to end: walls that close, or branch, are a building's)
-    if meet.sum() != 2 * len(got) - 2 or (meet > 2).any():
+    if not got or meet.sum() != 2 * len(got) - 2 or (meet > 2).any():
         return None
     return [shapely.get_coordinates(p)[:4] for p in got], lo, hi
 

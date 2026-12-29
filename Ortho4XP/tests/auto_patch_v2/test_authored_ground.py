@@ -3169,6 +3169,20 @@ def test_a_plant_beside_a_building_has_no_pad_and_leaves_the_building_its_own(tm
     assert [p["m2"] for p in whole.pads] == [p["m2"] for p in alone.pads]
 
 
+def test_a_model_of_no_straight_run_is_no_bent_wall():
+    """KMSO_NSJ_Glass, KTUS_Terminal_Glass: sheets of glass alone, no run as thick as a
+    wall, stopped the load of a pack that places them by themselves."""
+    from auto_patch_v2.airport import authored_links as AL
+    from auto_patch_v2.law import Law
+    ring = [(0, 0), (30, 0), (30, 25), (0, 25), (0, 0)]
+    t = np.array([[(a[0], 0.0, a[1]), (b[0], 0.0, b[1]), (b[0], 4.0, b[1])]
+                  for a, b in zip(ring, ring[1:], strict=False)], np.float32)
+    og = Law.for_airport(ICAO).tables.structures.outline_groups
+    at = np.array([0.0, 0.0, 1.0, 0.0, 0.0, 1.0])
+    assert AL._as_wall({"tri": t, "cut": np.array([0, len(t)])},
+                       (at, np.array([0]), og, (5.0, 1.5))) is None
+
+
 def test_a_file_that_lists_some_models_replaces_what_is_read_off_those_alone(tmp_path):
     """Schema /3, scope listed: heights over the structure's own zero, whatever pad lies
     under its origin; one the pack does not place is skipped and said."""

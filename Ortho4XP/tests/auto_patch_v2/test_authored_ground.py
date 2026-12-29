@@ -1905,7 +1905,7 @@ def test_our_ground_under_a_drawn_road_stands_clear_of_an_apron(monkeypatch):
         monkeypatch.setattr(ofc, "lies_over", lambda *_a: {road.structure: lies.get("up", 0.0)})
         return ofc._under_roads(
             SimpleNamespace(dem=Dem(), runways=(), osm_ways=()),
-            SimpleNamespace(limits=lambda: (road,), path="a/b"), shapely.Polygon(),
+            SimpleNamespace(limits=lambda: (road,), path="a/b", cut_off=None), shapely.Polygon(),
             ([], [], shapely.Polygon()), law, 1.0, [], lambda x, y: (y, x))[0]
     floors = under()
     # (its structure will stand 20 m higher, over the ground: KPHX 33.43634,-111.99140;
@@ -2586,6 +2586,16 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     for ways, ends in ((was, 0), ((*was, N(id=4, tags=on.tags, points=((20, 10), (20, -80)))), 2),
                        ((on, below), 0)):
         assert len(AG.road_ends(models, ways, law)("a.dsf", (0,), (0.0, 0.0), 72.0)) == ends
+    # (nothing of it hard: a deck where the surface ends where the mapped bridge does, once
+    # though the map holds the way twice; KPHX 33.434638,-112.006162)
+    (tmp_path / "soft.obj").write_text(text, encoding="utf-8", newline="\n")
+    soft = AG.Models(g, str(tmp_path), {"a.dsf": dump.replace("deck", "soft")},
+                     lambda x, y: (x, y))
+    for ys, ends in (((1, 59.5), 2), ((10, 50), 0), ((-30, 90), 0)):
+        ways = [N(id=k, tags=over.tags, points=tuple((20, y) for y in ys)) for k in (1, 2)]
+        got_ = AG.road_ends(soft, ways, law)("a.dsf", (0,), (0.0, 0.0), 72.0)
+        assert (len(got_), {float(z.max()) for _l, _xy, z, _r in got_}) == (
+            ends, {6.0} if ends else set())
     # (a kerb at its corner is no part of the way over it)
     z = AG._driven_on(np.array([(0, 0), (2, 0), (4, 0), (6, 0)]), np.array(
         [6.4, 6.0, 6.02, 6.5]), np.array([(3.0, 0.0)]))
@@ -2771,6 +2781,62 @@ def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it()
     assert got.at_ends == []
 
 
+@pytest.mark.parametrize("wide, open_", [(4.0, False), (10.0, True)])
+def test_the_ground_at_the_ends_of_a_small_bridge_takes_its_deck(wide, open_):
+    """KPHX 33.434638,-112.006162: at one end of a road's deck a scrap that touches the
+    apron at a corner, at the other a forecourt that opens on it ``wide``.  Where no
+    aircraft gets through, the deck has its landing there and, once the heights are set,
+    the ground at the end is no apron; the height of the complex does not read it."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.constraints.authored_ground import with_shift
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.planar import Edge, EdgeKind, Face, PlanarMap, Vertex
+    from auto_patch_v2.planar.author_pads import at_objects
+    law, x = Law.for_airport(ICAO), 60.0 - wide / 2.0
+    plans = {"main": shapely.box(0, 0, 200, 60), "gate": shapely.box(x, 60, x + wide, 64),
+             "scrap": shapely.box(20, 111, 90, 125).union(shapely.box(88, 60.2, 90, 111)),
+             "forecourt": shapely.box(30, 64, 80, 100)}
+    cells = [N(role="apron", ref=k, ring=tuple(q.exterior.coords)[:-1], holes=(),
+               evidence={}) for k, q in plans.items()]
+    pad = Shape("pad", 2, 0, _box(30, 66, 45, 80), (0.0,) * 4, cls="level pad")
+    ours = Shape("pad", 2, 1, _box(52, 86, 58, 92), (0.0,) * 4)
+    ends = tuple(Shape("bridge end", 2, 8 + k, ((50.0, y), (60.0, y)), (3.0, 3.0),
+                       meets="road", low=low) for k, (y, low) in enumerate(
+                           ((100.0, "left"), (111.0, "right"))))
+
+    def laid(bridge):
+        return at_objects(N(
+            authored_ground=Ground("", "", "", (pad, ours), {}, outlines=(pad.polygon,),
+                                   added=frozenset({1}), bridge_ends=bridge),
+            taxi_nodes={1: N(xy=(5.0, 30.0)), 2: N(xy=(195.0, 30.0))},
+            taxi_edges=(N(a=1, b=2),), startups=(), osm_ways=(), pavements=(),
+            dem=N(z_many=lambda q, _y: np.full(np.shape(q), 1.0), z=lambda *_q: 1.0),
+            frame=N(transformers=lambda: (lambda *q: q, lambda *q: q))), cells, law, [])
+    g = laid(ends)
+    lands = [s for s in g.shapes if s.n in g.landings]
+    # (5 m of it, so that who stands at the deck's end stands level with it)
+    assert sorted(s.polygon.bounds[1::2] for s in lands) == [
+        (95.0, 100.0), (111.0, 116.0)][open_:]
+    assert {z for s in lands for z in s.z} == {3.0} and g.bridge_ends == ends
+    assert all(g.own(s).equals(s.polygon) for s in lands)
+    # (what the height of the complex is read off is what it was without such an end)
+    assert [c.pts for c in g.of("contact")] == [
+        c.pts for c in laid(ends[:1] if open_ else ()).of("contact")] != []
+    verts, edges, faces = {}, {}, {}
+    for f, q in enumerate(plans.values()):
+        ring = [len(verts) + k for k in range(len(q.exterior.coords) - 1)]
+        verts |= {i: Vertex(i, xy, xy, 1.0, (f,)) for i, xy in zip(
+            ring, q.exterior.coords[:-1], strict=True)}
+        edges |= {i: Edge(i, i, j, f, None, EdgeKind.BOUNDARY) for i, j in zip(
+            ring, ring[1:] + ring[:1], strict=True)}
+        faces[f] = Face(f, "apron", str(f), tuple(ring), (), code_letter="C")
+    pm = with_shift(PlanarMap("T", verts, edges, faces, {}, authored_ground=g), {2: 1.0})
+    way = "apron" if open_ else "groundside_pavement"
+    assert [f.role for f in pm.faces.values()] == ["apron", way, "groundside_pavement", way]
+
+
 @pytest.mark.parametrize("z, left", [(0.0, 690), (5.8, 1200)])
 def test_the_foot_of_a_bridge_is_no_pad_at_its_end(z, left):
     """KPHX's road bridge, 33.436260,-111.991679: the pad under its foot stood 6 m
@@ -2806,13 +2872,18 @@ def test_the_ends_of_a_road_bridge_are_those_on_the_ground():
         def height(self, xy):
             return np.where(np.asarray(xy)[:, 0] < 30.0, self.his, np.nan)
 
-    def on(his, far):
+    def on(his, far, got=got):
         g = Drawn("", "", "", (), {})
         object.__setattr__(g, "his", his)
         dem = type("D", (), {"z_many": lambda _s, x, _y: np.where(
             np.asarray(x) < 30.0, 9.0, far)})()
         return len(AG._landed(got, 100.0, g, dem, law))
     assert (on(107.1, 9.2), on(107.1, 3.0), on(101.0, 9.2)) == (2, 0, 0)
+    # (none of his ground at either: both alike and less than a storey over the survey)
+    nan, high = float("nan"), [(e[0], e[1], e[2] - 98.0, ring) for e in got]
+    assert (on(nan, 9.2), on(nan, 9.2, high), on(nan, 5.0, high)) == (0, 2, 0)
+    # (what lies a storey under the deck there is what it passes over, no ground it is off)
+    assert (on(5.0, 9.2, high), on(8.0, 9.2, high)) == (2, 0)
     got[1] = ("left", np.array([(2.0, 0.0), (2.0, 5.0)]), z, ring)
     assert on(107.1, 9.2) == 0      # (one end drawn as two lines: KDFW's Bridge_50)
 

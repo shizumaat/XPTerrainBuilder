@@ -45,10 +45,12 @@ def pad(n, x, z):
 def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
           ends=lambda *_model: (), roads=lambda *_model: (),
           to_xy=lambda lon, lat: (lon, lat), spans=(), whole=(), rails=(),
-          rises=lambda _outline: np.inf, **models):
+          rises=lambda _outline: np.inf, over=(), driven=lambda *_model: np.zeros((0, 3, 3)),
+          **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
     where not ``fixed``; an island 40 m square per ``(n, east, height)``; ``rises``: per
-    outline how far its model stands up there."""
+    outline how far its model stands up there; ``over``: ``(row, metres)`` of the fixed rows
+    he placed over his ground."""
     for name, slabs in models.items():
         model(tmp_path / f"{name}.obj", *slabs)
     names = list(models)
@@ -57,7 +59,7 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
         for n, e, no, h, fixed in rows])
     msl = [i for i, r in enumerate(rows) if r[4]]
     ground = Ground("", "f", "", (*whole, *(pad(*i) for i in isles)), {NAME: DsfRows(
-        "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)})}, outlines=())
+        "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)}, over=dict(over))}, outlines=())
     pack = AL._Pack(ground, str(tmp_path), {NAME: text}, to_xy, LAW, 1)
     fixed = np.flatnonzero(pack.fixed).tolist()
     outlines = [(q, (NAME, tuple(pack.rows[k][1]))) for k in fixed for q in shapely.get_parts(
@@ -68,7 +70,7 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
         stand = AL._standing(pack, ground, np.array([rises(q) for q, _r in outlines]), LAW)
         ground, _line = standing(ground, (), stand.aside)
         got, lines = AL._grouped(ground, pack, stand, dem or Dem(), LAW, ends=ends, roads=roads,
-                                 spans=(*spans, *rails), rails=rails)
+                                 driven=driven, spans=(*spans, *rails), rails=rails)
     return got, lines, text
 
 
@@ -396,6 +398,29 @@ def test_a_chain_of_three_behind_one_known_follows_it(tmp_path):
     assert [p.how for p in got.placed] == ["fixed"] + 3 * ["drawn with"]
     assert [p.z for p in got.placed] == [pytest.approx(110.0, abs=0.01)] * 4
     assert len(set(groups(got))) == 1 and len(lines) == 1
+
+
+@pytest.mark.parametrize("said, how, z", [
+    (((1, -2.0),), "drawn with", 94.0),         # worked out by the file: read again
+    ((), "fixed", 98.0)])                       # stated by him: kept
+def test_a_wall_worked_out_through_a_deck_is_read_again_under_it(tmp_path, said, how, z):
+    """KPHX's service road bridge, 33.435127,-111.991536: walls 6.7 m high, placed 2 m
+    under the ground at a pad's edge, stood 4 m through the deck they carry.  They take
+    the height of the next wall of their row, and the row is written there."""
+    wall = [(0, 0, 21, 0.5, h) for h in (0.0, 2.9, 6.7)] + [(0, 0, 21, 0.5, 6.7, "walls")]
+
+    def driven(_dsf, rows):
+        q = np.array([(39, -5, 7), (62, -5, 7), (62, 6, 7), (39, 6, 7)], float) + (0, 200, 0)
+        return q[[[0, 1, 2], [0, 2, 3]]] if rows == [2] else np.zeros((0, 3, 3))
+    got, _l, text = world(tmp_path, [
+        ("wall", 19, 200, 94.0, True), ("wall", 40, 200, 98.0, True),
+        ("deck", 40, 205, 94.0, True)], over=said, driven=driven,
+        wall=wall, deck=[(-1, 0, 22, 11, 7.0), (-1, 0, 22, 11, 6.2), (-1, 0, 22, 11, 7.0, "walls")])
+    p, = (p for p in got.placed if p.rows == (1,))
+    assert (p.how, p.z, p.fixed) == (how, pytest.approx(z, abs=0.02), True)
+    entry = seat_rows(got, dict.fromkeys(got.moving(), 0.5))["dsfs"][NAME]
+    seats = {q.index: q.elevation for q in row_seats(entry, NAME, text)}
+    assert seats == {0: 94.5, 1: pytest.approx(z + 0.5, abs=0.02), 2: 94.5}
 
 
 def test_on_two_levels_each_model_stands_on_its_own(tmp_path):

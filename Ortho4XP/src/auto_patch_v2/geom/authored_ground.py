@@ -325,13 +325,15 @@ class DsfRows:
     """One DSF of the pack: its sha256, how many placement rows and
     ``OBJECT_MSL`` rows its dump has, and per structure the runs
     ``(first, last)`` of rows that move with it; ``joined`` its rows over the
-    ground that do, ``(row, his height of its origin)``."""
+    ground that do, ``(row, his height of its origin)``; ``over`` the fixed rows he
+    placed over his ground, and how far: the file worked their heights out."""
 
     sha256: str
     rows: int
     msl_rows: int
     fixed: _t.Mapping[int, tuple[tuple[int, int], ...]]
     joined: _t.Mapping[int, tuple[tuple[int, float], ...]] = _dc.field(default_factory=dict)
+    over: _t.Mapping[int, float] = _dc.field(default_factory=dict)
 
 
 class Placed(_t.NamedTuple):

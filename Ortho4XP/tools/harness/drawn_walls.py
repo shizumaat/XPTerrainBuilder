@@ -50,7 +50,8 @@ import shapely
 from drawn_site import PAVEMENT_BAR_M
 
 __all__ = ["cell_diagonal_m", "section", "profile", "read_walls", "measure",
-           "patch_rims", "site_rows", "gap_rows", "wall_layer", "layer_for_gate", "moved", "layer_lines"]
+           "patch_rims", "site_rows", "gap_rows",
+           "wall_layer", "layer_for_gate", "moved", "layer_lines"]
 
 #: a cut every this far along a rim (spec section 7, L1)
 STATION_M = 3.0
@@ -446,7 +447,8 @@ def _solids(picked, frame, sampler_z, radius_m):
 
 def wall_layer(sites, rims, ground_ll, rows, res, sampler_z):
     """The layer over ``sites`` (``(name, lat, lon, r)``), or None where no
-    rim near a site carries a pack face and no wall there has a gap behind it.  ``ground_ll`` the drawn triangles
+    rim near a site carries a pack face and no wall
+    there has a gap behind it.  ``ground_ll`` the drawn triangles
     ``(m, 3, 3)`` (lon, lat, z); ``rows`` / ``res`` the written pack's rows
     and resources (``drawn_site.pack_rows`` / ``Resources``)."""
     out = []

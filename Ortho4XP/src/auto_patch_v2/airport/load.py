@@ -880,8 +880,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         if not ground.stated:
             own = law.tables.structures.tunnel.object
             pavements = _sides.short_of_walls(ground.stood, pavements, _dem.on_survey(
-                _types.SimpleNamespace(dem=dem)).dem, float(own.shell_rim_ground_m),
-                0.5 * float(own.wall_face_max_thickness_m))
+                _types.SimpleNamespace(dem=dem)).dem, float(own.shell_rim_ground_m))
             st, taxi = law.tables.structures, law.tables.zones.adjacent_ground.taxi
             pavements, ramps = _sides.ramps_between(
                 ground.stood, pavements,

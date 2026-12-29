@@ -90,7 +90,7 @@ def _walls(airport, rules: Rules) -> tuple:
             or getattr(airport, "dem", None) is None:
         return tuple(walls)
     return sides_on_ground(ground.stood, (), on_survey(airport).dem,
-                           float(rules.service.retaining_wall_level_m), 0.0)[0]
+                           float(rules.service.retaining_wall_level_m))[0]
 
 
 def _unit(ax: float, ay: float, bx: float, by: float) -> tuple[float, float] | None:

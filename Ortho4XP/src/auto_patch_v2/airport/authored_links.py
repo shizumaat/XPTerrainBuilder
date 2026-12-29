@@ -1452,7 +1452,10 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
     pads of ours that move with it (:attr:`Ground.added`), each down to the wall's foot at
     its edge; with those a file lists for it (:attr:`Ground.listed`) in their place.  One
     that is a wall has its top at the ground it holds, the higher of its two sides, and no
-    pad.  What is flat, small or stands on posts stays on the ground as it is."""
+    pad: drawn with its foot in the ground, under its zero (MEASURED KBDN
+    44.092835,-121.198060: a tower 32 m high and 11 m wide, KTUS 32.122913,-110.938304: the
+    girders of a solar roof, both begun at their zero, had their tops at the ground).  What
+    is flat, small or stands on posts stays on the ground as it is."""
     pad, og = law.tables.structures.building_pad, law.tables.structures.outline_groups
     listed = {(dsf, r): n for n, (dsf, rows) in ground.listed.items() for r in rows}
     said_of: dict[int, list[Shape]] = {}
@@ -1468,15 +1471,17 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                       round(z, 3), float(pack.foot[k]), float(pack.size[k]),
                       tuple(map(float, pack.foot_xy[k])), over, False, float(pack.over[k]),
                       "our ground", k + 1)
-    walls = _stood_walls(pack, [as_placed(k, float(zero[k]), 0.0) for k in ids], og, (
-        float(law.tables.structures.cutout.wall_corridor.parallel_max_deg),
-        float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)))
+    deep = [k for k in ids if pack.over[k] + pack.foot[k] < -_FOOT_M]
+    walls = {deep[i]: w for i, w in _stood_walls(pack, [
+        as_placed(k, float(zero[k]), 0.0) for k in deep], og, (
+            float(law.tables.structures.cutout.wall_corridor.parallel_max_deg),
+            float(law.tables.structures.tunnel.object.wall_face_max_thickness_m))).items()}
     placed, stood, shapes, pads, outlines, rows_of = [], [], [], [], [], []
     count = {"by the file": 0, "by their models": 0}
-    for i, k in enumerate(ids):
+    for k in ids:
         said = said_of.get(next((n for r in pack.rows[k][1]
                                  for n in [listed.get((pack.rows[k][0], r))] if n is not None), -1))
-        wall = walls.get(i)
+        wall = walls.get(k)
         if said and all(s.kind == "wall" for s in said):
             wall = _wall_of(said, pack.rows[k][2][0])
         if wall is not None:

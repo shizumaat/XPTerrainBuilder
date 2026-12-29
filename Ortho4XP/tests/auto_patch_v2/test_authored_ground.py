@@ -3169,6 +3169,20 @@ def test_a_plant_beside_a_building_has_no_pad_and_leaves_the_building_its_own(tm
     assert [p["m2"] for p in whole.pads] == [p["m2"] for p in alone.pads]
 
 
+def test_a_wall_holds_ground_where_it_is_drawn_into_it_and_a_tower_stands_on_it(tmp_path):
+    """KBDN 44.092835,-121.198060: a control tower 32 m high had its top at the ground, as
+    a wall's that holds it; so had the girders of KTUS' solar roofs (32.122913,-110.938304),
+    as slim as a wall and begun at their zero.  A wall that holds ground is drawn into it."""
+    g, *_said = _native(
+        tmp_path, tower=([(0, 0, 11, 11.5, 32.0, "walls")], (0.0, 0.0)),
+        girder=([(0, 0, 14.7, 0.7, 6.1, "walls")], (100.0, 0.0)),
+        wall=([(0, 0, 17, 0.45, 0.4, -1.8)], (200.0, 0.0)))
+    assert [w.resource for w in g.stood] == ["wall.obj"]
+    z = {p.name: p.z for p in g.placed}
+    assert z.pop("wall.obj") == pytest.approx(99.6, abs=0.01)
+    assert set(z.values()) <= {100.0}
+
+
 def test_a_model_of_no_straight_run_is_no_bent_wall():
     """KMSO_NSJ_Glass, KTUS_Terminal_Glass: sheets of glass alone, no run as thick as a
     wall, stopped the load of a pack that places them by themselves."""

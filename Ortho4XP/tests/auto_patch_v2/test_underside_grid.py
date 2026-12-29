@@ -787,7 +787,7 @@ def test_a_ramp_between_its_walls_is_a_floor_of_its_own_down_to_its_yard():
     yard at -4, walls on both sides: read as one floor, ramp and yard lay at their middle,
     3 m under the ramp's head and 1 m over the yard's floor.  A floor no steeper than a car
     lot stays one level, and so does a slab of a few metres."""
-    from auto_patch_v2.airport.underside_grid import floor_pads, floors_of
+    from auto_patch_v2.airport.underside_grid import drawn_low, floor_pads, floors_of
 
     def quad(a, b, c, d):
         return [(a, b, c), (a, c, d)]
@@ -808,14 +808,17 @@ def test_a_ramp_between_its_walls_is_a_floor_of_its_own_down_to_its_yard():
     (plan, ramp), = [f for f in floors if np.ndim(f[1])]
     assert sorted(levels) == [-4.0, 0.0] and plan.area == pytest.approx(11 * 53, rel=0.1)
     assert ramp[..., 2].min() == -4.0 and ramp[..., 2].max() == 0.0
-    # (5 cm under the slab he draws, and level with it where the model stands on us)
-    pads = floor_pads(floors, feet, 3.0, 0.05)
-    pad, = [s for s in pads if s.kind == "floor"]
-    run = np.array([(x, y) for x in (1.5, 5.0, 9.5) for y in np.arange(21.5, 71.5, 0.5)])
-    assert pad.at(run) == pytest.approx((20.0 - run[:, 1]) * 4.0 / 53.0 - 0.05, abs=0.005)
-    assert sorted(s.z[0] for s in pads if s.kind == "pad") == [-4.05, 0.0]
-    dock, = floor_pads([(plan, -1.2)], feet, 3.0, 0.05)             # (a dock at the apron)
-    assert set(dock.z) == {-1.2}
+    # (0.5 m under the slab he draws from the head's first metres on, at the apron's
+    # level where the slab begins; and level with it where the model stands on us)
+    low = drawn_low(floors, 3.0)
+    assert sorted(np.min(h) for (_q, h), deep in zip(floors, low, strict=True) if not deep) == [0.0]
+    pads = floor_pads(floors, feet, low, 0.5)
+    head, rest = sorted((s for s in pads if s.kind == "floor"), key=lambda s: s.polygon.area)
+    run = np.array([(x, y) for x in (1.5, 5.0, 9.5) for y in np.arange(22.0, 71.5, 0.5)])
+    assert rest.at(run) == pytest.approx((20.0 - run[:, 1]) * 4.0 / 53.0 - 0.5, abs=0.01)
+    assert max(head.z) == 0.0 and head.polygon.bounds[3] == pytest.approx(21.3, abs=0.1)
+    assert sorted(s.z[0] for s in pads if s.kind == "pad") == [-4.5, 0.0]
+    assert drawn_low([(plan, -1.2), (plan, 0.0)], 3.0) == [False, False]        # (docks)
     assert not any(np.ndim(h) for _q, h in built(-2.0)[0])          # (3.8 %: a lot)
     assert not any(np.ndim(h) for _q, h in built(-0.2, 2.0)[0])     # (22 m2: a kerb)
 

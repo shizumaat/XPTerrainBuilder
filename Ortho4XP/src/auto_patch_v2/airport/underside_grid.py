@@ -23,6 +23,8 @@ import shapely
 from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
+from scipy.spatial.distance import cdist
+from shapely import ops
 
 from ..geom.authored_ground import Ground, Shape, ground_fit, on_triangles
 from ..geom.fixed_overlay import canonical_union, fixed_difference
@@ -36,7 +38,7 @@ from .pack_trees import flat_trees
 from .pool import map_files
 from .road_ways import low_roads, off_ground
 
-__all__ = ["Area", "among", "floor_pads", "floors_of", "ground_model", "on_columns", "on_roads",
+__all__ = ["Area", "among", "drawn_low", "floor_pads", "floors_of", "ground_model", "on_columns", "on_roads",
            "one_level", "under_tracks", "undersides_of", "ways_off", "with_lead", "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
@@ -244,24 +246,65 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
             ], np.c_[corner + CELL_M * (np.c_[i, j] + 0.5), foot[i, j]]
 
 
+def drawn_low(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], storey: float
+              ) -> list[bool]:
+    """Which of the ``floors`` of :func:`floors_of` are drawn over ground cut for them: a
+    ramp down from the zero, the level it leads to, and what lies a ``storey`` or more
+    under the zero.  Any other floor stands at the aprons round it, which our ground under
+    it is level with (MEASURED KBIL 45.8040,-108.5380: terraces 0.6-2.5 m down, whose
+    aprons went down with them)."""
+    ramps = [(q, float(h[..., 2].min())) for q, h in floors
+             if np.ndim(h) and h[..., 2].min() < -ON_LEVEL_M]
+    return [any(q is r for r, _z in ramps) if np.ndim(h) else h < -storey or (
+        h < -ON_LEVEL_M and any(abs(h - z) <= ON_LEVEL_M and q.distance(r) <= CELL_M
+                                for r, z in ramps)) for q, h in floors]
+
+
+def _at_head(plan, h: np.ndarray) -> list:
+    """The ``plan`` of a ramp (its triangles ``h``) in two where it is :data:`_SAME_M`
+    under the zero: the head, in which our ground leaves the apron's level, and the rest."""
+    a, b = (h[:, q].reshape(-1, 3) for q in ([0, 1, 2], [1, 2, 0]))
+    da, db = a[:, 2] + _SAME_M, b[:, 2] + _SAME_M
+    k = da * db < 0.0
+    if not k.any():
+        return [plan]
+    p = (a + (b - a) * (da / np.where(k, da - db, 1.0))[:, None])[k, :2]
+    i, j = np.unravel_index(np.argmax(cdist(p, p)), (len(p),) * 2)
+    if (wide := np.hypot(*(p[j] - p[i]))) < CELL_M:
+        return [plan]
+    along = (p[j] - p[i]) / wide
+    up = np.array([-along[1], along[0]])
+    top = h.reshape(-1, 3)[h[:, :, 2].ravel() > -_SAME_M, :2]
+    up = up if np.median((top - p[i]) @ up) > 0.0 else -up
+    line = np.array([p[i] - along * SMALL_M, p[j] + along * SMALL_M])
+    # (no further than the slab's front edge: before it the ground is the apron's)
+    front = line + up * ((top - p[i]) @ up).max()
+    return [q for r in ops.split(plan, shapely.LineString(line)).geoms
+            for q in ops.split(r, shapely.LineString(front)).geoms
+            if (np.r_[q.representative_point().coords[0]] - front[0]) @ up < 0.0]
+
+
 def floor_pads(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], feet: np.ndarray,
-               storey: float, under: float) -> list[Shape]:
+               low: _t.Sequence[bool], under: float) -> list[Shape]:
     """The ``floors`` of :func:`floors_of`, laid out, as pads (of no structure yet): each
     at its level, and at its corners no lower than the ``feet`` ``(east, north, height)``;
-    a ramp at the height of its own triangles, up to the walls beside it.  Our
-    ground stays ``under`` such a ramp and a floor over a ``storey`` down (MEASURED KMSO
-    46.919846,-114.084908: slab and ground at one height, each showing through the other);
-    nearer the zero a floor meets the aprons, which would go down with it (KBIL's docks)."""
+    a ramp at the height of its own triangles, up to the walls beside it.  Our ground lies
+    ``under`` one of ``low`` (:func:`drawn_low`), so nothing of the model is under it
+    (owner 2026-12-29, MEASURED KMSO 46.919846,-114.084908: slab and ground at one height,
+    each through the other); at a ramp's head it is at the zero, and goes down beneath the
+    slab's first metres."""
     out = []
-    for plan, h in floors:
-        if np.ndim(h) or h < -storey:
-            h = h - (np.array([0.0, 0.0, under]) if np.ndim(h) else under)
+    for (plan, h), deep in zip(floors, low, strict=True):
         if np.ndim(h):
-            for p in hole_free_parts(plan, _SPECK_M2):
+            for p in (p for q in (_at_head(plan, h) if deep else [plan])
+                      for p in hole_free_parts(q, _SPECK_M2)):
                 xy = shapely.get_coordinates(p.exterior.segmentize(SMALL_M))[:-1]
+                z = on_triangles(h, xy)
+                z = z - deep * under * np.clip(-z / _SAME_M, 0.0, 1.0)
                 out.append(Shape("floor", _NONE, 0, tuple(map(tuple, xy.tolist())),
-                                 tuple(on_triangles(h, xy).round(3).tolist()), meets="wall"))
+                                 tuple(z.round(3).tolist()), meets="wall"))
             continue
+        h = h - deep * under
         down = np.c_[feet[:, :2], np.clip(feet[:, 2] - h, -_TERRACE_M, 0.0)]
         for p in hole_free_parts(plan, _SPECK_M2):
             xy = shapely.get_coordinates(p.exterior)[:-1]

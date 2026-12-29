@@ -1471,7 +1471,7 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
     walls = _stood_walls(pack, [as_placed(k, float(zero[k]), 0.0) for k in ids], og, (
         float(law.tables.structures.cutout.wall_corridor.parallel_max_deg),
         float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)))
-    placed, stood, shapes, pads, outlines, rows_of = [], [], [], [], [], []
+    placed, stood, shapes, pads, outlines, rows_of, drawn = [], [], [], [], [], [], []
     count = {"by the file": 0, "by their models": 0}
     for i, k in enumerate(ids):
         said = said_of.get(next((n for r in pack.rows[k][1]
@@ -1502,11 +1502,12 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                     np.min(h if np.ndim(h) == 0 else h[..., 2]) for _q, h in floors
                     ) > _undersides.ON_LEVEL_M:
                 continue
-            mine = _undersides.floor_pads([(shapely.transform(q, to), h if not np.ndim(
-                h) else np.dstack([to(h[..., :2].reshape(-1, 2)).reshape(-1, 3, 2), h[..., 2]]))
-                for q, h in floors], np.c_[to(feet), feet[:, 2]], float(
-                    pad.low_level_min_step_m), float(
-                    law.tables.structures.walled_plate.under_clearance_m))
+            floors = [(shapely.transform(q, to), h if not np.ndim(h) else np.dstack(
+                [to(h[..., :2].reshape(-1, 2)).reshape(-1, 3, 2), h[..., 2]])) for q, h in floors]
+            low = _undersides.drawn_low(floors, float(pad.low_level_min_step_m))
+            mine = _undersides.floor_pads(floors, np.c_[to(feet), feet[:, 2]], low, float(
+                law.tables.structures.basin.floor_clearance_m))
+            drawn += [(k, q, h) for (q, h), deep in zip(floors, low, strict=True) if deep]
         else:
             mine = said
         count["by their models" if said is None else "by the file"] += 1
@@ -1533,11 +1534,37 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                              s.n for s in shapes if s.kind in ("pad", "floor") and s.z),
                          outlines=tuple(outlines), outline_rows=tuple(rows_of))
     levels = [len({min(s.z) for s in shapes if s.n in p["n"]}) for p in pads]
-    return _dc.replace(ground, objects=_rows_of(ground, placed)), (
+    objects, kept = _on_drawn_floors(_rows_of(ground, placed), pack, placed, zero, drawn)
+    return _dc.replace(ground, objects=objects), (
         f"{len(pads)} building(s) stand on their own floors ({count['by their models']} read off "
         f"their models, {count['by the file']} listed by the file), {sum(n > 1 for n in levels)} "
         f"of them on more than one level, and {len(stood)} wall(s) at the ground they hold; "
-        f"{len(pack.of)} model file(s) read ({pack.took:.1f} s)", _unread(pack, placed))
+        f"{len(pack.of)} model file(s) read ({pack.took:.1f} s)",
+        f"{len(drawn)} floor(s) of {len({k for k, *_ in drawn})} building(s) are drawn over ground "
+        f"cut for them ({sum(q.area for _k, q, _h in drawn):.0f} m2), our ground "
+        f"{law.tables.structures.basin.floor_clearance_m:g} m under each; what stands on one stays "
+        "on it: " + ("; ".join(kept) or "nothing"), _unread(pack, placed))
+
+
+def _on_drawn_floors(objects: dict, pack: _Pack, placed: _t.Sequence[Placed], zero: np.ndarray,
+                     drawn: _t.Sequence[tuple]) -> tuple[dict, list[str]]:
+    """``(his rows, what was found)``: ``objects`` with what the pack puts on the ground
+    where a model draws the floor over it (``drawn``: the model, the plan, its height over
+    the model's zero) at that floor, moving with the model: our ground is lower there."""
+    have, kept = {(p.dsf, r) for p in placed for r in p.rows}, []
+    for k, plan, h in drawn:
+        for i in np.flatnonzero(shapely.contains_xy(plan, *pack.xy.T) & ~pack.fixed):
+            dsf, rows, names, lat, lon, _xy = pack.rows[i]
+            if any((dsf, r) in have for r in rows):
+                continue
+            have.update((dsf, r) for r in rows)
+            z = round(float(zero[k] + pack.over[i] + (
+                on_triangles(h, pack.xy[i])[0] if np.ndim(h) else h)), 3)
+            on = objects[dsf].joined
+            objects[dsf] = _dc.replace(objects[dsf], joined={**on, k + 1: tuple(sorted(
+                (*on.get(k + 1, ()), *((r, z) for r in rows))))})
+            kept.append(f"{os.path.basename(names[0])} at {lat:.6f},{lon:.6f}, {z:.2f} m")
+    return objects, kept
 
 
 def _wall_of(said: _t.Sequence[Shape], name: str) -> WallComponent:

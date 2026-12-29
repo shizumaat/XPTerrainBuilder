@@ -2,7 +2,6 @@
 fetched once.  Synthetic ground; no network, no X-Plane."""
 
 import os
-import pickle
 import types
 
 import numpy
@@ -84,13 +83,6 @@ def test_a_rough_cell_is_named_by_its_place_in_the_tile():
     dem = types.SimpleNamespace(x0=-0.01, x1=1.01, y0=-0.01, y1=1.01,
                                 nxdem=1021, nydem=1021, alt_dem=heights)
     assert SHARP._rough_cells(dem, (80000.0, 111000.0)) == [(2, 1)]
-
-
-def _pickled(tile):
-    path = os.path.join(FNAMES.Elevation_dir, "airports.apt")
-    with open(path, "wb") as handle:
-        pickle.dump({}, handle)
-    return path
 
 
 @pytest.fixture
@@ -212,13 +204,22 @@ def test_every_steep_block_gets_its_10_m_data_under_the_sharp_ground(
     assert laid[0][2] == SHARP.LOOK_FEATHER_M == 300.0
 
 
-def test_the_mesh_reads_the_steep_blocks_at_10_m(tile, monkeypatch):
+def test_steep_blocks_move_the_meshs_points_and_add_none(tile, monkeypatch):
+    """Portland: counted in the weights, 10 m data round the steep blocks took
+    the tile from 3.8 M to 5.5 M triangles."""
     import O4_Curv_Data_Posting as POSTING_MAP
 
     area = shapely.box(-109.7, 40.4, -109.6, 40.5)
     monkeypatch.setattr(SHARP, "looked_layer", lambda tile: ("x.vrt", area))
-    monkeypatch.setattr(FNAMES, "apt_file", lambda tile: _pickled(tile))
-    assert POSTING_MAP._ring_regions(tile) == [(area, SHARP.LOOK.resolution_m)]
+    monkeypatch.setattr(POSTING_MAP, "_finer_data_boxes", lambda tile: [])
+    monkeypatch.setattr(POSTING_MAP, "_ring_regions", lambda tile: [])
+    tile.working_grid_factor = 9
+    tile.dem = types.SimpleNamespace(y0=0.0, y1=1.0, nydem=10801)
+    posting = POSTING_MAP.finest_posting_m(tile)
+    assert posting[550, 350] < 11.0 < 90.0 < posting[100, 100]
+    weights = numpy.ones((POSTING_MAP.WEIGHT_CELLS,) * 2)
+    POSTING_MAP.apply_data_posting_weights(tile, weights)
+    assert weights[550, 350] == weights[100, 100] < 0.12
 
 
 def test_an_airports_own_lidar_is_left_out(tile, monkeypatch):

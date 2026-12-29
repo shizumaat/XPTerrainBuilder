@@ -695,7 +695,8 @@ def smear_sampler(sample: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
     takes the lower of the two on the lower side, the higher on the upper;
     a point ON a long face is that face's band's, read ``smear`` out along
     the face's outward normal (2120-WF3 W-B: a way split at a piece ends on
-    its face).  ``survey`` (the same call: ``dem.on_survey``) is read in place of
+    its face).  ``survey`` (the same call: ``dem.on_survey``; given for a pack that
+    states no heights, ``Ground.stated``) is read in place of
     ``sample`` within a wall's reach: a grid coarser than the step draws it some
     10 m wide, on past any ``smear`` (MEASURED KBIL 45.802676,-108.536094: 1.8 m
     of step 3 m out on the survey, 0.8 m on the grid).  ``sample`` itself where no
@@ -722,7 +723,7 @@ def smear_sampler(sample: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
                 q = nearest_points(w.poly, p)[0]
                 d = math.hypot(p.x - q.x, p.y - q.y)
                 if d <= 1e-6:
-                    got = _on_face(w, p)
+                    got = _on_face(w, p, 1e-6 if survey is None else 0.5)
                     if got is not None:
                         fix.append((int(i), got[0]))
                         at.append(got[1])
@@ -744,15 +745,15 @@ def smear_sampler(sample: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
     return _sample
 
 
-def _on_face(w: WallSides, p: Point) -> "tuple[str, tuple] | None":
+def _on_face(w: WallSides, p: Point, near: float) -> "tuple[str, tuple] | None":
     """``(side, the point smear out)`` for ``p`` ON one of ``w``'s long faces
-    (within the identity grid's half metre, the nearer one first): out along that
+    (within ``near`` m, the nearer one first): out along that
     face's outward normal (its right; the footprint lies on its left); ``None``
     off both faces (inside a thicker footprint, or on an end edge)."""
     faces = [(face.distance(p), side, face) for side, face in (
         ("upper", w.upper_face), ("lower", w.lower_face)) if face is not None and face.length]
     for off, side, face in sorted(faces, key=lambda q: q[0]):
-        if off > 0.5:
+        if off > near:
             continue
         s = face.project(p)
         a = face.interpolate(max(0.0, s - 0.5))

@@ -58,6 +58,8 @@ def test_the_strip_up_to_a_wall_is_the_lots_ground_and_holds_none_of_it():
     strip.ref = "adjacent_ground:wall:w.obj#1"
     pm = _map([_face(1, "parking_lot", [0, 1, 2, 3]), _face(2, "apron", [7, 8, 9]), strip],
               [10.0] * 10)
+    assert lot_follower_vertices(pm, LAW) == {0, 1}       # a pack that states its heights
+    pm.authored_ground = types.SimpleNamespace(stated=False)
     assert lot_follower_vertices(pm, LAW) == {0, 1, 2, 3, 6}     # 7 is the apron's
     strip.ref = "adjacent_ground:band"
     assert lot_follower_vertices(pm, LAW) == {0, 1}

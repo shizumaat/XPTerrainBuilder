@@ -1039,8 +1039,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     stands = stand_ground(airport, [f[2] for f in final] + [p for _r, p in ev.pads],
                           start_tree, rules.cells.min_area_m2)
     stats["gap_stand_parts"] = len(stands)
-    # (where the pack ships its ground its models get their pads in ``planar``:
-    # here a building is what the models outline, or an aircraft reached the
+    # (a pack that states no heights (``Ground.stated``) gets its models' pads in
+    # ``planar``: here a building is what they outline, or an aircraft reached the
     # road past the terminal THROUGH it.  MEASURED KBIL ``dsf:pol69``)
     from .car_lot import structures
     buildings = polygon_parts(unary_union([p for _r, p in ev.pads] + [
@@ -1055,7 +1055,8 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                           access_cuts=access_cuts,
                           taxi_routes=[c.line for c in ev.taxi_chains],
                           ground=OwnGround(airport, law), ways=road_lines,
-                          buildings=buildings)
+                          buildings=[p for _r, p in ev.pads] if getattr(
+                              airport.authored_ground, "stated", True) else buildings)
     stats["storey_lots"] = knife_storeys(final, storey_cuts, law,
                                          rules.cells.min_area_m2, band)
     # RULINGS 2026-11-13aa (1): a pad under an upper storey keeps its road

@@ -942,8 +942,8 @@ class PlanarMap:
     #: THE PAD TERRACES (owner RULINGS 2026-09-28a (6) / 28b, issue #11;
     #: ``planar/pad_terrace``, the ONE derivation): pad ref -> the refs of
     #: the aprons / lower pads split from it by a declared terrace.  Read by
-    #: ``pipeline/publication`` (the terraces' joints); empty on a map
-    #: nothing split.
+    #: ``constraints/pad_fronting.facing`` so a pad never faces back the
+    #: apron it was separated from; empty on a map nothing split.
     pad_terraces: _t.Mapping[str, frozenset] = _dc.field(default_factory=dict)
     #: THE ROADS ADMITTED FOR A PAD (issue #609; owner RULINGS 2026-10-13a
     #: (1), 13d): the refs of the mapped-road ribbon cells the mint's

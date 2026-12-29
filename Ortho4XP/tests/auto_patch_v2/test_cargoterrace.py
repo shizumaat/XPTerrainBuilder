@@ -104,31 +104,13 @@ def test_the_touching_low_apron_is_split_off_as_a_terrace(law):
             for u in _vs(pm, p) for w in _vs(pm, a))
     assert d > near
     assert p not in pads.pad_frontage(pm, law)
+    g = pad_fronting.analysis(pm, law, airport)["groups"][p]
+    assert g["senior"]
+    from auto_patch_v2.geom.authored_ground import Ground
     rows = pad_fronting.pad_fronting_level(pm, law, airport)
+    assert len(rows) == len(pad_fronting.pad_fronting_level(pm, law, _dc.replace(
+        airport, authored_ground=Ground("", "", "", (), {}, stated=False))))
     assert rows and all(r.source.ruling.startswith(pads.LEVEL_RULING + " ") for r in rows)
-    b, padv = _vs(pm, _fid(pm, "apronHigh")), _vs(pm, p)
-    for r in rows:                      # one-way: the pad follows its front
-        assert {v for v, _c in r.terms} <= b | padv and set(r.follows) <= padv
-
-
-@pytest.mark.parametrize("shade", [True, False])
-def test_a_retaining_wall_between_the_pad_and_its_front_apron_holds_no_level(law, shade):
-    """The wall is the step between two levels, whether its plan
-    (``Airport.wall_shade``, a capped block's cover) or its fill face stands in
-    the gap: the terraced pad takes no level from the apron beyond (KATL
-    ``building44`` / ``building40``, 10.6 m over their own ground)."""
-    from auto_patch_v2.model.wall_reach import WALL_FILL_MARK, WALL_SLOPE_REF_PREFIX
-    from shapely.geometry import Polygon
-    gap = _rect(25.0, 190.0, 45.0, 410.0)
-    pm, airport = _built(law, _cells(lower_pad=False) + ([] if shade else [
-        Cell(9, "graded_strip", "gap", gap, (), None, None, "groundside", "gap", {})]))
-    assert pad_fronting.pad_fronting_level(pm, law, airport)          # bare ground: held
-    if shade:
-        object.__setattr__(airport, "wall_shade", Polygon(gap))
-    else:
-        i = _fid(pm, "gap")
-        pm.faces[i] = _dc.replace(pm.faces[i], ref=f"{WALL_SLOPE_REF_PREFIX}w.obj{WALL_FILL_MARK}0")
-    assert pad_fronting.pad_fronting_level(pm, law, airport) == []
 
 
 def test_the_lower_pad_at_the_corner_is_split_from_the_upper_pad(law):
@@ -167,6 +149,42 @@ def test_the_terrace_is_declared_as_a_joint_between_the_two_bodies(law):
                for r in recs)
     lat = [p[0] for r in recs for p in r["points"]]
     assert all(abs(la) > 1.0 for la in lat)       # (lat, lon), not frame metres
+
+
+def test_a_junior_facing_row_never_crosses_a_declared_pad_terrace(law):
+    """SPEC-AUTHOR RULINGS 2026-09-29s (C) (#96): a pad split off an upper
+    pad by a declared 28b terrace (kind ``pad``) sits at the level of the
+    apron it touches; a JUNIOR facing row toward the upper pad's FRONT
+    apron — an apron standing nearer the terrace's FRONT level than its
+    other level, i.e. across that terrace — is not minted (report-only
+    noise, HECA building131 against pav37).  Every senior row is
+    unchanged.  (``padQ`` touches ``apronLow`` at 698 — its senior — and
+    faces ``apronW`` at ~702 across 12 m of bare ground; the one variable
+    is the ``padP|padQ`` declaration, 704 vs 698.)"""
+    cells = _cells(lower_pad=True) + [
+        Cell(9, "apron", "apronW", _rect(-110.0, 330.0, -72.0, 392.0), (),
+             None, None, "airside", "apron", {})]
+    pm, airport = _built(law, cells)
+    q = _fid(pm, "padQ")
+
+    def junior_rows():
+        pad_fronting._CACHE.clear()
+        rows = pad_fronting.pad_fronting_level(pm, law, airport)
+        return [r for r in rows if r.source.ruling.startswith(pads.LEVEL_JUNIOR_RULING)
+                and set(r.follows or ()) & _vs(pm, q)]
+
+    kept = list(pm.registries.terraces)
+    try:
+        pm.registries.terraces[:] = [t for t in kept if t.other_ref != "padQ"]
+        assert junior_rows(), "the fixture must face apronW with a junior row"
+        t0 = next(t for t in kept if t.kind == "pad" and t.other_ref == "padQ")
+        assert (t0.front_level, t0.other_level) == (704.0, 698.0)
+        pm.registries.terraces[:] = kept
+        assert not junior_rows()       # apronW (~702) is the UPPER side
+        assert pad_fronting.STATS["pad_fronting_across_terrace"]["junior_dropped"] >= 1
+    finally:
+        pm.registries.terraces[:] = kept
+        pad_fronting._CACHE.clear()
 
 
 class _GapDem(_Dem):

@@ -887,7 +887,8 @@ def build(airport: Airport, classification: Classification, law: Law,
         print(f"  [planar] {shadow.line()}")
     seam = _seam_vertices(arr, vertices_xy, law)
     zs, stats.bridge_ground = _structure_ground(airport, law, xs, ys, zs,
-                                                _airside_vertices(faces, face_vs), seam)
+                                                _airside_vertices(faces, face_vs,
+                                                                  _stated(airport)), seam)
     dp = frame.identity_dp
     vertices: dict[int, Vertex] = {}
     # owner RULINGS 2026-12-11: a carried face's vertex on the graticule
@@ -1008,7 +1009,8 @@ def _structure_ground(airport: Airport, law: Law, xs: np.ndarray, ys: np.ndarray
     ``airside`` face and no ``seam`` holds."""
     # beside a retaining wall the ground on its own side, past the step the
     # survey smears there (the road profile reads the same)
-    if walls := tuple(getattr(airport, "retaining_walls", ()) or ()):
+    walls = tuple(getattr(airport, "retaining_walls", ()) or ())
+    if walls and not _stated(airport):
         own = np.array(sorted(set(range(len(zs))) - set(airside) - set(seam)), int)
         fine, zs = on_survey(airport), zs.copy()
         zs[own] = smear_sampler(lambda x, y: zs[own], walls,
@@ -1048,7 +1050,7 @@ def vertex_records(airport: Airport, law: Law, xy: _t.Mapping[int, XY],
     xs, ys = np.array(pts, float).T
     lat, lon = _vector_to_ll(airport.frame)(xs, ys)
     airside = {k for k, v in enumerate(ids)
-               if any(_airside_face(faces[f]) for f in faces_at[v])}
+               if any(_airside_face(faces[f], _stated(airport)) for f in faces_at[v])}
     seam = _on_bands([Polygon(r) for r in band_rings],
                      float(law.tables.emit.identity.min_distinct_spacing_m), pts)
     zs, _rep = _structure_ground(airport, law, xs, ys, _sample(airport, xs, ys), airside, seam)
@@ -1078,16 +1080,23 @@ def _face_vertices(edge_list) -> dict[int, set[int]]:
     return out
 
 
-def _airside_face(f) -> bool:
-    """``f`` is the airside's: no strip up to a retaining wall is (it is ground)."""
-    return getattr(f, "side", "airside") == "airside" and not is_wall_slope_ref(f.ref)
+def _stated(airport: Airport) -> bool:
+    """No ground of ``airport`` is read off its models (``Ground.stated``)."""
+    return getattr(getattr(airport, "authored_ground", None), "stated", True)
 
 
-def _airside_vertices(faces, face_vs) -> set[int]:
+def _airside_face(f, stated: bool) -> bool:
+    """``f`` is the airside's: no strip up to a retaining wall is where the pack
+    states no heights (it is ground)."""
+    return getattr(f, "side", "airside") == "airside" and (
+        stated or not is_wall_slope_ref(f.ref))
+
+
+def _airside_vertices(faces, face_vs, stated: bool) -> set[int]:
     """The vertices an airside face carries (:func:`_airside_face`)."""
     out: set[int] = set()
     for fid, f in faces.items():
-        if _airside_face(f):
+        if _airside_face(f, stated):
             out.update(face_vs.get(fid, ()))
     return out
 

@@ -110,17 +110,19 @@ def lot_follower_vertices(planar: PlanarMap, law: Law) -> frozenset[int]:
     EKVG ``dsf:pol23`` vertex 62.06916, -7.27929: profile 91.21 m, DEM
     91.66, stage 2 88.74, and every lot vertex north of it chained to it at
     5 %).  The strip from the lot up to a retaining wall (``planar/wall_slope``)
-    is the lot's ground too, and holds none of it (MEASURED KBIL
+    is the lot's ground too where the pack states no heights
+    (``Ground.stated``), and holds none of it (MEASURED KBIL
     45.803672,-108.540528: the lot 0.5 m under its survey all along its walls)."""
     lots = _lot_faces(planar, law)
     lot_v: set[int] = set()
     held: set[int] = set()
     strips, roads = [], set()
+    stated = getattr(getattr(planar, "authored_ground", None), "stated", True)
     for f in planar.faces.values():
         vs = face_vertex_set(planar, f)
         if f.id in lots:
             (lot_v if _follows_ground(f) else roads).update(vs)
-        elif is_wall_slope_ref(f.ref):
+        elif not stated and is_wall_slope_ref(f.ref):
             strips.append(vs)
         else:
             held |= vs

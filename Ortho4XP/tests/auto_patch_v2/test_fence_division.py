@@ -119,16 +119,21 @@ def test_the_fences_are_the_packs_on_top_line_objects_only():
 
 def test_a_wall_of_a_pack_that_ships_its_ground_divides_before_planar_reads_it():
     """``Airport.retaining_walls`` is filled in ``planar`` for such a pack; the walls its
-    models draw divide in ``classify`` where the survey steps at them, and only there."""
+    models draw divide in ``classify`` where the survey steps at them, and only there
+    (KPHX states its heights: its walls divide nothing before ``planar`` reads them)."""
     import numpy as np
     from auto_patch_v2.airport.wall_class import WallComponent
     wall = WallComponent((box(39.75, 0.0, 40.25, 60.0),), 6.0, "w.obj", 0, top_y=6.0, seat_z=10.0)
 
-    def lines(z_many):
+    def lines(z_many, stated=False):
         return fence_lines(types.SimpleNamespace(
             edge_lines=(), osm_ways=(), dem=types.SimpleNamespace(z_many=z_many),
-            authored_ground=types.SimpleNamespace(stood=(wall,))), RULES)
-    (name, line), = lines(lambda x, y: np.where(np.asarray(x) < 40.0, 10.0, 16.0))
+            authored_ground=types.SimpleNamespace(stood=(wall,), stated=stated)), RULES)
+
+    def step(x, y):
+        return np.where(np.asarray(x) < 40.0, 10.0, 16.0)
+    (name, line), = lines(step)
+    assert lines(step, stated=True) == []
     assert name == "w.obj" and line.length > 50.0 and abs(line.centroid.x - 40.0) < 1.0
     assert lines(lambda x, y: np.full(np.shape(x), 10.0)) == []
 
@@ -148,7 +153,7 @@ def test_a_low_wall_divides_where_the_survey_steps_and_the_grid_does_not():
         grid = N(z_many=lambda x, y: 10.0 + step * np.clip((np.asarray(x) - 32.0) / 16.0, 0, 1),
                  survey=lambda _posting: fine if survey else None)
         return fence_lines(N(edge_lines=(), osm_ways=(), dem=grid,
-                             authored_ground=N(stood=(wall,))), RULES)
+                             authored_ground=N(stood=(wall,), stated=False)), RULES)
     for step in (0.6, 0.8, 1.0):
         assert [i for i, _l in lines(step, True)] == ["w.obj"], step
         assert lines(step, False) == [], step

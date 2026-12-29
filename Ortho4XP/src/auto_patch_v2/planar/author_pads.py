@@ -67,7 +67,8 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
     ground = [SideGround("author", s.polygon, s.at, s.n in g.added) for s in g.ground()] + [
         SideGround("airside", p) for p in aircraft_pavement(airport, cells, law, own)[0]] + [
         SideGround("road", p, line=ln) for ln, p in roads if p.area > 0.0]
-    walls, rows = sides_on_ground(g.stood, ground, on_survey(airport).dem, level, 0.5 * float(
+    dem = (airport if g.stated else on_survey(airport)).dem
+    walls, rows = sides_on_ground(g.stood, ground, dem, level, 0.5 * float(
         law.tables.structures.tunnel.object.wall_face_max_thickness_m))
     to_ll = airport.frame.transformers()[1]
     total: dict[str, float] = {}

@@ -140,6 +140,24 @@ def test_the_strip_of_the_map_stands_at_the_wall(why, faces, low, high, want):
         assert all(q[3] == pytest.approx(want[1], abs=0.02) for q in rows)
 
 
+def test_a_patch_s_step_is_the_ground_left_open_between_two_faces():
+    """A patch draws no face in a step: it read none of them and passed (KPHX, 2026-12-29)."""
+    from types import SimpleNamespace as N
+    plans = [shapely.box(-20.0, 0.0, 0.0, 30.0), shapely.box(1.0, 0.0, 20.0, 30.0),
+             shapely.box(-20.0, 30.0, 20.0, 40.0)]
+    tris = [np.array(t.exterior.coords[:3]) for p in plans for t in shapely.get_parts(
+        shapely.constrained_delaunay_triangles(p))]
+    level = [0.0, 0.0, 4.0, 4.0, 4.0, 4.0]
+    kx = ds.K_LAT * np.cos(np.radians(LAT))
+    f = N(tris=np.array(tris), tz=np.repeat(level, 3).reshape(-1, 3), kx=kx,
+          faces=[("", "", p) for p in plans])
+    got = DW._patch_ground(f, LAT, LON)
+    assert len(got) == len(tris) + 2
+    e, n = ds.Frame(LAT, LON).enter(got[:, :, 1], got[:, :, 0])
+    crests = [p for p, _d in DW._crests(np.stack([e, n, got[:, :, 2]], axis=2), 99.0)]
+    assert len(crests) >= 29 and all(p[0] == pytest.approx(1.0, abs=0.1) for p in crests)
+
+
 def test_moved_compares_with_a_control_that_read_the_layer():
     site = {"site": "s", "verdict": "FAIL", "failed": 3, "hidden_max_cm": 50.0, "reach_max_m": 0.5}
     layer = {"sites": [site]}

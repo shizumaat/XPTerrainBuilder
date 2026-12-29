@@ -792,9 +792,18 @@ def _patch_faces(patch, lat, lon, r):
 
 
 def _patch_ground(f, lat, lon):
-    """The faces ``f`` about a site as ground triangles ``(m, 3, 3)`` (lon, lat, z)."""
-    lon_, lat_ = lon + f.tris[:, :, 0] / f.kx, lat + f.tris[:, :, 1] / ds.K_LAT
-    return np.stack([lon_, lat_, f.tz], axis=2)
+    """The faces ``f`` about a site as ground triangles ``(m, 3, 3)`` (lon, lat, z), and the
+    ground the patch leaves open between them, where its steps are: the mesh spans it from
+    the edges round it."""
+    xy, z = f.tris.reshape(-1, 2), f.tz.reshape(-1)
+    drawn = shapely.union_all([q[2] for q in f.faces])
+    open_ = shapely.get_parts(shapely.constrained_delaunay_triangles(
+        shapely.box(*drawn.bounds).difference(drawn)))
+    at = shapely.get_coordinates(shapely.get_exterior_ring(open_)).reshape(-1, 4, 2)[:, :3]
+    tz = z[shapely.STRtree(shapely.points(xy)).nearest(shapely.points(at.reshape(-1, 2)))]
+    at = np.concatenate([f.tris, at])
+    return np.stack([lon + at[:, :, 0] / f.kx, lat + at[:, :, 1] / ds.K_LAT,
+                     np.concatenate([f.tz, tz.reshape(-1, 3)])], axis=2)
 
 
 def main(argv=None):

@@ -105,9 +105,12 @@ rock should get it around those cliff edges".
 - Laid into the working raster over the rings, and fitted inside the area like
   an airport's lidar, 4,500 points a km2 at most. Not inside an airport's own
   lidar.
-- Its knife-edge ridges are weathered too, 8 m round, not 13 (owner, 2026-12-29,
+- Its knife-edge ridges are weathered too, 3 m round, not 13 (owner, 2026-12-29,
   Smith Rock: "a bit more erosion applied to steep ridges"). Until then only the
-  rest of the tile was rounded. 13 m takes whole rock fins there.
+  rest of the tile was rounded. The strength is set by photos (owner, same day):
+  the skyline from two geotagged photos, camera fitted, is missed by a median
+  2.1 and 4.9 px with none, 2.7 and 5.5 with 3 m, 5.1 and 9.5 with 8 m (photos
+  960 px wide); 8 m wears away pinnacles that are there.
 - Weathered (`_weathered`; owner, same day: "an erosion model so they more
   accurately represent how the rock would have been eroded by weather"): rock is
   lost where it stands out into the air, the surface drawing back along its

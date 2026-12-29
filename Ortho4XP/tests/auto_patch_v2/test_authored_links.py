@@ -151,9 +151,11 @@ def test_models_near_are_one_complex_and_models_far_are_not(tmp_path):
 def test_a_bridge_joins_what_it_lands_on_and_no_building_beside_it(tmp_path):
     """KPHX 33.43076,-112.03660 and 33.43184,-112.03655: a works 19.9 m off a freeway
     bridge and a brick building 2.8 m off the track rose 5 and 7 m with the
-    terminals.  The hall at the deck's end is one with it, and so is a wall."""
-    rows = [("deck", 0, 0, 100.0, True), ("hall", 61.4, 0, 100.0, True),
-            ("hall", 20, 18, 100.0, True), ("wall", 0, -23, 100.0, True)]
+    terminals, and 33.434460,-111.983198: two garages 0.3 m off the train's station
+    stood 3 m over their lots.  The hall at the deck's end is one with it, and so is a
+    wall."""
+    rows = [("deck", 0, 0, 100.0, True), ("hall", 61.0, 0, 100.0, True),
+            ("hall", 20, 15.3, 100.0, True), ("wall", 0, -26, 100.0, True)]
     line = [shapely.LineString([(-20, -7.5), (80, -7.5)])]
 
     def told(spans):

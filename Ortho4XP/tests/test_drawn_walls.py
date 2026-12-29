@@ -85,8 +85,10 @@ def test_a_cut_without_a_wall_face_reports_nothing():
 
 @pytest.mark.parametrize("why, low, high, gap, tight", [
     ("at the back of the wall", 0.03, THICK, None, None), ("in the wall", 0.03, 0.2, None, None),
-    ("a gap behind it", THICK + 1.0, THICK + 1.5, 1.5, None),
-    ("a thin wall's step needs that", 0.03, 0.5, None, 0.5),
+    ("a gap behind it", THICK + 1.0, THICK + 1.5, 1.35, None),
+    ("a thin wall's step needs that", 0.03, 0.5, None, 0.0),
+    ("a kerb in front of it", THICK + 1.0, THICK + 1.5, 1.35, None),
+    ("a solid as wide as the gap", 0.03, 2.2, None, None),
     ("no wall", 1.0, 1.5, None, None)])
 def test_the_upper_ground_reaches_the_back_of_the_wall(why, low, high, gap, tight):
     """KPHX 33.436200,-112.000876: the apron ended 1.5 m behind the wall along the road."""
@@ -95,12 +97,21 @@ def test_the_upper_ground_reaches_the_back_of_the_wall(why, low, high, gap, tigh
     if why.startswith("a thin"):
         solids = np.concatenate([_sheet([(s * HALF, -0.5), (s * HALF + 1e-4, DEEP)])
                                  for s in (-1, 1)])
+    if "kerb" in why:
+        solids = np.concatenate([solids, *(_sheet([(s * (HALF - 0.45), 0.0), (
+            s * (HALF - 0.45) + 1e-4, 0.4)]) for s in (-1, 1))])
+    if "solid" in why:                          # (its back runs on up, a building's)
+        solids = np.concatenate([_sheet([(s * (HALF + x), -0.5), (s * (HALF + x) + 1e-4, z)])
+                                 for s in (-1, 1) for x, z in ((0.0, DEEP + 1.0), (2.2, 15.0))])
     if why == "no wall":
         solids = solids + (0.0, 0.0, DEEP)
     # (one wall object on each side: x < 0 is the first)
     owner = (solids[:, :, 0].mean(axis=1) > 0).astype(int)
-    held, gaps, tights = DW.gap_rows(_ground(low, high), solids, owner, ds.Frame(LAT, LON), 20.0)
-    assert (held > 60) == (why != "no wall")
+    got = DW.gap_rows(_ground(low, high), solids, owner, ds.Frame(LAT, LON), 20.0,
+                      lambda e, n: "plan" if e < 0.0 else "open")
+    gaps, tights = got["gaps"], got["tight"]
+    assert got["by_high"] == ({} if gap is None else {"plan": gaps[0]["m"], "open": gaps[1]["m"]})
+    assert (got["held_m"] > 60) == (why != "no wall")
     assert [g["gap_m"] for g in gaps] == ([] if gap is None else [pytest.approx(gap, abs=0.06)] * 2)
     assert [g["gap_m"] for g in tights] == (
         [] if tight is None else [pytest.approx(tight, abs=0.06)] * 2)
@@ -117,11 +128,34 @@ def test_the_upper_ground_reaches_the_back_of_the_wall(why, low, high, gap, tigh
 def test_the_strip_of_the_map_stands_at_the_wall(why, faces, low, high, want):
     solids = np.concatenate([np.zeros((0, 3, 3)), *(
         _sheet([(x, -0.5), (x + 1e-4, DEEP)]) for x in faces)])
-    rows = DW.strip_rows(shapely.box(low, -10.0, high, 10.0), shapely.box(-20.0, -10.0, low, 10.0),
-                         lambda xy: np.zeros(len(xy)), lambda p, r: (solids, np.zeros(len(solids))))
-    assert len(rows) == 20
-    assert {q[2] for q in rows} == {want[0]}
-    assert all(q[3] == pytest.approx(want[1], abs=0.02) for q in rows)
+    for flip in (False, True):                  # (the strip is named after either side)
+        def beside(p, _out, flip=flip):
+            return (0.0, "plan", "high" if flip else "low") if p[0] < low else (
+                4.0, "cell", "low" if flip else "high")
+        rows = DW.strip_rows(shapely.box(low, -10.0, high, 10.0), "low", beside,
+                             lambda p, r: (solids, np.zeros(len(solids))))
+        rows = [q for q in rows if abs(q[1]) < 9.6]
+        assert 19 <= len(rows) <= 20 and {q[4] for q in rows} == {"cell"}
+        assert {q[2] for q in rows} == {want[0]}
+        assert all(q[3] == pytest.approx(want[1], abs=0.02) for q in rows)
+
+
+def test_a_patch_s_step_is_the_ground_left_open_between_two_faces():
+    """A patch draws no face in a step: it read none of them and passed (KPHX, 2026-12-29)."""
+    from types import SimpleNamespace as N
+    plans = [shapely.box(-20.0, 0.0, 0.0, 30.0), shapely.box(1.0, 0.0, 20.0, 30.0),
+             shapely.box(-20.0, 30.0, 20.0, 40.0)]
+    tris = [np.array(t.exterior.coords[:3]) for p in plans for t in shapely.get_parts(
+        shapely.constrained_delaunay_triangles(p))]
+    level = [0.0, 0.0, 4.0, 4.0, 4.0, 4.0]
+    kx = ds.K_LAT * np.cos(np.radians(LAT))
+    f = N(tris=np.array(tris), tz=np.repeat(level, 3).reshape(-1, 3), kx=kx,
+          faces=[("", "", p) for p in plans])
+    got = DW._patch_ground(f, LAT, LON)
+    assert len(got) == len(tris) + 2
+    e, n = ds.Frame(LAT, LON).enter(got[:, :, 1], got[:, :, 0])
+    crests = [p for p, _d in DW._crests(np.stack([e, n, got[:, :, 2]], axis=2), 99.0)]
+    assert len(crests) >= 29 and all(p[0] == pytest.approx(1.0, abs=0.1) for p in crests)
 
 
 def test_moved_compares_with_a_control_that_read_the_layer():

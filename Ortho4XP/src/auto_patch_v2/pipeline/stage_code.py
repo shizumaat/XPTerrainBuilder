@@ -4685,8 +4685,6 @@ for _stages, _names in (
          "constraints.road_kerb"),
         ("constraints.fill_toe_pins",
          "constraints.groundside"),
-        ("constraints.cross_shape_pairs constraints.airside_sliver_pairs",
-         "geom.parts geom.route_over_pad model.helipad"),
         ("solve late_cut late_solve",
          "constraints.free_pads constraints.group_pads constraints.group_publish "
          "constraints.group_seat constraints.sheet_pins pipeline.connected_pavement"),

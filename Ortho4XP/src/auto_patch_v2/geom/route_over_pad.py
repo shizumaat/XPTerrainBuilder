@@ -24,12 +24,9 @@ from __future__ import annotations
 import typing as _t
 
 from shapely.geometry import LineString, Point
-from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
-from .parts import nonempty_polygon_parts
-
-__all__ = ["OVER", "TOUCH", "RouteWitness", "without_aircraft"]
+__all__ = ["OVER", "TOUCH", "RouteWitness"]
 
 #: what :meth:`RouteWitness.read` answers
 OVER = "over"
@@ -59,11 +56,6 @@ class RouteWitness:
     def __bool__(self) -> bool:
         return self._tree is not None
 
-    @property
-    def lines(self) -> list[LineString]:
-        """The routes' segments."""
-        return self._segs
-
     def read(self, pad) -> tuple[str, float]:
         """``(OVER | TOUCH | "", route length inside the pad in m)``."""
         if self._tree is None or pad is None or pad.is_empty:
@@ -91,21 +83,3 @@ class RouteWitness:
                     over = True                   # the route goes on through
                     break
         return (OVER if over else TOUCH), round(inside, 2)
-
-
-def without_aircraft(pavement: _t.Sequence, stands: list, airport, law,
-                     parting: _t.Sequence = ()) -> list[bool]:
-    """Per part of ``pavement`` whether the connected body it belongs to has no
-    ``stands`` (its runways and helipads), taxi route or startup on it and no
-    airside contact of the authored file.  A body runs on across a gap the map
-    welds, but over none of the ground ``parting``."""
-    weld = float(law.tables.emit.identity.weld_spacing_m)
-    paved = unary_union(list(pavement))
-    bodies = nonempty_polygon_parts(unary_union(
-        [paved, paved.buffer(weld).difference(unary_union(list(parting)))]))
-    marks = [*stands, *RouteWitness(airport).lines]
-    marks += [Point(s.xy) for s in getattr(airport, "startups", ()) or ()]
-    marks += [s.line for s in airport.authored_ground.of("contact") if s.meets == "airside"]
-    served, tree = STRtree(marks), STRtree(bodies)
-    alone = [not len(served.query(b, predicate="intersects")) for b in bodies]
-    return [alone[int(tree.nearest(q.representative_point()))] for q in pavement]

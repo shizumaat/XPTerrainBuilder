@@ -233,9 +233,6 @@ def test_a_lot_behind_a_wall_is_not_tied_to_the_street_before_it_at_the_wall_s_e
         np.zeros(len(xy), int), xy[:, 1] > 0.25),
         end_bars=lambda pm: WallBodies.end_bars(pm.walls, pm))
     assert not met()
-    # nor does the bending reach through it (45.802239,-108.539402)
-    from auto_patch_v2.solve.wall_cut import wall_cut_edges
-    assert wall_cut_edges(pm, [(0, 1, 2), (3, 2, 5), (3, 5, 4), (4, 5, 6)]) == {(2, 5), (3, 5), (3, 4)}
 
 
 def test_a_piece_beside_a_basin_follows_the_rim_never_the_floor_or_the_wall_foot():

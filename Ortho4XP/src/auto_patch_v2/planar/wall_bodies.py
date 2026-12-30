@@ -645,10 +645,18 @@ def _steps(c: _Columns, drawn: _Drawn, storey: float) -> dict[str, np.ndarray]:
     w["weak"] = w["weak"] | (foot > w["low"] + FOOT_M)
     ok = (top >= w["low"] + RIM_M) & (
         foot <= w["high"] - np.minimum(RIM_M, rise))
-    # (at the survey, or a pad of ours at grade beside what is: it comes to a building's front)
+    # (at the survey, or a pad of ours at grade beside what is: it comes to a building's front;
+    # and pavement of aircraft or roads to a level one whatever stands there, KPHX
+    # 33.436312,-111.993698, a 2 m screen between Terminal 4's floor and its apron; no ramp's)
     low_read, high_read = ((k < 0) | (k >= drawn.stated) for k in (w["lo"], w["hi"]))
+    low_pad, high_pad = (np.r_[drawn.pad, False][w[k]] for k in ("lo", "hi"))
+    low_paved, high_paved = (np.isin(np.r_[drawn.kind, -1][
+        np.maximum(w[k] - drawn.stated, -1)], (0, 1)) for k in ("lo", "hi"))
+    level = np.array([np.ptp(s.faces[:, :, 2]) < RIM_M for s in drawn.surfaces] + [False])
+    ok &= ~((low_pad & level[np.minimum(w["lo"], drawn.stated)] & high_paved | high_pad & level[
+        np.minimum(w["hi"], drawn.stated)] & low_paved) & (rise < storey))
     w["drew"] = np.r_[drawn.drew, False][w["lo"]]
-    w["comes"] = (low_read | np.r_[drawn.pad, False][w["lo"]] & high_read) & (rise < storey)
+    w["comes"] = (low_read | low_pad & high_read) & (rise < storey)
     return {k: v[ok] for k, v in w.items()}
 
 

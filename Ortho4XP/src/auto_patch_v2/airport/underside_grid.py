@@ -1512,6 +1512,8 @@ def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np
     beside = np.unique(holes[ndimage.binary_dilation(whole, iterations=2)
                              & ndimage.binary_opening(holes > 0, np.ones((3, 3)))])
     whole |= np.isin(holes, np.setdiff1d(beside, np.r_[0, np.unique(holes[shut])]))
+    # (into the wall: what is behind it is read from there)
+    whole |= thick & ~shut & ndimage.binary_dilation(whole)
     return tuple(_plan(m & ndimage.binary_dilation(whole), lo) for m in (whole | wall, thick))
 
 

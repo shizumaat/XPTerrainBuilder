@@ -7,7 +7,9 @@ X-Plane's rock in the colours the photo has round the tile's own steep faces:
 * the faces' colours are sorted into at most :data:`CLASSES` classes
   (:func:`colour_classes`), each one copy of the rock picture with its CIE
   Lab mean and spread moved there (:func:`tinted`);
-* a face blends the classes near its own colour (:func:`class_opacity`).
+* a face blends the classes near its own colour (:func:`class_opacity`);
+* the picture's own cracks are shaded as relief (:func:`bumps`): they are finer
+  than any elevation of a face seen from above.
 
 ``_srgb_to_lab`` / ``_lab_to_srgb`` are the D65 sRGB <-> CIE L*a*b*
 formulas.
@@ -16,7 +18,7 @@ from __future__ import annotations
 
 import numpy
 
-__all__ = ["CLASSES", "blend_ramp", "class_opacity", "colour_classes",
+__all__ = ["CLASSES", "blend_ramp", "bumps", "class_opacity", "colour_classes",
            "face_colours", "tinted"]
 
 #: Copies of the rock picture a tile may have.
@@ -32,6 +34,10 @@ SHADED = 32.0
 #: less than the least share is not drawn there.
 BLEND_LAB = 6.0
 LEAST_SHARE = 0.12
+#: The relief of the rock picture: what is darker than its surroundings (texels)
+#: lies deeper, its slopes this steep (degrees, rms).
+RELIEF_TEXELS = 12.0
+RELIEF_DEG = 20.0
 
 _M = numpy.array([[0.4124564, 0.3575761, 0.1804375],
                   [0.2126729, 0.7151522, 0.0721750],
@@ -143,3 +149,20 @@ def tinted(rock, centre):
     spread = _srgb_to_lab(rock[::4, ::4]).reshape(-1, 3).std(axis=0)
     return _match_lab(rock, centre, spread * (
         min(1.0, 0.35 + centre[0] / 60.0), 0.8, 0.8))
+
+
+def bumps(rock):
+    """The picture ``rock`` as a tangent-space normal map, (h, w, 3) uint8,
+    green up the face: its dark cracks lie deep.  It wraps as the picture."""
+    from scipy.ndimage import gaussian_filter
+    light = rock[..., :3].astype(float) @ (0.3, 0.59, 0.11)
+    depth = (gaussian_filter(light, 0.7, mode="wrap")
+             - gaussian_filter(light, RELIEF_TEXELS, mode="wrap"))
+    right = (numpy.roll(depth, -1, 1) - numpy.roll(depth, 1, 1)) / 2
+    up = (numpy.roll(depth, 1, 0) - numpy.roll(depth, -1, 0)) / 2
+    steep = (numpy.tan(numpy.radians(RELIEF_DEG))
+             / max(1e-9, numpy.sqrt((right ** 2 + up ** 2).mean())))
+    normal = numpy.dstack((-right * steep, -up * steep,
+                           numpy.ones_like(depth)))
+    normal /= numpy.linalg.norm(normal, axis=2, keepdims=True)
+    return numpy.round((normal + 1.0) * 127.5).astype(numpy.uint8)

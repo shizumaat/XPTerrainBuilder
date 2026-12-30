@@ -487,6 +487,20 @@ def test_a_plan_beside_aircraft_pavement_keeps_its_contact_to_a_storey(monkeypat
     assert (sum(q.area for _z, q in got) > 100.0) == cut
 
 
+@pytest.mark.parametrize("over, cut", [(0.0, True), (1.0, True), (4.0, False)])
+def test_a_houses_front_holds_no_step_under_a_storey(monkeypatch, over, cut):
+    """KMRY 36.582693,-121.838779, KBIL 45.803733,-108.536065: the lower rooms of a house were
+    filled to the ground at its door.  A parapet of a metre is a wall's."""
+    monkeypatch.setitem(globals(), "HIGH", LOW + 1.2)
+    t = np.array(solid(STRAIGHT, 0.4, LOW + 1.2 + over), float)
+    floor = shapely.box(-30, -40, 30, 3)
+    shape = Shape("pad", 0, 0, tuple(floor.exterior.coords)[:-1], (LOW,) * 4, cls="level pad")
+    got = wb.run_past((t, np.zeros(len(t), int)),
+                      [wb.Surface("a", 0, floor, shape.triangles(), 0.0)],
+                      Dem(shapely.box(-30, -40, 30, 0)), {}, NOTHING, NOTHING, storey_m(LAW))
+    assert (sum(q.area for _z, q in got) > 100.0) == cut
+
+
 def test_the_build_stops_on_a_point_on_both_sides():
     report = wb.CutReport(shared=[(1.0, 2.0)], folded=1, lost={"stub": 3.0},
                            met=[("stand", "yard", (1.0, 2.0))])

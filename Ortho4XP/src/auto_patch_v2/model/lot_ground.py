@@ -15,7 +15,7 @@ from .planar import PlanarMap, face_vertex_set, is_car_lot_ref
 from .structures import WALL_BODY_REF, WALL_GROUND_REF
 
 __all__ = ["LOT_DATUM_ROLE", "is_datum_lot", "lot_datum_vertices", "lot_follower_vertices",
-           "lot_road_faces"]
+           "lot_road_faces", "wall_edge_vertices"]
 
 #: THE LOT ROLE that follows its ground (owner RULINGS 2026-11-25e (1)): a
 #: groundside PARKING LOT; every other groundside body keeps its plane
@@ -129,3 +129,16 @@ def lot_follower_vertices(planar: PlanarMap, law: Law) -> frozenset[int]:
     # (a road's own vertex at a wall stays: its ramp is ruled from the ground there)
     held |= roads & walls
     return frozenset(v for v in (lot_v | roads) - held if planar.vertices[v].dem_z is not None)
+
+
+def wall_edge_vertices(planar: PlanarMap, law: Law) -> frozenset[int]:
+    """Where the groundside's ground ends at a wall of the models (``planar/wall_bodies``)."""
+    held: dict[int, bool] = {}
+    for f in planar.faces.values():
+        if f.ref.startswith(WALL_BODY_REF):
+            for v in face_vertex_set(planar, f):
+                held[v] = planar.vertices[v].dem_z is not None and all(
+                    role_side(law, planar.faces[q].role) == "groundside"
+                    for q in planar.vertices[v].incident_faces
+                    if not planar.faces[q].ref.startswith(WALL_BODY_REF))
+    return frozenset(v for v, on in held.items() if on)

@@ -542,6 +542,9 @@ def _strip_levels(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float], ou
         za, zb = np.array([[fixed[v] for v in ends[j]] for j in k[o]], float).reshape(-1, 2).T
         z[i[o]], foot[i[o]] = za * (1.0 - t) + zb * t, shapely.get_coordinates(end)
         left = left[np.isnan(z[left])]
+    if planar.walls is not None:
+        # (seen round a wall's end: MEASURED KMSO 46.920063,-114.085147, a lot 1.5 m down)
+        z[z < planar.walls.half_way(planar, np.array([vx[v].xy for v in at]))] = np.nan
 
     def off(i: np.ndarray, zs: np.ndarray) -> np.ndarray:
         return np.maximum(z[i] - zs[:, 0], zs[:, 1] - z[i]) > step

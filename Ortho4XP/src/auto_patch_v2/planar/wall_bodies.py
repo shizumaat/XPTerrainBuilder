@@ -702,8 +702,11 @@ def run_past(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface
             spans = ((np.abs(d[:, 0] * across[:, 1] - d[:, 1] * across[:, 0]) < 0.36)
                      & (c.foot[js] <= low + FOOT_M) & (c.top[js] >= high - TOP_M)
                      & (off > -ONE_WALL_M))
-            if s.pad and on[k] < 0:
-                spans &= ~_a_front(c.top[js], high, high - low, storey)
+            # (a house or a hall holds none of it, whoever drew the ground in it: its lower
+            # rooms are his.  MEASURED KBIL 45.803733,-108.536065, KMRY 36.582693,-121.838779)
+            if not below:
+                spans &= ~((_a_front(c.top[js], high, high - low, storey)) if s.pad and on[k] < 0
+                           else (high - low < storey) & (c.top[js] > high + 0.5 * storey))
             if not spans.any():
                 continue
             if (off[spans & (np.abs(turn) > 0.94)] <= ONE_WALL_M).any():

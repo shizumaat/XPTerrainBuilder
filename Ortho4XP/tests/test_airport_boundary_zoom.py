@@ -9,6 +9,7 @@ import O4_Airport_Approach_Cover as COVER
 import O4_Airport_Boundary_Zoom as BZ
 import O4_DSF_Utils as DSF
 import O4_File_Names as FNAMES
+import O4_Geo_Utils as GEO
 import O4_Imagery_OnDemand_Budget as BUDGET
 import O4_Imagery_OnDemand_Cores as CORES
 import O4_Imagery_OnDemand_Index as INDEX
@@ -116,6 +117,29 @@ def test_the_ortho_dico_textures_the_boundary_finest(tmp_path, monkeypatch):
     tile = _tile(cover_airports_with_highres="False")
     assert {v[2] for v in DSF.zone_list_to_ortho_dico(tile).values()} == {16}
     assert tile.airport_boundary_textures == []
+
+
+def test_the_sharp_ground_is_as_sharp_as_an_airport(tmp_path, monkeypatch):
+    """Its squares take ``cover_zl`` when the airports do, and none of one
+    airport's own photo set."""
+    apt = tmp_path / "Data.apt"
+    with open(apt, "wb") as f:
+        pickle.dump({"ZZZZ": {"key_type": "icao", "boundary": BOUNDARY}}, f)
+    monkeypatch.setattr(FNAMES, "apt_file", lambda tile: str(apt))
+    monkeypatch.setattr(BZ, "_provider", lambda code: None)
+    cliff = box(0.8, 0.8, 0.81, 0.81)
+    monkeypatch.setattr(DSF.SHARP, "imagery_area", lambda tile: cliff)
+
+    def zoom(dico):
+        (x, y) = GEO.wgs84_to_orthogrid(LAT + 0.805, LON + 0.805, 19)
+        return dico[(x, y)][2]
+    dico = DSF.zone_list_to_ortho_dico(_tile())
+    assert zoom(dico) == 18
+    assert {v[2] for v in dico.values()} == {16, 18}
+    assert zoom(DSF.zone_list_to_ortho_dico(
+        _tile(), {"ZZZZ": {"key_type": "icao", "boundary": BOUNDARY}})) == 16
+    assert zoom(DSF.zone_list_to_ortho_dico(
+        _tile(cover_airports_with_highres="False"))) == 16
 
 
 def test_a_zone_of_another_provider_keeps_its_own_level(tmp_path, monkeypatch):

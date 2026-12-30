@@ -30,6 +30,7 @@ import O4_Imagery_Placeholder as PLACEHOLDER
 import O4_Mask_Utils as MASK
 import O4_Mesh_Utils as MESH
 import O4_Overlay_Utils as OVL
+import O4_Sharp_Ground as SHARP
 import O4_Step_Overlap as OVERLAP
 import O4_Tile_Build_Log as TILELOG
 import O4_Tile_Staging as STAGING
@@ -201,11 +202,16 @@ def zone_list_to_ortho_dico(tile, dico_airports=None):
     # where higher lines have priority over lower ones.
     # ``dico_airports`` (tile-relative boundaries) replaces the tile's saved
     # airports file for the airport zoom: one airport's photo set reads
-    # that airport alone (O4_Airport_Photos, RULINGS 2026-12-08g).
+    # that airport alone (O4_Airport_Photos, RULINGS 2026-12-08g), and no
+    # sharp ground.
     masks_im = Image.new("L", (4096, 4096), "black")
     masks_draw = ImageDraw.Draw(masks_im)
     airport_array = numpy.zeros((4096, 4096), dtype=numpy.bool_)
     if tile.cover_airports_with_highres in ("True", "ICAO"):
+        # the 1 m cliffs are as sharp as an airport (owner 2026-12-30)
+        cliffs = (COVER.region_squares(SHARP.imagery_area(tile), tile.lat,
+                                       tile.lon, tile.cover_zl)
+                  if dico_airports is None else set())
         try:
             if dico_airports is None:
                 UI.vprint(1, "-> Checking airport locations for upgraded "
@@ -232,7 +238,7 @@ def zone_list_to_ortho_dico(tile, dico_airports=None):
         # (+ cover_extent) and its runway-end approach corridors
         for (til_x, til_y) in COVER.tile_cover_squares(
             tile, dico_airports, airports_list
-        ):
+        ) | cliffs:
             (xmin, ymin, xmax, ymax) = COVER.square_bounds(
                 til_x, til_y, tile.cover_zl, tile.lat, tile.lon
             )

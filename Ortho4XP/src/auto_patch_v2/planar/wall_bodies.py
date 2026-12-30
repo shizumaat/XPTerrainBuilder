@@ -63,14 +63,10 @@ SMEAR_M = 5.0
 #: the low and the high ground part this far before they would meet at a wall, and meet
 #: this far past its end
 APART_M, MEET_M = 0.3, 1.0
-#: a piece of ground at a wall smaller than this is a crumb of the cut
-CRUMB_M2 = 0.5
 #: parting the two sides at one end can bring them together beside it: so often at most
 ROUNDS = 8
 #: two points of the map at a wall nearer than this are one, and anywhere two this near
 WELD_M, SAME_M = 0.2, 1e-3
-#: how far a needle of ground at a wall's end is followed
-NEEDLE_M = 12.0
 #: a straight edge at a wall has a point at least this often
 STRAIGHT_M = 5.0
 
@@ -229,6 +225,28 @@ class WallBodies:
     def smear(self) -> np.ndarray:
         """How far behind each station the survey is ground again: twice the wall's height."""
         return 2.0 * np.clip(self.top - self.low, 1.5, 8.0)
+
+    def past_smear(self, sample: _t.Callable, here: np.ndarray | None = None) -> _t.Callable:
+        """``sample`` (the survey) read past the step it smears at a wall: behind one no lower
+        than twice its height back, in front no higher than as far off, between the wall's
+        low ground and half a metre over its top (``here``: what the points read now)."""
+        def past(xs, ys):
+            q = np.c_[np.asarray(xs, float), np.asarray(ys, float)]
+            z = np.array(sample(*q.T) if here is None else here, float)
+            k, d, off = self.nearest(q)
+            back = off > 0.5 * self.thick[k]
+            off = np.where(back, off - self.thick[k], -off)
+            reach = self.smear()[k]
+            near = np.flatnonzero((off < reach) & (d <= np.maximum(off, 0.0) + 1.0))
+            if len(near):
+                k, back = k[near], back[near]
+                go = (reach - off)[near] * np.where(back, 1.0, -1.0)
+                there = np.clip(np.asarray(sample(*(q[near] + go[:, None] * self.toward[k]).T),
+                                           float), self.low[k], self.top[k] + SHEET_M)
+                z[near] = np.where(np.isfinite(there), np.where(
+                    back, np.fmax(z[near], there), np.fmin(z[near], there)), z[near])
+            return z
+        return past
 
     def lengths(self) -> dict[int, float]:
         """The metres of each wall."""
@@ -432,6 +450,23 @@ def _partings(c: _Columns, levels: _Levels, storey: float, sight: float) -> dict
     return best
 
 
+def _inside(way: np.ndarray, top: np.ndarray) -> np.ndarray:
+    """Per gap between faces in a row, is it inside a solid: a front face (``way``) before it
+    and the back face of the same height that closes it after it, whatever lower or higher
+    face stands between them (KPHX 33.434670,-112.003379: a ramp's parapet in a wall)."""
+    within = np.zeros(max(len(way) - 1, 0), bool)
+    open_: list[int] = []
+    for i, front in enumerate(way):
+        if front:
+            open_.append(i)
+            continue
+        same = [k for k in open_ if abs(top[k] - top[i]) < 0.1]
+        if same:
+            within[same[-1]:i] = True
+            open_.remove(same[-1])
+    return within
+
+
 def _one_wall(c: _Columns, p: dict[str, np.ndarray], levels: _Levels) -> dict[str, np.ndarray]:
     """The columns that part two levels with the wall each is of: how far before and behind
     the column its front and back face stand, its top, and ``keep`` (another wall holds the
@@ -456,7 +491,8 @@ def _one_wall(c: _Columns, p: dict[str, np.ndarray], levels: _Levels) -> dict[st
         at_off, way = off[mine][order], turn[mine][order] > 0.0
         me = int(np.abs(at_off).argmin())
         # (a gap is open but where it is the wall's own: from a front face to a back face)
-        gap = np.flatnonzero((np.diff(at_off) >= ONE_WALL_M) & ~(way[:-1] & ~way[1:]))
+        gap = np.flatnonzero((np.diff(at_off) >= ONE_WALL_M) & ~(way[:-1] & ~way[1:])
+                             & ~_inside(way, c.top[js][mine][order]))
         a = gap[gap < me].max() + 1 if (gap < me).any() else 0
         b = gap[gap >= me].min() if (gap >= me).any() else len(at_off) - 1
         near[q], far[q] = at_off[a], at_off[b]
@@ -708,6 +744,7 @@ class CutReport:
     doubles: int = 0            #: pairs of points under ``SAME_M`` apart
     ends: int = 0               #: places where the two sides were parted at a wall
     given: float = 0.0          #: m2 carried to a wall
+    cut_off: float = 0.0        #: m2 of low ground that became the level around it
 
 
 class _Sides:
@@ -969,15 +1006,63 @@ def _shared(faces, sides: _Sides, near: _t.Iterable[int], body) -> list[tuple]:
     return out
 
 
-def _tip(face, wedge):
-    """What ``face`` gives up to the ``wedge`` at a wall's end, with the needle it leaves
-    behind it: ground narrower than two points stand apart would close over the wedge."""
-    g = face.intersection(wedge)
-    near = face.intersection(wedge.buffer(NEEDLE_M)).difference(wedge)
-    wide = near.buffer(-WELD_M / 2.0, join_style="mitre").buffer(
-        WELD_M / 2.0 + 1e-4, join_style="mitre")
-    return areal_part(shapely.union_all([g, *(
-        q for q in _parts(near.difference(wide)) if q.dwithin(wedge, 1e-6))]))
+def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides) -> dict[int, int]:
+    """``{piece: the key of what it becomes}``: low ground that walls, ramps or high ground cut
+    off from the rest of its plan is the level around it where it is no wider than a wall
+    (KPHX 33.436031,-112.007249: the yard's floor ran on under a ramp and came out as a notch
+    4 m deep between ramp and wall).  ``got``: ``(key, polygon)``; ``beside``: the faces of the
+    map round them."""
+    every = [*((p, regions[k]) for k, p in got), *beside]
+    sides = sides.on(every)
+    plan = [sides.surfaces.get(r.ref.split("#")[0]) for _p, r in every]
+    edges: dict[tuple, list] = collections.defaultdict(list)
+    for i, (p, _r) in enumerate(every):
+        for ring in _rings(p):
+            c = list(ring.coords)
+            for a, b in zip(c[:-1], c[1:], strict=True):
+                edges[(a, b) if a < b else (b, a)].append(i)
+    wall = [r.role == _WALL_ROLE for _p, r in every]
+    met: dict[tuple, float] = collections.defaultdict(float)
+    joined: dict[tuple, float] = collections.defaultdict(float)
+    for (a, b), on in edges.items():
+        if len(on) != 2:
+            continue
+        i, j = sorted(on)
+        size = float(np.hypot(b[0] - a[0], b[1] - a[1]))
+        met[i, j] += size
+        if wall[i] or wall[j] or plan[i] is None and plan[j] is None:
+            continue
+        at = np.array([[(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]])
+        if plan[i] is not None and plan[j] is not None:
+            same = abs(float(plan[i].at(at)[0] - plan[j].at(at)[0])) < SAME_LEVEL_M
+        else:
+            same = sides.low(i if plan[i] is None else j, at[0])
+        if same:
+            joined[i, j] += size
+    pairs = np.array([k for k, size in joined.items() if size > 0.4], int).reshape(-1, 2)
+    _n, part = connected_components(coo_matrix(
+        (np.ones(len(pairs)), tuple(pairs.T)), shape=(len(every),) * 2), directed=False)
+    area = np.bincount(part, [p.area for p, _r in every])
+    most: dict[str, float] = collections.defaultdict(float)
+    for i, s in enumerate(plan):
+        if s is not None:
+            most[s.ref] = max(most[s.ref], area[part[i]])
+    out: dict[int, int] = {}
+    for c in np.unique([part[i] for i, s in enumerate(plan) if s is not None and not s.road
+                        and area[part[i]] < most[s.ref] - 1e-6]):
+        mine = set(np.flatnonzero(part == c).tolist())
+        if max(mine) >= len(got) or not _union([every[i][0] for i in mine]).buffer(
+                -0.5 * THICK_M).is_empty:
+            continue
+        round_: dict[int, float] = collections.defaultdict(float)
+        for (i, j), size in met.items():
+            if (i in mine) != (j in mine):
+                k = j if i in mine else i
+                if k < len(got) and got[k][0] >= 0 and every[k][1].role not in _FIXED:
+                    round_[got[k][0]] += size
+        to = max(round_, key=round_.get) if round_ else -1
+        out.update(dict.fromkeys(mine, to))
+    return out
 
 
 def _parted_ends(faces, sides: _Sides, near: list[int], body) -> tuple[dict[int, _t.Any], list]:
@@ -985,7 +1070,7 @@ def _parted_ends(faces, sides: _Sides, near: list[int], body) -> tuple[dict[int,
     wall, at its end, they part :data:`APART_M` before it and meet :data:`MEET_M` out along
     the line between them (owner 2026-12-30T01:13Z: "There can never be shared points on
     both sides of a wall").  The low ground stands back: what is paved keeps its height
-    there (4B).  A crumb left of one side's ground is the wall's, whole."""
+    there (4B)."""
     lose: dict[int, list] = collections.defaultdict(list)
     wedges = []
     for p, low, high in _shared(faces, sides, near, body):
@@ -1003,12 +1088,10 @@ def _parted_ends(faces, sides: _Sides, near: list[int], body) -> tuple[dict[int,
         else:
             wedge = shapely.convex_hull(shapely.union_all(
                 [here.buffer(APART_M, quad_segs=1), tip]))
-        crumbs = [all(faces[i][0].area < CRUMB_M2 and faces[i][1].role not in _KEEPS
-                      for i in side) for side in (low, high)]
         paved = all(faces[i][1].role in _KEEPS for i in low)
-        for i in (high if paved or crumbs == [False, True] else low):
+        for i in (high if paved else low):
             if faces[i][1].role not in _KEEPS:
-                g = faces[i][0] if any(crumbs) else _tip(faces[i][0], wedge)
+                g = faces[i][0].intersection(wedge)
                 lose[i].append(g)
                 wedges.append(g)
     return {i: _union(g) for i, g in lose.items()}, wedges
@@ -1061,10 +1144,14 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     kept = shapely.union_all([polys[i].boundary for i in near if faces[i][1].role in _KEEPS])
     for turn in range(ROUNDS):
         got = _noded(new, body, held, kept)
+        off = _cut_off(got, regions, [rest[i] for i in ring], sides)
+        if off:
+            report.cut_off += sum(got[n][1].area for n in off)
+            got = [(off.get(n, k), p) for n, (k, p) in enumerate(got)]
         here = [(p, regions[k]) for k, p in got]
         lose, wedges = _parted_ends(here, sides.on(here),
                                     list(range(len(here))), walls.plan)
-        if not wedges or turn == ROUNDS - 1:
+        if not (wedges or off) or turn == ROUNDS - 1:
             break
         report.ends += len(wedges)
         # (the walls as they now stand in the map: beside their exact outline a sliver of

@@ -68,7 +68,6 @@ from .deck_carve import end_walls
 from .floor_decks import floor_decks
 from .structure_approach import approach
 from .wall_bodies import (
-    ONE_WALL_M,
     SAME_LEVEL_M,
     Surface,
     WallBodies,
@@ -353,10 +352,7 @@ def _up_to_walls(airport, g, faces, plans, spared, lies, notes: list[str], to_ll
             if not r.is_empty and abs(float(s.at(shapely.get_coordinates(
                     r.representative_point()))[0]) + lies.get(s.structure, 0.0) - low) < SAME_LEVEL_M:
                 near.append(r)
-        # (a strip thinner than a wall is no ground of its own)
-        rest = [q] if not near else [
-            r for r in _parts(areal_part(q.difference(unary_union(near))))
-            if not r.buffer(-0.5 * ONE_WALL_M).is_empty]
+        rest = _parts(areal_part(q.difference(unary_union(near)))) if near else [q]
         out += [(s, r) for r in rest]
         if near:
             off = unary_union(near)

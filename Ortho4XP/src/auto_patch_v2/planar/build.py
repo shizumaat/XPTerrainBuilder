@@ -754,7 +754,8 @@ def _cut_at_walls(arr, walls, airport: Airport, law: Law):
                                     sight_m(law))
     print(f"[{airport.icao}] walls: {report.points} points on their edges, "
           f"{len(report.off_face)} over 1 cm off a face, {report.ends} ends parted, "
-          f"{report.given:.0f} m2 of ground carried to a wall")
+          f"{report.given:.0f} m2 of ground carried to a wall, {report.cut_off:.0f} m2 of low "
+          "ground cut off from its plan now the level around it")
     if (wrong := wall_bodies.faults(report)):
         raise wall_bodies.WallCutError(f"{airport.icao}: " + "; ".join(wrong),
                                        (arr.faces, walls, faces, report))
@@ -910,7 +911,8 @@ def build(airport: Airport, classification: Classification, law: Law,
     seam = _seam_vertices(arr, vertices_xy, law)
     zs, stats.bridge_ground = _structure_ground(airport, law, xs, ys, zs,
                                                 _airside_vertices(faces, face_vs,
-                                                                  _stated(airport)), seam)
+                                                                  _stated(airport)), seam,
+                                                None if standing is None else standing.bodies)
     dp = frame.identity_dp
     vertices: dict[int, Vertex] = {}
     # owner RULINGS 2026-12-11: a carried face's vertex on the graticule
@@ -1027,9 +1029,9 @@ def region_face(fid: int, region, ring: tuple[int, ...],
 
 def _structure_ground(airport: Airport, law: Law, xs: np.ndarray, ys: np.ndarray,
                       zs: np.ndarray, airside: _t.AbstractSet[int],
-                      seam: _t.AbstractSet[int]) -> tuple[np.ndarray, BridgeGround]:
+                      seam: _t.AbstractSet[int], bodies=None) -> tuple[np.ndarray, BridgeGround]:
     """``zs`` read past the structures the survey carries, at the positions no
-    ``airside`` face and no ``seam`` holds."""
+    ``airside`` face and no ``seam`` holds; ``bodies``: the walls the map is cut along."""
     # beside a retaining wall the ground on its own side, past the step the
     # survey smears there (the road profile reads the same)
     walls = tuple(getattr(airport, "retaining_walls", ()) or ())
@@ -1038,6 +1040,11 @@ def _structure_ground(airport: Airport, law: Law, xs: np.ndarray, ys: np.ndarray
         fine, zs = on_survey(airport), zs.copy()
         zs[own] = smear_sampler(lambda x, y: zs[own], walls,
                                 lambda x, y: _sample(fine, x, y))(xs[own], ys[own])
+    if bodies is not None:
+        own = np.array(sorted(set(range(len(zs))) - set(airside) - set(seam)), int)
+        zs = zs.copy()
+        zs[own] = bodies.past_smear(lambda x, y: _sample(airport, x, y), zs[own])(
+            xs[own], ys[own])
     # #1935: under a mapped bridge the DEM's deck is not the ground — the
     # vertices no airside face carries read the ground beside the deck
     # (``airport/bridge_ground``; ramp targets still win)
@@ -1064,7 +1071,7 @@ def _structure_ground(airport: Airport, law: Law, xs: np.ndarray, ys: np.ndarray
 
 def vertex_records(airport: Airport, law: Law, xy: _t.Mapping[int, XY],
                    faces_at: _t.Mapping[int, _t.AbstractSet[int]],
-                   faces: _t.Mapping[int, Face], band_rings: _t.Sequence
+                   faces: _t.Mapping[int, Face], band_rings: _t.Sequence, bodies=None
                    ) -> tuple[dict[int, Vertex], frozenset[int]]:
     """The vertices ``xy`` added to a finished map (``pipeline/late_append``),
     their ground read as :func:`build` reads it, and those of them on a tile
@@ -1076,7 +1083,8 @@ def vertex_records(airport: Airport, law: Law, xy: _t.Mapping[int, XY],
                if any(_airside_face(faces[f], _stated(airport)) for f in faces_at[v])}
     seam = _on_bands([Polygon(r) for r in band_rings],
                      float(law.tables.emit.identity.min_distinct_spacing_m), pts)
-    zs, _rep = _structure_ground(airport, law, xs, ys, _sample(airport, xs, ys), airside, seam)
+    zs, _rep = _structure_ground(airport, law, xs, ys, _sample(airport, xs, ys), airside, seam,
+                                 bodies)
     dp = airport.frame.identity_dp
     return {v: Vertex(v, xy[v], (round(float(lat[k]), dp), round(float(lon[k]), dp)),
                       None if math.isnan(zs[k]) else float(zs[k]), tuple(sorted(faces_at[v])))

@@ -9,7 +9,8 @@ Low ground is its own floor to the wall's front face.  Behind the back face, by 
   (``shell_rim_ground_m``) over it where there is ground of a height of its own.
 * 1B: open ground there is at the survey read past its smear, twice the wall's height back,
   and never over the top; from there it goes on to the survey.
-* 3B: ground between two walls close together is a shelf at the front one's top.
+* 3B: ground between two walls close together is a shelf at the front one's top, where the
+  author drew none there; else it is his.
 * 4B: before a wall's end open ground slopes down to the low side, twice as long as it drops.
   Where pavement or a road comes to the end it keeps its height (:func:`kept_at_ends`), and
   the low ground climbs to it past the end.
@@ -113,7 +114,15 @@ def _shelves(walls) -> tuple[np.ndarray, np.ndarray]:
     return wide, which
 
 
-def _shelf_levels(planar: PlanarMap, walls, moved) -> dict[int, float]:
+def _his_level(ground, shift, xy) -> float | None:
+    """The height of the author's own ground at ``xy`` (``None``: he drew none)."""
+    got = [] if ground is None else [
+        float(s.at(np.array([xy]))[0]) + shift.get(s.structure, 0.0) for s in ground.ground()
+        if s.polygon.dwithin(shapely.Point(xy), 1e-3)]
+    return min(got, default=None)
+
+
+def _shelf_levels(planar: PlanarMap, walls, moved, ground) -> dict[int, float]:
     """The heights of the points of a shelf between two walls (3B)."""
     wide, which = _shelves(walls)
     front = np.flatnonzero(np.isfinite(wide))
@@ -130,8 +139,9 @@ def _shelf_levels(planar: PlanarMap, walls, moved) -> dict[int, float]:
         behind = off @ walls.toward[k]
         along = abs(off @ (-walls.toward[k][1], walls.toward[k][0]))
         if along <= 1.0 and -0.1 < behind < wide[k] + 0.1:
-            b = which[k]
-            out[ids[i]] = float(min(walls.top[k] + moved[k], walls.high[b] + moved[b]))
+            b, his = which[k], _his_level(ground, planar.authored_shift or {}, xy[i])
+            out[ids[i]] = his if his is not None else float(
+                min(walls.top[k] + moved[k], walls.high[b] + moved[b]))
     return out
 
 
@@ -175,7 +185,7 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     level = np.minimum(top, survey)
     level = low + (level - low) * _to_end(walls, k, level - low)
     level = level * (1.0 - back) + survey * back
-    shelf = _shelf_levels(planar, walls, moved)
+    shelf = _shelf_levels(planar, walls, moved, airport.authored_ground)
     rows: list[Row] = [Pin(v, z, src) for v, z in shelf.items()]
     slack = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     for i, v in enumerate(ids):

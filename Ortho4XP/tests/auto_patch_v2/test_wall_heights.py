@@ -30,12 +30,13 @@ def planar(walls, faces):
         faces=out, ring_vertices=lambda r: r, walls=walls, authored_shift=None)
 
 
-def rows(line, *args, **kw):
+def rows(line, *args, ground=None, **kw):
     """``{point: its height}, {point: its ceiling}, the map``."""
     walls, faces, _report = case(line, *args, **kw)
     pm = planar(walls, faces)
     pit = shapely.Polygon([*line, (line[-1][0], -40.0), (line[0][0], -40.0)])
-    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(dem=Dem(pit)))
+    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(
+        dem=Dem(pit), authored_ground=ground))
     at = {v: x.xy for v, x in pm.vertices.items()}
     return ({at[r.v]: r.z for r in got if isinstance(r, Pin)},
             {at[r.v]: r.hi for r in got if isinstance(r, Band)}, pm)
@@ -79,6 +80,17 @@ def test_a_shelf_between_two_walls_is_at_the_front_ones_top():
     pins, _c, _pm = rows(STRAIGHT, tris, [lot(STRAIGHT, 2.6)])
     shelf = [z for (_x, y), z in pins.items() if 0.1 < y < 2.3]
     assert shelf and np.allclose(shelf, LOW + 2.5)
+
+
+def test_his_ground_between_two_walls_is_no_shelf():
+    """KPHX 33.434665,-112.003938: he drew 338.9 between them; 3B is for ground nobody drew."""
+    tris = solid(STRAIGHT, 0.2, LOW + 2.5) + solid(offset(STRAIGHT, 2.2), 0.2, HIGH + 1.0)
+    his = types.SimpleNamespace(structure=0, polygon=shapely.box(-40, 0, 40, 3),
+                                at=lambda xy: np.full(len(xy), LOW + 0.4))
+    pins, _c, _pm = rows(STRAIGHT, tris, [lot(STRAIGHT, 2.6)],
+                         ground=types.SimpleNamespace(ground=lambda: [his]))
+    shelf = [z for (_x, y), z in pins.items() if 0.1 < y < 2.3]
+    assert shelf and np.allclose(shelf, LOW + 0.4)
 
 
 def test_pavement_past_a_walls_end_keeps_its_height_there():

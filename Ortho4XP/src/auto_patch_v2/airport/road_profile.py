@@ -667,8 +667,11 @@ def core_profiles(airport: Airport, pm: PlanarMap, law: Law,
     from .bridge_ground import bridge_runs, bridge_sampler
     bridges = bridge_runs(airport, law)
     stated = getattr(getattr(airport, "authored_ground", None), "stated", True)
+    survey = _sample_fn(airport)
+    if getattr(pm, "walls", None) is not None:
+        survey = pm.walls.past_smear(survey)
     sample = bridged = bridge_sampler(smear_sampler(
-        _sample_fn(airport), walls, None if stated else _sample_fn(on_survey(airport))),
+        survey, walls, None if stated else _sample_fn(on_survey(airport))),
         bridges, band_fn)
     # #1939 R5: between two surveyed underpass mouths of one deck the road
     # reads the bore's floor, not the deck the survey carries (in band only)

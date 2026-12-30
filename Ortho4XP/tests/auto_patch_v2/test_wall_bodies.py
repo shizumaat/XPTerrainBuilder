@@ -155,6 +155,52 @@ def test_one_step_has_one_wall_the_one_that_spans_it(by, more):
     assert street.bounds[1] == pytest.approx(0.6, abs=0.01)
 
 
+def two_walls(gap, out_to):
+    """A yard, a wall, ``gap`` m of ramp on the high side behind it, and the yard's floor
+    drawn on ``out_to`` m past the ramp to a second wall."""
+    a, b = STRAIGHT, [tuple(p) for p in offset(STRAIGHT, gap + out_to)]
+    tris = solid(a, 0.3, HIGH) + solid(b, 0.6, HIGH + 1.0)
+    pit = shapely.box(-30, -40, 30, 0)
+    strip = shapely.box(-30, gap, 30, gap + out_to)
+    ramp = shapely.box(-30, 0, 30, gap)
+    low = shapely.union_all([pit, strip])
+    ref = "object_floor:ag0.0"
+    ground = wb.Surface(ref, 0, low, np.array([[(-99, -99, LOW), (99, -99, LOW), (0, 99, LOW)]]),
+                        0.0)
+    high = wb.Surface("object_floor:ag0.1", 0, ramp, np.array(
+        [[(-99, -99, HIGH), (99, -99, HIGH), (0, 99, HIGH)]]), 0.0, road=True)
+    dem = Dem(pit)
+    t = np.array(tris, float)
+    walls = wb.read((t, np.zeros(len(t), int)), [ground, high], shapely.Polygon(),
+                    shapely.Polygon(), shapely.Polygon(), dem, {}, LAW, SIGHT)
+    lot_ = shapely.box(-30, gap + out_to, 30, 40)
+    faces = [(pit, region("object_pad", ref, pit)), (strip, region("object_pad", ref + "#1", strip)),
+             (ramp, region("service_road", "object_floor:ag0.1", ramp)),
+             (lot_, region("groundside_pavement", "lot", lot_))]
+    out, report = wb.cut(faces, walls, [ground, high], dem, region, SIGHT)
+    return shapely.union_all([p for p, r in out if r.role == "object_pad"]), out, report
+
+
+@pytest.mark.parametrize("wide, stays", [(1.8, False), (6.0, True)])
+def test_low_ground_cut_off_from_its_plan_is_the_level_around_it(wide, stays):
+    """KPHX 33.436031,-112.007249: the yard's floor runs on under a ramp and comes out as a
+    notch 4 m deep between ramp and wall; a yard of its own behind the ramp stays."""
+    low, _out, report = two_walls(5.0, wide)
+    assert not wb.faults(report)
+    assert (low.intersection(shapely.box(-30, 1, 30, 40)).area > 1.0) == stays
+    assert (report.cut_off > 0.0) != stays
+
+
+def test_the_survey_is_read_past_what_it_smears_at_a_wall():
+    """KPHX 33.436219,-112.001835: the street behind a wall followed the survey 1 m down."""
+    walls, _out, _report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH + 1.0), [lot(STRAIGHT)])
+    dem = Dem(shapely.box(-30, -40, 30, 0))
+    y = np.array([0.7, 3.0, -0.2, -3.0, 20.0, -30.0])
+    x = np.zeros(len(y))
+    assert dem.z_many(x, y)[0] < HIGH - 1.5
+    assert walls.past_smear(dem.z_many)(x, y) == pytest.approx([HIGH, HIGH, LOW, LOW, HIGH, LOW])
+
+
 def test_low_ground_behind_a_building_in_the_yard_stays_low():
     """A building's back is no wall: the yard behind it is the yard."""
     house = upright([(-20, -7), (20, -7)], LOW - 0.5, HIGH + 6.0, False) + upright(
@@ -172,6 +218,17 @@ def test_two_faces_under_a_metre_apart_are_one_wall():
     assert not wb.faults(report)
     assert len(walls.lengths()) == 1
     assert np.allclose(walls.thick, 0.8) and np.allclose(walls.top, HIGH + 1.0)
+
+
+def test_a_parapet_within_a_thick_wall_is_no_second_wall():
+    """KPHX 33.434670,-112.003379: a lower face 1.7 m behind the front of a wall 2.2 m thick;
+    a strip of the apron 1.2 m wide was left inside it, 3.6 m down."""
+    walls, out, report = case(STRAIGHT, solid(STRAIGHT, 2.2, HIGH + 1.0) + upright(
+        offset(STRAIGHT, 1.7), LOW - 1.0, HIGH - 1.0, True), [lot(STRAIGHT)])
+    assert not wb.faults(report)
+    assert np.allclose(walls.thick, 2.2, atol=1e-6) and len(set(walls.wall)) == 1
+    assert shapely.union_all([p for p, r in out if r.role == "groundside_pavement"]
+                             ).bounds[1] == pytest.approx(2.2, abs=0.01)
 
 
 def test_two_walls_over_a_metre_apart_have_a_shelf_between():

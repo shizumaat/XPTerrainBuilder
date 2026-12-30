@@ -364,7 +364,7 @@ def _rebuilt(pm, t: _Table, faces: dict, cells, law: Law, airport, rep: dict
     seam = pm.seam_vertices
     if fresh:
         got, seam_new = vertex_records(airport, law, {v: t.xy[v] for v in fresh}, touched, faces,
-                                       pm.seam_band_rings)
+                                       pm.seam_band_rings, pm.walls)
         vertices.update(got)
         seam = seam | seam_new
     # each base edge's own pieces, in order from its first end

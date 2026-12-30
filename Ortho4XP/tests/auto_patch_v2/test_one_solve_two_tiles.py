@@ -201,7 +201,7 @@ LIGHT: dict[str, "frozenset[str] | None"] = {
     "geom/authored_ground.py": frozenset((
         "Ground.__getstate__", "Ground.ground", "Ground.moving", "Ground.of", "Ground.on_road",
         "Ground.plan", "Shape.__getstate__", "Shape.key", "Shape.line", "Shape.polygon",
-        "_fields_of")),
+        "fields_of")),
 }
 
 

@@ -26,12 +26,10 @@ no wall face and is untouched: the road through the mouth is the ramp
 between the two walls, graded from one level to the other on its own law.
 Geometry only; nothing here names a pack or an airport.
 
-A PACK'S AUTHORED GROUND (schema 2) has walls of its own, the
-``retaining_wall`` bands ``planar/object_floor_cells`` cuts along its edges and
-on into our pavement: :func:`authored_wall_release`."""
+THE WALLS OF THE MODELS are void faces of the map (``planar/wall_bodies``), and no
+row holds one side of such a wall to the other: :func:`authored_wall_release`."""
 from __future__ import annotations
 
-import collections as _cl
 import dataclasses as _dc
 import typing as _t
 
@@ -42,7 +40,7 @@ from ..geom import exact
 from ..law import Law
 from ..model.constraints import ConstraintSet, Diff, Linear, Pin, Row, row_vertices
 from ..model.planar import PlanarMap
-from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_WALL_REF, authored_floor_of
+from ..model.structures import WALL_BODY_REF, authored_floor_of
 
 __all__ = ["structure_wall_step", "authored_wall_release", "GENERATORS"]
 
@@ -144,15 +142,14 @@ _PAD_GENERATORS = frozenset({"pads", "platform_collar"})
 
 
 def author_wall_bands(planar: PlanarMap) -> list[tuple[str, _t.Any]]:
-    """``(ref, plan)`` of every wall band of the pack's authored ground,
-    without what a deck covers: the wall is under it."""
-    head = OBJECT_FLOOR_WALL_REF + AUTHORED_MARK
-    faces = [f for f in planar.faces.values() if f.role == "retaining_wall"
-             and f.ref.startswith(head) and len(f.ring) > 0]
+    """``(ref, plan)`` of every wall of the models in the map, without what a deck of
+    the pack's ground covers: the wall is under it."""
+    faces = [f for f in planar.faces.values() if f.ref.startswith(WALL_BODY_REF) and len(f.ring)]
     if not faces:
         return []
     xy = {v: vx.xy for v, vx in planar.vertices.items()}
-    decks = shapely.union_all([s.polygon for s in planar.authored_ground.of("deck")])
+    g = getattr(planar, "authored_ground", None)
+    decks = shapely.union_all([s.polygon for s in g.of("deck")] if g is not None else [])
     plans = shapely.difference(shapely.make_valid(np.array([
         shapely.Polygon([xy[v] for v in planar.ring_vertices(f.ring)],
                         [[xy[v] for v in planar.ring_vertices(h)] for h in f.holes])
@@ -184,8 +181,7 @@ class AuthorWalls:
                     for r in ll or () if len(r) >= 4]
         return cls([shapely.union_all(rings(r["outline_ll"])).difference(
                         shapely.union_all(rings(r.get("holes_ll"))))
-                    for r in records if str(r.get("resource", "")).startswith(
-                        OBJECT_FLOOR_WALL_REF + AUTHORED_MARK)])
+                    for r in records if str(r.get("resource", "")).startswith(WALL_BODY_REF)])
 
     def across(self, ends, spans) -> _t.Any:
         """Which pairs ``ends`` (``(n, 2, 2)``) are measured straight across a
@@ -210,27 +206,20 @@ def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, 
     """At an airport whose pack ships its ground, every row whose vertices are
     ALL pinned to the author's heights (``his``) is withdrawn, and every row
     of a face of his: his ramp is his, however steep (owner RULINGS
-    2026-12-22b).  And every pair row measured straight across an author's
-    wall (:class:`AuthorWalls`) is, airside pavement's too.  MEASURED: an
+    2026-12-22b).  And everywhere every pair row measured straight across a
+    wall of the models (:class:`AuthorWalls`) is, airside pavement's too.  MEASURED: an
     apron that runs round the end of a wall held its two sides within 6 cm of
-    each other over the wall, 3.7 m high (KPHX).  So is a pair between his
-    height and ours on one wall's own outline: the wall is the step."""
-    if getattr(planar, "authored_ground", None) is None:
-        return rows
-    n = len(rows)
-    rows = [r for r in rows if isinstance(r, Pin) or not (
-        his.issuperset(row_vertices(r)) or _of_his(r.source.inputs))]
-    counts["authored_pair_withdrawn"] = n - len(rows)
+    each other over the wall, 3.7 m high (KPHX)."""
+    if getattr(planar, "authored_ground", None) is not None:
+        n = len(rows)
+        rows = [r for r in rows if isinstance(r, Pin) or not (
+            his.issuperset(row_vertices(r)) or _of_his(r.source.inputs))]
+        counts["authored_pair_withdrawn"] = n - len(rows)
     bands = author_wall_bands(planar)
     if not bands:
         return rows
     xy = {v: vx.xy for v, vx in planar.vertices.items()}
-    at, ends, spans, mixed = [], [], [], []
-    on: dict[int, set[int]] = _cl.defaultdict(set)
-    for fid, f in planar.faces.items() if his else ():
-        if f.role == "retaining_wall" and authored_floor_of(f.ref or "") is not None:
-            for v in planar.ring_vertices(f.ring):
-                on[v].add(fid)
+    at, ends, spans = [], [], []
     for i, r in enumerate(rows):
         if r.source.generator in _PAD_GENERATORS:
             continue
@@ -242,8 +231,6 @@ def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, 
         else:
             continue
         for a, b in pairs:
-            if (a in his) != (b in his):
-                mixed.append((i, (a, b)))
             at.append(i)
             ends.append((xy[a], xy[b]))
             spans.append(r.d if isinstance(r, Diff) else 0.0)
@@ -251,8 +238,5 @@ def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, 
         return rows
     over = AuthorWalls([p for _ref, p in bands]).across(ends, spans)
     gone = {at[k] for k in np.flatnonzero(over).tolist()}
-    for i, (a, b) in mixed:
-        if on[a] & on[b]:
-            gone.add(i)
     counts["authored_wall_released"] = len(gone)
     return [r for i, r in enumerate(rows) if i not in gone]

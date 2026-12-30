@@ -53,14 +53,14 @@ def test_a_linear_row_through_the_wall_is_widened_to_the_wall(monkeypatch):
 
 
 def test_no_row_is_held_across_the_authors_wall():
-    """A wall band of a pack's authored ground on into one apron (x 9.5..10.5,
+    """A wall of a model through one apron (x 9.5..10.5,
     y 0..20): the rows measured straight across it go, whoever minted them;
     a row round its end, along its edge, over a deck, measured on a route or
     of a building pad stays."""
     xy = {0: (9.5, 0.0), 1: (10.5, 0.0), 2: (10.5, 20.0), 3: (9.5, 20.0),
           4: (5.0, 10.0), 5: (15.0, 10.0), 6: (5.0, 25.0), 7: (15.0, 25.0),
           8: (5.0, 2.0), 9: (15.0, 2.0), 10: (9.5, 10.0)}
-    band = SimpleNamespace(role="retaining_wall", ref="object_floor_wall:ag1.16#2",
+    band = SimpleNamespace(role="retaining_wall", ref="wall_body#2",
                            ring=(0, 1, 2, 3), holes=())
     deck = SimpleNamespace(polygon=box(0.0, 0.0, 20.0, 4.0))
     planar = SimpleNamespace(
@@ -96,8 +96,7 @@ def test_no_row_is_held_across_the_authors_wall():
     on = [Diff(4, 7, 0.1, 10.0, ours)]
     assert sws.authored_wall_release([*his, *on], planar, counts, {4, 5}) == on
     assert counts["authored_pair_withdrawn"] == 2
-    # one wall's outline carries his foot and our ground: the wall is the step
-    planar.faces = {0: band}
-    step, along = Diff(0, 3, 0.1, 20.0, ours), Diff(0, 6, 0.1, 25.0, ours)
-    assert sws.authored_wall_release([step, along], planar, counts, {0}) == [along]
-    assert sws.authored_wall_release([step], planar, counts, set()) == [step]
+    # with no ground of the pack's own (and no deck of it) a wall parts its sides all the same
+    planar.faces, planar.authored_ground = {0: band}, None
+    assert sws.authored_wall_release([*across, *kept], planar, {}) == [
+        r for r in kept if r is not kept[3]]

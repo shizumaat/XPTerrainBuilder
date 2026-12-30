@@ -32,7 +32,7 @@ from ..law.tables import is_rigid_role, role_cap, standing_levels, storey_m, way
 from ..model.constraints import Band, ConstraintSet, Diff, Linear, Pin, Source
 from ..model.planar import PlanarMap, face_edge_ids, pad_road_faces
 from ..model.platform import stage_air_vertices
-from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF, OBJECT_FLOOR_WALL_REF
+from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF, WALL_BODY_REF
 
 #: the released cap stands this far (relative) over the least grade that
 #: reaches, so the straight ramp is strictly inside it
@@ -523,7 +523,7 @@ def _his_ramps(planar: PlanarMap, level, air, cap: float
         his = [level[v] for v in vs & level.keys()]
         vs -= {v for v in vs & air.keys()
                if not his or min(his) <= air[v] <= max(his) or any(
-                   planar.faces[f].ref.startswith(OBJECT_FLOOR_WALL_REF)
+                   planar.faces[f].ref.startswith(WALL_BODY_REF)
                    for f in planar.vertices[v].incident_faces)}
         if vs & air.keys():
             yield vs, {(min(e), max(e)) for f in q for t in face_triangles(

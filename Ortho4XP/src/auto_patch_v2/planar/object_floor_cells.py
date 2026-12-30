@@ -560,19 +560,6 @@ def _lines(geom) -> list:
     return line_parts(shapely.line_merge(shapely.MultiLineString(line_parts(geom))))
 
 
-def _higher_runs(ln, rise, level: float, step: float):
-    """``(run, height)`` per stretch of the line ``ln`` along which one side
-    stands more than ``level`` over the other: ``rise`` at points of it, read
-    every ``step``; the height is the run's largest, signed as ``rise``."""
-    xy = shapely.get_coordinates(ln.segmentize(step))
-    dz = rise(xy)
-    dz = np.where(abs(dz[1:]) > abs(dz[:-1]), dz[1:], dz[:-1])
-    over = np.sign(dz) * (abs(dz) > level)
-    for r in np.split(np.arange(len(over)), np.flatnonzero(np.diff(over)) + 1):
-        if ln.length > 2.0 * _SAME_M and over[r[0]]:
-            yield shapely.LineString(xy[r[0]:r[-1] + 2]), over[r[0]] * abs(dz[r]).max()
-
-
 def lies_over(airport, g, law) -> dict[int, float]:
     """What the shift of each structure will be near: how far the survey lies over
     his heights where his ground meets it (``geom/authored_ground.ground_fit``)."""
@@ -667,29 +654,6 @@ def _climb(foot, top, z: float, rise: float) -> np.ndarray:
     p, q, r, t = np.r_[a - side, z], np.r_[b - side, z + rise], np.r_[b + side, z + rise], \
         np.r_[a + side, z]
     return np.array([[p, q, r], [p, r, t]])
-
-
-def _near(ground):
-    """``ground`` read in the box of a shape: cut once into tiles, so that a face reads
-    what lies near it (MEASURED KMRY: 445 faces, each against the whole airport's
-    pavement, 23 s; so, 2 s).  Not ``clip_by_rect``: GEOS stops on a spike of one."""
-    tiles, todo = [], [ground]
-    while todo:
-        q = todo.pop()
-        x0, y0, x1, y1 = q.bounds if not q.is_empty else (0.0,) * 4
-        if shapely.get_num_coordinates(q) <= _TILE_CORNERS:
-            tiles.append(q)
-            continue
-        x, y = ((x0 + x1) / 2.0, y1) if x1 - x0 > y1 - y0 else (x1, (y0 + y1) / 2.0)
-        todo += [areal_part(q.intersection(shapely.box(*b))) for b in (
-            (x0, y0, x, y), (x if x < x1 else x0, y if y < y1 else y0, x1, y1))]
-    tree = shapely.STRtree(tiles)
-
-    def near(q):
-        box = shapely.box(*q.bounds)
-        return areal_part(unary_union(tree.geometries[tree.query(
-            box, predicate="intersects")]).intersection(box))
-    return near
 
 
 def _floor_faces(fl: ObjectFloor, foot, parts, law) -> list:

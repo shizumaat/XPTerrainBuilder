@@ -1703,7 +1703,7 @@ def retaining_walls(airport: Airport, planar: PlanarMap) -> list[dict[str, _t.An
     2120-W3 §2): its resource, its outline (``tools/harness/drawn_roads.
     wall_rings``: the gate reads no road inside it) and the levels of its top
     and its foot (``wing_wall_joints.retaining_levels``: what its step is read from);
-    and the wall bands of the pack's authored ground, which state no level (no
+    and the walls of the models in the map, which state no level (no
     reader measures a pair across one, ``constraints/structure_wall_step.AuthorWalls``)."""
     from ..constraints.structure_wall_step import author_wall_bands
     walls = tuple(getattr(airport, "retaining_walls", ()) or ())

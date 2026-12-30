@@ -318,7 +318,7 @@ def _zoom_level(value, fallback):
 
 def write_default_preset_if_unset():
     """While the global config sets none of the preset keys, write the
-    default preset's (Sharper airports, #937; owner 2026-10-22, "what I
+    default preset's (Sharper, #937; owner 2026-10-22, "what I
     want the default to be") and return its zoom; else None.  The Mac app
     does the same (BuildModel.applyDefaultPresetIfUnset)."""
     import O4_Settings_Model as SM

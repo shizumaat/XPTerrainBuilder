@@ -203,7 +203,7 @@ _LAYOUT: list = [
          "Default X-Plane uses no orthophotos, only X-Plane's own terrain "
          "textures."),
         ("cover_airports_with_highres", "Use sharper imagery at airports?", "tile", False,
-         "Finer photos there, at graded heliports and detailed cliffs; "
+         "The same photos at a finer detail, graded heliports included; "
          "more download and disk."),
         ("cover_zl", "Which ZL should the airport imagery use?", "tile", False,
          "ZL17 is about 1 m per pixel, ZL18 about 0.6 m."),
@@ -213,6 +213,9 @@ _LAYOUT: list = [
          "How far along the approaches (ft on a 3° glide path)?", "tile", False,
          "1,000 ft is about 5.8 km; 0 = the airport only; "
          "-1 = as far as the eye resolves; -2 = half"),
+        ("steep_imagery",
+         "Use sharper imagery on steep terrain and rock features?", "tile", False,
+         "The airport imagery's ZL where detailed elevation is added; more download and disk."),
         ("sea_nodata_fill", "Repair blank spots in imagery over the sea?", "tile", False,
          "Fills the white or black rectangles some providers leave over coastal water."),
         ("color_harmonization", "Even out imagery colors across the tile?", "tile", False,
@@ -287,6 +290,9 @@ _LAYOUT: list = [
         ("approach_rings", "Add finer elevation on the approaches?", "tile", False,
          "10 m out to 10 km around each airport with high-resolution "
          "elevation, then 30 m to 20 km."),
+        ("steep_elevation",
+         "Add detailed elevation on steep terrain and rock features?", "tile", False,
+         "1 m data on cliffs and rocks, where it exists; more download, slower to load."),
         ("coastline_detail_near_m",
          "How detailed should the coastline be near airports?", "tile", False,
          "For Auto + coastline band, within 10 km of an airport."),

@@ -3,7 +3,7 @@
 ``src/O4_Settings_Presets.PRESETS`` is the table; the Mac app mirrors it in
 ``Sources/XPTerrainBuilder/SettingsPresets.swift``.  This twin requires the
 two to be equal, every preset to write the same existing keys, each preset's
-airport keys to be its Detail choice (#1985), Sharper airports to be the
+airport keys to be its Detail choice (#1985), Sharper to be the
 default preset,
 Custom to show once a key differs, and every
 GB figure on a card to equal its derivation in ``docs/presets.md``.
@@ -96,7 +96,7 @@ def test_balanced_is_the_registry_defaults_but_two():
                    name, value, str(O4_Cfg_Vars.cfg_vars[name]["default"]))}
     assert differs == {"cover_airports_with_highres", "cover_extent",
                        "approach_rings", "bathymetry_near_other_airports",
-                       "cover_approach_ft"}
+                       "cover_approach_ft", "steep_elevation"}
     assert PRESETS.zoom_value(balanced) == PRESETS.default_zoom() == 16
     fresh = PRESETS.current_values({}, PRESETS.default_zoom())
     assert PRESETS.matching_preset(fresh) is None
@@ -120,6 +120,10 @@ def test_the_owner_elevation_and_imagery():
             balanced["cover_extent"]) == ("auto", "off", "0.0")
     assert (sharper["approach_rings"], sharper["cover_extent"]) == (
         "auto", "0.0")
+    # 2026-12-30: detail on steep terrain in Sharper alone.
+    assert [(entry["steep_elevation"], entry["steep_imagery"])
+            for entry in (light, balanced, sharper)] == [
+        ("False", "False"), ("False", "False"), ("True", "True")]
     # 17:05Z: ZL18 at the airports in every preset, inside the airport
     # boundary (cover_extent 0; the #1990 approach corridors add more).
     for entry in (light, balanced, sharper):
@@ -129,10 +133,10 @@ def test_the_owner_elevation_and_imagery():
 
 
 def test_the_order_and_the_default():
-    # Owner, #937: Light on disk, Balanced, Sharper airports; the last is
+    # Owner, #937: Light on disk, Balanced, Sharper; the last is
     # the default and covers airports with ICAO codes.
     assert [p.title for p in PRESETS.PRESETS] == [
-        "Light on disk", "Balanced", "Sharper airports"]
+        "Light on disk", "Balanced", "Sharper"]
     default = PRESETS.default_preset()
     assert default.key == PRESETS.DEFAULT_PRESET == "sharper_airports"
     assert default.as_dict()["cover_airports_with_highres"] == "ICAO"

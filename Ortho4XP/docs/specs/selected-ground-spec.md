@@ -140,14 +140,15 @@ rock should get it around those cliff edges".
   underneath, moved to meet the lidar (`O4_Layer_Shore_Fill`), and is fitted like
   the rest. Holes cut where the lidar is known: off by a median 5 to 6 m, the
   sheet by 17 to 21 m.
-- Its photos are as sharp as an airport's: with `cover_airports_with_highres` on
-  for all airports or the ICAO ones, every `cover_zl` texture square that meets
-  the area is upgraded (owner, 2026-12-30: "Whatever ZL we use at airports,
+- Its photos are as sharp as an airport's: with `steep_imagery` on, every
+  `cover_zl` texture square that meets the area is upgraded (owner, 2026-12-30: "Whatever ZL we use at airports,
   should also apply where we use the higher quality elevation data"). 72 to 317
   squares at ZL18 on the tiles held then, 183 to 537 at ZL19. Leaving out the
   squares that only its margin reaches would save a tenth, and is not done.
-- Off with `approach_rings` off, a custom elevation file or a finer level for
-  the whole tile.
+- Off with `steep_elevation` off, a custom elevation file or a finer level for
+  the whole tile. The two switches are on in the Sharper preset, off in the
+  others (owner, 2026-12-30); a config from before them keeps what it had
+  (`O4_Cfg_Migrations`).
 
 ## Rock on near-vertical walls
 

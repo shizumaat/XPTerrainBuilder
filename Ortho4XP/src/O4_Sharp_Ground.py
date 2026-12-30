@@ -111,15 +111,13 @@ def _rule(tile, near):
 
 
 def _enabled(tile):
-    """The approaches' finer elevation is on, no elevation of the user's own
-    and no finer level for the whole tile."""
-    import O4_Airport_Elevation_Insets as INSETS
-
-    return (LEVEL.approach_rings_enabled(tile)
+    """The setting is on, no elevation of the user's own and no finer level
+    for the whole tile."""
+    return (getattr(tile, "steep_elevation", True)
             and not getattr(tile, "custom_dem", "")
             and LEVEL.parse_elevation_level(
                 getattr(tile, "elevation_level", "auto")) is None
-            and INSETS.insets_enabled_for_tile(tile))
+            and LEVEL.has_gdal)
 
 
 def _steep_area(z, step, degrees):
@@ -335,10 +333,12 @@ def look_cells(tile):
 
 
 def imagery_area(tile):
-    """The sharp ground in tile-relative degrees, or ``None``: its photos are
-    as sharp as an airport's (``cover_zl``)."""
+    """The sharp ground in tile-relative degrees, whose photos are as sharp
+    as an airport's (``cover_zl``); ``None`` with ``steep_imagery`` off."""
     import shapely
 
+    if not getattr(tile, "steep_imagery", False):
+        return None
     index = _read_index(tile)
     if not index.get("cells") or not _enabled(tile):
         return None

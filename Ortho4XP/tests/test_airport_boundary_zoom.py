@@ -120,8 +120,8 @@ def test_the_ortho_dico_textures_the_boundary_finest(tmp_path, monkeypatch):
 
 
 def test_the_sharp_ground_is_as_sharp_as_an_airport(tmp_path, monkeypatch):
-    """Its squares take ``cover_zl`` when the airports do, and none of one
-    airport's own photo set."""
+    """Its squares take ``cover_zl``, whatever the airports do, and none of
+    one airport's own photo set."""
     apt = tmp_path / "Data.apt"
     with open(apt, "wb") as f:
         pickle.dump({"ZZZZ": {"key_type": "icao", "boundary": BOUNDARY}}, f)
@@ -138,8 +138,11 @@ def test_the_sharp_ground_is_as_sharp_as_an_airport(tmp_path, monkeypatch):
     assert {v[2] for v in dico.values()} == {16, 18}
     assert zoom(DSF.zone_list_to_ortho_dico(
         _tile(), {"ZZZZ": {"key_type": "icao", "boundary": BOUNDARY}})) == 16
-    assert zoom(DSF.zone_list_to_ortho_dico(
-        _tile(cover_airports_with_highres="False"))) == 16
+    alone = DSF.zone_list_to_ortho_dico(
+        _tile(cover_airports_with_highres="False"))
+    assert zoom(alone) == 18
+    monkeypatch.setattr(DSF.SHARP, "imagery_area", lambda tile: None)
+    assert zoom(DSF.zone_list_to_ortho_dico(_tile())) == 16
 
 
 def test_a_zone_of_another_provider_keeps_its_own_level(tmp_path, monkeypatch):

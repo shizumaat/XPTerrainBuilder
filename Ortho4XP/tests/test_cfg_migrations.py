@@ -96,3 +96,36 @@ def test_mac_app_rereads_the_global_cfg_on_the_engine_hello():
         encoding="utf-8")
     assert jsonl.index("CFG_MIGRATIONS.migrate_global()") < jsonl.index(
         "write_obj(serialize_event(EngineHello(")
+
+
+def test_the_steep_terrain_switches_start_as_the_config_had_them(tmp_path):
+    """The cliffs came with the approach rings: on stays on, with the photos
+    of the airports; off stays off; and once only."""
+    path = _cfg(tmp_path, OWNER_KEYS)
+    MIG.migrate_global(path)
+    raw = SM._parse_cfg(path)
+    assert raw["steep_imagery"] == "True"
+    assert raw.get("steep_elevation", "True") == "True"
+    (tmp_path / "XPTerrainBuilder.cfg").write_text(
+        OWNER_KEYS, encoding="utf-8", newline="\n")
+    MIG.migrate_global(path)
+    assert "steep_imagery" not in SM._parse_cfg(path)
+
+
+def test_a_balanced_config_from_before_the_switches_stays_balanced(tmp_path):
+    values = PRESETS.cfg_values(PRESETS.preset("balanced"))
+    path = _cfg(tmp_path, "".join(
+        "%s=%s\n" % item for item in values.items()
+        if not item[0].startswith("steep_")))
+    MIG.migrate_global(path)
+    current = _current(path)
+    current[PRESETS.ZOOM_PREF] = "16"
+    assert PRESETS.matching_preset(current).key == "balanced"
+
+
+def test_a_new_user_is_never_migrated(tmp_path):
+    path = str(tmp_path / "XPTerrainBuilder.cfg")
+    MIG.migrate_global(path)
+    _cfg(tmp_path, "approach_rings=off\n")
+    MIG.migrate_global(path)
+    assert "steep_elevation" not in SM._parse_cfg(path)

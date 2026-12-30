@@ -974,7 +974,8 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
         s = Shape("pad", 1, n, ((x0, 0.0), (x1, 0.0), (x1, 20.0), (x0, 20.0)), (z,) * 4)
         return (s, 0, s.polygon)
     low, high = _steps(N(of=lambda *_k: [], outlines=None, added=(), bridge_ends=()), [
-        face(1, 0.0, 20.0, 1.0), face(2, 20.0 + gap, 30.0, 1.0 + up)], 1.0, 0.7, 0.5, [], lambda *p: p)
+        face(1, 0.0, 20.0, 1.0), face(2, 20.0 + gap, 30.0, 1.0 + up)],
+                       1.0, 0.7, 0.5, [], lambda *p: p)
     assert high.is_empty and low.is_empty is not walled
     if walled:
         assert low.area == pytest.approx(20.0, abs=1.5) and low.bounds[0] > 18.5
@@ -3165,7 +3166,7 @@ def test_a_run_of_walls_with_a_bent_one_in_it_divides_one_apron(tmp_path):
     page = Pavement("p", "concrete", ((-60.0, -60.0), (100.0, -60.0), (100.0, 90.0),
                                       (-60.0, 90.0)), ())
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(x, y))
-    got = short_of_walls(g.stood, (page,), dem, 0.5, 1.0)
+    got = short_of_walls(g.stood, (page,), dem, 0.5)
     plan = shapely.union_all([shapely.Polygon(p.outer, p.holes) for p in got])
     run = shapely.LineString([(16.0, 0.0), (39.8, 0.0), (39.8, 24.0)])
     assert plan.intersection(run).length < 0.5

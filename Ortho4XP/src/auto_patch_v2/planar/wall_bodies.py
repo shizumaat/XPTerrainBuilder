@@ -614,6 +614,9 @@ class _Levels:
         """The ground on either side of the faces at ``at``, low before and high behind (``way``),
         the survey smeared over ``back`` of each."""
         n, (i, j, x, _w) = len(at), s
+        # (the survey smears a step over twice its height, and what it rises further off is a slope)
+        rise = self.survey(at, way, back) - self.survey(at, way, -back)
+        back = np.minimum(back, 2.0 * np.clip(rise, 1.5, 8.0))
         here = (x[:, 0] < -SHEET_FROM_M) & (x[:, 1] > -REACH_M)
         z, off = self._heights(s, here & self.low[j], at, way, back, -1)
         away = np.maximum(-x[:, 1], 0.0)

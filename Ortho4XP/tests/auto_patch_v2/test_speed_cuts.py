@@ -288,3 +288,30 @@ def test_every_cut_has_its_variable():
     assert speed_cuts_off(dict.fromkeys(names, "0")) == every
     cuts.install(every)
     assert not any(cuts.on(c) for c in every) and cuts.installed() == every
+
+
+def test_an_overlay_geos_refuses_is_answered_on_the_grid(monkeypatch):
+    """One refused call failed the whole airport (KBUR, KXNX, KPDX): in the
+    scope it is asked again on the grid, counted and named; outside it raises."""
+    a, b = shapely.box(0, 0, 2, 2), shapely.box(1, 1, 3, 3)
+    real = {n: getattr(shapely, n) for n in ("union_all", "union", "intersection", "difference")}
+
+    def refusing(name):
+        def call(*args, grid_size=None, **kwargs):
+            if grid_size is None:
+                raise shapely.errors.GEOSException("TopologyException: Ring edge missing")
+            return real[name](*args, grid_size=grid_size, **kwargs)
+        return call
+    for name in real:
+        monkeypatch.setattr(shapely, name, refusing(name))
+    with pytest.raises(shapely.errors.GEOSException):
+        unary_union([a, b])
+    with geos_memo.scope():
+        assert unary_union([a, b]).area == pytest.approx(7.0)
+        assert a.union(b).area == pytest.approx(7.0)
+        assert a.intersection(b).area == pytest.approx(1.0)
+        assert a.difference(b).area == pytest.approx(3.0)
+        assert [g.area for g in shapely.intersection(np.array([a, b]), b)] == [1.0, 4.0]
+        assert geos_memo.stats()["rescued"] == 6
+        assert geos_memo.rescues()[0] == "union_all: TopologyException: Ring edge missing"
+    assert geos_memo.rescues() == []

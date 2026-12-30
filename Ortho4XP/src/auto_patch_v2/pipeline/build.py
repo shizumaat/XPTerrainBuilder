@@ -607,6 +607,8 @@ def build(icao: str, inputs: Inputs, out_dir: str | Path,
             res = _build(icao, inputs, out_dir, config, law, out, warm)
             if _geos_memo.stats():
                 _say(f"[{icao}] GEOS memo (#2206): {_geos_memo.stats()}", out)
+            for line in _geos_memo.rescues():
+                _say(f"[{icao}] WARNING: GEOS refused an overlay, asked again: {line}", out)
             return res
     finally:
         if warm is not None:

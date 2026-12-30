@@ -805,11 +805,12 @@ def _bare_steps(levels: _Levels, crossings, covered, law) -> dict[str, np.ndarra
     least = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     for g in (crossings, covered):
         shapely.prepare(g)
-    lifts, driven, ours = (np.array([getattr(s, k) for s in levels.surfaces])
-                           for k in ("lift", "road", "ours"))
+    # (a pad of ours is a floor of a model: KMSO 46.920212,-114.085131, its ramp and its hall)
+    lifts, driven = (np.array([getattr(s, k) for s in levels.surfaces]) for k in ("lift", "road"))
+    ours = np.array([s.ours and not s.pad for s in levels.surfaces])
     got: dict[str, list] = collections.defaultdict(list)
     for s, at, out, here in _edges(levels):
-        if s.ours:
+        if s.ours and not s.pad:
             continue
         z, on = levels.at(at[:, None] + np.array([0.05, 0.3])[:, None] * out[:, None])
         first = np.where(on[:, 0] >= 0, 0, 1)

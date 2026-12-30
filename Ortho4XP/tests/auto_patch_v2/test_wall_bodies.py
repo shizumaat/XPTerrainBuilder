@@ -644,13 +644,14 @@ def stand(tris, his=(), ours=(), dem=None):
 
 
 class Slope:
-    """The survey: ``low`` before y = 0, ``high`` behind, 4 m of smear either side."""
+    """The survey: ``low`` before y = 0, ``high`` behind, ``wide`` metres of smear either side."""
 
-    def __init__(self, low, high):
-        self.low, self.high = low, high
+    def __init__(self, low, high, wide=4.0):
+        self.low, self.high, self.wide = low, high, wide
 
     def z_many(self, _x, y):
-        return self.low + (self.high - self.low) * np.clip((np.asarray(y, float) + 4) / 8, 0, 1)
+        return self.low + (self.high - self.low) * np.clip(
+            (np.asarray(y, float) / self.wide + 1) / 2, 0, 1)
 
 
 YARD, BACK = shapely.box(-30, -40, 30, 0), shapely.box(-30, 0.2, 30, 40)
@@ -928,3 +929,16 @@ def test_two_levels_in_a_gap_of_a_wall_stop_the_build():
         assert steps == pytest.approx(60.0)
         assert bool(gap) == stops
     assert any("two levels in a gap" in f for f in wb.faults(wb.CutReport(open=[(0.0, 0.0)])))
+
+
+def test_a_step_off_the_survey_is_no_slope_and_no_fall():
+    """A tall building on a bank 2 m high and 28 m long is no wall, a step the survey smears over
+    8 m is (KMRY 36.584652,-121.846321).  And on a road's level 1 m under the survey
+    behind it a kerb holds nothing where the survey falls that way (KPHX 33.436118,-112.008380)."""
+    house = solid([(-30, 0), (30, 0)], 0.5, HIGH + 9.0)
+    assert stand(house, ours=[(BACK, "apron")], dem=Slope(LOW, LOW + 2.0, 14.0)) == 0.0
+    assert stand(house, ours=[(BACK, "apron")], dem=Slope(LOW, LOW + 2.0)) > 55.0
+    kerb = solid([(-30, 0), (30, 0)], 0.5, HIGH + 1.0)
+    his = [level(shapely.box(-30, -40, 30, 0), LOW)]
+    assert stand(kerb, his, dem=Slope(LOW + 1.0, LOW + 2.0)) > 55.0
+    assert stand(kerb, his, dem=Slope(LOW + 3.0, LOW + 2.0)) == 0.0

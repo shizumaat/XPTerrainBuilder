@@ -662,7 +662,8 @@ class _Levels:
         slope[k] = self._to_face(at[k], way[k], over[k], high[k])
 
         ok = np.isfinite(low) & (begins < FAR_M) & (
-            high - low >= np.where(alone, SAME_LEVEL_M, RIM_M))
+            high - low >= np.where(alone, SAME_LEVEL_M, RIM_M)) & (
+            (rise > -RIM_M) | ~(surveyed[0] | surveyed[1]))    # (no step up where the survey falls)
         seen, k = np.full(n, np.inf), np.flatnonzero(ok & (past > SMEAR_M))
         if len(k):
             seen[k] = np.max([self.survey(at[k], way[k], f * past[k])

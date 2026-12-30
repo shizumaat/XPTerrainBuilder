@@ -829,9 +829,9 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         pavements = pavements + net_pages
         taken = set(netdec.ids) | set(netdec.photos)
         gap_sheets = [g for g in gap_sheets if g.id not in taken]
-        kept = [g for g in pol_part if g.id not in taken]
-        rep.dsf_gap_sheets = len(kept)
-        rep.dsf_gap_sheet_m2 = float(sum(_sheet_area(s) for s in kept))
+        sheets = [g for g in pol_part if g.id not in taken]
+        rep.dsf_gap_sheets = len(sheets)
+        rep.dsf_gap_sheet_m2 = float(sum(_sheet_area(s) for s in sheets))
 
     # ── DEM ────────────────────────────────────────────────────────
     if inputs.elevation_root and inputs.dem_frame == "production":

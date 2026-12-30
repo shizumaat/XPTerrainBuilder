@@ -262,15 +262,23 @@ class WallBodies:
         of = planar.authored_shift or {}
         return np.array([of.get(int(g), 0.0) for g in self.group]) - self.lies
 
-    def half_way(self, planar, xy) -> np.ndarray:
-        """The level half way up the wall a point stands behind (nan: behind none that
-        holds a step): what is lower is the ground at its foot, no neighbour of the point's
-        (MEASURED KPHX 33.436010,-112.008039: a lot behind a wall drawn 0.7 m down to the
-        yard before it, round the wall's end)."""
+    def half_way(self, planar, xy, past: float = np.inf) -> np.ndarray:
+        """The level half way up the wall a point stands behind, or on ``past`` its front
+        (aircraft pavement ends at no wall; nan: behind none that holds a step): what is
+        lower is the ground at its foot, no neighbour of the point's (MEASURED
+        KPHX 33.436010,-112.008039: a lot behind a wall drawn 0.7 m down to the yard before it,
+        round the wall's end)."""
         k, d, off = self.nearest(xy)
-        on = (d < _AT_WALL_M) & (off > 0.5 * self.thick[k]) & (
+        on = (d < _AT_WALL_M) & (off > np.minimum(0.5 * self.thick[k], past)) & (
             self.high[k] - self.low[k] > 1.0)
         return np.where(on, 0.5 * (self.low[k] + self.high[k]) + self.moved(planar)[k], np.nan)
+
+    def blind_survey(self, xy, z) -> np.ndarray:
+        """Where the survey ``z`` says nothing about what stands above a wall: at the wall,
+        and behind it, as far as its step is smeared, where it reads the lower half."""
+        k, d, off = self.nearest(xy)
+        return (d < _AT_WALL_M) | ((off > 0.0) & (d < self.smear()[k])
+                                   & (z < 0.5 * (self.low + self.high)[k]))
 
     def end_bars(self, planar) -> list[shapely.LineString]:
         """A bar across the middle of each end face of the walls in the map ``planar``, in

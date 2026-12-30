@@ -142,6 +142,18 @@ def test_welded_neighbours_of_two_faces_are_one_capped_pair(law):
     assert all(r.d == pytest.approx(0.8) for r in cross)
 
 
+def test_the_ground_at_a_walls_foot_draws_no_taxiway_down(law):
+    """KPHX 33.435838,-111.992611: 5 m under the taxiway 0.3 m beside it.  A lot is still
+    capped to the ground beside it."""
+    a, xya = _rect(0, 0.0)
+    b, xyb = _rect(10, 10.3)
+    for role, n in (("cross_connector", 0), ("groundside_pavement", 2)):
+        pm = _Planar({**xya, **xyb}, [_F(1, role, "pav1", a),
+                                      _F(2, "groundside_pavement", "wall_ground:7", b)])
+        rows = pavement_cap.pavement_road_cap([], pm, law)
+        assert sum((r.a < 10) != (r.b < 10) for r in rows) == n
+
+
 def test_collar_and_two_pins_mint_nothing(law):
     ids, xy = _rect(0, 0.0)
     pm = _Planar(xy, [_F(1, "building", "b1#collar", ids)])

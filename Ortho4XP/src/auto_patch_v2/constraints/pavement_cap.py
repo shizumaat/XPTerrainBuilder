@@ -55,6 +55,7 @@ from ..law.tables import pavement_fallback_cap, pavement_roles
 from ..model.constraints import Diff, Pin, Row, Source
 from ..model.planar import (PlanarMap, is_bank_ref,
                             is_gap_ref)
+from ..model.structures import WALL_GROUND_REF
 
 __all__ = ["pavement_road_cap", "GEN", "RULING", "WELD_M", "PAD_ROLE"]
 
@@ -83,6 +84,9 @@ def pavement_road_cap(rows: _t.Sequence[Row], planar: PlanarMap, law: Law
     road_faces: set[int] = set()
     rings: list[tuple[tuple[int, ...], bool]] = []
     collar_v: set[int] = set()
+    # the ground beside a wall: the wall is the step, it draws no aircraft pavement down
+    # (MEASURED KPHX 33.435838,-111.992611: a taxiway 0.3 m from the foot of a wall 5 m high)
+    wall_v: set[int] = set()
     from ..model.platform import structure_vertices
     struct = structure_vertices(planar, law)
     # issue #143 (``roads.road_pair_side``): a pair this fallback reads off
@@ -114,6 +118,8 @@ def pavement_road_cap(rows: _t.Sequence[Row], planar: PlanarMap, law: Law
             continue
         rings.extend((c, f.role in roads) for c in cyc if len(c) >= 2)
         face_vs[f.id] = tuple(dict.fromkeys(v for c in cyc for v in c))
+        if f.ref.startswith(WALL_GROUND_REF):
+            wall_v.update(face_vs[f.id])
         if f.role == PAD_ROLE:
             pad_faces.add(f.id)
             # a pad vertex a STRUCTURE face carries (a ramp cut into the
@@ -163,6 +169,8 @@ def pavement_road_cap(rows: _t.Sequence[Row], planar: PlanarMap, law: Law
         if (a in r_low and b in r_high) or (a in r_high and b in r_low):
             return
         if a in yard_v or b in yard_v:
+            return
+        if (a in air) != (b in air) and (b if a in air else a) in wall_v:
             return
         (xa, ya), (xb, yb) = xy[a], xy[b]
         d = exact.hypot(xa - xb, ya - yb)

@@ -10,11 +10,19 @@ from __future__ import annotations
 import contextlib
 import typing as _t
 
-__all__ = ["FILL_MARK", "withheld", "no_bridge_arm"]
+__all__ = ["FILL_MARK", "fill_vertices", "withheld", "no_bridge_arm"]
 
 #: the evidence mark of the cell stage 1's map fills a withheld deck's ring with
 #: (``planar/deck_airside``; and of every cell the ring cut)
 FILL_MARK = "deck_fill"
+
+
+def fill_vertices(planar: _t.Any) -> set[int]:
+    """The vertices of ``planar``'s fills (:data:`FILL_MARK`): what lies under them
+    -- the author's ground, the survey of the trench -- is what the deck spans and
+    states no level on them."""
+    return {v for f in planar.faces.values() if FILL_MARK in f.ref
+            for ring in (f.ring, *f.holes) for v in planar.ring_vertices(ring)}
 
 #: THE NO-BRIDGE MEASUREMENT ARM (``tools/v2_solve_replay.py --no-bridge``,
 #: never a build): the full map withholds its generated decks too, so the

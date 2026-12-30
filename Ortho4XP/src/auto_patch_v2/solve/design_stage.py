@@ -22,7 +22,7 @@ from ..law import Law
 from ..law.tables import design as design_law
 from ..law.tables import level_rank, standing_levels
 from ..model.constraints import Band, ConstraintSet, Pin, Source
-from ..model.deck_withheld import FILL_MARK
+from ..model.deck_withheld import fill_vertices
 from ..model.planar import PlanarMap
 from ..model.structures import OBJECT_FLOOR_REF, OBJECT_FLOOR_WALL_REF, WALL_GROUND_REF
 from .design_roles import airside_stage_vertices, groundside_pin_rulings, ruling_head
@@ -108,8 +108,7 @@ def stage_one_entry(planar: PlanarMap, cs: ConstraintSet, law: Law,
     d = design_law(law)
     may, on_fill = ({d.level_tiers.index(t) for t in q}
                     for q in (d.stage1_level_tiers, d.stage1_fill_tiers))
-    fill = {v for f in planar.faces.values() if FILL_MARK in f.ref
-            for ring in (f.ring, *f.holes) for v in planar.ring_vertices(ring)}
+    fill = fill_vertices(planar)
     tiers: dict[tuple[str, str, bool], int] = {}
     out, off = [], set()
     for r in level_rows(cs, law):

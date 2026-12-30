@@ -2213,10 +2213,11 @@ def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
     from auto_patch_v2.constraints import generate
     from auto_patch_v2.geom.authored_ground import Shape
     from auto_patch_v2.law import Law
+    from auto_patch_v2.model.deck_withheld import FILL_MARK
     from auto_patch_v2.model.stage_one import from_full, stage_one
     from auto_patch_v2.planar.build import build as planar_build
     from auto_patch_v2.solve.design_roles import airside_stage_vertices
-    from auto_patch_v2.solve.design_stage import FILL_MARK, stage_one_entry
+    from auto_patch_v2.solve.design_stage import stage_one_entry
     law = Law.for_airport(ICAO)
     ap = _under_a_bridge(world, Shape("pad", 7, 0, _box(-4, 5, 44, 15), (50.0,) * 4,
                                       cls="level pad"))

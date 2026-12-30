@@ -17,10 +17,13 @@ import dataclasses as _dc
 import math
 import typing as _t
 
+import numpy as np
+
 from ..law import Law
 from ..law.design_schema import BEND_CLASSES
 from ..law.tables import design as design_law, role_side
 from ..model.constraints import ConstraintSet, Diff
+from ..model.deck_withheld import fill_vertices
 from ..model.mouth_back import level_pieces
 from ..model.planar import PlanarMap
 from ..model.structures import authored_floor_of
@@ -102,6 +105,17 @@ class Base:
     #: yielded_preference_rulings``, owner RULINGS 2026-10-10j): priced at
     #: ``yielded_preference``, under the taxi caps' ``law``
     yielded_pref_i: list[int] = _dc.field(default_factory=list)
+
+
+def _at_walls(planar: PlanarMap) -> set[int]:
+    """The vertices whose survey is no ground of what stands above a wall there
+    (``planar/wall_bodies.WallBodies.blind_survey``)."""
+    if planar.walls is None:
+        return set()
+    ids = [v for v, x in planar.vertices.items() if x.dem_z is not None]
+    at = [planar.vertices[v] for v in ids]
+    off = planar.walls.blind_survey([x.xy for x in at], np.array([x.dem_z for x in at], float))
+    return {v for v, o in zip(ids, off.tolist(), strict=True) if o}
 
 
 def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
@@ -570,10 +584,18 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
         cols = {int(red.col[v]) for v in f_.group if red.col[v] >= 0}
         if len(cols) < len(f_.group):                 # a member is fixed
             anchored.update(comp[c] for c in cols)
+    #    The fill of a withheld deck has no terrain of its own: the survey under it is the
+    #    trench the deck spans.  MEASURED KPHX (stage 1 at 33.435851,-111.992611): the
+    #    trench held a fill 1.6 m under its two ends, and the taxiway beside it, whose
+    #    trend starts from what stage 1 found, 0.4 m under its route
+    #    And what stands at a wall takes none from the survey there: the wall is the step,
+    #    the survey is as much the trench's (MEASURED KPHX 33.434746,-112.004334: 6.9 m
+    #    under the taxiway above it; 33.434760,-112.003169: an apron's end 0.7 m down)
+    blind = fill_vertices(planar) | (_at_walls(planar) if drop_f else set())
     by_comp: dict[int, list[int]] = {}
     for vid in range(n):
         col = int(red.col[vid])
-        if col < 0 or comp[col] in anchored:
+        if col < 0 or comp[col] in anchored or vid in blind:
             continue
         if planar.vertices[vid].dem_z is not None:
             by_comp.setdefault(comp[col], []).append(vid)
@@ -610,6 +632,7 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
     # its own profile (``road_fit``), never one plane over the whole body
     over_mouth = frozenset(v for _t, vs in level_pieces(planar) for v in vs)
     for vs, fids in _role_bodies_faced(planar, gs_roles, red, welded):
+        vs = [v for v in vs if v not in blind]
         if over_mouth and any(v in over_mouth for f in fids
                               for v in planar.ring_vertices(planar.faces[f].ring)):
             vs = [v for v in vs if v not in pref]
@@ -800,7 +823,8 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
             # 10l: a pad that fronts pavement takes its frontage's level, not
             # the ground's — its vertices leave every body's datum fit
             vs_b = [v for v in vs_b if v not in pad_follow and v not in hard_v
-                    and v not in court_v and v not in rim_v and v not in held_v]
+                    and v not in court_v and v not in rim_v and v not in held_v
+                    and v not in blind]
             zs = [float(planar.vertices[v].dem_z) for v in vs_b]
             if not zs:
                 continue

@@ -225,6 +225,30 @@ def test_his_floor_at_a_bridges_corner_never_reaches_the_first_solve(law, flat_f
     assert [who for who, _xy in s1.on_fill] == ["authored_ground.level object_floor:ag1.2"]
 
 
+@pytest.mark.parametrize("how", ["fill", "wall", ""])
+def test_the_survey_of_a_trench_is_no_ground_of_the_pavement_over_it(
+        law, flat_field, monkeypatch, how):
+    """KPHX 33.435851,-111.992611: a bridge's fill drawn 1.6 m under its ends;
+    33.434760,-112.003169: an apron's end at a wall 0.7 m down."""
+    from auto_patch_v2.solve import design_assemble as da
+    from auto_patch_v2.solve.design import airside_stage_roles
+    from auto_patch_v2.solve.design_report import DesignReport
+    fid, face = next((i, f) for i, f in flat_field.faces.items() if f.role == "apron")
+    ring = set(flat_field.ring_vertices(face.ring))
+    if how == "fill":
+        face = dc.replace(face, ref=f"{face.ref}#{FILL_MARK}:author7.0.0")
+    elif how:
+        monkeypatch.setattr(da, "_at_walls", lambda _pm: ring)
+    pm = dc.replace(flat_field, apron_trend_z={}, faces={**flat_field.faces, fid: face})
+    drop, fixed = stage_split(pm, ConstraintSet(), law)
+    got = da.assemble(pm, ConstraintSet(), law, DesignReport(method="qp"), drop=drop,
+                      fixed=fixed, stage_roles=airside_stage_roles(law))
+    on = {int(got.red.col[v]) for v in ring}
+    says = {rows.owner[r][0] for rows in (got.rows, got.body)
+            for r, c in zip(rows.r, rows.c, strict=True) if c in on}
+    assert bool(says & {"detached", "body_datum"}) == (not how)
+
+
 def test_a_solve_that_did_not_settle_says_so():
     """KPHX 2026-12-29: six solves at the round limit, pavement 140 m down, no word of it."""
     at = {0: (0.0, 0.0), 1: (10.0, 0.0), 2: (500.0, 0.0), 3: (12.0, 0.0), 4: (600.0, 0.0)}

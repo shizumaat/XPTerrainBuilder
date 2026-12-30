@@ -743,8 +743,8 @@ def _cut_at_walls(arr, walls, airport: Airport, law: Law):
                                     by_walls(airport).dem, region)
     print(f"[{airport.icao}] walls: {report.points} points on their edges, "
           f"{len(report.off_face)} over 1 cm off a face, {report.ends} ends parted, "
-          f"{report.given:.0f} m2 of ground carried to a wall, {report.cut_off:.0f} m2 of low "
-          "ground cut off from its plan now the level around it")
+          f"{report.given:.0f} m2 of ground carried to a wall, {report.steps:.0f} m of steps "
+          "between two stated levels where no model stands, left as they are")
     if (wrong := wall_bodies.faults(report)):
         raise wall_bodies.WallCutError(f"{airport.icao}: " + "; ".join(wrong),
                                        (arr.faces, walls, faces, report))

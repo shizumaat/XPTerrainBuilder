@@ -36,7 +36,6 @@ from scipy.spatial import cKDTree
 from ..geom.authored_ground import fields_of, on_triangles
 from ..geom.parts import areal_part
 from ..law.tables import role_side, storey_m
-from ..model.planar import ROAD_ROLES
 from ..model.structures import WALL_BODY_REF, WALL_GROUND_REF
 
 __all__ = ["AIRCRAFT", "CutReport", "Surface", "WallBodies", "WallCutError", "cut", "faults",
@@ -72,10 +71,6 @@ BLOCK_M = 10.0
 SHEET_FROM_M, SHEET_M = 0.05, 0.5
 #: how far an apron comes to a wall, and a contact it has with a plan of his may move there
 PAST_M = 3.0
-#: what is narrower leads nowhere (m)
-WAY_IN_M = 2.0
-#: a plan less than this under the survey is no hollow (m)
-HOLLOW_M = 2.0
 #: what is drawn narrower than this beside a wall is not what stands there (m)
 SLIVER_M = 0.2
 #: two points this near are one, a point this near a line is on it, and no triangle of the
@@ -834,15 +829,15 @@ class CutReport:
     """What the cut did, and what :func:`faults` judges."""
 
     points: int = 0             #: of the walls' edges that ground of ours stands on
+    steps: float = 0.0          #: m of the ground's own steps, no model at them (:func:`_bare_steps`)
+    open: list = _dc.field(default_factory=list)        #: of them in a gap of a wall
     shared: list = _dc.field(default_factory=list)      #: of them on a low and a high face
-    pockets: list = _dc.field(default_factory=list)     #: :func:`_pockets` that are left
     folded: int = 0
     lost: dict = _dc.field(default_factory=dict)        #: m2 a pavement that keeps all lost
     off_face: list = _dc.field(default_factory=list)    #: points over 1 cm off a wall's face
     doubles: int = 0            #: pairs of points under ``SAME_M`` apart
     ends: int = 0               #: places where the two sides were parted at a wall
     given: float = 0.0          #: m2 carried to a wall
-    cut_off: float = 0.0        #: m2 of low ground that became the level around it
     met: list = _dc.field(default_factory=list)     #: new contacts of aircraft pavement
     needles: list = _dc.field(default_factory=list)     #: triangles thinner than ``HAIR_M``
 
@@ -858,12 +853,6 @@ class _Sides:
     def on(self, faces) -> "_Sides":
         """The same of other ``faces``."""
         return _Sides(faces, self.surfaces.values(), self.walls, self.dem)
-
-    def under(self, i: int) -> float:
-        """How far the plan of the face ``i`` lies under the survey."""
-        at = np.array(self.faces[i][0].representative_point().coords)
-        surface = self.surfaces[self.faces[i][1].ref.split("#")[0]]
-        return float(self.dem.z_many(*at.T)[0] - surface.at(at)[0])
 
     def low(self, i: int, xy, k: int | None = None) -> bool:
         """Is the face ``i`` low ground at ``xy``, a point of it, of the wall nearest to it
@@ -1011,32 +1000,6 @@ def _known_contacts(faces, sides: _Sides) -> dict[tuple, _t.Any]:
     return {k: shapely.union_all(v).buffer(PAST_M) for k, v in got.items()}
 
 
-def _kept_apart(new: dict, faces: list[tuple], sides: _Sides, known: _t.Mapping[tuple, _t.Any]
-                ) -> list:
-    """Aircraft pavement and a plan of the author's touch nowhere after the walls were cut
-    where they did not before (coordinator 2026-12-29).  MEASURED KMRY 36.591119,-121.857347:
-    an apron carried past the end of a wall took the height of the yard below it, 4.1 m down,
-    and 1105 points of aircraft pavement with it.  An apron gives way with what was carried
-    over it, then the plan does.  Two :data:`HAIR_M` apart they touch too: what is thinner
-    between them does not last (KBNA 36.12235,-86.66631: a taxiway's corner through the wall
-    to 1 cm of its front).  Returned: what they give, which is the wall's."""
-    was = dict(new)
-    for _turn in range(3):                      # (what gives way can bare another edge)
-        met = _new_contacts(faces, [new.get(i, p) for i, (p, _r) in enumerate(faces)], sides,
-                            known, 2.0 * HAIR_M)
-        for (a, k), g in met.items():
-            gap = g.buffer(APART_M)
-            if a in new:
-                new[a] = areal_part(faces[a][0].intersection(new[a]).union(
-                    new[a].difference(gap)))
-            if k in new and new.get(a, faces[a][0]).dwithin(
-                    new[k].intersection(gap), 3.0 * HAIR_M):
-                new[k] = areal_part(new[k].difference(gap))
-        if not met:
-            break
-    return [was[i].difference(p) for i, p in new.items() if p is not was[i]]
-
-
 def _slopes_cut(grounds: list, walls: WallBodies) -> list:
     """The open ground behind the walls cut where the slope down to a wall's end begins,
     twice the drop before it or a third of the wall (4B): the map has its points there."""
@@ -1087,7 +1050,7 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept, last: bool = F
     # (cut again with the points put together, so nothing can fold)
     net = shapely.union_all(_on_lines(at[pair], edge, held, kept), grid_size=1e-5)
     if last:
-        net = shapely.union_all(_straightened(net, held, kept), grid_size=1e-5)
+        net = shapely.union_all(_straightened(net, edge, held, kept), grid_size=1e-5)
         net = shapely.union_all(_on_lines(np.array([
             s for c in shapely.get_parts(net) for q in (shapely.get_coordinates(c),)
             for s in np.stack([q[:-1], q[1:]], 1)]), edge, held, kept), grid_size=1e-5)
@@ -1199,12 +1162,14 @@ def _unpinched(net, body, held: set, kept):
     return net
 
 
-def _straightened(net, held: set, kept) -> list:
+def _straightened(net, edge, held: set, kept) -> list:
     """The lines of ``net`` between the places where more than two meet, without the points
     that bend them by nothing, one every :data:`STRAIGHT_M` left for the ground's own
     shape; the points ``held`` and the ``kept`` edges' own corners stay.  (Not the others on
     those edges, so none every few metres either: 0.2 m beside its corner one cost a taxiway
-    the corner in the emission, KBIL 45.801681,-108.522210.)"""
+    the corner in the emission, KBIL 45.801681,-108.522210.)  A wall's own ``edge`` has one that
+    often also where its outline has none: of a strip 0.4 m wide beside 62 m of it the map had
+    triangles 30 m long on half a metre, 7 mm thin (KPHX 33.434671,-112.004608)."""
     out, corners = [], cKDTree(shapely.get_coordinates(kept))
     for line in shapely.get_parts(shapely.line_merge(net)):
         c = shapely.get_coordinates(line)
@@ -1221,8 +1186,13 @@ def _straightened(net, held: set, kept) -> list:
                 if stays[b] or size > STRAIGHT_M and free[b] or off > HAIR_M:
                     keep.append(b)
                     a = b
-            line = shapely.LineString(c[[*keep, len(c) - 1]])
-        out.append(line)
+            c = c[[*keep, len(c) - 1]]
+        mid = shapely.points((c[:-1] + c[1:]) / 2.0)
+        n = np.where(shapely.dwithin(edge, mid, 1e-4) & ~shapely.dwithin(kept, mid, 1e-4),
+                     np.ceil(np.hypot(*np.diff(c, axis=0).T) / STRAIGHT_M), 1).astype(int)
+        out.append(shapely.LineString(np.concatenate([*(
+            np.linspace(a, b, k, endpoint=False) for a, b, k in zip(c, c[1:], n, strict=False)),
+            c[-1:]])))
     return out
 
 
@@ -1289,133 +1259,6 @@ def _shared(faces, sides: _Sides, near: _t.Iterable[int], body) -> list[tuple]:
         # (two pieces of aircraft pavement are one: no wall gives it a height)
         if low and high and any(faces[i][1].role not in _KEEPS for i in low + high):
             out.append((tuple(p), low, high))
-    return out
-
-
-def _pockets(faces, sides: _Sides) -> dict[int, int]:
-    """``{pocket: the floor it opens to (-1: walls all round it)}``: a mapped road or ground
-    of ours under :data:`THICK_M` wide that walls closed in on a floor of the author's at
-    another level.  A road ends at the wall: what is left of it before the wall is the floor
-    there (KMRY 36.586735,-121.850245: the end of a road, 5 m down into a terminal's pit)."""
-    met: dict[int, dict[int, float]] = {
-        i: {} for i, (p, r) in enumerate(faces) if r.role != _WALL_ROLE and r.role not in AIRCRAFT
-        and r.ref.split("#")[0] not in sides.surfaces and p.buffer(-0.5 * THICK_M).is_empty}
-    if not met:
-        return {}
-    polys = [p for p, _r in faces]
-    mine = [*met]
-    for a, j in shapely.STRtree(polys).query([polys[i] for i in mine], "touches").T.tolist():
-        if (size := polys[mine[a]].intersection(polys[j]).length) > SAME_M:
-            met[mine[a]][j] = size
-    out = {}
-    for i, by in met.items():
-        wall = sum(size for j, size in by.items() if faces[j][1].role == _WALL_ROLE)
-        floor = {j: size for j, size in by.items() if (s := sides.surfaces.get(
-            faces[j][1].ref.split("#")[0])) and faces[j][1].role not in AIRCRAFT}
-        if not wall or wall + sum(floor.values()) < polys[i].length - SLIVER_M:
-            continue
-        if not floor:
-            out[i] = -1
-            continue
-        j = max(floor, key=floor.get)
-        at = np.array(polys[i].intersection(polys[j]).representative_point().coords)
-        if abs(float(sides.dem.z_many(*at.T)[0] - sides.surfaces[
-                faces[j][1].ref.split("#")[0]].at(at)[0])) > SAME_LEVEL_M:
-            out[i] = j
-    return out
-
-
-def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plain: int
-             ) -> dict[int, int]:
-    """``{piece: the key of what it becomes}``: low ground that walls, ramps or high ground cut
-    off from the rest of its plan, that the author did not draw and that no street and no floor
-    of a model leads to, is the level around it (KPHX 33.436031,-112.007249: the yard's floor
-    ran on under a ramp and came out as a notch 4 m deep between ramp and wall).  It never
-    becomes aircraft pavement (KPHX 33.436319,-111.994389: an apron came to the author's pad
-    there, a contact that moved the whole complex 0.23 m): with nothing else beside it,
-    ``plain`` ground (its key).  ``got``: ``(key, polygon)``; ``beside``: the faces of the
-    map round them."""
-    every = [*((p, regions[k]) for k, p in got), *beside]
-    sides = sides.on(every)
-    plan = [sides.surfaces.get(r.ref.split("#")[0]) for _p, r in every]
-    edges: dict[tuple, list] = collections.defaultdict(list)
-    for i, (p, _r) in enumerate(every):
-        for ring in _rings(p):
-            c = list(ring.coords)
-            for a, b in zip(c[:-1], c[1:], strict=True):
-                edges[(a, b) if a < b else (b, a)].append(i)
-    wall = [r.role == _WALL_ROLE for _p, r in every]
-    floor = [s is not None and not s.pad and not s.meets for s in plan]
-    ramp = [f and np.ptp(s.faces[..., 2]) >= SAME_LEVEL_M for f, s in zip(floor, plan, strict=True)]
-    slot = [s is not None and not f and p.buffer(-0.5 * THICK_M).is_empty
-            for (p, _r), s, f in zip(every, plan, floor, strict=True)]
-    met: dict[tuple, float] = collections.defaultdict(float)
-    joined: dict[tuple, float] = collections.defaultdict(float)
-    for (a, b), on in edges.items():
-        if len(on) != 2:
-            continue
-        i, j = sorted(on)
-        size = float(np.hypot(b[0] - a[0], b[1] - a[1]))
-        met[i, j] += size
-        # (a slot along a ramp is not driven into from it)
-        if wall[i] or wall[j] or plan[i] is None and plan[j] is None \
-                or slot[i] and ramp[j] or slot[j] and ramp[i]:
-            continue
-        at = np.array([[(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]])
-        if plan[i] is not None and plan[j] is not None:
-            same = abs(float(plan[i].at(at)[0] - plan[j].at(at)[0])) < SAME_LEVEL_M
-        else:
-            same = sides.low(i if plan[i] is None else j, at[0])
-        if same:
-            joined[i, j] += size
-    # (nor is a way in narrower than a car: KPHX 33.435986,-112.006522, a hollow between a ramp
-    # and its wall, 1.6 m wide where it left the yard.  What he drew is no hollow of ours:
-    # KMRY 36.591100,-121.857337, his 1.6 m between two walls)
-    ours = [s is not None and s.ours and not s.pad for s in plan]
-    pairs = np.array([k for k, size in joined.items() if size > (
-        WAY_IN_M if ours[k[0]] or ours[k[1]] else 0.4)], int).reshape(-1, 2)
-    _n, part = connected_components(coo_matrix(
-        (np.ones(len(pairs)), tuple(pairs.T)), shape=(len(every),) * 2), directed=False)
-    area = np.bincount(part, [p.area for p, _r in every])
-    # (road level is drawn by us round what stands there: all of a structure's is one plan)
-    # (what he drew keeps his height, but for a sliver beside a wall.  MEASURED KMRY
-    # 36.582273,-121.832921: his terraces between the walls of a tunnel's mouth, 3000 m2, came
-    # 25 m up to the plateau behind them, and the road below with them)
-    his = [s is not None and not s.ours and not t for s, t in zip(plan, slot, strict=True)]
-    name = [s and (("ours", s.structure) if o else s.ref)
-            for s, o in zip(plan, ours, strict=True)]
-    most: dict[_t.Any, float] = collections.defaultdict(float)
-    for i, s in enumerate(plan):
-        if s is not None:
-            most[name[i]] = max(most[name[i]], area[part[i]])
-    out: dict[int, int] = {}
-    for c in np.unique([part[i] for i, s in enumerate(plan) if s is not None and not s.road
-                        and area[part[i]] < most[name[i]] - 1e-6]):
-        mine = set(np.flatnonzero(part == c).tolist())
-        if max(mine) >= len(got) or not all(ours[i] for i in mine) and any(
-                floor[i] or his[i] or plan[i] is None and every[i][1].role in ROAD_ROLES
-                for i in mine):
-            continue
-        round_: dict[int, float] = collections.defaultdict(float)
-        alone = -1 if all(slot[i] for i in mine) else None
-        # (nor does it bring a plan of his to the pavement: KPHX 33.436337,-111.997792)
-        air = sum(size for (i, j), size in met.items() if (i in mine) != (j in mine)
-                  and every[j if i in mine else i][1].role in AIRCRAFT)
-        # (and what aircraft pavement leads to at its level is no hollow: KPHX
-        # 33.436310,-111.995744, a model's floor in an apron, 1.3 m under the survey, became
-        # the road beside it, and the apron rose 1 m)
-        if air > WAY_IN_M and all(plan[i] is None or sides.under(i) < HOLLOW_M for i in mine):
-            continue
-        for (i, j), size in met.items():
-            if (i in mine) != (j in mine):
-                k = j if i in mine else i
-                if every[k][1].role in AIRCRAFT:
-                    alone = plain
-                elif k < len(got) and got[k][0] >= 0 and not (air and plan[k] is not None):
-                    round_[got[k][0]] += size
-        to = max(round_, key=round_.get) if round_ else alone
-        if to is not None:
-            out.update(dict.fromkeys(mine, to))
     return out
 
 
@@ -1493,11 +1336,7 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     # every face loses the walls and what is carried over it, and has what it carries
     touched = shapely.union_all([body, *carried.values(), *bare])
     near = np.unique(shapely.STRtree(polys).query(touched, predicate="dwithin", distance=1e-3))
-    # (and the road level we drew, which what came to a wall may have closed in: KPHX
-    # 33.434768,-111.996905, 225 m2 of it in a ring of the author's, 6 m down)
-    ours = [i for i in shapely.STRtree(polys).query(touched, predicate="dwithin", distance=NEAR_M)
-            if (s := sides.surfaces.get(faces[i][1].ref.split("#")[0])) and s.ours and not s.pad]
-    near = sorted({*near.tolist(), *carried, *ours})
+    near = sorted({*near.tolist(), *carried})
     moved = _union(carried.values())
     given, taken, new = shapely.union_all([moved, body]), shapely.union_all([body, keeps]), {}
     for i in near:
@@ -1510,9 +1349,6 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
         if i in carried:
             p = shapely.union_all([p, carried[i].difference(taken)])
         new[i] = areal_part(p)
-    known = _known_contacts(faces, sides)
-    if (gaps := _kept_apart(new, faces, sides, known)):
-        body = areal_part(shapely.union_all([body, *gaps]).difference(keeps))
     others = shapely.union_all([body, moved, *polys[near]])
     grounds = _slopes_cut([q for b in bare for q in _parts(areal_part(b.difference(others)).buffer(
         -0.4, join_style="mitre").buffer(0.4, join_style="mitre"), 2.0)], walls)
@@ -1522,8 +1358,6 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     for n, g in enumerate(grounds, first):
         new[n] = areal_part(g.difference(others))
         regions[n] = region_of(_OPEN_ROLE, f"{WALL_GROUND_REF}{n - first}", new[n])
-    plain = first + len(grounds)
-    regions[plain] = region_of(_OPEN_ROLE, f"{WALL_GROUND_REF}{len(grounds)}", None)
     rest = [f for i, f in enumerate(faces) if i not in new]
     ring = np.unique(shapely.STRtree([p for p, _r in rest]).query(
         list(new.values()), predicate="dwithin", distance=1e-6)[1])
@@ -1532,21 +1366,11 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     last = False
     for _turn in range(ROUNDS):
         got = _noded(new, body, held, kept, last)
-        off = {} if last else _cut_off(got, regions, [rest[i] for i in ring], sides, plain)
-        # (of two plans that would take each other's pieces one does: they swapped for ever)
-        trade = {(got[n][0], k) for n, k in off.items()}
-        off = {n: k for n, k in off.items() if (k, got[n][0]) not in trade or k < got[n][0]}
-        if not last:
-            off |= {n: -1 if k < 0 else got[k][0] for n, k in _pockets(
-                [(p, regions[k]) for k, p in got], sides).items() if n not in off}
-        if off:
-            report.cut_off += sum(got[n][1].area for n in off)
-            got = [(off.get(n, k), p) for n, (k, p) in enumerate(got)]
         here = [(p, regions[k]) for k, p in got]
         lose, wedges = _parted_ends(here, sides.on(here),
                                     list(range(len(here))), walls.plan)
         # (the points it no longer needs go last, which can put one on both sides again)
-        if not (wedges or off):
+        if not wedges:
             if last:
                 break
             last = True
@@ -1564,7 +1388,8 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
         here = [(p, regions[k]) for k, p in _noded(new, body, held, kept, last=True)]
     out = [*rest, *here]
     report.met = [(out[a][1].ref, out[k][1].ref, g.representative_point().coords[0])
-                  for (a, k), g in _new_contacts(out, [p for p, _r in out], sides, known).items()]
+                  for (a, k), g in _new_contacts(out, [p for p, _r in out], sides,
+                                                 _known_contacts(faces, sides)).items()]
     _judge(report, faces, out, here, near, walls, sides.on(here), body)
     return out, report
 
@@ -1589,12 +1414,41 @@ def _thin(polys: _t.Iterable) -> tuple[np.ndarray, np.ndarray]:
     return thin[thin < HAIR_M], c[thin < HAIR_M]
 
 
+def _bare_steps(faces, sides: _Sides, walls: WallBodies) -> tuple[float, list]:
+    """``(metres, where in a gap of a wall)`` of the edges of the map with a level of the ground on
+    either side, a step apart: no model stands there, so no wall is cut there and the ground steps
+    as it is stated.  Between two ends of one wall its two sides may not meet (KMSO
+    46.919961,-114.084870: 3 m of a ramp's floor 3.3 m up)."""
+    at: dict[tuple, list[float]] = collections.defaultdict(list)
+    for p, r in faces:
+        if s := sides.surfaces.get(r.ref.split("#")[0]):
+            for ring in _rings(p):
+                c = np.asarray(ring.coords)
+                ends = zip(map(tuple, c[:-1].tolist()), map(tuple, c[1:].tolist()), strict=True)
+                for e, z in zip(ends, s.at((c[:-1] + c[1:]) / 2.0).tolist(), strict=True):
+                    at[min(e), max(e)].append(z)
+    step = np.array([e for e, z in at.items() if len(z) > 1 and max(z) - min(z) > RIM_M]
+                    ).reshape(-1, 2, 2)
+    mid, k = (walls.front + walls.back) / 2.0, np.flatnonzero(walls.ends)
+    i, j = k[cKDTree(mid[k]).query_pairs(BLOCK_M, output_type="ndarray").reshape(-1, 2)].T
+    d = mid[j] - mid[i]
+    one = (np.einsum("ij,ij->i", walls.toward[i], walls.toward[j]) > 0.94) & (
+        np.abs(np.einsum("ij,ij->i", d, walls.toward[i])) < SHEET_M) & (
+        np.abs(walls.low[i] - walls.low[j]) < SAME_LEVEL_M) & (
+        np.abs(walls.high[i] - walls.high[j]) < SAME_LEVEL_M) & (
+        cKDTree(mid).query((mid[i] + mid[j]) / 2.0)[0] > SHEET_M)
+    gaps = shapely.linestrings(np.stack([mid[i[one]], mid[j[one]]], 1))
+    here = step.mean(1)
+    gap = [tuple(q) for q in here.tolist() if shapely.dwithin(gaps, shapely.Point(q), SHEET_M).any()]
+    return float(np.hypot(*(step[:, 1] - step[:, 0]).T).sum()), gap
+
+
 def _judge(report: CutReport, faces, out, here, near, walls: WallBodies, sides: _Sides,
            body) -> None:
     """The figures of ``report`` off the finished cut."""
     report.shared = [p for p, _l, _h in _shared(here, sides, range(len(here)), walls.plan)]
     grounds = [p for p, r in here if r.role != _WALL_ROLE]
-    report.pockets = [here[i][0].representative_point().coords[0] for i in _pockets(here, sides)]
+    report.steps, report.open = _bare_steps(out, sides, walls)
     report.doubles = _doubles(p for p, _r in out) - _doubles(p for p, _r in faces)
     report.needles = _needles(grounds)
     report.folded = sum(not p.is_valid for p, _r in here) + int(
@@ -1622,9 +1476,9 @@ def faults(report: CutReport) -> list[str]:
     if report.shared:
         out.append(f"{len(report.shared)} point(s) on both sides of a wall, first at "
                    f"{report.shared[0]}")
-    if report.pockets:
-        out.append(f"{len(report.pockets)} end(s) of a road left before a wall at the level "
-                   f"behind it, first at {report.pockets[0]}")
+    if report.open:
+        out.append(f"{len(report.open)} edge(s) of the map at two levels in a gap of a wall, first "
+                   f"at {report.open[0]}")
     if report.doubles > 0:
         out.append(f"{report.doubles} point(s) of the map doubled at a wall")
     if report.folded:

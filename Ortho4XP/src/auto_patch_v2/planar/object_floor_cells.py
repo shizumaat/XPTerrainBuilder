@@ -30,6 +30,7 @@ pavement like every structure (the knife), never the runway family.
 """
 from __future__ import annotations
 
+import collections
 import dataclasses as _dc
 import typing as _t
 
@@ -238,6 +239,10 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     walls = _walls(airport, faces, surfaces, [(p, c.role) for p, c in zip(polys, cells, strict=True)
                                               if not is_rigid_role(law, c.role)],
                    his, lies, law, notes)
+    if walls is not None:
+        plans = _to_the_walls(plans, walls.bodies, g)
+        own = unary_union([q for _s, _k, q in plans])
+        walls = Walls(walls.bodies, _surfaces(g, plans, through, below[0], lies))
     shared = unary_union([s.line.buffer(_SAME_M, cap_style="flat") for s in g.of("contact")])
     ways = [(p if deriving() else p.difference(decks), c)
             for p, c in zip(polys, cells, strict=True)
@@ -341,6 +346,22 @@ def _walls(airport, faces, surfaces, cells, his, lies, law, notes: list[str]) ->
     long = bodies.lengths()
     notes.append(f"walls: {len(long)} of the models, {sum(long.values()):.0f} m")
     return Walls(bodies, surfaces)
+
+
+def _to_the_walls(plans: list[tuple], walls: WallBodies, g) -> list[tuple]:
+    """``plans`` with each level we inferred under a road ended at the front of the walls whose
+    foot it is: from there to where their high ground begins it is none (MEASURED KPHX
+    33.436195,-111.999002: 700 m2 of the street's level under a terrace)."""
+    behind = unary_union(walls.bands(0.0, walls.thick + walls.past)[0])
+    out, count = [], collections.Counter()
+    for s, k, q in plans:
+        if s.n not in g.added or s.n not in g.roads:
+            out.append((s, k, q))
+            continue
+        for part in _parts(q.difference(behind)):
+            out.append((s, count[s.n], part))
+            count[s.n] += 1
+    return out
 
 
 def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str], to_ll

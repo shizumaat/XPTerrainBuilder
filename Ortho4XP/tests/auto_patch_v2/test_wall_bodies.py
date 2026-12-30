@@ -13,6 +13,7 @@ from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import pavement_roles, road_family_roles
 from auto_patch_v2.model.structures import WALL_BODY_REF, WALL_GROUND_REF
 from auto_patch_v2.planar import wall_bodies as wb
+from auto_patch_v2.planar.object_floor_cells import _to_the_walls
 
 LAW = Law.for_airport("ZZZZ")
 LOW, HIGH = 695.0, 700.0
@@ -172,6 +173,21 @@ def test_road_level_ends_at_a_closed_wall_a_road_is_mapped_through(ours):
     behind = low.intersection(shapely.box(-30, 0.6, 30, 40)).area
     assert behind < 1.0 if ours else behind > 100.0
     assert not ours or wb.faults(report) == []
+
+
+def test_a_level_of_ours_under_a_road_ends_at_the_front_of_the_wall():
+    """The street's level runs 10 m on under a terrace: what we inferred ends at the wall it is
+    the foot of, what the author drew stays (KPHX 33.436195,-111.999002)."""
+    walls, _out, _report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH), [lot(STRAIGHT, 10.0)])
+    level = shapely.box(-30, -40, 30, 10)
+    his, ours = types.SimpleNamespace(n=1), types.SimpleNamespace(n=2)
+    g = types.SimpleNamespace(added=frozenset({2}), roads=frozenset({2}))
+    (s, _k, kept), *cut = _to_the_walls([(his, 0, level), (ours, 0, level)], walls, g)
+    assert (s, kept) == (his, level)
+    assert cut and all(s is ours for s, _k, _q in cut)
+    assert len({k for _s, k, _q in cut}) == len(cut)
+    assert not shapely.union_all([q for _s, _k, q in cut]).intersection(
+        shapely.box(-28, 0.01, 28, 0.6)).area > 0.1
 
 
 def test_the_survey_is_read_past_what_it_smears_at_a_wall():

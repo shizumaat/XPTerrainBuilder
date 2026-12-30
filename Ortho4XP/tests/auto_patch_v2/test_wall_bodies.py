@@ -1019,6 +1019,20 @@ def test_a_step_under_a_metre_off_the_survey_needs_a_wall_that_ends_at_it():
     assert stand(fence, his, lot, dem=Grows(LOW, LOW)) > 55.0
 
 
+def test_low_ground_off_the_survey_needs_a_rise_of_the_survey_at_the_wall():
+    """KPHX 33.440986,-112.037722: his ground 5 m behind a pier, the bank 6 m before it.  Right
+    behind the wall his ground is enough (33.436458,-111.987890: 5 m, the survey rises 1 m)."""
+    class Before(Slope):
+        def z_many(self, x, y):
+            return super().z_many(x, np.asarray(y, float) + 8.0)
+
+    pier = solid([(-30, 0), (30, 0)], 0.5, HIGH)
+    far, near = ([level(shapely.box(-30, y, 30, 40), LOW + 3.0)] for y in (5.0, 0.5))
+    assert stand(pier, far, dem=Before(LOW, LOW + 2.2)) == 0.0
+    assert stand(pier, far, dem=Slope(LOW, LOW + 2.2)) > 55.0
+    assert stand(pier, near, dem=Slope(LOW, LOW + 1.2)) > 55.0
+
+
 def test_a_hump_of_the_survey_as_wide_as_a_track_is_no_high_ground():
     """The survey has the elevated track itself in it, 8 m wide and gone behind it (KPHX
     33.438207,-111.986224)."""

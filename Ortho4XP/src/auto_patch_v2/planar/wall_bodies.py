@@ -633,7 +633,9 @@ class _Levels:
         smears: what it rises further off is a slope."""
         n, (i, j, x, _w) = len(at), s
         rise = self.survey(at, way, back) - self.survey(at, way, -back)
-        back = back if wide else np.minimum(back, 2.0 * np.clip(rise, 1.5, 8.0))
+        if not wide:
+            back = np.minimum(back, 2.0 * np.clip(rise, 1.5, 8.0))
+            rise = self.survey(at, way, back) - self.survey(at, way, -back)
         here = (x[:, 0] < -SHEET_FROM_M) & (x[:, 1] > -REACH_M)
         z, off = self._heights(s, here & self.low[j], at, way, back, -1)
         away = np.maximum(-x[:, 1], 0.0)
@@ -682,7 +684,11 @@ class _Levels:
 
         ok = np.isfinite(low) & (begins < FAR_M) & (
             high - low >= np.where(alone, SAME_LEVEL_M, RIM_M)) & (
-            (rise > -RIM_M) | ~surveyed[0])   # (no step up off the survey where that falls)
+            wide | ~surveyed[0] | (rise >= (high - low) / 2.0)
+            | ~surveyed[1] & (begins <= APART_AT_M) & (rise >= RIM_M))
+        # (low ground off the survey: the survey has half of the step, or the high ground is stated
+        # right behind and the survey rises at all.  KPHX 33.440986,-112.037722: a pier 6 m behind
+        # the top of a bank)
         # (nor on a hump of the survey no wider than the track or the deck that made it)
         ok &= ~surveyed[1] | (self.survey(at, way, np.full(n, 2.0 * REACH_M)) >= (low + high) / 2.0)
         seen, k = np.full(n, np.inf), np.flatnonzero(ok & (past > SMEAR_M))

@@ -129,3 +129,37 @@ def test_a_photo_with_no_band_rule_is_not_taken_whole():
     dec, taken = NP.decide(pav, pages, nodes, edges, 0.5, (), 10.0,
                            photos=lambda: {"p/H4.pol"})
     assert taken == () and dec.photos == ("dsf:gapsheet3",)
+
+
+def test_a_pack_whose_ground_pages_are_its_pavement_loads_with_records(tmp_path):
+    """SBRJ, KBNA and KRDU stopped in the load ("'list' object is not callable"): the pages
+    left as sheets went by the name of the ``kept`` the load derives its records through."""
+    import shutil
+
+    import authored_world as AW
+    from auto_patch_v2.airport.load import Inputs, load_with_report
+    law = load_default()
+    apt = (AW.FIX / "Earth nav data" / "apt.dat").read_text(encoding="utf-8").splitlines()
+    pack = AW.pack(tmp_path, None, "\n".join(
+        ln for ln in apt if ln.split(" ")[0] not in ("110", "111", "113")) + "\n")
+    AW.models(pack)
+    (pack / "ground.pol").write_text(
+        "A\n850\nDRAPED_POLYGON\n\nTEXTURE g.png\nSCALE 10 10\nSURFACE concrete\n",
+        encoding="utf-8", newline="\n")
+    ring = ((19.9980, 10.0009), (20.0056, 10.0009), (20.0056, 10.0026), (19.9980, 10.0026))
+    dump = tmp_path / "dump"
+    shutil.copyfile(AW.FIX / "+10+020.dsf.fixture.text", dump)
+    with open(dump, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write("POLYGON_DEF ground.pol\nBEGIN_POLYGON 0 0 2\nBEGIN_WINDING\n" + "".join(
+            f"POLYGON_POINT {x} {y}\n" for x, y in ring) + "END_WINDING\nEND_POLYGON\n")
+    asked = []
+
+    def kept(stage, _pack, dem, inputs, fn):
+        asked.append((stage, len(inputs()) > 0))
+        return fn(law, dem)
+    airport, rep = load_with_report(AW.ICAO, Inputs(
+        xplane_root=str(tmp_path), cifp_dir=str(tmp_path / "cifp"), osm_root=str(tmp_path),
+        elevation_root="", mod_cache_root=str(tmp_path / "mod"), dem_frame="authored",
+        dsf_dump_path={(10, 20): str(dump)}), law, kept=kept)
+    assert asked == [("authored_ground", True)]
+    assert any(p.id.startswith("dsf:netpage") for p in airport.pavements), rep.network_pages_line

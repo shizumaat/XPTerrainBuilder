@@ -1,6 +1,5 @@
 """The walls of the models and the map cut along them (``planar/wall_bodies``): Noah's rules
 of 2026-12-29/30, each on a pit with one wall, in seconds."""
-import dataclasses
 import types
 
 import numpy as np
@@ -498,15 +497,16 @@ def test_a_wall_beside_a_ramp_is_one_where_the_two_levels_cross():
     assert walls.drawn.all() and np.diff(x).max() < 1.0 and x[0] < -28 and x[-1] > 28
 
 
-def test_low_apron_between_two_walls_is_no_apron():
-    """KMRY 36.591884,-121.856893: an apron drawn past two walls kept its kind 3.7 m down."""
+def test_an_apron_is_as_drawn_and_ends_at_the_wall_it_comes_to():
+    """No wall work takes aircraft pavement (master 2026-12-30): of two walls the one at its
+    edge is the step, none stands in the midst of it."""
     second = solid([(-30, -4), (30, -4)], 0.4, HIGH + 1.0)
     apron = ("apron", "stand", shapely.box(-30, -3.4, 30, 40))
-    _w, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.4, HIGH + 1.0) + second, [apron],
-                             edge=[(-30, -4), (30, -4)])
-    assert wb.faults(report) == []
+    walls, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.4, HIGH + 1.0) + second, [apron],
+                                edge=[(-30, -4), (30, -4)])
+    assert wb.faults(report) == [] and walls.front[:, 1].max() < -3.5
     stand = shapely.union_all([p for p, r in faces if r.role == "apron"])
-    assert stand.bounds[1] > -0.01 and stand.area > 2300.0
+    assert stand.bounds[1] == pytest.approx(-3.6, abs=0.05) and stand.area > 2590.0
 
 
 def test_road_level_left_beside_an_apron_is_plain_ground():

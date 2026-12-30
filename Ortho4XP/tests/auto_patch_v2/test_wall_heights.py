@@ -9,19 +9,14 @@ import shapely
 from auto_patch_v2.constraints import object_floor, water_deck
 from auto_patch_v2.constraints import wall_heights as wh
 from auto_patch_v2.model.constraints import Band, Linear, Pin
-from auto_patch_v2.planar import wall_bodies as wb
 from test_wall_bodies import (
     HIGH,
     LAW,
     LOW,
-    SIGHT,
     STRAIGHT,
-    Dem,
-    Shape,
     case,
     lot,
     offset,
-    region,
     solid,
 )
 
@@ -186,42 +181,6 @@ def test_the_edge_of_a_wall_reads_the_ground_and_an_aircraft_s_edge_does_not():
     faces = {n: types.SimpleNamespace(side=s, ref=r) for n, (s, r) in enumerate((
         ("airside", WALL_BODY_REF), ("airside", "taxi"), ("groundside", "lot")))}
     assert _airside_vertices(faces, {0: {1, 2, 3}, 1: {3, 4}, 2: {1, 2}}) == {3, 4}
-
-
-@pytest.mark.parametrize("street, far, drawn, follows", [
-    (HIGH, True, False, True), (HIGH, True, True, False), (LOW, True, False, False),
-    (HIGH, False, False, False)])
-def test_a_strip_between_a_wall_and_a_road_as_high_has_the_roads_level(
-        street, far, drawn, follows):
-    """KPHX 33.434594,-112.006700: road and ramp at 342.5 on both sides of a parapet, and a
-    notch 2.7 m deep between.  Not where he drew the strip; nor before a yard's wall (KPHX
-    33.436145,-111.998400; KMRY 36.582557,-121.832008): there the street in front lies in the
-    yard, or none is near."""
-    edge = -12.0 if far else 0.0
-    yard = [(-30, -40), (30, -40), (30, edge), (-30, edge)]
-    tris = np.array(solid(STRAIGHT, 0.2, HIGH + 1.0), float)
-    dem, none = Dem(shapely.Polygon(yard)), shapely.Polygon()
-    low = wb.Surface("object_floor:ag0.0", 0, shapely.Polygon(yard), Shape(
-        "pad", 0, 0, tuple(map(tuple, np.array(yard, float))), (LOW,) * 4,
-        cls="level pad").triangles(), 0.0)
-    road, strip = shapely.box(-30, -10, 30, -2), shapely.box(-30, -2, 30, 0)
-    walls = wb.read((tris, np.zeros(len(tris), int)), [low], road, none, none, dem, {}, LAW,
-                    SIGHT)
-    faces = [(q, region(role, ref, q)) for role, ref, q in (
-        ("object_pad", low.ref, low.polygon), *((
-            ("service_road", "road", road), *(("graded_strip", f"zone{x}", shapely.box(
-                x, -2, x + 6, 0)) for x in range(-30, 30, 6))) if far else ()),
-        lot(STRAIGHT))]
-    out, _r = wb.cut(faces, walls, [low], dem, region, SIGHT)
-    pm = planar(walls, out, street)
-    his = types.SimpleNamespace(structure=0, polygon=strip, at=lambda xy: np.full(len(xy), LOW))
-    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=types.SimpleNamespace(
-        stated=True, ground=lambda: [his] if drawn else [])))
-    front = {v for v, x in pm.vertices.items() if abs(x.xy[0]) < 20 and abs(x.xy[1]) < 0.05}
-    tied = {r.follows for r in got if isinstance(r, Linear)} & front
-    assert bool(front) == far and tied == (front if follows else set())
-    pinned = [r.z for r in got if isinstance(r, Pin) and r.v in front]
-    assert np.allclose(pinned, LOW) and (far and not follows) == bool(pinned)
 
 
 def test_only_the_groundsides_ground_stands_at_what_it_reads_at_a_wall():

@@ -66,6 +66,7 @@ from .deck_carve import end_walls
 from .floor_decks import floor_decks
 from .structure_approach import approach
 from .wall_bodies import (
+    RIM_M,
     Surface,
     WallBodies,
     read,
@@ -240,7 +241,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
                                               if not is_rigid_role(law, c.role)],
                    his, lies, law, notes)
     if walls is not None:
-        plans = _to_the_walls(plans, walls.bodies, g)
+        plans = _to_the_walls(plans, walls.bodies, lies)
         own = unary_union([q for _s, _k, q in plans])
         walls = Walls(walls.bodies, _surfaces(g, plans, through, below[0], lies))
     shared = unary_union([s.line.buffer(_SAME_M, cap_style="flat") for s in g.of("contact")])
@@ -348,17 +349,23 @@ def _walls(airport, faces, surfaces, cells, his, lies, law, notes: list[str]) ->
     return Walls(bodies, surfaces)
 
 
-def _to_the_walls(plans: list[tuple], walls: WallBodies, g) -> list[tuple]:
-    """``plans`` with each level we inferred under a road ended at the front of the walls whose
-    foot it is: from there to where their high ground begins it is none (MEASURED KPHX
-    33.436195,-111.999002: 700 m2 of the street's level under a terrace)."""
-    behind = unary_union(walls.bands(0.0, walls.thick + walls.past)[0])
+def _to_the_walls(plans: list[tuple], walls: WallBodies, lies: dict[int, float]) -> list[tuple]:
+    """``plans`` with each low level ended at the front of the walls whose foot it is, whoever
+    drew it: from there to where their high ground begins the ground is what else lies there
+    (MEASURED KPHX 33.436195,-111.999002: 700 m2 of the street's level under a terrace;
+    33.435701,-112.024634: his own floor 1.3 m on past a wall).  A level that starts again
+    behind the high ground is another pit and stays."""
+    quads, on = walls.bands(0.0, walls.thick + walls.past)
+    tree, low = shapely.STRtree(quads), walls.low[on].mean(1)
     out, count = [], collections.Counter()
     for s, k, q in plans:
-        if s.n not in g.added or s.n not in g.roads:
+        near = tree.query(q, predicate="intersects")
+        at = shapely.get_coordinates(shapely.point_on_surface(quads[near]))
+        mine = near[np.abs(s.at(at) + lies.get(s.structure, 0.0) - low[near]) <= RIM_M]
+        if not len(mine):
             out.append((s, k, q))
             continue
-        for part in _parts(q.difference(behind)):
+        for part in _parts(q.difference(shapely.union_all(quads[mine]))):
             out.append((s, count[s.n], part))
             count[s.n] += 1
     return out

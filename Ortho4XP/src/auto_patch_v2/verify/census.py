@@ -276,7 +276,7 @@ def census_patch(p: Patch, *, say: _t.Callable[[str], None] = print,
         WALL_S[key] = _time.perf_counter() - t0
     # the author's walls are the solve's own release, read by the one function
     walls = AuthorWalls.published(p.publication.get("retaining_walls") or (), p.to_m)
-    for key in AuthorWalls.FAMILIES:
+    for key in out.keys() & set(AuthorWalls.FAMILIES):
         over = walls.across([r["site_m"] for r in out[key]],
                             [r["distance_m"] for r in out[key]])
         out[key] = [r for r, o in zip(out[key], over, strict=True)

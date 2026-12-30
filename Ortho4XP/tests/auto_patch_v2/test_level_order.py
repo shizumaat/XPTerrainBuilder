@@ -16,6 +16,8 @@ from auto_patch_v2.solve.design_stage import (
     held_as,
     level_lines,
     levels_off,
+    off_survey,
+    settle_lines,
     stage_one_entry,
     stage_one_on,
     stage_split,
@@ -221,3 +223,18 @@ def test_his_floor_at_a_bridges_corner_never_reaches_the_first_solve(law, flat_f
     stage_one_on(s1, law, solve1, frozenset())
     assert seen == [[other]] and [p.v for p in s1.cs.pins] == [other], "nor does it lock"
     assert [who for who, _xy in s1.on_fill] == ["authored_ground.level object_floor:ag1.2"]
+
+
+def test_a_solve_that_did_not_settle_says_so():
+    """KPHX 2026-12-29: six solves at the round limit, pavement 140 m down, no word of it."""
+    at = {0: (0.0, 0.0), 1: (10.0, 0.0), 2: (500.0, 0.0), 3: (12.0, 0.0), 4: (600.0, 0.0)}
+    faces = {0: NS(role="retaining_wall", ref="wall_body", ring=[0], holes=()),
+             1: NS(role="stub", ref="pav1", ring=[1, 2, 3, 4], holes=())}
+    pm = NS(vertices={v: NS(xy=p, dem_z=100.0, incident_faces=(int(v > 0),))
+                      for v, p in at.items()}, faces=faces, ring_vertices=lambda r: r)
+    pins = [Pin(4, 90.0, HIS)]
+    off = off_survey(pm, [93.0, 94.0, 94.0, 60.0, 90.0], pins)
+    assert off == [(-40.0, 3), (-6.0, 2)], "near a wall by a wall's height, or stated: explained"
+    said = settle_lines([{"round_cap": 2, "optimal": 1}, {}], off, pm, lambda x, y: (y, x))
+    assert said[0].startswith("WARNING SETTLED: 2 solve(s) at the round limit, 2 point(s)")
+    assert settle_lines([{"optimal": 3}], [], pm, None)[0].startswith("SETTLED: 0 solve(s)")

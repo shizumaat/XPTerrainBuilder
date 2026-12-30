@@ -63,6 +63,8 @@ SLIVER_M = 0.1
 #: two points this near are one, a point this near a line is on it, and no triangle of the
 #: map is thinner
 HAIR_M = 0.01
+#: two points of the map this near are doubles, and a triangle this thin is none
+SAME_M = 1e-3
 #: how far a wall whose face goes on is one wall where the levels on its two sides cross
 CROSS_M = 12.0
 #: how far behind a wall that spans a step low ground drawn on is looked for
@@ -889,7 +891,7 @@ class CutReport:
     folded: int = 0
     lost: dict = _dc.field(default_factory=dict)        #: m2 a pavement that keeps all lost
     off_face: list = _dc.field(default_factory=list)    #: points over 1 cm off a wall's face
-    doubles: int = 0            #: pairs of points under ``HAIR_M`` apart
+    doubles: int = 0            #: pairs of points under ``SAME_M`` apart
     ends: int = 0               #: places where the two sides were parted at a wall
     given: float = 0.0          #: m2 carried to a wall
     cut_off: float = 0.0        #: m2 of low ground that became the level around it
@@ -1263,8 +1265,8 @@ def _shared(faces, sides: _Sides, near: _t.Iterable[int], body) -> list[tuple]:
 def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plain: int
              ) -> dict[int, int]:
     """``{piece: the key of what it becomes}``: low ground that walls, ramps or high ground cut
-    off from the rest of its plan, and that no street and no floor of a model leads to, is the
-    level around it (KPHX 33.436031,-112.007249: the yard's floor ran on under a ramp and came
+    off from the rest of its plan, that the author did not draw and that no street and no floor
+    of a model leads to, is the level around it (KPHX 33.436031,-112.007249: the yard's floor ran on under a ramp and came
     out as a notch 4 m deep between ramp and wall).  It never becomes aircraft pavement (KPHX
     33.436319,-111.994389: an apron came to the author's pad there, a contact that moved the
     whole complex 0.23 m): with nothing else beside it, ``plain`` ground (its key).  ``got``:
@@ -1308,6 +1310,10 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
     area = np.bincount(part, [p.area for p, _r in every])
     # (road level is drawn by us round what stands there: all of a structure's is one plan)
     ours = [s is not None and s.ours and not s.pad for s in plan]
+    # (what he drew keeps his height, but for a sliver beside a wall.  MEASURED KMRY
+    # 36.582273,-121.832921: his terraces between the walls of a tunnel's mouth, 3000 m2, came
+    # 25 m up to the plateau behind them, and the road below with them)
+    his = [s is not None and not s.ours and not t for s, t in zip(plan, slot, strict=True)]
     name = [s and (("ours", s.structure) if o else s.ref)
             for s, o in zip(plan, ours, strict=True)]
     most: dict[_t.Any, float] = collections.defaultdict(float)
@@ -1319,7 +1325,8 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
                         and area[part[i]] < most[name[i]] - 1e-6]):
         mine = set(np.flatnonzero(part == c).tolist())
         if max(mine) >= len(got) or not all(ours[i] for i in mine) and any(
-                floor[i] or plan[i] is None and every[i][1].role in ROAD_ROLES for i in mine):
+                floor[i] or his[i] or plan[i] is None and every[i][1].role in ROAD_ROLES
+                for i in mine):
             continue
         round_: dict[int, float] = collections.defaultdict(float)
         alone = -1 if all(slot[i] for i in mine) else None
@@ -1483,7 +1490,7 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
 def _doubles(polys) -> int:
     """The pairs of points of ``polys`` that are one but for the digits."""
     at = np.unique(shapely.get_coordinates(list(polys)), axis=0)
-    return len(cKDTree(at).query_pairs(HAIR_M))
+    return len(cKDTree(at).query_pairs(SAME_M))
 
 
 def _needles(polys: _t.Iterable) -> list[tuple]:
@@ -1531,6 +1538,8 @@ def faults(report: CutReport) -> list[str]:
         out.append(f"{report.doubles} point(s) of the map doubled at a wall")
     if report.folded:
         out.append(f"{report.folded} face(s) of the map folded at a wall")
+    if (thin := [q for q in report.needles if q[0] < SAME_M]):
+        out.append(f"{len(thin)} triangle(s) of no width at a wall, first at {min(thin)[1]}")
     out += [f"{pavement} and {plan} meet at {at}, apart before the walls were cut"
             for pavement, plan, at in report.met]
     out += [f"{gone:.1f} m2 of {role} lost at a wall" for role, gone in report.lost.items()]

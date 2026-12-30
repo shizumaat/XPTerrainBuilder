@@ -2779,6 +2779,38 @@ def test_a_model_of_no_straight_run_is_no_bent_wall():
                        (at, np.array([0]), og, (5.0, 1.5))) is None
 
 
+def test_a_building_of_many_faces_is_known_by_its_longest(monkeypatch):
+    """RJTT: two towers of 7 million triangles, 150 m high, took a worker half an hour and
+    8 GB to be found no wall.  A wall round a corner stays one however many faces it has."""
+    from auto_patch_v2.airport import authored_links as AL
+    from auto_patch_v2.law import Law
+    og = Law.for_airport(ICAO).tables.structures.outline_groups
+    at = np.array([0.0, 0.0, 1.0, 0.0, 0.0, 1.0])
+
+    def read(tall, *lines):
+        t = []
+        for line in lines:
+            p = shapely.get_coordinates(shapely.segmentize(shapely.LineString(line), 2.0))
+            t += [q for a, b in zip(p[:-1], p[1:], strict=True) for q in (
+                [(a[0], 0.0, a[1]), (b[0], 0.0, b[1]), (b[0], tall, b[1])],
+                [(a[0], 0.0, a[1]), (b[0], tall, b[1]), (a[0], tall, a[1])])]
+        t = np.array(t, np.float32)
+        return AL._as_wall({"tri": t, "cut": np.array([0, len(t)])},
+                           (at, np.array([0]), og, (5.0, 1.5)))
+    wall = [(0, 0), (40, 0), (40, 30)], [(0, 0.4), (39.6, 0.4), (39.6, 30)]
+    tower = [[(1.2 * k, 0), (1.2 * k, 120)] for k in range(81)]
+    whole = read(4.0, *wall)
+    assert whole is not None and read(150.0, *tower) is None
+    monkeypatch.setattr(AL, "PIECE", 50)
+    few = read(4.0, *wall)
+    assert np.allclose(few[0], whole[0]) and few[1:] == whole[1:]
+    monkeypatch.setattr(AL, "PIECE", 5000)
+    asked, is_wall = [], AL.is_wall
+    monkeypatch.setattr(AL, "is_wall", lambda *a: asked.append(len(a)) or is_wall(*a))
+    assert read(150.0, *tower) is None
+    assert asked == [6]                     # (its plan is not put together)
+
+
 def test_a_file_that_lists_some_models_replaces_what_is_read_off_those_alone(tmp_path):
     """Schema /3, scope listed: heights over the structure's own zero, whatever pad lies
     under its origin; one the pack does not place is skipped and said."""

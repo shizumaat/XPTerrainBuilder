@@ -1407,13 +1407,26 @@ def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":
     plan = t[:, :, :2].reshape(-1, 6)
     if is_wall(plan, lo, hi, og, np.inf, float(np.hypot(*(q[1] - q[0])))):
         return [q], lo, hi
-    if not bends or not is_wall(plan, lo, hi, og, np.inf):
+    if not bends:
         return None
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-    up = t[np.abs(n[:, 2]) <= _undersides._LEVEL * np.linalg.norm(n, axis=1)]
-    ends, rows = farthest_ends(up[:, :, 0], up[:, :, 1])
-    segs = list(zip(map(shapely.LineString, ends), rows, strict=True))
-    got = [_band_polygon([segs[k][0] for k in run]) for run in _straight_runs(segs, *bends)]
+    up = t[np.abs(n[:, 2]) <= _undersides._LEVEL * np.linalg.norm(n, axis=1)][:, :, :2]
+
+    def bands(up) -> list:
+        ends, rows = farthest_ends(up[:, :, 0], up[:, :, 1])
+        segs = list(zip(map(shapely.LineString, ends), rows, strict=True))
+        return [_band_polygon([segs[k][0] for k in run]) for run in _straight_runs(segs, *bends)]
+    if len(up) > PIECE:
+        # (a building shows it by its longest faces: a row of them twice too wide gets no
+        # narrower with the rest.  Two towers of 7 million triangles, 150 m high, passed for a
+        # wall and took a worker over half an hour and 8 GB: MEASURED RJTT)
+        size = np.linalg.norm(up - np.roll(up, 1, axis=1), axis=2).max(axis=1)
+        longest = up[np.argsort(-size, kind="stable")[:PIECE // 5]]
+        if any(wide > 2.0 * bends[1] for _p, wide in bands(longest)):
+            return None
+    if not is_wall(plan, lo, hi, og, np.inf):
+        return None
+    got = bands(up)
     if any(wide > bends[1] for _p, wide in got):                        # (rows, side by side)
         return None
     got = [p for p, wide in got if wide > 0.0]                                 # (no end face)

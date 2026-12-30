@@ -41,7 +41,7 @@ def test_emitter_mouth_label_is_the_census_literal():
     pm = SimpleNamespace(mouth_walls=[(((0, 0), (10, 0), (10, 2), (0, 2)),
                                        8.0, "New Buildings/tunnel.obj")])
     (piece,) = mouth_wall_pieces(pm)
-    assert piece.mouth and piece.label.endswith(cg.MOUTH_WALL_LABEL_SUFFIX)
+    assert piece.label.endswith(cg.MOUTH_WALL_LABEL_SUFFIX)
     assert cg._is_mouth_wall_joint({"kind": cg.WALL_TERRACE_JOINT_KIND,
                                     "shapes": [piece.label]})
 

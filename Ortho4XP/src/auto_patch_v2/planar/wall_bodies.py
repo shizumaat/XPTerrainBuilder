@@ -34,6 +34,7 @@ from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import fields_of, on_triangles
 from ..geom.parts import areal_part
+from ..geom.valid_area import minus
 from ..law.tables import storey_m
 from ..model.planar import ROAD_ROLES
 from ..model.structures import WALL_BODY_REF, WALL_GROUND_REF
@@ -216,8 +217,9 @@ class WallBodies:
         body = _union([*q[~self._turns(on)], *self._bends()])
         body = shapely.simplify(body, 0.008)
         half = 0.49 * ONE_WALL_M
-        closed = body.buffer(half, join_style="mitre", mitre_limit=2.0).buffer(
-            -half, join_style="mitre", mitre_limit=2.0).difference(body)
+        # (GEOS gives such an outline back crossing itself: MEASURED LDSP)
+        closed = minus(body.buffer(half, join_style="mitre", mitre_limit=2.0).buffer(
+            -half, join_style="mitre", mitre_limit=2.0), body)
         return _union([p for p in (*_parts(body, 0.02), *_parts(closed, 0.03))])
 
     def _turns(self, pairs) -> np.ndarray:

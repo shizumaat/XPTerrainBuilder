@@ -383,7 +383,9 @@ def _walls(airport, faces, crossings, surfaces, cells, his, lies, law, notes: li
                           or role in ROAD_ROLES or role_side(law, role) == "airside"]
                          ).difference(his)
     bodies = read(faces, surfaces, beside, street, crossings, by_walls(airport).dem, lies, law,
-                  sight_m(law))
+                  sight_m(law), airport.authored_ground.treads, unary_union(
+                      [his, *(p for p, _role in cells),
+                       *(s.polygon for s in airport.authored_ground.limits())]))
     if bodies is None:
         return None
     long = bodies.lengths()

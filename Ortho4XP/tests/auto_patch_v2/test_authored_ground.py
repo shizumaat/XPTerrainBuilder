@@ -3027,15 +3027,18 @@ def test_every_wall_of_his_models_is_kept_as_it_is_placed():
     # (a model's own axes: east, up, south)
     own = np.array([[(0, -1, 0), (40, -1, 0), (40, 9, 0)], [(0, -1, 0), (40, 9, 0), (0, 9, 0)]],
                    float)
+    floor = np.array([[(-30, 9, -30), (90, 9, -30), (0, 9, 60)]], float)
     place = {4: (0.0, 0.5), 8: (100.0, 0.0)}
     models = SimpleNamespace(
         over_ground=lambda but, dem: [("a.dsf", 8, 5.0, 3)] if ("a.dsf", 4) in but else [],
         _at=lambda dsf, row: ("a.obj", place[row], 0.0, ()),
-        read=lambda of, fn, into: into.update({"a.obj": own}))
+        read=lambda of, fn, into: into.update({"a.obj": (own, floor)}))
     ground = AG.Ground("", "", "", (), {}, placed=(
         SimpleNamespace(dsf="a.dsf", rows=(4,), z=2.0, group=7),))
     got, said = AG.with_walls(ground, models, None, Law.for_airport("XXXX"))
     walls, who = got.walls
+    assert set(got.treads[1]) == {7, 3}
+    assert set(np.round(got.treads[0][:, 2])) == {11.0, 14.0}
     assert list(who) == [7, 7, 3, 3] and "4 upright solid faces of 2 model(s)" in said
     for k, low, east, north in ((slice(0, 2), 1.0, 0.0, 0.5), (slice(2, 4), 4.0, 100.0, 0.0)):
         assert (walls[k, :, 2].min(), walls[k, :, 2].max()) == (low, low + 10.0)

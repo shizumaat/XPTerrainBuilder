@@ -6,6 +6,7 @@ import types
 import numpy as np
 import pytest
 import shapely
+from auto_patch_v2.airport.authored_ground import _treads
 from auto_patch_v2.airport.line_solidity import solid_bands
 from auto_patch_v2.geom.authored_ground import Shape
 from auto_patch_v2.law import Law
@@ -683,3 +684,59 @@ def test_a_post_that_stands_alone_is_no_wall(across, boxes, wall):
         post = [t for k in range(-10, 11) for t in solid(
             [(2.4 * k, 0), (2.4 * k + 2.4, 0)], 1.6, HIGH + 2.0 + 0.3 * (k % 3))]
     assert (_walls_of((np.array(post), np.zeros(len(post), int))) is not None) == wall
+
+
+def slab(line, at, to, z):
+    """Two flat faces ``at`` to ``to`` behind ``line``: what a model draws there."""
+    a, b = offset(line, at), offset(line, to)
+    q = [(*a[0], z), (*a[-1], z), (*b[-1], z), (*b[0], z)]
+    return [(q[0], q[1], q[2]), (q[0], q[2], q[3])]
+
+
+def bodies(flats, paved=NOTHING):
+    tris = solid(STRAIGHT, 0.5, HIGH)
+    pit = shapely.Polygon([*STRAIGHT, (30, -40), (-30, -40)])
+    ring = tuple(pit.exterior.coords)[:-1]
+    low = Shape("pad", 0, 0, ring, (LOW,) * len(ring), cls="level pad")
+    p = _treads(np.array(tris, float), np.array(flats, float))
+    return wb.read((np.array(tris, float), np.zeros(len(tris), int)),
+                   [wb.Surface("object_floor:ag0.0", 0, pit, low.triangles(), 0.0)], paved,
+                   NOTHING, NOTHING, Dem(pit), {}, LAW, SIGHT, (p, np.zeros(len(p), int)), paved)
+
+
+def test_where_the_model_draws_the_ground_behind_its_wall_ours_has_no_wall():
+    """KMRY 36.582611,-121.831465: the terraces of a model; the ground under them is natural."""
+    assert bodies(slab(STRAIGHT, 0.5, 16.0, HIGH - 0.3)) is None
+
+
+@pytest.mark.parametrize("flats", [
+    slab(STRAIGHT, -0.2, 0.8, HIGH),            # a coping that laps over the wall
+    slab(STRAIGHT, 0.5, 4.0, HIGH),             # a walk along its top, open ground past it
+    slab(STRAIGHT, 0.5, 6.0, HIGH) + slab(STRAIGHT, 6.0, 16.0, HIGH + 3.0),    # a deck behind it
+    slab(STRAIGHT, 0.5, 16.0, HIGH) + slab(STRAIGHT, 0.5, 16.0, HIGH + 3.0),    # a storey
+    slab(STRAIGHT, 0.5, 16.0, LOW),              # a floor at its foot
+    slab(STRAIGHT, 0.5, 16.0, HIGH + 3.0)])      # a roof over it
+def test_a_coping_a_floor_below_and_a_roof_take_no_wall_away(flats):
+    assert len(bodies(flats)) > 100
+
+
+def test_pavement_behind_a_wall_keeps_it_whatever_the_model_draws():
+    walls = bodies(slab(STRAIGHT, 0.5, 16.0, HIGH - 0.3), shapely.box(0, 7.5, 30, 20))
+    assert -0.5 < walls.front[:, 0].min() < 1.0 and walls.front[:, 0].max() > 29.0
+
+
+def test_the_floor_of_a_yard_before_a_wall_is_no_ground_behind_it():
+    """KMSO 46.919811,-114.084779: the model draws the yard at the wall's foot."""
+    assert len(bodies(slab(STRAIGHT, -8.0, 0.0, LOW))) > 100
+
+
+def test_a_hair_of_low_ground_down_the_back_of_a_wall_goes_at_once():
+    """KMRY 36.591339,-121.857266: it went by 1.3 m a turn, and the turns ran out."""
+    wall = shapely.box(0, 0, 20, 0.5)
+    hair = shapely.Polygon([(0, 0.5), (20, 0.5), (0, 0.55)])
+    pad = shapely.Polygon([(20, 0.5), (30, 0.5), (30, 9), (0, 9), (0, 0.55)])
+    faces = [(wall, region("retaining_wall", WALL_BODY_REF, wall)),
+             (hair, region("service_road", "road", hair)), (pad, region("object_pad", "pad", pad))]
+    sides = types.SimpleNamespace(low=lambda i, _xy: i == 1)
+    lose, _wedges = wb._parted_ends(faces, sides, [0, 1, 2], wall)
+    assert hair.difference(lose[1]).area < 1e-6

@@ -487,10 +487,12 @@ class _Drawn:
         return np.r_[self.kind, -1][np.maximum(j - self.stated, -1)] == 0
 
     def both_air(self, b: WallBodies) -> np.ndarray:
-        """The stations with aircraft pavement on both sides."""
+        """The stations with aircraft pavement on both sides (no strip of an apron a wall cut
+        off, KBIL 45.804077,-108.535735: 1 m behind one)."""
         air = self.tree.geometries[self.stated:][self.kind == 0]
         out = np.ones(len(b), bool)
-        for xy in (b.front - 0.4 * b.toward, b.back + 0.4 * b.toward):
+        for xy in (b.front - 0.4 * b.toward, b.back + 0.4 * b.toward,
+                   b.front - PAST_M * b.toward, b.back + PAST_M * b.toward):
             on = np.zeros(len(b), bool)
             on[shapely.STRtree(air).query(shapely.points(xy), predicate="within")[0]] = True
             out &= on
@@ -603,7 +605,7 @@ def _steps(c: _Columns, drawn: _Drawn, storey: float) -> dict[str, np.ndarray]:
         rise, one = high - low, no_low | no_high
         weak = rise < np.where(one, ALONE_RIM_M, RIM_M)
         ok &= (rise > np.where(one, RIM_M, 0.0)) & (~weak | one | (
-            np.minimum(lo, hi) < drawn.stated))
+            np.minimum(lo, hi) < drawn.stated)) & ~(drawn.air(lo) & drawn.air(hi))
         far = np.maximum(np.maximum(-begins, ends), 0.0)
         rows.append(dict(col=col[ok], way=way[ok], low=low[ok], high=high[ok], ends=ends[ok],
                          begins=begins[ok], lo=lo[ok], hi=hi[ok], weak=weak[ok], since=since[ok],
@@ -617,7 +619,7 @@ def _steps(c: _Columns, drawn: _Drawn, storey: float) -> dict[str, np.ndarray]:
     w = {k: v[order[np.r_[True, ~same][:len(order)]]] for k, v in w.items()}
     foot, top, rise = c.foot[w["col"]], c.top[w["col"]], w["high"] - w["low"]
     ok = (foot <= w["low"] + FOOT_M) & (top >= w["low"] + RIM_M) & (
-        foot <= w["high"] - np.minimum(RIM_M, rise)) & ~(drawn.air(w["lo"]) & drawn.air(w["hi"]))
+        foot <= w["high"] - np.minimum(RIM_M, rise))
     # (at the survey, or a pad of ours at grade beside what is: it comes to a building's front)
     low_read, high_read = ((k < 0) | (k >= drawn.stated) for k in (w["lo"], w["hi"]))
     w["drew"] = np.r_[drawn.drew, False][w["lo"]]

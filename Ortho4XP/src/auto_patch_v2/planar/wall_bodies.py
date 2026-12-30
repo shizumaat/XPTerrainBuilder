@@ -818,7 +818,7 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
         if c.foot[k] <= top + COURSE_M:
             top = max(top, c.top[k])
     if (top < low + max(0.5 * (g.slope[q] - low), RIM_M)
-            or g.under[q] > back + THICK_M
+            or g.under[q] > back + (THICK_M if foot <= low + COURSE_M else APART_AT_M)
             or g.past[q] > back + SMEAR_M and g.seen[q] < holds):
         return None
     housed = bool(top > g.roof[q])

@@ -62,7 +62,8 @@ def region(role, ref, polygon):
     return types.SimpleNamespace(role=role, ref=ref, polygon=polygon)
 
 
-def case(line, tris, behind=(), edge=None, pit_to=-40.0, pad_=False):
+def case(line, tris, behind=(), edge=None, pit_to=-40.0, pad_=False,
+         ours=False, road=shapely.Polygon()):
     """``(bodies, faces cut, report)`` of a pit dug along ``line`` (its ground drawn to
     ``edge``), ``behind``: ``(role, ref, polygon)`` of what of ours lies round it."""
     line = [tuple(map(float, p)) for p in line]
@@ -70,15 +71,16 @@ def case(line, tris, behind=(), edge=None, pit_to=-40.0, pad_=False):
     low = shapely.Polygon([*(edge or line), (line[-1][0], pit_to), (line[0][0], pit_to)])
     ring = tuple(low.exterior.coords)[:-1]
     pad = Shape("pad", 0, 0, ring, (LOW,) * len(ring), cls="level pad")
-    ground = wb.Surface("object_floor:ag0.0", 0, low, pad.triangles(), 0.0, pad=pad_)
+    ground = wb.Surface("object_floor:ag0.0", 0, low, pad.triangles(), 0.0, pad=pad_,
+                        ours=ours)
     t = np.array(tris, float)
     dem = Dem(pit)
-    ours = shapely.union_all([q for *_r, q in behind])
+    paved = shapely.union_all([q for *_r, q in behind])
     models = t, np.zeros(len(t), int)
-    for _level, past in wb.run_past(models, [ground], dem, {}, shapely.Polygon(), storey_m(LAW)):
+    for _level, past in wb.run_past(models, [ground], dem, {}, shapely.Polygon(), road, storey_m(LAW)):
         low = low.difference(past)
         ground = ground._replace(polygon=low)
-    walls = wb.read(models, [ground], ours, shapely.Polygon(),
+    walls = wb.read(models, [ground], paved, shapely.Polygon(),
                     shapely.Polygon(), dem, {}, LAW, SIGHT)
     if walls is None:
         return None, [], wb.CutReport()
@@ -156,6 +158,21 @@ def test_one_step_has_one_wall_the_one_that_spans_it(by, more):
     assert np.allclose(walls.front[:, 1], 0.0, atol=1e-6) and walls.drawn.all()
     street = shapely.union_all([p for p, r in out if r.role == "groundside_pavement"])
     assert street.bounds[1] == pytest.approx(0.6, abs=0.01)
+
+
+@pytest.mark.parametrize("ours", [False, True])
+def test_road_level_ends_at_a_closed_wall_a_road_is_mapped_through(ours):
+    """KPHX 33.436148,-111.999673: a road drawn through Terminal 4's back wall, and our road
+    level ran on behind it to the apron, 11 m with a slanted end.  A floor of the author's
+    stays where the road runs."""
+    tris = solid(STRAIGHT, 0.5, HIGH + 0.3)
+    edge = [(-30, 0), (-12, 0), (-8, 5), (-4, 11), (6, 11), (10, 3), (12, 0), (30, 0)]
+    _w, faces, report = case(STRAIGHT, tris, [("apron", "pav", shapely.box(-30, 0, 30, 40))],
+                             edge=edge, ours=ours, road=shapely.box(-15, -40, 15, 40))
+    low = shapely.union_all([p for p, r in faces if r.role == "object_pad"])
+    behind = low.intersection(shapely.box(-30, 0.6, 30, 40)).area
+    assert behind < 1.0 if ours else behind > 100.0
+    assert not ours or wb.faults(report) == []
 
 
 def two_walls(gap, out_to, ours):
@@ -430,7 +447,37 @@ def test_an_apron_never_comes_past_a_wall_to_the_low_ground():
     assert stand.distance(shapely.union_all([p for p, r in faces if r.role == "object_pad"])) > 0.25
 
 
+@pytest.mark.parametrize("step, cut", [(1.2, False), (5.0, True)])
+def test_a_plan_beside_aircraft_pavement_keeps_its_contact_to_a_storey(monkeypatch, step, cut):
+    """KMRY 36.588797,-121.840810: a wall 3 m inside a pad along a taxiway cut a notch in it."""
+    monkeypatch.setitem(globals(), "HIGH", LOW + step)
+    t = np.array(solid(STRAIGHT, 0.4, LOW + step), float)
+    floor = shapely.box(-30, -40, 30, 3)
+    shape = Shape("pad", 0, 0, tuple(floor.exterior.coords)[:-1], (LOW,) * 4, cls="level pad")
+    got = wb.run_past((t, np.zeros(len(t), int)), [wb.Surface("a", 0, floor, shape.triangles(), 0.0)],
+                      Dem(shapely.box(-30, -40, 30, 0)), {}, shapely.Polygon(), shapely.Polygon(), storey_m(LAW),
+                      shapely.box(-30, 3, 30, 40))
+    assert (sum(q.area for _z, q in got) > 100.0) == cut
+
+
 def test_the_build_stops_on_a_point_on_both_sides():
     report = wb.CutReport(shared=[(1.0, 2.0)], folded=1, lost={"stub": 3.0},
                            met=[("stand", "yard", (1.0, 2.0))])
     assert len(wb.faults(report)) == 4
+
+
+def test_a_wall_beside_a_ramp_is_one_where_the_two_levels_cross():
+    """KPHX 33.434832,-112.007430: pavement behind a wall met the ramp in front of it where
+    the ramp comes to the pavement's level, and was pulled down to it."""
+    tris = np.array(solid(STRAIGHT, 0.4, HIGH + 1.0, foot=LOW - 4.0), float)
+    ramp = shapely.box(-30, -10, 30, 0)
+    z = [LOW - 1.0, HIGH + 0.8, HIGH + 0.8, LOW - 1.0]        # (crosses 698 at x = -1.0)
+    shape = Shape("pad", 0, 0, ((-30, -10), (30, -10), (30, 0), (-30, 0)), tuple(z), cls="plan")
+    lot_z = Shape("pad", 0, 0, ((-30, 0), (30, 0), (30, 40), (-30, 40)), (698.0,) * 4, cls="plan")
+    yard = shapely.box(-30, 0, 30, 40)
+    walls = wb.read((tris, np.zeros(len(tris), int)), [
+        wb.Surface("ramp", 0, ramp, shape.triangles(), 0.0),
+        wb.Surface("yard", 0, yard, lot_z.triangles(), 0.0)], shapely.Polygon(), shapely.Polygon(),
+        shapely.Polygon(), Dem(ramp), {}, LAW, SIGHT)
+    x = np.sort(walls.front[:, 0])
+    assert walls.drawn.all() and np.diff(x).max() < 1.0 and x[0] < -28 and x[-1] > 28

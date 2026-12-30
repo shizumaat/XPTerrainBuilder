@@ -415,6 +415,15 @@ def test_a_low_step_beside_a_pad_is_a_wall_s_and_no_building_front_s(monkeypatch
         assert reaches(faces, "lot", offset(line, 0.3)) > 0.99
 
 
+def test_a_building_front_is_as_high_as_its_highest_face(monkeypatch):
+    """KBIL 45.803955,-108.542803: a face as low as the ground stands before the front of a
+    building, 0.6 m over a pad that met the apron there."""
+    monkeypatch.setitem(globals(), "HIGH", LOW + 0.8)
+    tris = solid(STRAIGHT, 0.1, LOW + 0.8) + solid(offset(STRAIGHT, 0.2), 0.3, LOW + 5.0)
+    walls, _faces, _rep = case(STRAIGHT, tris, [lot(STRAIGHT, 0.6)], pad_=True)
+    assert walls is None
+
+
 def test_an_apron_never_comes_past_a_wall_to_the_low_ground():
     """KMRY 36.591119,-121.857347: between the two faces of a hollow wall the yard's floor runs
     on; the apron behind the second one, carried through a gap in that, touched it and
@@ -447,3 +456,20 @@ def test_the_build_stops_on_a_point_on_both_sides():
     report = wb.CutReport(shared=[(1.0, 2.0)], folded=1, lost={"stub": 3.0},
                            met=[("stand", "yard", (1.0, 2.0))])
     assert len(wb.faults(report)) == 4
+
+
+@pytest.mark.parametrize("gap, want", [(0.0, 2.16), (0.3, 2.0)])
+def test_a_coping_is_the_top_of_its_wall(gap, want):
+    """KBIL 45.803677,-108.540953: slabs 0.16 m thick on the walls, 5 cm over each side."""
+    from auto_patch_v2.airport.authored_ground import _coped
+    body, slab = (_sides(w, a, h) for w, a, h in ((0.17, 0.0, 2.0), (0.22, 2.0 + gap, 2.16 + gap)))
+    assert _coped(body, slab)[..., 1].max() == pytest.approx(want)
+
+
+def _sides(w, low, high):
+    """The two long sides of a slab 20 m long, height as the second axis."""
+    out = []
+    for z in (-w, w):
+        a, b, c, d = (-10, low, z), (10, low, z), (10, high, z), (-10, high, z)
+        out += [(a, b, c), (a, c, d)]
+    return np.array(out, float)

@@ -281,6 +281,8 @@ def modelled(pack_root: str, texts: _t.Mapping[str, str],
 _PATH_M = 15.0
 #: a face nearer level than this lies flat (the least upward part of its normal)
 _FLAT = 0.9
+#: how far a coping laps over its wall, and how close the two are where they touch
+_LAP_M, _SEAM_M = 0.2, 0.03
 #: a piece of a page smaller than this is none (m2)
 _PIECE_M2 = 25.0
 #: the kinds of recorded path aircraft use
@@ -1143,7 +1145,9 @@ def _solid(_state, path: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | No
 
 def _opaque_upright(steep: float, _state, path: str) -> "np.ndarray | None":
     """``(n, 3, 3)`` in a model's own axes: its upright solid faces, each no higher and no
-    lower than it is opaque (``line_solidity.solid_bands``)."""
+    lower than it is opaque (``line_solidity.solid_bands``), with the coping on them: the
+    rim of a slab that lies on a wall's top is the wall's own (MEASURED KBIL
+    45.803677,-108.540953: slabs 0.16 m thick, the ground behind held that much too low)."""
     from .line_solidity import drawn_on, solid_bands
     got = _solid(_state, path)
     if got is None:
@@ -1151,14 +1155,37 @@ def _opaque_upright(steep: float, _state, path: str) -> "np.ndarray | None":
     v, f, _hard = got
     t = v[f]
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-    k = (np.abs(n[:, 1]) < steep * np.linalg.norm(n, axis=1)) & (np.ptp(t[..., 1], axis=1) > NEAR_M)
+    k = np.abs(n[:, 1]) < steep * np.linalg.norm(n, axis=1)
     t, f = t[k], f[k]
     uv, alpha = drawn_on(path)
     if len(t) and len(uv) >= len(v):
         band = solid_bands(t[..., 1], uv[f], alpha)
         t[..., 1] = np.clip(t[..., 1], band[:, :1], band[:, 1:])
-        t = t[band[:, 1] - band[:, 0] > NEAR_M]
-    return t if len(t) else None
+    tall = np.ptp(t[..., 1], axis=1) > NEAR_M
+    t, rim = t[tall], t[~tall]
+    return _coped(t, rim) if len(t) else None
+
+
+def _coped(t: np.ndarray, rim: np.ndarray) -> np.ndarray:
+    """The upright faces ``t`` with their top corners as high as the low upright faces
+    ``rim`` that stand on them, no further out than a slab laps over (``_LAP_M``)."""
+    at = rim.reshape(-1, 3)
+    plan, of = np.unique(np.round(at[:, [0, 2]], 2), axis=0, return_inverse=True)
+    low, high = np.full(len(plan), np.inf), np.full(len(plan), -np.inf)
+    np.minimum.at(low, of.ravel(), at[:, 1])
+    np.maximum.at(high, of.ravel(), at[:, 1])
+    k = np.flatnonzero(high - low > _SEAM_M)
+    if not len(k):
+        return t
+    top = t[..., 1] > t[..., 1].mean(1, keepdims=True)
+    q = t[top]
+    far, j = cKDTree(np.c_[plan[k], low[k]]).query(q[:, [0, 2, 1]], distance_upper_bound=_LAP_M)
+    on = np.flatnonzero(np.isfinite(far))
+    on = on[np.abs(low[k][j[on]] - q[on, 1]) < _SEAM_M]
+    q[on, 1] = high[k][j[on]]
+    t = t.copy()
+    t[top] = q
+    return t
 
 
 def _upright(v: np.ndarray, f: np.ndarray) -> np.ndarray:

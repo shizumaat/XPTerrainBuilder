@@ -13,7 +13,9 @@ whose texture is unstretched on the face and fades into the photo:
   columns or beds instead (``O4_Cliff_Geology``, owner 2026-12-30);
 * only near-vertical faces (:data:`SLOPES`), and never airport ground: the
   photo keeps every slope it still shows (owner 2026-12-24); round them, bare
-  rock of a kind the map names is drawn from :data:`BARE_SLOPES` on;
+  rock of a kind the map names is drawn from :data:`BARE_SLOPES` on; the
+  flat top and the foot of a cliff are never drawn as rock (owner
+  2026-12-30), however wide the triangle that meets the wall there;
 * a cliff whose photo shadow lies on smooth ground is drawn in the
   landclass's own textures by slope, carried across the shadow
   (``O4_Cliff_Shade``; LICJ, #2102); on ribbed ground the shadow stays;
@@ -384,7 +386,7 @@ def _emit_rock(tile, layout, mesh, nodes, colours, kinds, terrains):
             _emit_charts(layout, *mesh, [terrain_idx if own == key else None
                                          for own in pictures], textured_tris,
                          [repeat] * len(pictures),
-                         alpha=layout.alpha * opacity[:, k])
+                         alpha=layout.alpha * opacity[:, k], faces_only=True)
     UI.vprint(1, "-> Cliff faces: %s, in %d colour(s) of the photo: %s."
               % (", ".join("%s on %d region(s)" % (
                   _picture_name(key), count)
@@ -633,13 +635,15 @@ def _chart_points(layout, chart_id, tris, xyz, tri_idx, repeat_m):
 
 def _emit_charts(layout, xyz, tri_idx, node_icoords, idx_node_to_idx_pool,
                  point_pools, band_base, region_terrain, textured_tris,
-                 repeats, alpha=None, plan_repeats=None, plan_only=False):
+                 repeats, alpha=None, plan_repeats=None, plan_only=False,
+                 faces_only=False):
     """``repeats[r]``: metres of face per texture repeat in region r (one
     number, or per axis as :func:`_chart_points` takes it); a
     region whose terrain is None is not drawn.  ``alpha`` (n,) node
     opacity (default the layout's; a triangle with none is not drawn),
     ``plan_repeats[r]`` the repeats on region r's plan chart (default
-    ``repeats``), ``plan_only``: every triangle in its plan chart."""
+    ``repeats``), ``plan_only``: every triangle in its plan chart,
+    ``faces_only``: the gentle triangles (the plan charts) are not drawn."""
     alpha = layout.alpha if alpha is None else alpha
     plan = layout.plan_charts()
     by_chart = {}
@@ -649,7 +653,8 @@ def _emit_charts(layout, xyz, tri_idx, node_icoords, idx_node_to_idx_pool,
         by_chart.setdefault(c, []).append(t)
     for chart_id, tris in by_chart.items():
         region = layout.chart_region[chart_id]
-        if region_terrain[region] is None:
+        if region_terrain[region] is None or (
+                faces_only and chart_id == plan[region]):
             continue
         tris = [t for t in tris if alpha[tri_idx[t]].max() > 0]
         if not tris:

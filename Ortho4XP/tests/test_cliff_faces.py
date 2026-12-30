@@ -230,6 +230,18 @@ def test_a_wall_is_drawn_in_rock_of_the_photos_colour(tmp_path, monkeypatch):
     assert drawn[0] > drawn[1] > drawn[2]              # brown, as the photo
 
 
+def test_the_flat_top_and_the_foot_are_not_rock(tmp_path, monkeypatch):
+    """Table Rock: a flat triangle that meets the rim stays photo."""
+    (xyz, tris) = _wall_mesh()
+    (_tert, pools, base, textured, *_rest) = _emit(
+        tmp_path, monkeypatch, (150, 100, 70))
+    drawn = sum(len(part) // (6 if key == "cross-pool" else 3)
+                for (key, part) in textured[1].items())
+    assert drawn == len(_steep(xyz, tris)) > 0
+    pts = numpy.frombuffer(pools.points[base], numpy.uint16).reshape(-1, 9)
+    assert (pts[:, 8] == 32768).all()     # full rock up to the rim
+
+
 def test_each_cliff_takes_the_rock_of_its_own_climate(tmp_path, monkeypatch):
     """Smith Rock: the trees of the tile put moss on a dry wall."""
     (tert, _pools, _base, textured, _overlays, asked, _params) = _emit(

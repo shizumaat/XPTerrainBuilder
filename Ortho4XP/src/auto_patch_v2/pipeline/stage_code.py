@@ -4796,7 +4796,13 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 
 # the walls of the models (2026-12-29): the map is cut along them (``planar/wall_bodies``)
 # and the ground on either side takes its height from them (``constraints/wall_heights``)
-for _stages, _names in (("planar solve late_cut late_solve", "planar.wall_bodies"), (
+for _stages, _names in ((
+        "planar shapes constraints.assembly solve late_cut late_solve verify emit",
+        "planar.wall_bodies"), (
+        "constraints.object_floor constraints.road_ramp constraints.road_contact "
+        "constraints.wall_terrace constraints.road_coverage_join constraints.landing_runout "
+        "constraints.kerb_frontage_level constraints.wall_heights",
+        "planar planar.wall_bodies"), (
         "shapes constraints.object_floor constraints.assembly solve late_cut late_solve",
         "constraints.wall_heights")):
     for _stage in _stages.split():

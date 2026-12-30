@@ -327,7 +327,6 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
                  rsa_carriageways: tuple | None = None,
                  plates: tuple = (),
                  trenches=None,
-                 wall_setbacks: tuple = (),
                  end_barriers: EndBarriers | None = None) -> list[ZoneRegion]:
     """Zone 1 / zone 2 regions around the airside runway and taxi faces,
     minus every cell (pavement, pads, roads), minus senior strips and
@@ -360,10 +359,6 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
     bound to the airport and the carriageways) is the survey's open cut
     read inside the TAXIWAY bands: those bands give way to it (Q245, owner
     2026-10-27 "Yes"); a runway's strip never does.
-
-    ``wall_setbacks`` (``airport/wall_sides.band_setbacks``, #1633 round
-    3): a band whose pavement stands back from a retaining wall stops
-    ``smear`` short of the wall's upper face.
 
     ``end_barriers`` (``planar/end_barriers.end_barriers``, #2111 R2): a
     runway's end area ends at the first pack barrier standing across it —
@@ -616,20 +611,6 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             # 27t (#1201): the band ends at the plate — no stand-off
             z1 = fixed_difference(z1, plate_u)
             z2 = fixed_difference(z2, plate_u)
-        for wcut, foot, near_m, beyond, above in wall_setbacks:
-            # spec §3 (2): only a band whose pavement stands back from it
-            if u.distance(foot) > near_m:
-                z1 = fixed_difference(z1, wcut)
-                z2 = fixed_difference(z2, wcut)
-            elif beyond is not None and u.intersection(beyond).area < 1.0:
-                # 16n (2), #1934 R4: a band whose pavement stands AT the
-                # wall on its upper side ends at the wall line
-                z1 = fixed_difference(z1, beyond)
-                z2 = fixed_difference(z2, beyond)
-            elif above is not None and u.intersection(above).area < 1.0:
-                # ... and one whose pavement stands at its foot likewise
-                z1 = fixed_difference(z1, above)
-                z2 = fixed_difference(z2, above)
         cls = f"{cn}" if fam == "runway" else f"{cl or 'default'}"
         for zone, geom, seed in ((1, z1, u), (2, z2, inner)):
             if gap_apron_u is not None and geom.intersects(gap_apron_u):

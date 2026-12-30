@@ -229,11 +229,10 @@ def test_b1_a_deck_block_retains_only_the_strip_along_its_upper_face():
 
 def test_b1_a_road_under_the_deck_is_not_cut_and_reads_its_own_ground():
     """under the deck the ground stays low: a road there is neither cut
-    (``far_side_cut``) nor lifted (``smear_sampler`` reads the low ground)"""
+    (``far_side_cut``) nor read as across a wall"""
     from auto_patch_v2.airport.wall_sides import (
         crosses_wall,
         far_side_cut,
-        smear_sampler,
         wall_sides,
     )
     from shapely.geometry import box
@@ -243,9 +242,7 @@ def test_b1_a_road_under_the_deck_is_not_cut_and_reads_its_own_ground():
     x0, y0, x1, _y1 = c.cover[0].bounds
     road = box(x0 + 10.0, y0 + 2.0, x1 - 10.0, y0 + 8.0)              # 10+ m off the strip
     assert far_side_cut(road, [w]).area == pytest.approx(road.area)
-    sample = smear_sampler(ap.dem.z_many, [w])
     mid = (0.5 * (x0 + x1), y0 + 5.0)
-    assert float(sample([mid[0]], [mid[1]])[0]) == pytest.approx(290.0)
     assert not crosses_wall((mid[0] - 20.0, mid[1]), (mid[0] + 20.0, mid[1]), [w])
 
 
@@ -273,40 +270,6 @@ def test_class_a_cuts_a_road_mapped_into_it_from_the_low_face_at_that_face():
     line = Cut("road_centerline", ((x0 + 20.0, y0 - 10.0), (x0 + 20.0, y0 + 6.0)))
     (part,), _st = cut_lines_at_walls([line], [w])
     assert max(y for _x, y in part.points) == pytest.approx(y0, abs=0.01)
-
-
-def test_f1_a_retaining_block_fill_rides_its_upper_face():
-    """2120-W3 F1: a fill vertex is held RELATIVE to the upper-face vertices
-    bracketing its station, ``fill_drop_m`` under them -- one plane row, never
-    an absolute level; the drop is the rim tolerance where a plate of its
-    frame caps it within that of ``y_up``"""
-    from auto_patch_v2.constraints.wall_zone import (
-        RetainingLine,
-        face_vertices,
-        fill_row,
-        fill_top,
-        fill_wall,
-    )
-    from auto_patch_v2.model.constraints import Source
-    from shapely.geometry import LineString, box
-    poly = box(0.0, 0.0, 100.0, 20.0)
-    w = RetainingLine(poly, 40.0, 10.0, {}, LineString([(100.0, 20.0), (0.0, 20.0)]),
-                      ((0.0, 300.0), (100.0, 302.0)), LineString([(0.0, 0.0), (100.0, 0.0)]),
-                      None, fill_drop_m=1.0)
-    xy = {1: (90.0, 20.0), 2: (40.0, 20.0), 3: (10.0, 20.2), 9: (30.0, 10.0), 7: (50.0, 30.0)}
-    assert fill_wall([w], xy[9]) is w and fill_top([w], xy[9]) is None
-    face = face_vertices(w, xy)
-    assert [v for _s, v in face] == [1, 2, 3]
-    row = fill_row(w, 9, xy[9], face, Source("wall_terrace", "r", ()))
-    terms = dict(row.terms)
-    assert terms[9] == 1.0 and terms[2] == pytest.approx(-2.0 / 3.0)
-    assert terms[3] == pytest.approx(-1.0 / 3.0) and row.lo == row.hi == -1.0
-    # with no drop read the fill is the old absolute top (another wall)
-    other = w._replace(fill_drop_m=None)
-    assert fill_wall([other], xy[9]) is None and fill_top([other], xy[9]) == pytest.approx(301.4)
-    # the drop: rim tolerance under a plate capping it at y_up, else 0
-    (c,) = _retaining(_airport(-19.81, 20.0, 10.0, plate=True))
-    assert c.sunk_rule == "upper" and c.fill_drop_m == pytest.approx(1.0)
 
 
 def test_d1_no_road_block_remains():

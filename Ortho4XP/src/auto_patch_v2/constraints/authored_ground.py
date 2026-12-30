@@ -902,25 +902,22 @@ def _models(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
 
 def _walls_stood(pm: PlanarMap, g, z, dem, at_zero) -> dict[int, list[float]]:
     """Per wall of a pack that ships no ground the shift that stands its top at our solved
-    ground behind it, along what of it holds ground (``Ground.retaining``; its top there
+    ground behind it, along what of it holds ground (``PlanarMap.walls``; its top there
     is that ground, whatever its height: owner 2026-12-19); one that holds none stands as
     the simulator drops it, its zero on our ground (``at_zero``)."""
-    held = shapely.STRtree([w.poly for w in g.retaining])
     out = {}
+    walls = pm.walls
+    back = None if walls is None else shapely.points(walls.back)
     for q, h in zip(g.placed, at_zero, strict=True):
         if math.isfinite(q.over):
             continue
         wall = next(w for w in g.stood if w.resource == q.name and w.seat_z == q.z
                     and shapely.Point(q.xy).distance(w.pieces[0]) <= q.size)
         up = []
-        for i in held.query(wall.pieces[0], predicate="intersects"):
-            w = g.retaining[int(i)]
-            if w.resource != q.name or not w.poly.intersection(wall.pieces[0]).area:
-                continue
-            face = shapely.offset_curve(w.upper_face, -_BEHIND_M)
-            n = max(1, int(face.length))
-            up += _ours(pm, z, shapely.get_coordinates(face.interpolate(
-                (np.arange(n) + 0.5) / n, normalized=True)), dem).tolist()
+        if walls is not None:
+            k = np.flatnonzero(walls.drawn & (walls.group == q.group)
+                               & shapely.dwithin(back, wall.pieces[0], _BEHIND_M))
+            up = _ours(pm, z, walls.back[k] + _BEHIND_M * walls.toward[k], dem) if len(k) else []
         up = [u for u in up if math.isfinite(u)]
         if up:
             out[q.group] = [float(np.median(up)) - float(wall.top_y) - q.z]

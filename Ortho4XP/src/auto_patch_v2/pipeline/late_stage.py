@@ -24,6 +24,8 @@ import dataclasses as _dc
 import time
 import typing as _t
 
+import shapely
+
 from ..constraints.ceiling import RULING as _CEILING_RULING
 from ..constraints.pavement_cap import RULING as _FALLBACK_RULING
 from ..law import Law
@@ -99,16 +101,16 @@ def late_cut(cl, airport, law: Law, base_solution: _t.Mapping[str, _t.Any], *,
             f"{ {k: v for k, v in runouts.items() if k != 'list'} }")
         for line in runouts["list"]:
             out(f"    run-out: {line}")
-        # #1633 round 3: the roads minted here are cut back at a retaining
-        # wall like every other road (``classify/wall_cutback``, the one
-        # helper ``classify/roles`` runs)
+        # the roads minted here take no ground of a wall
         from ..airport.walled_plate import body_plan
         from ..classify.wall_cutback import cut_roads_at_walls
         from ..law.tables import road_family_roles, snap_margin_m
+        solid = [g for g in (body_plan(airport), None if pm_base.walls is None
+                             else pm_base.walls.plan) if g is not None]
         cells, wcut = cut_roads_at_walls(
             _new_cells(cl, cl_cut), frozenset(road_family_roles(law)),
-            tuple(getattr(airport, "retaining_walls", ()) or ()),
-            rules.cells.min_area_m2, snap_margin_m(law), body_plan(airport))
+            (), rules.cells.min_area_m2, snap_margin_m(law),
+            shapely.union_all(solid) if solid else None)
         if wcut["wall_cut_cells"] or wcut.get("plate_cut_cells"):
             out(f"LAST STAGE roads cut back at retaining walls: {wcut}")
         cl_cut = with_cells(cl, cells)

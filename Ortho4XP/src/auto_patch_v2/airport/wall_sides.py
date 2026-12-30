@@ -27,16 +27,7 @@ reading of a retaining wall's two sides that every reader shares:
   dropped (2120-WF3 W-B: a mapped way has no ground inside a retaining
   piece; ``classify/wall_cutback`` and ``airport/road_profile`` share it);
 * :func:`crosses_wall` — a segment touches a footprint (a way never answers
-  a vertex across the wall; two ways across it are never one carriageway);
-* :func:`smear_sampler` — the DEM read past the smear beside a wall: the
-  lidar reads part of the step within ``smear`` of the footprint, so a
-  station there reads the ground ``smear`` out along its own perpendicular,
-  on its own side (the lower of the two on the lower side, the higher on
-  the upper — ``constraints/wall_zone.foot_ground``'s rule, mirrored);
-* :func:`band_setbacks` — the cut a graded band takes ``smear`` short of a
-  wall's upper face (spec §3 (2)); the upper band is graded ground of its
-  own (``planar/wall_slope``), its face vertices at the wall's top as it
-  sits (:attr:`WallSides.top_profile`, Q299 (a), #1661).
+  a vertex across the wall; two ways across it are never one carriageway).
 
 Derived once beside :attr:`Airport.wall_shade` (``airport/wall_shade``)
 and carried as :attr:`Airport.retaining_walls`."""
@@ -50,14 +41,14 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
-from shapely.ops import nearest_points, substring, unary_union
+from shapely.ops import substring, unary_union
 
 from ..geom.parts import polygon_parts_with_area
 from ..geom.rotated_rect import rectangle_axes
-from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear_m
+from ..model.wall_reach import ON_GROUND, wall_reach_m, wall_smear_m
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
-           "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground", "overhang",
+           "SideGround", "sides_on_ground", "overhang",
            "ramps_between", "short_of_walls", "upper_ground"]
 
 
@@ -746,116 +737,3 @@ def crosses_wall(a, b, walls: _t.Sequence[WallSides], boxes=None) -> bool:
         if seg.intersects(w.core):
             return True
     return False
-
-
-def smear_sampler(sample: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],
-                  walls: _t.Sequence[WallSides], survey=None):
-    """``sample`` read past the smear (module doc): a point within a wall's
-    ``smear`` of its footprint, in one of its side bands, reads also the
-    ground ``smear`` out along its own perpendicular from the wall and
-    takes the lower of the two on the lower side, the higher on the upper;
-    a point ON a long face is that face's band's, read ``smear`` out along
-    the face's outward normal (2120-WF3 W-B: a way split at a piece ends on
-    its face).  ``survey`` (the same call: ``dem.on_survey``; given for a pack that
-    states no heights, ``Ground.stated``) is read in place of
-    ``sample`` within a wall's reach: a grid coarser than the step draws it some
-    10 m wide, on past any ``smear`` (MEASURED KBIL 45.802676,-108.536094: 1.8 m
-    of step 3 m out on the survey, 0.8 m on the grid).  ``sample`` itself where no
-    wall stands."""
-    if not walls:
-        return sample
-    boxes = np.array([w.poly.buffer(w.smear).bounds for w in walls], float)
-    past_of = sample if survey is None else survey
-    beside = shapely.STRtree([w.poly.buffer(wall_reach_m(w.height_m)) for w in walls])
-
-    def _sample(xs, ys):
-        xs = np.asarray(xs, float)
-        ys = np.asarray(ys, float)
-        z = np.array(sample(xs, ys), dtype=float)
-        if survey is not None:
-            near = np.unique(beside.query(shapely.points(xs, ys), predicate="intersects")[0])
-            z[near] = survey(xs[near], ys[near])
-        for k, w in enumerate(walls):
-            x0, y0, x1, y1 = boxes[k]
-            idx = np.flatnonzero((xs >= x0) & (xs <= x1) & (ys >= y0) & (ys <= y1))
-            fix, at = [], []
-            for i in idx:
-                p = Point(float(xs[i]), float(ys[i]))
-                q = nearest_points(w.poly, p)[0]
-                d = math.hypot(p.x - q.x, p.y - q.y)
-                if d <= 1e-6:
-                    got = _on_face(w, p, 1e-6 if survey is None else 0.5)
-                    if got is not None:
-                        fix.append((int(i), got[0]))
-                        at.append(got[1])
-                    continue
-                side = w.side_of((p.x, p.y))
-                if side is None or d >= w.smear:
-                    continue
-                f = w.smear / d
-                fix.append((int(i), side))
-                at.append((q.x + (p.x - q.x) * f, q.y + (p.y - q.y) * f))
-            if not fix:
-                continue
-            a = np.asarray(at, float)
-            past = np.asarray(past_of(a[:, 0], a[:, 1]), dtype=float)
-            for (i, side), zp in zip(fix, past, strict=True):
-                if np.isfinite(zp):
-                    z[i] = min(z[i], zp) if side == "lower" else max(z[i], zp)
-        return z
-    return _sample
-
-
-def _on_face(w: WallSides, p: Point, near: float) -> "tuple[str, tuple] | None":
-    """``(side, the point smear out)`` for ``p`` ON one of ``w``'s long faces
-    (within ``near`` m, the nearer one first): out along that
-    face's outward normal (its right; the footprint lies on its left); ``None``
-    off both faces (inside a thicker footprint, or on an end edge)."""
-    faces = [(face.distance(p), side, face) for side, face in (
-        ("upper", w.upper_face), ("lower", w.lower_face)) if face is not None and face.length]
-    for off, side, face in sorted(faces, key=lambda q: q[0]):
-        if off > near:
-            continue
-        s = face.project(p)
-        a = face.interpolate(max(0.0, s - 0.5))
-        b = face.interpolate(min(face.length, s + 0.5))
-        tx, ty = b.x - a.x, b.y - a.y
-        n = math.hypot(tx, ty)
-        if n <= 1e-9:
-            return None
-        return side, (p.x + ty / n * w.smear, p.y - tx / n * w.smear)
-    return None
-
-
-def band_setbacks(walls: _t.Sequence[WallSides]) -> tuple[tuple, ...]:
-    """THE BAND STOPS SHORT OF THE WALL (#1633 round 3, spec §3 (2)):
-    ``(cut, footprint, near_m, beyond, above)`` per wall — a graded band (runway
-    zones, the end box, a taxi zone) whose pavement stands farther than
-    ``near_m`` (``BEHIND_SHARE x reach``) from the footprint loses ``cut``,
-    the footprint and its upper band (``smear`` wide): the hill between the
-    band's new edge and the wall's back is the wall slope
-    (``planar/wall_slope``, #1661) and grades to the wall's top.  A wall
-    AT the pavement edge keeps #1139's plane (``constraints/wall_zone.
-    split``) on its upper side -- and THE BAND ENDS AT THE WALL (owner
-    RULINGS 2026-11-16n (2), #1934 R4: no pavement or adjacent ground of the
-    high side crosses a retaining wall): ``beyond`` is the footprint and
-    the strip :func:`_beyond_wall` across it, which a band whose pavement
-    lies on the upper side loses (``None`` without a lower face).  ``above``
-    is the same across the upper face, for a band whose pavement lies at the
-    wall's FOOT (MEASURED KBIL ``KBIL_Wall_G1..10``: taxiway ``pav32``'s lip
-    ran up through the wall and held the ground at its top 2 m down)."""
-    return tuple((unary_union([w.poly, w.upper]), w.poly,
-                  BEHIND_SHARE * wall_reach_m(w.height_m),
-                  _beyond_wall(w, w.lower_face), _beyond_wall(w, w.upper_face)) for w in walls
-                 if w.upper is not None and not w.upper.is_empty)
-
-
-def _beyond_wall(w: WallSides, face: LineString | None):
-    """The wall's footprint and the ground across it: ``wall_reach_m`` out of
-    ``face`` (outward on its right), flat at the wall's ends; ``None`` when
-    the face is not read."""
-    if face is None or face.is_empty or face.length <= 0.0:
-        return None
-    strip = face.buffer(-wall_reach_m(w.height_m), single_sided=True, cap_style="flat",
-                        join_style="mitre", mitre_limit=2.0)
-    return unary_union([w.poly, strip]).buffer(0)

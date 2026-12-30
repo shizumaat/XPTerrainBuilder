@@ -330,7 +330,7 @@ class RoadProfiles:
     #: carried on the object so a second reader of the SAME profiles does
     #: not rebuild them — ``airport/road_ramp.py``, §37 (6))
     per_face: dict[int, list[tuple[Way, float]]] = _dc.field(default_factory=dict)
-    #: the retaining walls (``Airport.retaining_walls``): a way never
+    #: the walls (``PlanarMap.walls.footprints``): a way never
     #: answers a vertex ACROSS one (#1633 round 3, spec §1 (3))
     walls: tuple = ()
     _tree: STRtree | None = _dc.field(default=None, repr=False)
@@ -651,12 +651,6 @@ def core_profiles(airport: Airport, pm: PlanarMap, law: Law,
     rp = law.tables.emit.road_profile
     cap_ = float(cap) if cap is not None else role_cap(law, "service_road").longitudinal
     lw = float(lane_width_m) if lane_width_m is not None else rp.lane_width_m
-    # #1633 round 3 (spec §2): beside a retaining wall a station reads the
-    # ground PAST the lidar's smear of the step, on its own side
-    from .dem import on_survey
-    from .wall_sides import smear_sampler
-    walls = tuple(getattr(airport, "retaining_walls", ()) or getattr(
-        getattr(pm, "authored_ground", None), "retaining", ()))   # (read with the map)
     # THE BAND v2 CLAMPS UNDER (spec §2-SUPPLEMENT S.2 (b)): the patch
     # coverage at the SAME ``lane_width + 2`` offset the core's ribbon is
     # differenced by, so both engines draw one boundary.
@@ -666,13 +660,12 @@ def core_profiles(airport: Airport, pm: PlanarMap, law: Law,
     # only: out of it the core's own profile stands)
     from .bridge_ground import bridge_runs, bridge_sampler
     bridges = bridge_runs(airport, law)
-    stated = getattr(getattr(airport, "authored_ground", None), "stated", True)
-    survey = _sample_fn(airport)
+    # beside a wall a station reads the ground PAST the survey's smear of the step, on its
+    # own side
+    survey, walls = _sample_fn(airport), ()
     if getattr(pm, "walls", None) is not None:
-        survey = pm.walls.past_smear(survey)
-    sample = bridged = bridge_sampler(smear_sampler(
-        survey, walls, None if stated else _sample_fn(on_survey(airport))),
-        bridges, band_fn)
+        survey, walls = pm.walls.past_smear(survey), pm.walls.footprints()
+    sample = bridged = bridge_sampler(survey, bridges, band_fn)
     # #1939 R5: between two surveyed underpass mouths of one deck the road
     # reads the bore's floor, not the deck the survey carries (in band only)
     from .bore_ground import bore_sampler, bore_spans

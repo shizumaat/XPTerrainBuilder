@@ -130,43 +130,6 @@ def test_two_ways_across_a_wall_are_never_one_carriageway():
     assert merge_routes((foot, top), raw, xy, 7.5, 10.0, 3.0, _walls()) == ({}, [])
 
 
-def test_the_road_beside_the_wall_reads_past_the_smear():
-    """§2: at the foot the smeared DEM reads 296 m 2 m from the wall; the
-    station reads the lower ground past the smear (280 m) — and mirrored on
-    the upper side, the upper ground (300 m), never across the wall."""
-    dem = _StepDem()
-    smp = WS.smear_sampler(dem.z_many, _walls())
-    z = smp(np.array([67.0, 58.0, 100.0]), np.array([0.0, 0.0, 0.0]))
-    assert dem.z(67.0, 0.0) > 285.0 and z[0] == pytest.approx(280.0)
-    assert dem.z(58.0, 0.0) < 300.0 and z[1] == pytest.approx(300.0)
-    assert z[2] == pytest.approx(280.0)
-
-
-def test_the_band_stops_smear_short_of_the_wall(law):
-    """§3 (2): a runway 40 m from a wall's upper face — its band ends 20 m
-    (the smear) short of the face; a wall AT the pavement edge keeps the
-    band to the wall (#1139's plane is ``wall_zone``'s)."""
-    from auto_patch_v2.classify.roles import Cell
-    from auto_patch_v2.planar.zones import zone_regions
-    pav = ((-40.0, -500.0), (0.0, -500.0), (0.0, 500.0), (-40.0, 500.0))
-    cells = (Cell(0, "runway", "09/27", pav, (), 4, None, "airside", "runway", {}),)
-    probe = box(0.0, -90.0, 39.9, 90.0)
-
-    def reach(walls):
-        regs = zone_regions(cells, law, (), None, (), None,
-                            wall_setbacks=WS.band_setbacks(walls))
-        got = [r.polygon.intersection(probe) for r in regs]
-        return max(g.bounds[2] for g in got if not g.is_empty)
-    edge = reach(())
-    assert edge == pytest.approx(39.9)                  # control: to the wall
-    far = WS.WallSides(box(40.0, -100, 45.0, 100), 20.0, 20.0, box(20.0, -100, 40.0, 100),
-                       box(45.0, -100, 65.0, 100), 6.8, "far", None)
-    assert reach((far,)) == pytest.approx(20.0, abs=0.05)
-    near = WS.WallSides(box(3.0, -100, 8.0, 100), 20.0, 20.0, box(0.0, -100, 3.0, 100),
-                        box(8.0, -100, 28.0, 100), 6.8, "near", None)
-    assert reach((near,)) == pytest.approx(edge)
-
-
 def test_a_chord_from_the_wall_line_crosses_it():
     """§4: a chord whose END lies on a declared wall line is forgiven its
     declared step (the muro_concreto5 outline vertex, 10.28 m over 10.66)."""
@@ -216,44 +179,6 @@ def test_a_sheet_walls_upper_face_is_its_paved_face_not_the_dem(paved_east):
     assert ring == pytest.approx(3.81)
     assert up.symmetric_difference(w.upper).area < 1e-6
     assert lo.symmetric_difference(w.lower).area < 1e-6
-
-
-def test_a_band_at_a_retaining_wall_ends_at_its_upper_face(law):
-    """#1934 R4, owner RULINGS 2026-11-16n (2): no adjacent ground of the
-    high side crosses a retaining wall -- a band whose pavement stands AT
-    the wall's upper face ends there; across the wall is the low side's
-    (the road, the mesh).  A band whose pavement lies on the LOW side is
-    not cut."""
-    import dataclasses as dc
-
-    from auto_patch_v2.classify.roles import Cell
-    from auto_patch_v2.planar.zones import zone_regions
-    pav = ((-40.0, -500.0), (0.0, -500.0), (0.0, 500.0), (-40.0, 500.0))
-    cells = (Cell(0, "runway", "09/27", pav, (), 4, None, "airside", "runway", {}),)
-    probe = box(0.0, -90.0, 39.9, 90.0)
-
-    def reach(walls):
-        regs = zone_regions(cells, law, (), None, (), None,
-                            wall_setbacks=WS.band_setbacks(walls))
-        got = [r.polygon.intersection(probe) for r in regs]
-        got = [g for g in got if not g.is_empty]
-        return max(g.bounds[2] for g in got) if got else None
-    near = WS.WallSides(box(3.0, -100, 8.0, 100), 20.0, 20.0, box(0.0, -100, 3.0, 100),
-                        box(8.0, -100, 28.0, 100), 6.8, "near", None,
-                        lower_face=LineString([(8.0, -100.0), (8.0, 100.0)]))
-    assert WS._beyond_wall(near, near.lower_face).contains(Point(20.0, 0.0))
-    assert not WS._beyond_wall(near, near.lower_face).contains(Point(1.0, 0.0))
-    assert reach((near,)) == pytest.approx(3.0)        # ends at the upper face
-    # the wall's ends: the band runs on past them
-    regs = zone_regions(cells, law, (), None, (), None, wall_setbacks=WS.band_setbacks((near,)))
-    assert any(r.polygon.contains(Point(20.0, 150.0)) for r in regs)
-    # a wall facing the other way whose upper face is not read cuts nothing
-    flipped = dc.replace(near, lower_face=LineString([(3.0, 100.0), (3.0, -100.0)]))
-    assert reach((flipped,)) == pytest.approx(39.9)
-    # read, the band of the pavement at its FOOT ends there too (KBIL G walls)
-    read = dc.replace(flipped, upper=box(8.0, -100, 28.0, 100), lower=box(0.0, -100, 3.0, 100),
-                      upper_face=LineString([(8.0, -100.0), (8.0, 100.0)]))
-    assert reach((read,)) == pytest.approx(3.0)
 
 
 def test_a_lot_running_on_past_both_sides_keeps_both_levels():

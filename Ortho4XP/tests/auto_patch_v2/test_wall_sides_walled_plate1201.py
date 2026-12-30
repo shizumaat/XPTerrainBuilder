@@ -44,16 +44,14 @@ CFG = types.SimpleNamespace(retaining_wall_clear_step_m=2.0)
 def test_an_ordinary_wall_is_read_as_two_levels():
     (w,) = WS.wall_sides(_airport(), CFG, [_comp("dsf:obj1")])
     assert w.upper is not None and w.lower is not None
-    assert WS.band_setbacks((w,))
 
 
 def test_a_walled_plate_wall_is_not_a_two_level_wall():
     plate = types.SimpleNamespace(ids=("dsf:obj1", "dsf:obj2"))
     got = WS.wall_sides(_airport([plate]), CFG, [_comp("dsf:obj2"), _comp("dsf:obj9")])
-    # the plate's own wall is gone (no setback, no slope, no top or foot);
+    # the plate's own wall is gone (no top or foot);
     # another placement's wall beside it stays
     assert len(got) == 1
-    assert WS.band_setbacks(got) and len(WS.band_setbacks(got)) == 1
     assert WS.wall_sides(_airport([plate]), CFG, [_comp("dsf:obj1")]) == ()
 
 

@@ -29,19 +29,17 @@ from ..classify.open_default import DEFAULT_ROAD_PLATE
 from ..classify.pad_sunk import sunk_levels
 from ..classify.roles import Classification, is_pad_road_cell
 from ..classify.rules import load_rules
-from ..classify.wall_cutback import cut_lines_at_walls, cut_roads_at_walls
 from ..law import Law
 from ..law.reference_code import status_by_ref
-from ..law.tables import is_rigid_role, road_family_roles, role_side, snap_margin_m
+from ..law.tables import is_rigid_role, role_side, snap_margin_m
 from ..model.airport import Airport
 from ..model.frame import XY, Key
 from ..model import clocks as _clocks
 from ..model import pulse as _pulse
 from ..model.road_yield import is_band_zone_ref
 from ..model.platform import stage_air_of
-from ..model.planar import (ROAD_ROLES, Breakline, Edge, EdgeKind, Face, PlanarMap,
+from ..model.planar import (Breakline, Edge, EdgeKind, Face, PlanarMap,
                             Vertex, validate)
-from ..model.wall_reach import is_wall_slope_ref
 from .edges import EdgeTable
 from .terrain_edge import EdgeReport
 from . import wall_bodies
@@ -91,7 +89,7 @@ from ..airport.network_pages import taxi_lines
 from ..airport.underside_grid import one_level, sight_m, with_lead
 from ..geom.fixed_overlay import canonical_union
 from ..airport.bridge_ground import BridgeGround, bridge_ground, bridge_runs
-from ..airport.dem import dem_z_at, on_survey
+from ..airport.dem import dem_z_at
 from ..airport.road_bridge_ground import clearance_ground, clearance_ribbons
 from .road_yield import road_cut_ground, road_cut_outlines, road_yield_records
 from .structure_approach import wall_field
@@ -102,10 +100,8 @@ from ..airport.sunken_roads import SunkenRoadStats
 from .pack_reads import held_read, pack_reads, ring_reads, wall_corridor_reads
 from ..airport.below_grade_witness import ground_of
 from ..airport.wall_corridors import WallCorridorStats
-from ..airport.wall_sides import smear_sampler
 from .door_ramps import door_groups, sunken_groups
 from .wall_corridor_ramps import wall_corridor_groups
-from .wall_slope import slope_sides
 from .plate_bays import plate_bays
 from .seam_carry import carried_vertices, exact_keys
 
@@ -367,22 +363,12 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
         ground, led = with_lead(ground, plans, airport.dem)
         notes += [n for n in (line, led) if n]
     airport = _dc.replace(airport, authored_ground=ground)
-    airport = _dc.replace(airport, retaining_walls=(
-        () if deriving() else airport.authored_ground.retaining))
-    if airport.retaining_walls:     # (a road is on one side of a wall, as everywhere)
-        lots = set(road_family_roles(law)).difference(ROAD_ROLES)
-        cells, _cut = cut_roads_at_walls(
-            classification.cells, (*ROAD_ROLES, *lots), airport.retaining_walls,
-            load_rules().cells.min_area_m2, snap_margin_m(law), pages=lots)
-        lines, _cut = cut_lines_at_walls(classification.cut_lines, airport.retaining_walls)
-        classification = _dc.replace(classification, cells=tuple(cells), cut_lines=tuple(lines))
     classification, floors, walls = authored_ground_cells(airport, classification, law, notes,
                                                           bridges)
     for n in notes:
         print(f"[{airport.icao}] authored ground: {n}")
     return (_dc.replace(airport, authored_ground=_dc.replace(
-        airport.authored_ground, notes=tuple(notes),
-        retaining=airport.retaining_walls)), classification, floors, walls, notes)
+        airport.authored_ground, notes=tuple(notes))), classification, floors, walls, notes)
 
 
 def _pack_cuts(airport: Airport, classification: Classification, law: Law, objects, cache,
@@ -661,7 +647,7 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
     # #2206 item 5: the full map's decks are final -- stage 1's derive, run
     # ahead, reads them from here (``model/stage_one.full_decks``)
     from ..model.stage_one import full_decks
-    full_decks(tuple(decks), getattr(getattr(airport, "authored_ground", None), "retaining", ()))
+    full_decks(tuple(decks))
     _pulse.mark("structures")
     # #2065 A3 C2 N2: a free bridge the planar stage refused, or one whose
     # deck carries a split-level / walled plate (A1 ``plated_deck``, listed:
@@ -864,7 +850,6 @@ def build(airport: Airport, classification: Classification, law: Law,
     edge_list = table.edges
     incident = table.incident
     # #1777: a wall-slope piece takes the side of the ground it grades
-    faces = slope_sides(faces, incident)
     # ── breaklines: chains of existing edges along each source ─────
     breaklines, kinds, dropped, split = _breaklines(arr, edge_list, vertices_xy)
     stats.dropped_source_edges = dropped
@@ -910,8 +895,7 @@ def build(airport: Airport, classification: Classification, law: Law,
         print(f"  [planar] {shadow.line()}")
     seam = _seam_vertices(arr, vertices_xy, law)
     zs, stats.bridge_ground = _structure_ground(airport, law, xs, ys, zs,
-                                                _airside_vertices(faces, face_vs,
-                                                                  _stated(airport)), seam,
+                                                _airside_vertices(faces, face_vs), seam,
                                                 None if standing is None else standing.bodies)
     dp = frame.identity_dp
     vertices: dict[int, Vertex] = {}
@@ -1032,14 +1016,6 @@ def _structure_ground(airport: Airport, law: Law, xs: np.ndarray, ys: np.ndarray
                       seam: _t.AbstractSet[int], bodies=None) -> tuple[np.ndarray, BridgeGround]:
     """``zs`` read past the structures the survey carries, at the positions no
     ``airside`` face and no ``seam`` holds; ``bodies``: the walls the map is cut along."""
-    # beside a retaining wall the ground on its own side, past the step the
-    # survey smears there (the road profile reads the same)
-    walls = tuple(getattr(airport, "retaining_walls", ()) or ())
-    if walls and not _stated(airport):
-        own = np.array(sorted(set(range(len(zs))) - set(airside) - set(seam)), int)
-        fine, zs = on_survey(airport), zs.copy()
-        zs[own] = smear_sampler(lambda x, y: zs[own], walls,
-                                lambda x, y: _sample(fine, x, y))(xs[own], ys[own])
     if bodies is not None:
         own = np.array(sorted(set(range(len(zs))) - set(airside) - set(seam)), int)
         zs = zs.copy()
@@ -1080,7 +1056,7 @@ def vertex_records(airport: Airport, law: Law, xy: _t.Mapping[int, XY],
     xs, ys = np.array(pts, float).T
     lat, lon = _vector_to_ll(airport.frame)(xs, ys)
     airside = {k for k, v in enumerate(ids)
-               if any(_airside_face(faces[f], _stated(airport)) for f in faces_at[v])}
+               if any(_airside_face(faces[f]) for f in faces_at[v])}
     seam = _on_bands([Polygon(r) for r in band_rings],
                      float(law.tables.emit.identity.min_distinct_spacing_m), pts)
     zs, _rep = _structure_ground(airport, law, xs, ys, _sample(airport, xs, ys), airside, seam,
@@ -1111,23 +1087,15 @@ def _face_vertices(edge_list) -> dict[int, set[int]]:
     return out
 
 
-def _stated(airport: Airport) -> bool:
-    """No ground of ``airport`` is read off its models (``Ground.stated``)."""
-    return getattr(getattr(airport, "authored_ground", None), "stated", True)
+def _airside_face(f) -> bool:
+    return getattr(f, "side", "airside") == "airside"
 
 
-def _airside_face(f, stated: bool) -> bool:
-    """``f`` is the airside's: no strip up to a retaining wall is where the pack
-    states no heights (it is ground)."""
-    return getattr(f, "side", "airside") == "airside" and (
-        stated or not is_wall_slope_ref(f.ref))
-
-
-def _airside_vertices(faces, face_vs, stated: bool) -> set[int]:
+def _airside_vertices(faces, face_vs) -> set[int]:
     """The vertices an airside face carries (:func:`_airside_face`)."""
     out: set[int] = set()
     for fid, f in faces.items():
-        if _airside_face(f, stated):
+        if _airside_face(f):
             out.update(face_vs.get(fid, ()))
     return out
 

@@ -120,25 +120,12 @@ def test_a_one_wall_object_retains_its_depth_under_its_zero():
         wall_class._step_across = orig
 
 
-def test_the_upper_face_line_names_the_foot_side():
-    # #1633 round 3: with the wall's upper face (``airport/wall_sides``)
-    # on the record, a far foot facing it takes the band law; a far foot
-    # below the wall keeps the plane to the foot
-    from shapely.geometry import LineString
-    w = WALL._replace(side={}, upper_face=LineString([(-2.0, 0.0), (-2.0, 100.0)]))
-    up = wz.split(_row(1, [(2, 1.0)]), {1: (-10.0, 50.0), 2: (-30.0, 50.0)}, [w],
-                  lambda v: frozenset(), lambda _r: box(-40.0, 0.0, -30.0, 100.0))
-    lo = wz.split(_row(1, [(2, 1.0)]), {1: (10.0, 50.0), 2: (30.0, 50.0)}, [w],
-                  lambda v: frozenset(), lambda _r: box(30.0, 0.0, 40.0, 100.0))
-    assert up[0] is None and lo[0] == "before"
-
-
 def test_the_ground_beside_a_wall_goes_on_to_its_face():
     """Owner 2026-12-23: flush on either side.  The pavement's edge runs 4 m
     off the upper face, a road's 6 m off the lower: a vertex on a face is tied to
     the ground on its own side, between that ground's own vertices."""
     import shapely
-    from auto_patch_v2.constraints.wall_zone import carried
+    from auto_patch_v2.constraints.wall_heights import _carry as carried
     wall = shapely.STRtree([shapely.box(0.0, 0.0, 1.0, 40.0)])
     ends = [(1, 2), (3, 4)]
     edges = shapely.STRtree(shapely.linestrings([[(-4.0, 0.0), (-4.0, 40.0)],

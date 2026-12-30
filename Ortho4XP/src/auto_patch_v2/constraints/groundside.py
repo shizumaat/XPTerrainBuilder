@@ -81,9 +81,8 @@ def groundside_ramps(pm: PlanarMap, law: Law, airport=None) -> list[Row]:
     horizon = (law.tables.zones.adjacent_ground.groundside_cutback_m
                + law.tables.emit.identity.weld_spacing_m + snap_margin_m(law))
     min_d = law.tables.emit.identity.min_distinct_spacing_m
-    own = getattr(pm, "authored_ground", None)
-    walls = shapely.union_all([p for w in own.stood for p in w.pieces]
-                              if own is not None and not own.stated else [])
+    bodies = getattr(pm, "walls", None)
+    walls = shapely.GeometryCollection() if bodies is None else bodies.plan
     rows: list[Row] = []
     seen: set[tuple[int, int]] = set()
     for f in vw.faces_of_role(("apron",)):

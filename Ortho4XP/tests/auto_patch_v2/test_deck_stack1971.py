@@ -432,7 +432,7 @@ def test_t17_the_stack_floor_takes_no_clearance(tmp_path):
     for k, p in enumerate(((-5.0, -50.0), (5.0, -50.0), (5.0, 50.0), (-5.0, 50.0))):
         verts[k] = types.SimpleNamespace(xy=p, incident_faces=[0])
     faces[0] = types.SimpleNamespace(role="tunnel_trench", ref=fl.id, ring=(0, 1, 2, 3), holes=())
-    pm = types.SimpleNamespace(faces=faces, vertices=verts, ring_vertices=lambda r: list(r))
+    pm = types.SimpleNamespace(faces=faces, vertices=verts, ring_vertices=lambda r: list(r), walls=None)
     for floor, want in ((fl, 0.0), (dc.replace(fl, clearance_m=None),
                                      LAW.tables.structures.tunnel.object.floor_clearance_m)):
         pm.object_floors = (floor,)

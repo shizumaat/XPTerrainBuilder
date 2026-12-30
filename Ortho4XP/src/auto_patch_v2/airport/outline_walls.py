@@ -38,6 +38,10 @@ from .outline_decks import _OFFS, Draw, _anchors, _around, _body_cells, _pieces,
 __all__ = ["is_wall", "wall_file", "wall_nodes", "settle"]
 
 
+#: so many triangles are put together at once
+PIECE = 50_000
+
+
 def is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
             thick: float = 0.0) -> bool:
     """Is the component of plan triangles ``tri`` ``(m, 6)``, from ``lo`` to
@@ -54,8 +58,11 @@ def is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
     n = tri[:, 1::2].max() - tri[:, 1::2].min()
     if math.hypot(float(e), float(n)) < float(og.wall_min_len_m):
         return False
-    plan = shapely.union_all(shapely.buffer(
-        shapely.convex_hull(shapely.linestrings(tri.reshape(-1, 3, 2))), 1e-3))
+    # (in pieces: the plan of a terminal of 2.6 million triangles took over 8 GB, KMCI)
+    parts = [shapely.union_all(shapely.buffer(
+        shapely.convex_hull(shapely.linestrings(q.reshape(-1, 3, 2))), 1e-3))
+        for q in np.split(tri, range(PIECE, len(tri), PIECE))]
+    plan = parts[0] if len(parts) == 1 else shapely.union_all(parts)
     half = shapely.length(shapely.get_exterior_ring(plan)) / 2.0 \
         if plan.geom_type == "Polygon" else float(shapely.length(plan)) / 2.0
     wide = max(float(plan.area) / max(half, 1e-9), thick)

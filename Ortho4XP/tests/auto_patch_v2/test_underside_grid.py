@@ -843,3 +843,24 @@ def test_a_track_that_only_passes_a_hangar_says_nothing_of_its_pad(tmp_path, spr
     if level is None:
         track, = (a for a in got if a is not hall)
         assert (track.level, track.structure, track.stands.area) == (95.0, 3, 0.0)
+
+
+def test_a_model_of_many_faces_is_read_in_pieces_and_is_the_same(tmp_path, monkeypatch):
+    """SBRJ, KMCI: one model's points, and one model's plan, held at once took more than
+    a worker may (RULINGS: the ceiling is not raised)."""
+    from auto_patch_v2.airport import outline_walls, underside_grid
+    from auto_patch_v2.law import load_default
+    model(tmp_path / "hall.obj", *HALL, (3, 3, 30, 12, 4.0, "walls"), (0, 0, 40, 20, 4.0))
+    path = str(tmp_path / "hall.obj")
+    whole = underside_grid._points(None, path)
+    monkeypatch.setattr(underside_grid, "_AT_ONCE", 50)
+    assert np.array_equal(underside_grid._points(None, path), whole)
+    og = load_default().tables.structures.outline_groups
+    for wide in (0.4, 6.0):
+        x = np.linspace(0.0, 30.0, 40)
+        plan = np.array([(a, 0.0, b, 0.0, b, wide) for a, b in zip(x[:-1], x[1:], strict=True)]
+                        + [(a, 0.0, b, wide, a, wide) for a, b in zip(x[:-1], x[1:], strict=True)])
+        monkeypatch.setattr(outline_walls, "PIECE", 50_000)
+        said = outline_walls.is_wall(plan, 0.0, 4.0, og, np.inf)
+        monkeypatch.setattr(outline_walls, "PIECE", 7)
+        assert outline_walls.is_wall(plan, 0.0, 4.0, og, np.inf) == said == (wide < 1.0)

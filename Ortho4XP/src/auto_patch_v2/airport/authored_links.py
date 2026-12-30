@@ -53,7 +53,7 @@ from .file_readings import file_shas
 from .line_object import is_line_outline, is_line_shaped, line_law
 from .obj8 import solid_components
 from .obj8_split import has_motion
-from .outline_walls import is_wall
+from .outline_walls import PIECE, is_wall
 from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
 from .wall_sides import WallComponent
@@ -1393,7 +1393,11 @@ def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":
     models, three of them bent, stood at its two ends alone)."""
     at, parts, og, bends = task
     t = _placed(g, at, parts, 0.0)
-    box = rotated_rectangle(shapely.multipoints(t.reshape(-1, 3)[:, :2]))
+    xy = t.reshape(-1, 3)[:, :2]
+    if len(xy) > 3 * PIECE:             # (the corners of its outline alone)
+        xy = np.concatenate([shapely.get_coordinates(shapely.convex_hull(shapely.multipoints(q)))
+                             for q in np.split(xy, range(3 * PIECE, len(xy), 3 * PIECE))])
+    box = rotated_rectangle(shapely.multipoints(xy))
     if box.geom_type != "Polygon":          # (a sheet: no thickness)
         box = box.buffer(NEAR_M, cap_style="flat")
     q = shapely.get_coordinates(box)[:4]

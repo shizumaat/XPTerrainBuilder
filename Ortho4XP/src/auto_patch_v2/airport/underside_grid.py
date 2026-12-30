@@ -44,6 +44,8 @@ __all__ = ["Area", "among", "drawn_low", "floor_pads", "floors_of", "ground_mode
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0
 ON_LEVEL_M = 0.3
+#: so many points over a model's faces are held at once before each place keeps one
+_AT_ONCE = 8_000_000
 #: a model narrower than this follows the ground it stands on, whatever it is
 SMALL_M = 8.0
 #: an area smaller than this is given no level (m2)
@@ -1009,15 +1011,29 @@ def _points(_state, path: str) -> "np.ndarray | None":
     kind = np.where(np.abs(n[:, 1]) <= _LEVEL * a, _FOOT, np.where(n[:, 1] < 0.0, _UP, _DOWN))
     low = _runs_down_to(t, kind == _FOOT)
     # (of two faces with a point at one place the one that stands is kept: it comes first)
-    p = np.concatenate([_spread(t[m], k, low[m]) for stands in (np.isinf(low), np.isfinite(low))
-                        for k in (_UP, _DOWN, _FOOT) for m in [stands & (kind == k)]])
+    # (a few million at a time: a face as large as a hall has a point per half cell in each
+    # of its triangles, and a model of thousands took one worker 16 GB, MEASURED SBRJ)
+    p, more, n = None, [], 0
+    for q in (q for stands in (np.isinf(low), np.isfinite(low)) for k in (_UP, _DOWN, _FOOT)
+              for m in [stands & (kind == k)] for q in _spreads(t[m], k, low[m])):
+        more.append(q)
+        n += len(q)
+        if n > _AT_ONCE:
+            p, more, n = _one_a_place(p, more), [], 0
+    p = _one_a_place(p, more)
+    return p if len(p) else None
+
+
+def _one_a_place(p: "np.ndarray | None", more: list[np.ndarray]) -> np.ndarray:
+    """The first of the points ``p``, then of ``more``, at each place and of each kind, in
+    the order of the places."""
+    p = np.concatenate([*([] if p is None else [p]), *more, np.zeros((0, 5))])
     if not len(p):
-        return None
+        return p
     key = np.c_[_place_of(p[:, :3]), p[:, 3]].astype(np.int64)
     key -= key.min(0)
     one = np.ravel_multi_index(tuple(key.T), tuple(key.max(0) + 1))
-    # (the first point at each place, in the order of the places: a place and its
-    # point in one number, which sorts faster than the places' ``argsort``)
+    # (a place and its point in one number, which sorts faster than the places' ``argsort``)
     n = len(one)
     if int(one.max()) >= 2 ** 62 // n:
         return p[np.unique(one, return_index=True)[1]]
@@ -1056,6 +1072,12 @@ def _runs_down_to(t: np.ndarray, wall: np.ndarray) -> np.ndarray:
 
 
 def _spread(t: np.ndarray, kind: int, low: "np.ndarray | float" = np.inf) -> np.ndarray:
+    """All of :func:`_spreads` at once."""
+    return np.concatenate([np.zeros((0, 5)), *_spreads(t, kind, low)])
+
+
+def _spreads(t: np.ndarray, kind: int, low: "np.ndarray | float" = np.inf
+             ) -> _t.Iterator[np.ndarray]:
     """Points no further apart than half a cell over the triangles ``t``; of a
     wall (:data:`_FOOT`) its edges, near the level alone.  Each with its kind
     and the ``low`` of its triangle (:func:`_runs_down_to`).  Of a face, a point at
@@ -1070,7 +1092,6 @@ def _spread(t: np.ndarray, kind: int, low: "np.ndarray | float" = np.inf) -> np.
     side = np.linalg.norm(e if kind == _FOOT else e[:, :, [0, 2]], axis=2
                           ).max(1, initial=0.0) if len(t) else np.zeros(0)
     reps = np.clip(np.ceil(2.0 * side / CELL_M).astype(int), 1, 2000)
-    out = [np.zeros((0, 5))]
     for r in np.unique(reps):
         u = np.arange(r + 1) / r
         a, b = np.meshgrid(u, u) if kind != _FOOT else (np.r_[u, 0 * u, u], np.r_[0 * u, u, 1 - u])
@@ -1089,8 +1110,7 @@ def _spread(t: np.ndarray, kind: int, low: "np.ndarray | float" = np.inf) -> np.
                 new[:, r + 1:] &= (at[:, r + 1:] != at[:, np.arange(r + 1, len(uv)) - (r + 2 - row)]
                                    ).any(2)
             p, of = p[new], np.nonzero(new)[0]
-            out.append(np.c_[p, np.full(len(p), float(kind)), low[q][of]])
-    return np.concatenate(out)
+            yield np.c_[p, np.full(len(p), float(kind)), low[q][of]]
 
 
 def _plan(mask: np.ndarray, corner):

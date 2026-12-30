@@ -97,6 +97,19 @@ class Design:
     #: first tier (the runway) is never relaxed (``solve/feasibility.py``)
     hard_conflict_tiers: tuple[str, ...]
     hard_conflict_ranks: tuple[tuple[str, ...], ...]
+    #: WHO WINS WHERE TWO LEVELS MEET (docs/SEATING-CONTRACT.md, "The order"):
+    #: the tiers a level may come from, highest first, per tier the ruling
+    #: heads or generators that state one, and what it may give for a named
+    #: reason (``law.tables.level_rank``)
+    level_tiers: tuple[str, ...]
+    level_ranks: tuple[tuple[str, ...], ...]
+    level_give_m: tuple[float, ...]
+    #: the tier that only carves, and the one it takes down by its give at most
+    level_carves: tuple[str, str]
+    #: the tiers that may state a level on the airside in stage 1, and on a
+    #: withheld deck's fill there (``solve.design_stage.stage_one_entry``)
+    stage1_level_tiers: tuple[str, ...]
+    stage1_fill_tiers: tuple[str, ...]
     #: the elastic LP's price ratio between adjacent tiers
     hard_conflict_tier_ratio: float
     #: 11-05a: hard heads priced under the last tier (they yield first;
@@ -143,23 +156,22 @@ class Design:
     #: the curvature row all outrank it.  This REPLACES the taxi body mean
     #: row of 10p, which 10v measured as too coarse.
     taxi_trend: float
-    #: THE TREND'S REACH ACROSS THE FACE (spec §8.6.1, round 3): a
-    #: taxi-family vertex OFF the centreline takes the same ``taxi_trend``
-    #: row, valued at the station of its foot on the nearest centreline
-    #: chain — within this plan distance.  Past it the vertex is left free
-    #: rather than pulled to a chain it does not belong to.  It is a REACH,
-    #: not a law value: it bounds which chain may speak for a vertex.
+    #: HOW FAR A TAXI-FAMILY VERTEX MAY LIE FROM THE CENTRELINE THAT SPEAKS
+    #: FOR IT (spec §61: the foot of its perpendicular on a chain its own
+    #: face touches).  A REACH, not a law value.
     taxi_trend_face_reach_m: float
-    #: THE TAXIWAY EDGE TAKES ITS CENTRELINE'S LEVEL (owner RULINGS
-    #: 2026-10-09e; spec §61 (1)): every taxi-family vertex off the
-    #: centreline that carries no trend row takes ONE relational row to the
+    #: THE TAXIWAY EDGE FOLLOWS ITS CENTRELINE AND THE GROUND'S SIDEWAYS
+    #: FALL (owner RULINGS 2026-10-09e, 2026-12-23m; spec §61 (1)): every
+    #: taxi-family vertex off the centreline takes ONE relational row to the
     #: foot of its perpendicular on its own face's chain
-    #: (``PlanarMap.taxi_xsec``).  Priced at the taxi sheet's own bending
-    #: price: the row NAMES the level, the bending still SHAPES the sheet.
+    #: (``PlanarMap.taxi_xsec``), offset by the averaged ground's own
+    #: difference (``PlanarMap.taxi_ground_z``).  Priced at the taxi sheet's
+    #: own bending price: the row NAMES the level, the bending SHAPES it.
     taxi_xsec: float
     #: §61 (1) THE MEMBRANE: a taxi-family column no chain reaches and no
     #: row levels takes one first-difference row to each bending neighbour
-    #: — "level with what is beside it", at the same price.
+    #: — "level with what is beside it" but for the ground's own difference,
+    #: at the same price.
     free_membrane: float
     road: float
     #: §20a THE ACTIVE SET'S STALL EXIT (lane ``v2settle`` r2, owner RULINGS
@@ -301,6 +313,12 @@ class Design:
     edge_grid_m: float
     edge_road_snap_m: float
     edge_road_run_m: float
+    #: THE BANK BESIDE A TAXIWAY (owner RULINGS 2026-12-23l): a taxiway's
+    #: graded strip ends where a continuous bank starts
+    #: (``planar/terrain_edge.taxi_banks``).
+    edge_bank_slope: float
+    edge_bank_pixel_m: float
+    edge_bank_run_m: float
     #: THE ADJACENT GROUND FOLLOWS THE PAVEMENT, NEVER PULLS IT (owner
     #: RULINGS 2026-09-09b (2)/(3)): the ruling heads whose rows are priced
     #: ONE-WAY — the row's ``follows`` vertex stays in the matrix and every
@@ -530,7 +548,8 @@ def check_design(d: Design, err: type[Exception],
                   f"{d.bank_triangle_divisions}: at least one triangle across "
                   "the bank (09-09x)")
     for key in ("edge_probe_m", "edge_min_drop_m", "edge_grid_m",
-                "edge_road_snap_m", "edge_road_run_m"):
+                "edge_road_snap_m", "edge_road_run_m",
+                "edge_bank_slope", "edge_bank_pixel_m", "edge_bank_run_m"):
         v = float(getattr(d, key))
         if not v > 0.0:
             raise err(f"emit.design.{key} {v}: positive metres — the terrain "
@@ -561,6 +580,21 @@ def check_design(d: Design, err: type[Exception],
         raise err(f"emit.design.hard_conflict_ranks {unranked}: a HARD head "
                   "with no rank — the hierarchy is a decision, never a "
                   "default (§5a, RULINGS 2026-09-30bf)")
+    if not len(d.level_ranks) == len(d.level_tiers) == len(d.level_give_m):
+        raise err("emit.design.level_ranks: one list and one level_give_m per tier of "
+                  f"level_tiers {list(d.level_tiers)}")
+    if len(d.level_carves) != 2 or not set(d.level_carves) <= set(d.level_tiers):
+        raise err(f"emit.design.level_carves {d.level_carves}: two tiers of level_tiers")
+    if not set(d.stage1_fill_tiers) <= set(d.stage1_level_tiers) <= set(d.level_tiers):
+        raise err(f"emit.design.stage1_fill_tiers {list(d.stage1_fill_tiers)}: tiers of "
+                  f"stage1_level_tiers {list(d.stage1_level_tiers)}, tiers of level_tiers")
+    ranked_levels = [h for tier in d.level_ranks for h in tier]
+    dup = sorted({h for h in ranked_levels if ranked_levels.count(h) > 1})
+    if dup:
+        raise err(f"emit.design.level_ranks {dup}: in two tiers — every level has ONE "
+                  "rank (docs/SEATING-CONTRACT.md)")
+    if stray := sorted(set(d.yielding_pin_rulings) - set(ranked_levels)):
+        raise err(f"emit.design.level_ranks {stray}: a yielding pin with no rank")
     if not d.hard_conflict_tier_ratio > 1.0:
         raise err(f"emit.design.hard_conflict_tier_ratio "
                   f"{d.hard_conflict_tier_ratio}: above 1 — a lower tier "

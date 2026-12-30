@@ -1,5 +1,5 @@
 """THE CUTS THE PACK'S WALLS LINE (#2356 L4; spec ``wall-cut-20261201.md``
-section 3, owner RULINGS 2026-12-01b): the true lines (``planar/cut_lines``)
+section 3, owner RULINGS 2026-12-01b): the true lines (``geom/cut_lines``)
 of every cut that is no basin -- a trench object's floor (#2237), and a
 tunnel whose corridor a pack object states (#2239's deck shell) or whose bore
 runs between faces the pack draws (``planar/bore_walls``, #2238).  Read once
@@ -23,11 +23,11 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..airport.object_floor import FLOOR_REF, FLOOR_WALL_REF, floor_z_at, owns_ground
+from ..geom.cut_lines import cut_faces, note
 from ..geom.deck_plan import safe_band
 from ..geom.dsf_cell import cell_diagonal_m
 from ..geom.parts import line_parts, polygon_parts_with_area
-from ..model.structures import CutFace, WalledCut, is_generated, profile_z
-from .cut_lines import cut_faces, note
+from ..model.structures import CutFace, WalledCut, is_carved, profile_z
 
 __all__ = ["Near", "walled_cuts", "authored_cuts", "bore_faces"]
 
@@ -61,7 +61,7 @@ def _decks_over(decks: _t.Sequence, tn) -> list:
     """The pack decks tunnel ``tn`` runs under."""
     mine = {str(i) for i in getattr(tn, "objects", ()) or ()}
     bridge = str(getattr(tn, "deck_bridge", "") or "")
-    return [db for db in decks or () if not is_generated(db) and (
+    return [db for db in decks or () if not is_carved(db) and (
         str(db.object_id) == bridge or mine & {str(db.object_id), *map(str, db.members)})]
 
 

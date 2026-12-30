@@ -259,8 +259,8 @@ def survey_deck_cuts(decks: _t.Sequence[DeckBridge], airport, law: Law, cells=()
         return (), notes
     rings = unary_union([deck_polygon(d) for d in decks])
     keep = _kept_parts(cells, airport, law)
-    from ..model.structures import is_generated
-    gen = {d.object_id for d in decks if is_generated(d)}
+    from ..model.structures import is_carved
+    gen = {d.object_id for d in decks if is_carved(d)}
     recs = []
     for rec, reads in found:
         if rec.object_id in gen:

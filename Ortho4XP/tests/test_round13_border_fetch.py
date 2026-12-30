@@ -363,3 +363,40 @@ def test_the_project_name_is_read_off_the_product_title():
         "USGS 1 Meter 15 x34y435 KS_Statewide_2018_A18"
     ) == "KS_Statewide_2018_A18"
     assert ea_tnm_cog._tnm_project_of(None) == "?"
+
+
+@requires_gdal
+@pytest.mark.parametrize("hole", [False, True])
+def test_older_editions_are_read_only_where_the_newest_has_a_hole(
+        tmp_path, monkeypatch, hole):
+    """The seamless layers list every edition of a block: the newest alone
+    gives the raster, unless it leaves a hole an older one fills."""
+    box = dict(zip(("minX", "minY", "maxX", "maxY"), BBOX, strict=True))
+    sources = []
+    for (folder, year, height) in (("current", 2026, 300.0),
+                                   ("historical", 2020, 200.0),
+                                   ("historical", 2012, 100.0)):
+        directory = tmp_path / folder / "n01w001"
+        directory.mkdir(parents=True, exist_ok=True)
+        values = numpy.full((40, 40), height)
+        if hole and year == 2026:
+            values[:, 20:] = NODATA
+        sources.append(_source(
+            directory, str(year), values, "%d-01-01" % year,
+            "USGS 1/3 Arc Second n01w001 %d0101" % year, bounding_box=box))
+    read = []
+    real = ea_tnm_cog.warp_vsicurl_sources_to_geotiff
+
+    def warp(inputs, *args, **kwargs):
+        read.append(len(inputs))
+        return real(inputs, *args, **kwargs)
+
+    monkeypatch.setattr(ea_tnm_cog, "warp_vsicurl_sources_to_geotiff", warp)
+    destination = str(tmp_path / "cell.tif")
+    record = _local_strategy(monkeypatch, sources).fetch(
+        DEFINITION, BBOX, 5000.0, destination)
+    values = _values_of(destination)
+    assert read == ([1, 3] if hole else [1])
+    assert values[:, 1].min() > 290.0
+    assert values[:, -2] == pytest.approx(200.0 if hole else 300.0, abs=10.0)
+    assert len(record["sources_used"]) == (3 if hole else 1)

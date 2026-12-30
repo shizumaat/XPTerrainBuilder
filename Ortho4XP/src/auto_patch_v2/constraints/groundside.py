@@ -9,6 +9,8 @@ other law row.
 """
 from __future__ import annotations
 
+import shapely
+
 from ..law import Law
 from ..law.tables import groundside_ramp_max
 from ..model.constraints import Diff, Row, Source
@@ -50,6 +52,9 @@ def groundside_ramps(pm: PlanarMap, law: Law, airport=None) -> list[Row]:
     across the stand-off is charged as a one-sided design penalty like any
     other law row (RULINGS 2026-09-08t) and a ramp is free — the groundside
     lifts or cuts to meet the apron edge and grades away at its own cap.
+    None across a wall of a pack that states no heights: the wall is the step
+    (MEASURED KBIL 45.803768,-108.542075: one row round a wall's end held the
+    foot of the ramp under it half a metre up).
     A generator (``constraints.GENERATORS``)."""
     from ..law.tables import snap_margin_m
     from .precedence import view
@@ -76,6 +81,9 @@ def groundside_ramps(pm: PlanarMap, law: Law, airport=None) -> list[Row]:
     horizon = (law.tables.zones.adjacent_ground.groundside_cutback_m
                + law.tables.emit.identity.weld_spacing_m + snap_margin_m(law))
     min_d = law.tables.emit.identity.min_distinct_spacing_m
+    own = getattr(pm, "authored_ground", None)
+    walls = shapely.union_all([p for w in own.stood for p in w.pieces]
+                              if own is not None and not own.stated else [])
     rows: list[Row] = []
     seen: set[tuple[int, int]] = set()
     for f in vw.faces_of_role(("apron",)):
@@ -91,7 +99,8 @@ def groundside_ramps(pm: PlanarMap, law: Law, airport=None) -> list[Row]:
                     continue
                 g = ids[int(j)]
                 key = (min(v, g), max(v, g))
-                if key in seen:
+                if key in seen or walls.intersects(
+                        shapely.LineString([vw.xy[v], vw.xy[g]])):
                     continue
                 seen.add(key)
                 k += 1

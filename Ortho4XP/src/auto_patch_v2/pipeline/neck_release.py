@@ -1,10 +1,9 @@
 """THE NECK RELEASE (#1918 R4, owner RULINGS 2026-11-16e; spec
 ``docs/specs/1918-R4.md`` §2 R4-2).
 
-In the last stage a run-out's ring is minted with ABEAM STATIONS
-(``planar/chords.abeam_stations``): a station on the kerb its standing
-vertex faces.  Where that kerb is a STANDING road's (a base edge), the
-station is a rim node (``stage_one_map.late_rim_levels``) and stands on the
+In the last stage a run-out's piece sets STATIONS into the standing edges it
+lands on (``late_append.Added.splits``), each on the kerb a standing vertex
+of the strip faces, and stands them on the
 base edge's line — a row between two constants is dropped, so the step
 between the pad's tip and the kerb station is never priced.  A NECK is such
 a station facing a standing vertex of the strip abeam it across a level
@@ -51,9 +50,8 @@ def late_neck_release(pm_base, pm, fixed: dict[int, float], cs, law,
                       to_ll: _t.Callable[[float, float], tuple] | None = None
                       ) -> tuple[dict, list[_Neck]]:
     """Release the necks of the last stage (module doc), IN PLACE on
-    ``fixed``.  ``rim_edges``: ``{rim node: (a, b)}``, the base edge each
-    node ``late_rim_levels`` levelled stands on; ``joined``: the full map's
-    vertices joined to a base vertex (``late_fixed``).  ``(report, the
+    ``fixed``.  ``rim_edges``: ``{station: (a, b)}``, the base edge each was
+    set into; ``joined``: the base's own vertices.  ``(report, the
     released edges' necks)``; the report is ``{"released_edges",
     "released", "walls"}`` (lists of ``{lat, lon, ...}`` records)."""
     from ..model.planar import runout_faces

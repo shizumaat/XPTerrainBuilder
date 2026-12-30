@@ -68,6 +68,10 @@ SHOULDER_HOSTS = ("apron", "parking_lot", "service_road", "groundside_pavement",
                   "service_junction")
 
 
+#: the shortest contact read as running along a taxi cell, not its corner (m)
+_LEAST_RUN_M = 20.0
+
+
 def _mapped_road(ref: str, evid: _t.Mapping) -> bool:
     """A road on MAPPED evidence, never a shoulder: a 1206 route corridor
     outside pavement.  A §43 / RULINGS 2026-11-10l ARM ROAD and a road
@@ -196,13 +200,16 @@ def _qualifying(face, evid: _t.Mapping, taxi: list, taxi_tree, axes, axis_tree,
                 need: float, reach: float, tol: float, cos_tol: float) -> list[tuple]:
     """``[(host, par, run)]``: the taxi cells ``face`` shares a qualifying
     edge with, in the tree's order — the PARALLEL part ``par`` of the
-    shared edge and its run along the cell's centreline at least ``need``."""
+    shared edge and its run along the cell's centreline — where together they
+    run at least ``need``: one taxiway is many cells, cut at every crossing
+    (KDFW ``pav1083``, 2,525 m2 of strip along four)."""
     out = []
+    least = min(need, _LEAST_RUN_M)
     for j in taxi_tree.query(face.buffer(tol)):
         host = taxi[int(j)]
         hp: Polygon = host[2]
         edge = face.boundary.intersection(_valid(hp.boundary.buffer(tol)))
-        if edge.is_empty or edge.length < need:
+        if edge.is_empty or edge.length < least:
             continue
         if evid.get("kind") == "strip":
             # RULINGS 2026-11-21e: a pack road STRIP bordering airside
@@ -221,10 +228,10 @@ def _qualifying(face, evid: _t.Mapping, taxi: list, taxi_tree, axes, axis_tree,
             axis = min(near, key=lambda a: a.distance(mid))
             par = _parallel_edge(edge, axis, cos_tol)
             run = 0.0 if par is None else _run_along(par, axis)
-        if par is None or run < need:
+        if par is None or run < least:
             continue
         out.append((host, par, run))
-    return out
+    return out if sum(run for _h, _p, run in out) >= need else []
 
 
 def _join_round(final, taxi_family, axes, axis_tree, rules, holds_startup,
@@ -273,12 +280,14 @@ def _join_round(final, taxi_family, axes, axis_tree, rules, holds_startup,
                 own = _own_ground(face, evid, roads, narrow)
             if own.is_empty:
                 continue
-            depth = own.area / run
-            if depth > narrow:
-                continue
             band = _segment_band(par, band_m) if evid.get("kind") == "strip" \
                 else par.buffer(band_m, cap_style="flat")
             part = own.intersection(_valid(band))
+            # (a page's strip runs on round many cells: its depth off this one
+            # is that of its part along it)
+            depth = part.area / run
+            if depth > narrow:
+                continue
             if best is None or run > best[1]:
                 best = (host, run, part, depth)
         joined = [] if best is None else \

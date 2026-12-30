@@ -970,7 +970,7 @@ def test_the_x_plane_folder_is_found_above_custom_scenery(tmp_path, monkeypatch)
 
 
 def test_an_unset_global_config_starts_from_sharper_airports(tmp_path, monkeypatch):
-    """Owner 2026-10-22: the default preset is Sharper airports, also for
+    """Owner 2026-10-22: the default preset is Sharper, also for
     a user who skipped the first-run assistant (it used to stay Balanced)."""
     import O4_Settings_Model as SM
     import O4_Settings_Presets as PRESETS

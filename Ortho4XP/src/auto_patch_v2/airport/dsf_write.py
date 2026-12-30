@@ -534,7 +534,8 @@ def edit_dump(text: str, plan: PlacementPlan,
             # unit's plane (or the surface) has at this placement, on the
             # row, so one file serves N anchors at N seats
             m = msl[o]
-            edits[i] = [" ".join((KIND_MSL, toks[1], _num(m.lon, 9),
+            edits[i] = [" ".join((KIND_MSL, str(new_index[m.new_resource])
+                                  if m.new_resource else toks[1], _num(m.lon, 9),
                                   _num(m.lat, 9), _num(m.elevation, 4),
                                   _num(m.heading_deg, 6))) + eol]
         elif o in spl:
@@ -1083,6 +1084,21 @@ def _divisions(rows: list[list[str]]) -> int | None:
     return None
 
 
+def with_pool_cut(text: str, dsf_path: str) -> str:
+    """``text``, a dump of ``dsf_path``, with its ``DIVISIONS`` row raised
+    to the cut the FILE's pools carry (#2357).
+
+    DSFTool never prints more than ``DIVISIONS 32`` (measured, 2.4.0-b1: a
+    file of 1/1024 degree pools dumps 32), so a pack exported with finer
+    pools was encoded on 5 cm steps and every point of it moved."""
+    from O4_DSF_Header import dsf_bytes
+    cut = _cmds.finest_cut(dsf_bytes(dsf_path) or b"")
+    row = re.search(rf"^{DIVISIONS_KEYWORD} (\d+)", text, re.MULTILINE)
+    if cut is None or row is None or cut <= int(row[1]):
+        return text
+    return text[:row.start(1)] + str(cut) + text[row.end(1):]
+
+
 def _divisions_reconciled(sa: list[list[str]], sb: list[list[str]]
                           ) -> tuple[list[list[str]], list[list[str]]]:
     """``(expected rows, actual rows)`` with the ``DIVISIONS`` operand
@@ -1386,6 +1402,48 @@ def _with_road_cover(pack_root: str, dsf_path: str,
     return dict(gen_recipe or {}, drop_network=cover[0])
 
 
+def _road_exclusions(pack_root: str, dsf_path: str, tool: str, seats: bool, text: str,
+                     ground: "_t.Callable | None") -> list[str]:
+    """The ``PROPERTY sim/exclude_net`` rows this airport pack's DSF gains
+    where a LOWER pack's roads run into its objects (owner 2026-12-25;
+    ``exclusion.road_boxes``: ``text`` is the dump about to be encoded,
+    ``ground`` opens the mesh it was seated on).  Read on every write, never recorded.  Only
+    for a pack that seats an airport (``seats``) or carries an ``apt.dat``,
+    never our own overlay.  What cannot be read is one warning, no rows."""
+    import O4_File_Names as FNAMES
+    import O4_Overlay_Pack as _OP  # lazy: the engine's install reading
+    import O4_Scenery_Packs as _SP
+    import O4_UI_Utils as UI
+
+    from . import exclusion as _excl
+    from .tile_route import tile_of_dsf
+    tile = tile_of_dsf(dsf_path)
+    if tile is None or _OP.is_ours(pack_root) or not (seats or os.path.isfile(
+            os.path.join(_SP.earth_nav_data(pack_root), "apt.dat"))):
+        return []
+    try:
+        boxes = _excl.road_boxes(pack_root, dsf_path, tile, tool, _dsf.mod_cache_dir(
+            FNAMES.airport_mod_cache_root(), os.path.basename(os.path.normpath(pack_root))),
+            text, ground)
+    except Exception as exc:  # noqa: BLE001 -- a road left drawn never fails an airport
+        UI.vprint(0, f"   WARNING: {os.path.basename(dsf_path)}: roads of other packs are "
+                     f"not hidden under this airport's objects: {exc}")
+        return []
+    if boxes:
+        UI.vprint(1, f"   {os.path.basename(dsf_path)}: {len(boxes)} box(es) hide other "
+                     "packs' roads under this airport's objects.")
+    return ["PROPERTY sim/exclude_net " + "/".join(f"{v:.7f}" for v in b) for b in boxes]
+
+
+def _with_properties(text: str, rows: _t.Sequence[str]) -> str:
+    """The dump with ``rows`` after its last ``PROPERTY`` row."""
+    if not rows:
+        return text
+    lines = text.splitlines(keepends=True)
+    at = max(i for i, raw in enumerate(lines) if raw.startswith("PROPERTY ")) + 1
+    return "".join([*lines[:at], *(r + "\n" for r in rows), *lines[at:]])
+
+
 def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
                allow_live_install: bool = False,
                work_dir: str | None = None,
@@ -1399,8 +1457,12 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
                optimise: _t.Mapping[str, _t.Any] | None = None,
                drapes: _t.Sequence[_pa.MissingDef] | None = None,
                gen_recipe: _t.Mapping[str, _t.Any] | None = None,
+               ground: "_t.Callable | None" = None,
                mend: bool = True) -> WriteResult:
     """Apply ``plan`` to the pack's DSF (§3.3-§3.5).
+
+    ``ground``: opens the mesh the plan was seated on, which says what
+    stands over a road (:func:`_road_exclusions`).
 
     The pristine DSF is kept ONCE as ``<name>.dsf.anchor_bak`` and is
     the source of the dump every time, so a rerun of the same plan
@@ -1572,7 +1634,7 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
     # the edit starts from the row the FILE gives — a rerun of one plan
     # writes the same bytes.  The sibling records (#25) key the dump with
     # that row excluded (``dsf_dump_key``, #1584).
-    pinned = _dh.pin_heights(text)
+    pinned = with_pool_cut(_dh.pin_heights(text), backup)
     prior_entry = _bs.dsf_entry(_bs.read_record(dsf_path), base)
     backup_sha = sha256_file(backup)
     # a re-applied record keeps the rules it was written under; only a
@@ -1632,6 +1694,8 @@ def _write_pack(pack_root: str, plan: PlacementPlan, tool: str, *,
         if refused_rows:
             raise ValueError(f"{len(refused_rows)} object row(s) the encoder "
                              f"cannot place, first {refused_rows[0]}")
+        edited = _with_properties(edited, _road_exclusions(
+            pack_root, dsf_path, tool, bool(plan.icao or sibling_rows), edited, ground))
         with open(edited_text, "w", encoding="utf-8",
                   errors="surrogateescape", newline="\n") as fh:
             fh.write(edited)

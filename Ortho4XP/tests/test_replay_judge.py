@@ -58,12 +58,6 @@ def test_compare_seats_identical_and_movers():
     assert rep["republished"] == [[4, "ground", "isolated"]]
 
 
-def test_known_heights_free_and_fixed():
-    got = J.known_heights({1: 1.0, 2: 2.0, 3: 3.0},
-                          {"stage2_free": [2], "stage2_fixed": {4: 4.5, 3: 3.25}})
-    assert got == {1: 1.0, 3: 3.25, 4: 4.5}
-
-
 def _surface(zs):
     verts = tuple(SurfaceVertex(i, (10.0 + i * 1e-5, 20.0), z) for i, z in enumerate(zs))
     faces = (SurfaceFace(0, "apron", "a", (0, 1, 2), (), "airside"),

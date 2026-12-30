@@ -57,6 +57,10 @@ class CarvePath:
     #: ``(lo, hi)``: what the floor must at least carry -- every road under
     #: the deck with its shoulders, as signed offsets
     need: tuple[float, float] = ()
+    #: per station of ``terrain`` that is the author's own ground and not the
+    #: survey: its index, and the structure he moves it with (``constraints/
+    #: authored_ground.with_shift``)
+    his: tuple[tuple[int, int], ...] = ()
 
 
 @_dc.dataclass(frozen=True)

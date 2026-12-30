@@ -50,10 +50,10 @@ from shapely.strtree import STRtree
 
 from ..geom.parts import nonempty_polygon_parts
 from ..geom.valid_area import valid_area
-from ..law.tables import role_side
+from ..law.tables import role_side, taxi_half_width_m
 from ..model.helipad import helipad_rings
 
-__all__ = ["BEYOND", "NO_PAD", "unreachable_after_pads",
+__all__ = ["BEYOND", "NO_PAD", "cut_off_at_decks", "unreachable_after_pads",
            "without_aircraft", "zone_cells"]
 
 from ..model.planar import BEYOND  # noqa: E402  (re-exported)
@@ -64,15 +64,16 @@ NO_PAD = "building_without_pad"
 
 
 def unreachable_after_pads(base_regions: list, pad_regions: _t.Sequence, law, airport,
-                           *, level_b: float | None = None, cells: _t.Sequence = ()
-                           ) -> "tuple[list, dict]":
+                           *, level_b: float | None = None, cells: _t.Sequence = (),
+                           unborne: _t.Sequence = ()) -> "tuple[list, dict]":
     """``(base_regions, counts)``: the regions with every apron piece aircraft
     cannot reach once the pads stand made groundside (module docstring), and
     then -- where the airport's objects state a level B (``level_b``, the
     depth its lower level takes the covered pavement to) -- every covered
     part once the road bridges stand too (``planar/reach_under_covers``,
     #1717).  ``cells``: the classified cells, for the buildings with no pad
-    (:data:`NO_PAD`)."""
+    (:data:`NO_PAD`).  ``unborne``: the full map's pads stage 1's does not
+    carry (:func:`_as_the_full_map`)."""
     out, counts = _after_pads(base_regions, pad_regions, law, airport,
                               [Polygon(c.ring, c.holes) for c in cells
                                if c.evidence.get(NO_PAD)])
@@ -80,11 +81,52 @@ def unreachable_after_pads(base_regions: list, pad_regions: _t.Sequence, law, ai
     counts = {**counts, **passed}
     out, alone = _author_islands(out, law, airport, pad_regions)
     counts = {**counts, **alone}
+    if unborne:
+        out, full = _as_the_full_map(out, pad_regions, [
+            valid_area(Polygon(c.ring, c.holes)) for c in unborne], law, airport)
+        counts = {**counts, **full}
     if level_b is None:
         return out, counts
     from .reach_under_covers import covered_beyond
     out, cov = covered_beyond(out, law, airport)
     return out, {**counts, **cov}
+
+
+def _as_the_full_map(regions: list, pad_regions: _t.Sequence, unborne: _t.Sequence, law,
+                     airport) -> "tuple[list, dict]":
+    """STAGE 1'S MAP READS A PAGE AS THE FULL MAP DOES: the parts of an apron
+    the ``unborne`` pads (those only the full map carries) close to aircraft
+    are groundside here too.  MEASURED CYYZ 43.6763,-79.6282: the car park
+    behind a hangar, closed off by two such pads, was apron to stage 1 and
+    groundside to stage 2, its levels handed on as the airside's lock."""
+    from types import SimpleNamespace
+
+    from .reach_under_covers import split_beyond
+    pads = [*pad_regions, *(SimpleNamespace(polygon=p) for p in unborne)]
+    stand = unary_union(unborne)
+    known = {str(r.ref) for r in regions}
+    aprons = [i for i, r in enumerate(regions) if r.role == "apron" and r.source == "cell"
+              and r.polygon is not None and not r.polygon.is_empty]
+    read = list(regions)
+    for i in aprons:
+        read[i] = _dc.replace(read[i], polygon=valid_area(read[i].polygon).difference(stand))
+    read, _n = _after_pads(read, pads, law, airport)
+    read, _n = _beyond_passages(read, law, airport, pads)
+    beyond = [r.polygon for r in read if BEYOND in str(r.ref) and str(r.ref) not in known]
+    if not beyond:
+        return regions, {"beyond_unborne_pads": 0}
+    ground = unary_union(beyond)
+    open_ = unary_union([r.polygon for r in read if r.role == "apron"])
+    lost: dict[int, list] = {}
+    for i in aprons:
+        q = valid_area(regions[i].polygon)
+        if q.intersection(ground).area <= 0.0:
+            continue
+        # a pad's own footprint with no apron left beside it goes with them
+        part = unary_union([ground.intersection(q), *(
+            g for g in nonempty_polygon_parts(q.difference(ground)) if not g.intersects(open_))])
+        lost[i] = nonempty_polygon_parts(valid_area(part))
+    return split_beyond(regions, lost, law, "beyond_unborne_pads")
 
 
 def _after_pads(base_regions: list, pad_regions: _t.Sequence, law, airport,
@@ -159,7 +201,6 @@ def _beyond_passages(regions: list, law, airport, pad_regions: _t.Sequence = ()
     terrace).  MEASURED EFHK: welded, the 8 m lot between the pier and the
     kerb road climbed to the pad (47.46 m) and lifted the road's edge --
     29 more ``road_cross_section`` rows."""
-    from ..law.tables import taxi_half_width_m
     from .reach_under_covers import room_pieces, split_beyond
     r0 = taxi_half_width_m(law, None)
     aprons = [i for i, r in enumerate(regions) if r.role == "apron" and r.source == "cell"
@@ -194,7 +235,8 @@ def _keep_off(pad_regions, law):
     from ..law.tables import snap_margin_m
     pads = [r.polygon for r in pad_regions if r.polygon is not None and not r.polygon.is_empty]
     knife = law.tables.structures.building_pad.groundside_cutback_m + snap_margin_m(law)
-    return (unary_union(pads).buffer(knife, join_style="mitre", mitre_limit=2.0)
+    # (a mitred outline can cross itself: HECA's cut the pages with "side location conflict")
+    return (valid_area(unary_union(pads).buffer(knife, join_style="mitre", mitre_limit=2.0))
             if pads and knife > 0.0 else None)
 
 
@@ -210,7 +252,12 @@ def _author_islands(regions: list, law, airport, pad_regions: _t.Sequence
     as apron between roads 8 m apart in height).  A connected body of rolled
     pavement with no runway, taxi route, stand or helipad on it and no
     airside contact of the file is groundside, set back from the pads as
-    :func:`_beyond_passages`' pieces are."""
+    :func:`_beyond_passages`' pieces are.  So is a scrap the cut leaves behind the
+    ground, the walls or the lots that part it from its page (MEASURED KPHX
+    33.434795,-112.002121: 10 m2 at the apron's 344.5 m, 1.1 m from it, up through the
+    track he draws at 340); on the full map alone: his low ground is on no other, and
+    the first solve keeps its aircraft pavement."""
+    from ..model.stage_one import deriving
     from .reach_under_covers import _TAXI_ROLES, split_beyond
     if getattr(airport, "authored_ground", None) is None:
         return regions, {}
@@ -220,8 +267,12 @@ def _author_islands(regions: list, law, airport, pad_regions: _t.Sequence
              for q in nonempty_polygon_parts(valid_area(r.polygon))]
     if not cells:
         return regions, {}
+    read = {i for i, _q in cells}
     alone = without_aircraft([q for _i, q in cells], [
-        q for i, q in cells if regions[i].role in ("runway", "runway_crossing")], airport, law)
+        q for i, q in cells if regions[i].role in ("runway", "runway_crossing")], airport, law,
+        [] if deriving() else [
+         valid_area(r.polygon) for i, r in enumerate(regions) if r.source == "cell"
+         and i not in read and r.polygon is not None and not r.polygon.is_empty])
     lost: dict[int, list] = {}
     for (i, q), gone in zip(cells, alone, strict=True):
         if gone:
@@ -254,22 +305,56 @@ def zone_cells(cells: tuple, airport, law) -> tuple:
                  for i, c in enumerate(cells))
 
 
-def without_aircraft(pavement: _t.Sequence, runway: list, airport, law) -> list[bool]:
+def without_aircraft(pavement: _t.Sequence, runway: list, airport, law,
+                     parting: _t.Sequence = ()) -> list[bool]:
     """Per part of ``pavement`` whether the connected body it belongs to has no
     ``runway``, taxi route, stand or helipad on it and no airside contact of
-    the authored file."""
-    import shapely
-
-    from ..classify.sources import taxi_routes
+    the authored file.  A body runs on across a gap the map welds, but over none of the
+    ground ``parting``."""
     weld = float(law.tables.emit.identity.weld_spacing_m)
-    bodies = nonempty_polygon_parts(unary_union(list(pavement)).buffer(weld))
-    marks = [*runway, *taxi_routes(airport).geoms]
-    marks += [Point(s.xy) for s in getattr(airport, "startups", ()) or ()]
-    marks += [shapely.Polygon(r) for r in helipad_rings(airport)]
-    marks += [s.line for s in airport.authored_ground.of("contact") if s.meets == "airside"]
-    served, tree = STRtree(marks), STRtree(bodies)
+    paved = unary_union(list(pavement))
+    bodies = nonempty_polygon_parts(unary_union(
+        [paved, paved.buffer(weld).difference(unary_union(list(parting)))]))
+    served, tree = _aircraft(runway, airport), STRtree(bodies)
     alone = [not len(served.query(b, predicate="intersects")) for b in bodies]
     return [alone[int(tree.nearest(q.representative_point()))] for q in pavement]
+
+
+def _aircraft(runway: list, airport) -> STRtree:
+    """Where aircraft are: the ``runway``, the taxi routes, the stands, the helipads
+    and the airside contacts of the authored file."""
+    from ..classify.sources import taxi_routes
+    return STRtree([
+        *runway, *taxi_routes(airport).geoms,
+        *(Point(s.xy) for s in getattr(airport, "startups", ()) or ()),
+        *(Polygon(r) for r in helipad_rings(airport)),
+        *(s.line for s in airport.authored_ground.of("contact") if s.meets == "airside")])
+
+
+def cut_off_at_decks(pavement, runway: list, airport, ends: _t.Sequence, law) -> tuple:
+    """``(the cut-off ground, the ends on it)``: the rolled ``pavement`` a ROAD bridge of
+    the pack ends on (``ends``) that aircraft reach only through a passage narrower than
+    the narrowest taxiway, or not at all (:attr:`Ground.cut_off`; ``None``: none).
+    MEASURED KPHX 33.434638,-112.006162: the ground at both ends of a small bridge,
+    joined to the apron at two corners and by an opening of 4.3 m, solved as apron 3.1
+    and 0.9 m under the deck.  Only pavement at such an end is asked: a stand's own pad
+    may hang on by less."""
+    half = taxi_half_width_m(law, "A")
+    near = float(law.tables.structures.building_pad.author_object_pad_m)
+    ends = [e for e in ends if e.meets == "road" and e.line.dwithin(pavement, near)]
+    if not ends or not half:
+        return None, ()
+    weld = 0.5 * float(law.tables.emit.identity.weld_spacing_m)
+    paved = valid_area(valid_area(pavement).buffer(weld, join_style="mitre").buffer(
+        -weld, join_style="mitre"))
+    served = _aircraft(runway, airport)
+    rooms = [r.buffer(half, join_style="mitre") for r in nonempty_polygon_parts(
+        paved.buffer(-half, join_style="mitre"))]
+    swept = unary_union([r for r in rooms if len(served.query(r, predicate="intersects"))])
+    ends = tuple(e for e in ends if not e.line.dwithin(swept, near))
+    off = [q for q in nonempty_polygon_parts(valid_area(paved.difference(swept)))
+           if any(e.line.dwithin(q, near) for e in ends)]
+    return (unary_union(off), ends) if off else (None, ())
 
 
 def _is_beyond_lot(q, unreach: list, r0: float, stands: list) -> bool:

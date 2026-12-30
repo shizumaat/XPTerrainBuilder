@@ -268,6 +268,8 @@ def test_bake_no_coverage_region_hands_back_softly(tmp_path, monkeypatch):
     overlay = numpy.full((100, 100), 100.0, dtype=numpy.float32)
     overlay[:, :50] = NODATA  # western half: no coverage
     tile = _baked_tile(tmp_path, monkeypatch, overlay)
+    # the fill reaches several feathers into a hole: keep it off the edge
+    tile.airport_elevation_inset_feather_m = FEATHER_M / 2.0
     assert ELEVATION_LEVEL.bake_tile_overlay_into_alt_dem(tile) is True
     baked = tile.dem.alt_dem
     centre = GRID_CELLS // 2
@@ -277,9 +279,9 @@ def test_bake_no_coverage_region_hands_back_softly(tmp_path, monkeypatch):
     assert baked[centre, GRID_CELLS - 8] == pytest.approx(100.0)
     # Around the coverage boundary the hand-back is a ramp: some cell
     # there carries a strictly intermediate value.  (The shore rule,
-    # O4_Layer_Shore_Fill, carries the layer one feather into a hole of
-    # its own footprint first, so the ramp sits west of the boundary.)
-    boundary_band = baked[centre, centre - 8 : centre + 4]
+    # O4_Layer_Shore_Fill, carries the layer HOLE_REACH feathers into a hole
+    # of its own footprint first, so the ramp sits west of the boundary.)
+    boundary_band = baked[centre, GRID_CELLS // 4 : centre + 4]
     assert numpy.any((boundary_band > 0.0) & (boundary_band < 100.0))
 
 

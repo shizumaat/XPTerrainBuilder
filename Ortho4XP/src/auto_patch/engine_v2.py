@@ -539,7 +539,7 @@ def format_provenance_line(icao: str, *, sha: str, law_sha256: str | None,
 
 def _phase_seconds(report: dict, worker: dict | None = None) -> dict:
     """The v2 report's stage clocks (``wall_s``) and the last stage's own
-    split (``late_cut`` / ``late_derive`` / ``late_solve``) — #2206 — with
+    split (``late_cut`` / ``late_map`` / ``late_solve``) — #2206 — with
     the worker's clocks around the build (``worker``: ``wait_slot``,
     ``worker_start``, ``prepare``, ``place``, ``verify_log``; a ``None``
     clock was not taken) and the stage cache's answers (``stage_cache``,
@@ -710,7 +710,7 @@ def build_write_verify_one_v2(task: dict, tile_dem) -> dict:
     except Exception as exc:
         from auto_patch_v2.pipeline.raised_at import raised_at
         return {"icao": icao, "ok": False, "stage": "build", "engine": ENGINE_V2,
-                "error": f"[v2] {exc}{raised_at(exc)}", **_FAIL.record_fields(exc),
+                "error": f"[v2] {type(exc).__name__}: {exc}{raised_at(exc)}", **_FAIL.record_fields(exc),
                 "traceback": traceback.format_exc() + "\n--- v2 build log ---\n"
                 + "\n".join(log_lines)}
     finally:

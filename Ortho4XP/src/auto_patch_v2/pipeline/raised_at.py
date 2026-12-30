@@ -11,6 +11,7 @@ cut and the operand the ``dsf:pol43`` apron, which only a capture found.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 
 __all__ = ["raised_at"]
 
@@ -31,8 +32,17 @@ def _refs_of(frame) -> list[str]:
     return out
 
 
+def _tables_without(exc: BaseException, frame) -> list[str]:
+    """For a ``KeyError``: the names of ``frame``'s local tables that do not
+    hold the key (its own text is the bare key), at most ``_MAX_REFS``."""
+    if not isinstance(exc, KeyError) or len(exc.args) != 1:
+        return []
+    return [n for n, t in frame.f_locals.items()
+            if isinstance(t, Mapping) and exc.args[0] not in t][:_MAX_REFS]
+
+
 def raised_at(exc: BaseException) -> str:
-    """`` (raised in <stage file>:<line> <function>; refs a, b)`` for the
+    """`` (raised in <stage file>:<line> <function>; refs a, b; not in c)`` for the
     innermost frame of ``exc``'s traceback inside the v2 package, or ``""``
     when none is (the exception came from outside the engine)."""
     tb, last = exc.__traceback__, None
@@ -46,4 +56,6 @@ def raised_at(exc: BaseException) -> str:
     tb, where = last
     refs = _refs_of(tb.tb_frame)
     tail = f"; refs {', '.join(refs)}" if refs else ""
+    tables = _tables_without(exc, tb.tb_frame)
+    tail += f"; not in {' or '.join(tables)}" if tables else ""
     return f" (raised in {where}:{tb.tb_lineno} {tb.tb_frame.f_code.co_name}{tail})"

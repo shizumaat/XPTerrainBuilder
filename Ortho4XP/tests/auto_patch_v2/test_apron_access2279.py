@@ -14,6 +14,10 @@ driveway between them, and a lot behind.  Twins of
 ``classify/airside_edge._by_access`` and ``classify/reachability``."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
 from auto_patch_v2.classify.airside_edge import airside_edge_flip
 from auto_patch_v2.classify.reachability import (
     ACCESS_KEY,
@@ -22,13 +26,15 @@ from auto_patch_v2.classify.reachability import (
     unreachable_aprons,
 )
 from auto_patch_v2.classify.rules import load_rules
+from auto_patch_v2.classify.storey_edge import OwnGround
 from auto_patch_v2.law import Law
-from auto_patch_v2.law.tables import role_side
+from auto_patch_v2.law.tables import role_side, storey_m
 from shapely.geometry import box
 from shapely.ops import unary_union
 
 LAW = Law.for_airport("SYNT")
 RULES = load_rules()
+STOREY = storey_m(LAW)
 TAXI = ["primary_parallel", "twy", box(0.0, 0.0, 400.0, 25.0), "C", {}, "taxi"]
 
 
@@ -78,6 +84,27 @@ def test_a_wide_passage_stays_apron():
     assert n == 1 and _roles(final)["lotB"] == "apron"
 
 
+def _own(lot_z, stated=None):
+    """The ground of an airport whose survey stands ``lot_z`` m past y = 125
+    and 0 before it; ``stated``: the pack's own height past y = 125."""
+    dem = SimpleNamespace(z_many=lambda x, y: np.where(np.asarray(y) > 125.0, lot_z, 0.0))
+    his = None if stated is None else SimpleNamespace(
+        height=lambda xy: np.where(xy[:, 1] > 125.0, stated, np.nan))
+    return OwnGround(SimpleNamespace(dem=dem, authored_ground=his), LAW)
+
+
+@pytest.mark.parametrize("lot_z,stated,role", [
+    (-(STOREY + 0.5), None, "parking_lot"), (STOREY + 0.5, None, "parking_lot"),
+    (-(STOREY - 0.5), None, "apron"),
+    (-1.0, -(STOREY + 0.5), "parking_lot"),     # the pack's word over the survey's
+    (-(STOREY + 0.5), -1.0, "apron")])
+def test_a_piece_a_storey_off_is_no_apron_whatever_fits_on_it(lot_z, stated, role):
+    """The passage is as wide as :func:`test_a_wide_passage_stays_apron`'s."""
+    final = _final(_behind(40.0))
+    airside_edge_flip(final, [], LAW, RULES, ground=_own(lot_z, stated))
+    assert _roles(final)["lotB"] == role
+
+
 def test_one_shape_is_sliced_at_the_airside_frontage_line():
     """The lot holds 40 m of apron in front of the hangars (frontage line
     y = 165): that stays apron, the driveway and the lot go groundside."""
@@ -92,6 +119,14 @@ def test_one_shape_is_sliced_at_the_airside_frontage_line():
     assert lot.area > 0.95 * (12.0 * 20.0 + 100.0 * 60.0)
     assert abs(apron.area + lot.area - _behind(12.0, front=40.0).area) < 1.0
     assert list(cuts) == [2]
+
+
+def test_a_lot_reached_only_through_a_building_stays_a_lot():
+    """The page runs on under the hall between the apron and the lot (CYYZ
+    ``dsf:pol69``): an aircraft does not taxi through it (12-02b (2))."""
+    final = _final(_behind(40.0))
+    airside_edge_flip(final, [], LAW, RULES, buildings=[box(150.0, 127.0, 250.0, 143.0)])
+    assert _roles(final)["lotB"] == "parking_lot"
 
 
 def test_a_lot_reached_only_across_a_fence_stays_a_lot():

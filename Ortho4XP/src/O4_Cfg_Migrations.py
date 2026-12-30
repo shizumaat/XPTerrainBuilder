@@ -6,9 +6,10 @@ through :func:`migrate_global`, each recorded in the file's
 hand afterwards is never touched:
 
 1. the airport Detail hand-over (#1985, ``O4_Airport_Detail.migrate_cfg``);
-2. the preset imagery reach (:func:`_migrate_preset_extent`, below);
-3. the on-demand regions (:func:`_migrate_ondemand_regions`, below);
-4. raised registry defaults (``O4_Cfg_Vars.migrate_changed_defaults``).
+2. the detail on steep terrain (:func:`_steep_change`, below);
+3. the preset imagery reach (:func:`_migrate_preset_extent`, below);
+4. the on-demand regions (:func:`_migrate_ondemand_regions`, below);
+5. raised registry defaults (``O4_Cfg_Vars.migrate_changed_defaults``).
 
 The app-facing readers call :func:`migrate_global` BEFORE they read: the
 JSONL engine before its hello (the Mac app re-reads the global cfg on
@@ -27,7 +28,7 @@ from __future__ import annotations
 import os
 
 __all__ = ["PRESET_EXTENT_ENTRY", "OLD_PRESET_EXTENT", "REGIONS_ENTRY",
-           "migrate_global"]
+           "STEEP_ENTRY", "migrate_global"]
 
 #: The register entry of :func:`_migrate_preset_extent`.
 PRESET_EXTENT_ENTRY = "preset_cover_extent"
@@ -106,6 +107,31 @@ def _migrate_preset_extent(cfg_path):
                  "the presets' new airport imagery reach")
 
 
+#: The register entry of :func:`_steep_change`.
+STEEP_ENTRY = "steep_terrain"
+
+
+def _steep_change(raw):
+    """The steep-terrain switches (2026-12-30) as the config had them: the
+    1 m cliffs came with the approach rings and the airports' lidar; their
+    photos follow the airports' sharper ones.  A key ``raw`` holds stays."""
+    from types import SimpleNamespace
+
+    import O4_Elevation_Level as LEVEL
+    import O4_Settings_Model as SM
+
+    def value(name):
+        return SM.global_effective_value(name, raw).strip().strip("\"'")
+
+    elevation = (LEVEL.approach_rings_enabled(SimpleNamespace(
+                     approach_rings=value("approach_rings")))
+                 and value("airport_elevation_insets") not in ("None", "False"))
+    changes = ({"steep_imagery": "True"} if value("cover_airports_with_highres")
+               in ("True", "ICAO") else {}) if elevation else {
+                   "steep_elevation": "False"}
+    return {name: new for (name, new) in changes.items() if name not in raw}
+
+
 #: The register entry of :func:`_migrate_ondemand_regions`.
 REGIONS_ENTRY = "ondemand_regions"
 
@@ -142,19 +168,24 @@ def _ondemand_region_change(raw):
             for name, on in REGIONS.default_settings(tiles).items()}
 
 
-def _migrate_ondemand_regions(cfg_path):
-    """Apply :func:`_ondemand_region_change` ONCE (register entry
-    :data:`REGIONS_ENTRY`).  A fresh data root (no cfg yet) records the
-    entry at once: a new user starts with every region on."""
+def _once_from_new(cfg_path, entry, changes_of, why):
+    """:func:`_once`, but a fresh data root (no cfg yet) records ``entry`` at
+    once: a new user starts from the defaults."""
     if cfg_path and not os.path.isfile(cfg_path) \
             and os.path.isdir(os.path.dirname(cfg_path) or "."):
         try:
-            _register(cfg_path, REGIONS_ENTRY)
+            _register(cfg_path, entry)
         except OSError:
             pass
         return []
-    return _once(cfg_path, REGIONS_ENTRY, _ondemand_region_change,
-                 "on demand where your built tiles are")
+    return _once(cfg_path, entry, changes_of, why)
+
+
+def _migrate_ondemand_regions(cfg_path):
+    """Apply :func:`_ondemand_region_change` ONCE (register entry
+    :data:`REGIONS_ENTRY`): a new user starts with every region on."""
+    return _once_from_new(cfg_path, REGIONS_ENTRY, _ondemand_region_change,
+                          "on demand where your built tiles are")
 
 
 def migrate_global(cfg_path=None):
@@ -171,6 +202,8 @@ def migrate_global(cfg_path=None):
             import O4_Config_Names as CN
             cfg_path = CN.global_cfg_path()
         return (AIRPORT_DETAIL.migrate_cfg(cfg_path)
+                + _once_from_new(cfg_path, STEEP_ENTRY, _steep_change,
+                                 "detail on steep terrain, as before")
                 + _migrate_preset_extent(cfg_path)
                 + _migrate_ondemand_regions(cfg_path)
                 + CV.migrate_changed_defaults(cfg_path))

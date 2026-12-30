@@ -339,3 +339,34 @@ def test_a_ring_is_trimmed_by_the_part_a_cell_answers(tmp_path, monkeypatch):
 def test_one_hole_is_one_question():
     assert FILL.question(_strip(0, 20)) == FILL.question(_strip(0, 20))
     assert FILL.question(_strip(0, 20)) != FILL.question(_strip(0, 30))
+
+
+def test_a_cliff_the_first_survey_lacks_is_asked_of_the_next(
+        tmp_path, asked, monkeypatch):
+    """Pilot Rock (+42-123): the USGS survey held other cliffs of the cell,
+    so the state's, which holds the rock, was never asked."""
+    import O4_Sharp_Ground as SHARP
+
+    sources = [_source(tmp_path, code, 111) for code in ("usgs", "state")]
+    for source in sources:
+        source["source_rung"].definition["access_strategy"] = "tnm_cog"
+    monkeypatch.setattr(LEVEL, "_band_cell_sources", lambda *a, **k: sources)
+    monkeypatch.setattr(SHARP, "COARSEST_FINE_M", 200.0)
+    tile = types.SimpleNamespace(lat=0, lon=0)
+    (outcomes, noes) = ({}, {})
+    cliffs = _strip(0, 20).union(_strip(60, 80))
+
+    def walk():
+        failed = []
+        return (SHARP._walk(tile, 0, 0, None, 1.0, None, outcomes, failed,
+                            cliffs, noes), failed)
+
+    asked.answers = {"usgs": (0, 20), "state": RuntimeError("down")}
+    assert walk() == ([sources[0]["path"]], [sources[1]["stem"]])
+    asked.answers["state"] = (0, 100)
+    (paths, failed) = walk()
+    # the first survey on top, the next one's cut under it
+    assert [os.path.basename(path) for path in paths] == [
+        sources[1]["stem"] + "_fill.tif", sources[0]["stem"] + ".tif"]
+    assert failed == [] and FILL.hole_in(paths, BOX, cliffs, None) is None
+    assert walk() == (paths, []) and asked == ["usgs", "state", "state"]

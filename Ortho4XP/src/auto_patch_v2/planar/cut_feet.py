@@ -9,7 +9,7 @@ The floor of a corridor level under its own pack deck, which it hangs from
 solid; the walls and the central wall of a deck that follows a sloping road
 stand on their own feet, up to 0.7 m over it (CYYZ T).  :func:`footed` reads
 the feet of the frame's columns that cover the middle of the cut
-(``airport/cut_faces``) along the axis, and the least straight floor that
+(``geom/cut_faces``) along the axis, and the least straight floor that
 runs at or over every one of them: :attr:`Tunnel.feet`.  The floor rows
 follow it (``constraints/structures``), and so does the ground beside a
 grouped mouth's wings, which is never deeper than the mouth it leads to
@@ -25,7 +25,7 @@ import typing as _t
 import numpy as np
 from shapely.geometry import LineString, Point
 
-from ..airport.cut_faces import TOUCH_M, cut_triangles
+from ..geom.cut_faces import TOUCH_M, cut_triangles
 from .deck_walls import _REACH_FRAC
 
 __all__ = ["footed", "at_mouth"]

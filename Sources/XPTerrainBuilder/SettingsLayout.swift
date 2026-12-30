@@ -135,6 +135,7 @@ enum SettingsLayout {
             SettingItem("cover_zl", "Which ZL should the airport imagery use?", .tile, summary: "ZL17 is about 1 m per pixel, ZL18 about 0.6 m."),
             SettingItem("cover_extent", "How far past the airport should it reach (km)?", .tile, summary: "The sharper imagery covers the airport and this band around it."),
             SettingItem("cover_approach_ft", "How far along the approaches (ft on a 3° glide path)?", .tile, summary: "1,000 ft is about 5.8 km; 0 = the airport only; -1 = as far as the eye resolves; -2 = half"),
+            SettingItem("steep_imagery", "Use sharper imagery on steep terrain and rock features?", .tile, summary: "The airport imagery's ZL where detailed elevation is added; more download and disk."),
             SettingItem("sea_nodata_fill", "Repair blank spots in imagery over the sea?", .tile, summary: "Fills the white or black rectangles some providers leave over coastal water."),
             SettingItem("color_harmonization", "Even out imagery colors across the tile?", .tile, summary: "Removes the patchwork of different photo dates and providers."),
             // #1992 §7: the world switch (app-wide; P6 decides its default).
@@ -184,6 +185,7 @@ enum SettingsLayout {
             SettingItem("airport_elevation_insets", "High-resolution airport elevation", .tile, summary: "Downloads meter-class elevation for the airports and graded heliports where it exists."),
             SettingItem("airport_elevation_level", "How detailed should airport elevation be?", .tile, summary: "Auto takes the finest available, down to 0.5 m."),
             SettingItem("approach_rings", "Add finer elevation on the approaches?", .tile, summary: "10 m out to 10 km around each airport with high-resolution elevation, then 30 m to 20 km."),
+            SettingItem("steep_elevation", "Add detailed elevation on steep terrain and rock features?", .tile, summary: "1 m data on cliffs and rocks, where it exists; more download, slower to load."),
             SettingItem("coastline_detail_near_m", "How detailed should the coastline be near airports?", .tile, summary: "For Auto + coastline band, within 10 km of an airport."),
             SettingItem("coastline_detail_mid_m", "How detailed should the coastline be at mid range?", .tile, summary: "For Auto + coastline band, 10 to 30 km from an airport."),
             SettingItem("coastline_detail_far_m", "How detailed should the coastline be far from airports?", .tile, summary: "For Auto + coastline band, beyond 30 km from an airport."),

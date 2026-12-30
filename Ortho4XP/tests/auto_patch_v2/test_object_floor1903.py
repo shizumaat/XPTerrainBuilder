@@ -4,6 +4,7 @@ per triangle (``airport/object_floor``), end to end, not an axis profile."""
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from auto_patch_v2.airport import obj8 as O
 from auto_patch_v2.airport import object_floor as OF
 from test_hanging_objects1298 import LAW, THICK, _box, _cover, _placed, _write
@@ -243,10 +244,12 @@ def test_a_floor_that_is_no_plane_keeps_its_profile():
 
 
 def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5, far=200.0,
-                road=True, met=False):
+                road=True, met=False, down=None, route=None):
     """One floor 40 x 40 m of the pack's ground at ``level`` (moved by
     ``shift``), ``far`` m from an object he outlined, its corners shared with a
-    face of ``role`` (``met``: its east side a contact of his kept); the survey is at 101.
+    face of ``role`` (``met``: its east side a contact of his kept; ``down``: how far
+    under it the walls on it stand; ``route``: the east of
+    a taxi route along y 20); the survey is at 101.
     ``({vertex: (lowest, highest)}, the count)``."""
     from types import SimpleNamespace as N
 
@@ -256,7 +259,7 @@ def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5,
     from shapely.geometry import box
     ring = ((0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0))
     plan = box(0.0, 0.0, 40.0, 40.0)
-    pad = Shape("pad", 1, 7, ring, (level,) * 4)
+    pad = Shape("pad", 1, 7, ring, (level,) * 4, () if down is None else (level - down,) * 4)
     decks = (Shape("deck", 1, 8, ring, (level,) * 4, (level,) * 4),) if deck else ()
     met = (Shape("contact", 1, 9, ring[1:3], (level,) * 2, meets="airside"),) if met else ()
     fid, z = "object_floor:ag1.7", level + shift
@@ -272,7 +275,9 @@ def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5,
            faces={0: N(role="object_pad", ref=fid, ring=(0, 1, 2, 3), holes=()),
                   1: N(role=role, ref="p1", ring=(0, 1, 2, 3), holes=())})
     pins = {r.v: (r.lo, r.hi) if hasattr(r, "lo") else (r.z, r.z)
-            for r in COF.object_floor_pins(pm, LAW, None)}
+            for r in COF.object_floor_pins(pm, LAW, None if route is None else N(
+                taxi_nodes={0: N(xy=(-90.0, 20.0)), 1: N(xy=(route, 20.0))},
+                taxi_edges=(N(a=0, b=1),)))}
     return pins, COF.STATS["object_floor_pins"]["author_pad_apron_pins"]
 
 
@@ -298,6 +303,15 @@ def test_our_pad_under_his_models_holds_the_apron_at_its_level():
     assert tier_of(LAW)[head] > tier_of(LAW)["common.roles.apron ring edge"]
 
 
+def test_the_apron_lies_between_our_pad_and_the_foot_of_the_walls_on_it():
+    """KMRY: 4,941 m2 under one terminal 150 m long, the apron falling 2 m along it.
+    Never more than a pad may give: a door 2 m over the apron shows."""
+    assert _apron_pins(road=False, down=0.5) == ({v: (102.0, 102.5) for v in range(4)}, 4)
+    assert _apron_pins(road=False, down=2.0) == _apron_pins(road=False, down=0.5)
+    assert _apron_pins(road=False, down=0.2) == ({v: (102.3, 102.5) for v in range(4)}, 4)
+    assert _apron_pins(down=0.5) == ({v: (102.0, None) for v in range(4)}, 4)
+
+
 def test_a_pad_a_storey_off_the_survey_takes_no_apron():
     """A road-level pad beside an apron is another floor of the building."""
     assert _apron_pins(level=97.0) == ({}, 0) == _apron_pins(level=104.0)
@@ -312,6 +326,13 @@ def test_a_pad_a_storey_off_the_survey_takes_no_apron():
 def test_a_taxiway_never_takes_our_pads_level():
     assert _apron_pins(role="junction") == ({}, 0) == _apron_pins(role="primary_parallel")
     assert _apron_pins(role="junction", far=42.0, met=True) == ({}, 0)
+    assert _apron_pins(role="junction", route=90.0) == ({}, 0)
+
+
+def test_a_junction_no_route_runs_on_is_apron():
+    """KPHX's fire station: its yard lay 1.1 m under its walls."""
+    assert _apron_pins(role="junction", route=-20.0) == _apron_pins()
+    assert _apron_pins(role="primary_parallel", route=-20.0) == ({}, 0)
 
 
 def test_an_apron_off_his_objects_keeps_its_own_surface_on_his_ramp():
@@ -357,3 +378,35 @@ def test_our_pad_gives_way_to_the_aprons_grade():
     (v, lo), = low.items()
     assert before[v] + 0.5 < after[v] < lo - 0.5
     assert rep.as_dict()["stages"]["stage1"]["hard_feasibility"]["by_tier"] == {"pad": 1}
+
+
+@pytest.mark.parametrize("shift, bridge, road, lies", [
+    (1.4, -1, 98.0, True), (-1.2, -1, 98.0, False), (1.4, -1, 101.5, False), (1.4, 2, 98.0, False)])
+def test_his_level_ground_lifted_over_the_end_of_a_bridge_lies_on_our_ground(
+        shift, bridge, road, lies):
+    """KPHX 33.436612,-111.983548: a freeway ramp's bridge stands on our ground by itself,
+    his level at its end moved up with the terminals, 3.5 m over the deck.  Lifted by its
+    complex it follows the survey, under the deck; one that is not (the west bridge's), one
+    under the road, or one whose bridge moves with a complex, is his."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.constraints import object_floor as COF
+    from auto_patch_v2.geom.authored_ground import STEP_M, Ground, Shape
+    from auto_patch_v2.model.structures import AUTHORED
+    ring = ((0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0))
+    pad = Shape("pad", 1, 7, ring, (100.0,) * 4)
+    deck = ((35.0, -5.0), (60.0, -5.0), (60.0, 5.0), (35.0, 5.0))
+    fid = "object_floor:ag1.7"
+    floor = OF.ObjectFloor(fid, "pad", "f", (), 0.0, 100.0 + shift, pad.polygon,
+                           pad.triangles() + np.array([0.0, 0.0, shift]), kind=AUTHORED,
+                           clearance_m=0.0)
+    pm = N(authored_ground=Ground("", "", "", (
+               pad, Shape("deck", bridge, 8, deck, (road,) * 4, (road,) * 4, derived=True),
+               Shape("pad", 2, 9, tuple((x + 900.0, y) for x, y in ring), (100.0,) * 4)), {}),
+           authored_shift={1: shift, 2: 0.0}, object_floors=(floor,), edges={}, platforms=(),
+           registries=N(held={}), ring_vertices=lambda r: list(r),
+           vertices={k: N(xy=p, incident_faces=(0,), dem_z=99.0) for k, p in enumerate(ring)},
+           faces={0: N(role="object_pad", ref=fid, ring=(0, 1, 2, 3), holes=())})
+    pins = {r.v: r.z for r in COF.object_floor_pins(pm, LAW, None)}
+    assert pins == pytest.approx({0: 99.0, 1: road - STEP_M, 2: 99.0, 3: 99.0} if lies else
+                                 dict.fromkeys(range(4), 100.0 + shift))

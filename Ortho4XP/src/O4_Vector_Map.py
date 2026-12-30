@@ -48,6 +48,7 @@ from auto_patch.build_support import is_user_edited_patch as _is_user_edited_pat
 from O4_Cfg_Vars import _road_grade_cap_from_law as _road_cap_from_law
 from O4_Cfg_Vars import road_neighbourhood_law as _road_neighbourhood_law
 import O4_Road_Bank as ROAD_BANK
+import O4_Sharp_Ground as SHARP
 
 ROAD_GRADE_CAP_DEFAULT = _road_cap_from_law()
 import O4_Config_Utils as CFG
@@ -239,7 +240,7 @@ PATCH_RING_MARKER = (
 # and ``terrain_edge`` are ALWAYS open and never wore the marker, so
 # they keep ``DUMMY``: widening to them would be a new law, separately
 # measured, not this repair.
-OPEN_BREAKLINE_FEATURES = ("bank_foot", "structure_rim")
+OPEN_BREAKLINE_FEATURES = ("bank_foot", "structure_rim", "pad_kerb")
 
 # SEAWALL AT THE PAVEMENT/WATER EDGE (owner 2026-08-10, VMMC; Round 7,
 # docs/specs/round7-seawall-spec.md).  The ring above stops the flood, so
@@ -1748,6 +1749,9 @@ def _fetch_tile_frame(tile, dico_airports):
     # bake once); its neighbour aerodromes are read once (the caller's
     # ``neighbour_boundaries_read_once`` block).
     ELEVATION_LEVEL.ensure_approach_rings(tile, dico_airports)
+    # 1 m data where the rough data shows cliffs, after the insets and the
+    # rings it reads (docs/specs/selected-ground-spec.md).
+    SHARP.ensure(tile, dico_airports)
 
 
 def _record_coarsened_rings(tile):
@@ -2240,12 +2244,14 @@ def compose_tile_dem_from_disk(tile, dico_airports, write_alt_file=True):
     INSETS.plan_tidal_water(tile, dico_airports)
     # The tile-wide overlay is base terrain: bake it BEFORE the airport
     # smoothing pass (airport insets keep baking last, after smoothing).
+    SHARP.bake_under_band(tile)
     ELEVATION_LEVEL.bake_tile_overlay_into_alt_dem(tile)
     # Approach rings are BASE TERRAIN too: baked immediately after the
     # tile-wide overlay and BEFORE the airport smoothing pass, coarsest
     # class first, so the finest class wins per cell (spec §3.2/§6 row 3).
     # The airport insets still bake LAST, over the rings.
     ELEVATION_LEVEL.bake_approach_rings_into_alt_dem(tile, dico_airports)
+    SHARP.bake(tile)
     # #2351: a rock the lidar has a hole over, above the base terrain's
     # layers (a ring's coarse sea) and under the airports' own.
     LIDAR_SHORE.fill_rock_holes(tile)

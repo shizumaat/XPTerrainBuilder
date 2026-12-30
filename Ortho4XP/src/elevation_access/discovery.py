@@ -394,7 +394,7 @@ def tnm_listing_items(url, description, code=None, timeout=45):
     (``discovery_json_payload``).
 
     Each page that meets an outage (a 5xx, a timeout) is asked again
-    after 5 s and 15 s before the outage stands (#2306: TNM answers
+    after 5 s, 15 s and 30 s before the outage stands (#2306: TNM answers
     intermittently), unless provider ``code``'s shared outage record is
     already live (``fetch_retry.retry_outage``).  ``timeout`` is the read
     timeout: past TNM's ~29 s gateway limit, so a slow 200 (20.8 s

@@ -120,15 +120,21 @@ def _grid_m(tile):
 
 def finest_posting_m(tile):
     """The posting (m) the ground's data carries in every weight cell, never
-    finer than the working grid's."""
+    finer than the working grid's.  The 10 m data round the steep blocks
+    counts here and not in :func:`apply_data_posting_weights`: those weights
+    say how many points the tile has, this where they may go."""
+    import O4_Sharp_Ground as SHARP
+
     factor = int(getattr(tile, "working_grid_factor", 1) or 1)
     grid_m = _grid_m(tile)
     if factor <= 1:
         return numpy.full((WEIGHT_CELLS, WEIGHT_CELLS), grid_m,
                           dtype=numpy.float32)
+    looked = SHARP.looked_layer(tile)
+    steep = [] if looked is None else [(looked[1], SHARP.LOOK.resolution_m)]
     return numpy.maximum(_posting_cells(
-        tile, grid_m * factor, _finer_data_boxes(tile), _ring_regions(tile)),
-        numpy.float32(grid_m))
+        tile, grid_m * factor, _finer_data_boxes(tile),
+        _ring_regions(tile) + steep), numpy.float32(grid_m))
 
 
 def _posting_multiplier(tile, grid_m, base_m, boxes, regions=()):

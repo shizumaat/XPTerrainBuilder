@@ -46,11 +46,12 @@ import pickle
 import time
 import typing as _t
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 from .file_hash import sha256_file_or_none
 
 __all__ = ["KINDS", "MISSING", "STORE_VERSION", "SLOTS_MAX", "FileReadings",
-           "folder_for"]
+           "file_shas", "folder_for"]
 
 #: Bump when the SHAPE of a stored reading or of the file changes.
 STORE_VERSION = 1
@@ -92,6 +93,8 @@ KINDS: dict[str, tuple[str, ...]] = {
 MISSING = object()
 
 _ZLIB_LEVEL = 1
+#: threads the files are hashed on
+_HASH_THREADS = 8
 
 #: ``(abs path, mtime_ns, size) -> sha256`` for this process
 _SHAS: dict[tuple[str, int, int], "str | None"] = {}
@@ -107,6 +110,13 @@ def _file_sha(path: str) -> "str | None":
     if key not in _SHAS:
         _SHAS[key] = sha256_file_or_none(path)
     return _SHAS[key]
+
+
+def file_shas(paths: _t.Sequence[str]) -> "list[str | None]":
+    """The content sha256 of each of ``paths`` (``None``: it cannot be read), on
+    threads (the hash and the read run outside the interpreter's lock)."""
+    with ThreadPoolExecutor(_HASH_THREADS) as pool:
+        return list(pool.map(_file_sha, paths))
 
 
 def folder_for(airport: _t.Any, mod_cache_root: "str | None") -> "str | None":

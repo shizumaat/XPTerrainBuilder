@@ -11,6 +11,7 @@ orthophoto is the build's own imagery cache (``O4_File_Names`` names, the
 from __future__ import annotations
 
 import dataclasses as dc
+import functools
 import glob
 import math
 import os
@@ -187,10 +188,15 @@ def orthophoto(box, fr: DS.Frame, imagery_dir: str, max_zl: int):
 def _paste(img: np.ndarray, path: str, ox: int, oy: int, px0: int, py0: int) -> None:
     """Copy the part of the 4096 px chunk at ``(ox, oy)`` that overlaps
     the mosaic (origin ``(px0, py0)``) into ``img``."""
-    from PIL import Image
     H, W = img.shape[:2]
     x0, y0 = max(ox, px0), max(oy, py0)
     x1, y1 = min(ox + CHUNK_PX, px0 + W), min(oy + CHUNK_PX, py0 + H)
+    img[y0 - py0:y1 - py0, x0 - px0:x1 - px0] = _chunk(path)[y0 - oy:y1 - oy, x0 - ox:x1 - ox]
+
+
+@functools.lru_cache(maxsize=4)
+def _chunk(path: str) -> np.ndarray:
+    """One 4096 px chunk decoded: sites side by side lie on the same one."""
+    from PIL import Image
     with Image.open(path) as im:
-        crop = np.asarray(im.convert("RGB").crop((x0 - ox, y0 - oy, x1 - ox, y1 - oy)))
-    img[y0 - py0:y1 - py0, x0 - px0:x1 - px0] = crop
+        return np.asarray(im.convert("RGB"))

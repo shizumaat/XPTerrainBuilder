@@ -8,6 +8,8 @@ replay's patch (PREDICTED) as on the built tile (DRAWN).
   its own closed way under the same ref, so containment is EVEN-ODD, as
   ``tools/osm_site.py --contains`` decides it); the void band
   (``o4_feature=structure_rim``) is a face, the open breaklines are not.
+  A pad's kerb (``pad_kerb``, under its pad's ref) parts the pad in two: the
+  strip along its edge, and what the kerb rings.
 * A point a face covers reads that face's OWN nodes, linearly: the face is
   triangulated on its ring vertices (constrained Delaunay, no new point) and
   the point takes the plane of the triangle it lies in.
@@ -51,7 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 M_PER_DEG = 111320.0
 #: the feature rings that ARE faces of the drawn patch (the void band)
-FACE_FEATURES = ("structure_rim",)
+FACE_FEATURES = ("structure_rim", "pad_kerb")
 #: the data repo's elevation tree (mounted into the engine tree)
 ELEVATION_ROOT = Path(__file__).resolve().parents[1] / "Elevation_data"
 
@@ -201,8 +203,11 @@ def _rings(patch_path, kx: float, lat0: float, lon0: float, radius_m: float,
         xy = numpy.stack([(ll[:, 1] - lon0) * kx, (ll[:, 0] - lat0) * M_PER_DEG], axis=-1)
         if numpy.hypot(xy[:, 0], xy[:, 1]).min() > radius_m:
             continue
-        groups.setdefault(w.ref or f"#{w.wid}", []).append(
-            (w.role or w.tags.get("o4_feature", ""), xy, list(w.elevs)))
+        feature = w.tags.get("o4_feature", "")
+        ring = (w.role or feature, xy, list(w.elevs))
+        groups.setdefault(w.ref or f"#{w.wid}", []).append(ring)
+        if feature == "pad_kerb":
+            groups.setdefault(f"{feature}:{w.ref}", []).append(ring)
     return groups
 
 

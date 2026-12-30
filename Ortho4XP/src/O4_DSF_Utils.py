@@ -201,10 +201,14 @@ def zone_list_to_ortho_dico(tile, dico_airports=None):
     # where higher lines have priority over lower ones.
     # ``dico_airports`` (tile-relative boundaries) replaces the tile's saved
     # airports file for the airport zoom: one airport's photo set reads
-    # that airport alone (O4_Airport_Photos, RULINGS 2026-12-08g).
+    # that airport alone (O4_Airport_Photos, RULINGS 2026-12-08g), and no
+    # sharp ground.
     masks_im = Image.new("L", (4096, 4096), "black")
     masks_draw = ImageDraw.Draw(masks_im)
     airport_array = numpy.zeros((4096, 4096), dtype=numpy.bool_)
+    # the 1 m cliffs are as sharp as an airport (owner 2026-12-30)
+    sharper = (COVER.cliff_squares(tile, tile.cover_zl)
+               if dico_airports is None else set())
     if tile.cover_airports_with_highres in ("True", "ICAO"):
         try:
             if dico_airports is None:
@@ -230,27 +234,27 @@ def zone_list_to_ortho_dico(tile, dico_airports=None):
             airports_list = MODES.detail_restrict(tile, dico_airports)
         # #1990: the cover_zl squares meeting each airport's boundary
         # (+ cover_extent) and its runway-end approach corridors
-        for (til_x, til_y) in COVER.tile_cover_squares(
-            tile, dico_airports, airports_list
-        ):
-            (xmin, ymin, xmax, ymax) = COVER.square_bounds(
-                til_x, til_y, tile.cover_zl, tile.lat, tile.lon
-            )
-            xmin = max(0, xmin)
-            xmax = min(1, xmax)
-            ymin = max(0, ymin)
-            ymax = min(1, ymax)
-            # mark to airport_array
-            colmin = round(xmin * 4095)
-            colmax = round(xmax * 4095)
-            rowmax = round((1 - ymin) * 4095)
-            rowmin = round((1 - ymax) * 4095)
-            airport_array[rowmin : rowmax + 1, colmin : colmax + 1] = 1
+        sharper |= COVER.tile_cover_squares(
+            tile, dico_airports, airports_list)
         # #2107: inside each boundary, the finest level the provider has
         boundary_zl = BOUNDARY_ZL.boundary_blocks(
             tile, dico_airports, airports_list)
     else:
         boundary_zl = {}
+    for (til_x, til_y) in sharper:
+        (xmin, ymin, xmax, ymax) = COVER.square_bounds(
+            til_x, til_y, tile.cover_zl, tile.lat, tile.lon
+        )
+        xmin = max(0, xmin)
+        xmax = min(1, xmax)
+        ymin = max(0, ymin)
+        ymax = min(1, ymax)
+        # mark to airport_array
+        colmin = round(xmin * 4095)
+        colmax = round(xmax * 4095)
+        rowmax = round((1 - ymin) * 4095)
+        rowmin = round((1 - ymax) * 4095)
+        airport_array[rowmin : rowmax + 1, colmin : colmax + 1] = 1
     dico_customzl = {}
     boundary_textures = set()
     dico_tmp = {}

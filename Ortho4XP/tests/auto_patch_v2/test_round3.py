@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from auto_patch_v2.classify import classify, load_rules  # noqa: E402
-from auto_patch_v2.classify.airside_edge import TAXI_UNREACHED_KEY  # noqa: E402
+from auto_patch_v2.classify.airside_edge import ENCLOSED_KEY  # noqa: E402
 from auto_patch_v2.classify.evidence import build_evidence  # noqa: E402
 from auto_patch_v2.classify.sources import classify_sources  # noqa: E402
 from auto_patch_v2.constraints import pads  # noqa: E402
@@ -241,26 +241,23 @@ def test_an_open_page_welded_to_the_runway_is_apron(law):
     flipped only when a road made it a lot, and the same page on the same
     runway edge read `groundside_pavement` without one; that split is what
     12i closed.  The strip inside the runway's proximity band stays the
-    junction the 07-06 band makes it.  Since #2415 (RULINGS 2026-12-09d)
-    the no-road page's remainder, beside that junction strip alone and
-    reached by no taxi route, stays groundside."""
+    junction the 07-06 band makes it, and the no-road page's remainder,
+    which that strip runs along for its whole length, is junction with it:
+    level pavement running on from the airside is airside up to the road
+    that bounds it (RULINGS 2026-12-23o)."""
     rules = load_rules()
     for reach in (False, True):
         cl = classify(_bare_page_airport(reach=reach), law, rules)
         cells = [c for c in cl.cells if c.ref == "bare"]
         flipped = [c for c in cells if c.evidence.get("airside_edge_flip")]
         if not reach:
-            # RE-RECORDED (#2415, owner RULINGS 2026-12-09d, "everywhere ...
-            # open pages alike"): the bare page's remainder lies along the
-            # band's junction strip alone, a taxi-family host, and no taxi
-            # route enters or ends on it -- so it is no longer flipped to
-            # junction (#2134 Q2); it keeps its groundside verdict, marked
-            # with the 92 m of taxi contact it was not flipped by.  The
-            # road-reached page (one face along the runway) is apron as ever.
-            assert not flipped, [(c.role, c.evidence) for c in flipped]
-            kept = [c for c in cells if c.role == "groundside_pavement"]
-            assert kept and all(float(c.evidence[TAXI_UNREACHED_KEY]) >= 10.0
-                                for c in kept)
+            # RE-RECORDED (RULINGS 2026-12-23o over 2026-12-09d, #2415): no
+            # road and no car reaches it, so a vehicle comes to it only over
+            # the airside; the host is the taxi family, so its class is
+            # junction (#2134 Q2).  What 12-09d was ruled on, a page with
+            # roads (CYYZ ``pav100``), stays groundside.
+            assert flipped and {c.role for c in cells} == {"junction"}
+            assert all(c.evidence.get(ENCLOSED_KEY) == 1.0 for c in flipped)
             assert any(c.role == "junction" and c.evidence.get("near_route") == 1.0
                        for c in cells)
             continue

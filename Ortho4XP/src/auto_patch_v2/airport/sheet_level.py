@@ -59,6 +59,7 @@ __all__ = ["SHEET_KIND", "SOURCE", "SheetGrid", "SheetPiece", "plan_cells",
 
 #: its ``source``
 SOURCE = "sheet"
+_NO_ZEROS: _t.Mapping[int, float] = {}
 
 
 @_dc.dataclass(frozen=True, eq=False)
@@ -102,17 +103,26 @@ class SheetPiece:
     y_hi: float
     y_join: float
     grid: SheetGrid
-    #: a RAMP's lower level (RULINGS 2026-12-15f (1), the piece table's
-    #: sheet): it runs from ``y_join`` (the upper) down to it; ``None``: a
-    #: sheet over its root
+    #: its lower level where it runs down from ``y_join`` (the upper): a RAMP
+    #: (RULINGS 2026-12-15f (1), the piece table's sheet) or a sheet under its
+    #: root; ``None``: a sheet over its root
     y_floor: "float | None" = None
 
 
-def _map_plan(m: _t.Any) -> "tuple[np.ndarray, ...] | None":
-    """The plan cells of map ``m`` (module doc, THE CELLS)."""
-    g = m.layers
+def _map_plan(m: _t.Any, ground: "_t.Callable | None" = None, near_m: float = 0.0
+              ) -> "tuple[np.ndarray, ...] | None":
+    """The plan cells of map ``m`` (module doc, THE CELLS); with ``ground``
+    (its height at frame points, in the map's frame) also the cells its sheet
+    runs on over within ``near_m`` of it (``geom.underside_map.sheet_on``)."""
+    from ..geom.underside_map import sheet_on
+    g, plan = m.layers, np.asarray(m.plan, dtype=bool)
+    if ground is not None:
+        at = np.full(plan.shape, np.nan)
+        ii, jj = np.nonzero(np.isfinite(g.top) & ~plan)
+        at[ii, jj] = ground(*g.centres(ii, jj))
+        plan = plan | sheet_on(g, plan, at, near_m)
     h = np.where(np.isfinite(g.tread), g.tread, np.where(np.isfinite(g.foot), g.foot, g.top))
-    ii, jj = np.nonzero(np.asarray(m.plan, dtype=bool) & np.isfinite(h))
+    ii, jj = np.nonzero(plan & np.isfinite(h))
     if not len(ii):
         return None
     e, n = g.centres(ii, jj)
@@ -121,16 +131,23 @@ def _map_plan(m: _t.Any) -> "tuple[np.ndarray, ...] | None":
             floored, np.full(len(ii), float(g.step)))
 
 
-def plan_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int]) -> dict[int, _Contacts]:
+def plan_cells(airport: _t.Any, by_map: _t.Mapping[tuple, int],
+               zeros: _t.Mapping[int, float] = _NO_ZEROS, near_m: float = 0.0
+               ) -> dict[int, _Contacts]:
     """``gid -> its plan cells`` (module doc) over the maps ``by_map``
     assigns (``underside_levels.map_groups``), in the frame
-    ``group_contacts`` reads them (no group frame shift)."""
+    ``group_contacts`` reads them (no group frame shift).  A group of
+    ``zeros`` (its estimated zero) reads its sheet on past its feet's storey,
+    within ``near_m`` of our ground (:func:`_map_plan`)."""
+    from .underside_composite import dem_many
+    many = dem_many(airport.dem) if zeros else None
     maps = getattr(airport, "undersides", None) or {}
     got: dict[int, list] = {}
     for key, gid in sorted(by_map.items(), key=lambda kv: str(kv[0])):
-        cells = _map_plan(maps[key])
+        dz, z0 = _shift(airport, key, gid, None), zeros.get(gid)
+        cells = _map_plan(maps[key], None if z0 is None else
+                          lambda e, n, z=z0 + dz: many(e, n) - z, near_m)
         if cells is not None:
-            dz = _shift(airport, key, gid, None)
             if dz:
                 cells = (cells[0], cells[1], cells[2] + dz, *cells[3:])
             got.setdefault(gid, []).append(cells)
@@ -218,12 +235,20 @@ def _grid(e: np.ndarray, n: np.ndarray, h: np.ndarray, step: float, grade: float
 def sheet_pieces(c: _Contacts, ix: np.ndarray, y_join: float, kw: _t.Mapping,
                  shade: "tuple[np.ndarray, np.ndarray] | None" = None) -> list[SheetPiece]:
     """The graded levels (module doc, THE PIECES) of the plan cells ``ix``
-    of ``c`` over a root at ``y_join``; largest first, every cell index
-    into ``c``; ``shade`` the owner's :func:`shade_cells`."""
+    of ``c`` over a root at ``y_join``, and UNDER it (the sheet runs on below
+    the pad, which stood over it: a piece from ``y_join`` down to its lowest
+    cell, ``y_floor``, deeper somewhere than ``LEVEL_DZ``); largest first,
+    every cell index into ``c``; ``shade`` the owner's :func:`shade_cells`."""
     ix = np.asarray(ix, dtype=np.int64)
-    ix = ix[c.h[ix] > y_join + LEVEL_DZ]
-    if not len(ix):
-        return []
+    out = [p for low, on in ((False, c.h[ix] > y_join + LEVEL_DZ), (True, c.h[ix] < y_join))
+           if on.any() for p in _sheets(c, ix[on], y_join, kw, shade, low)]
+    return sorted(out, key=lambda p: -p.area_m2)
+
+
+def _sheets(c: _Contacts, ix: np.ndarray, y_join: float, kw: _t.Mapping, shade, low: bool
+            ) -> list[SheetPiece]:
+    """The pieces of the cells ``ix``, all over ``y_join`` or (``low``) all
+    under it (:func:`sheet_pieces`)."""
     step = float(np.max(c.step[ix]))
     dz = min(float(SHEET_STEP_M), float(kw["grade_max"]) * step)
     lab = _components(c.e[ix], c.n[ix], c.h[ix], step, dz)
@@ -232,17 +257,21 @@ def sheet_pieces(c: _Contacts, ix: np.ndarray, y_join: float, kw: _t.Mapping,
         cells = ix[lab == k]
         area = float((c.step[cells] ** 2).sum())
         h = c.h[cells]
-        if (area < float(kw["min_m2"]) - 1e-9 or float(h.max()) - y_join <= float(kw["split_m"])
-                or _flat(c.e[cells], c.n[cells], h, float(kw["slope_max"]))):
+        if area < float(kw["min_m2"]) - 1e-9 or (y_join - float(h.min()) <= LEVEL_DZ if low else (
+                float(h.max()) - y_join <= float(kw["split_m"])
+                or _flat(c.e[cells], c.n[cells], h, float(kw["slope_max"])))):
             continue
+        # (one under its root climbs back to it: nothing banks down off it)
+        fall = 0.0 if low else float(kw["grade_max"])
         out.append(SheetPiece(np.sort(cells), round(area, 1), round(float(np.median(h)), 3),
                               round(float(h.min()), 3), round(float(h.max()), 3),
                               round(float(y_join), 3),
-                              _grid(c.e[cells], c.n[cells], h, step, float(kw["grade_max"]),
-                                    int(np.ceil((float(h.max()) - y_join)
+                              _grid(c.e[cells], c.n[cells], h, step, fall,
+                                    int(np.ceil(abs(float(h.max()) - y_join)
                                                 / (float(kw["grade_max"]) * step))) + 1,
-                                    shade)))
-    return sorted(out, key=lambda p: -p.area_m2)
+                                    shade),
+                              round(float(h.min()), 3) if low else None))
+    return out
 
 
 def ramp_piece(c: _Contacts, ix: np.ndarray, y_join: float, y_floor: float, kw: _t.Mapping,

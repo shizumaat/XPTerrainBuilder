@@ -1988,6 +1988,18 @@ def _fetch_through_resolution_ladder(
                 partial = (index, rung_path, provenance, native)
                 _say(attempt, len(rungs))
                 continue
+            if (attempt["outcome"] == "delivered" and partial is not None
+                    and attempt["airport_valid_fraction"]
+                    < INSET_MIN_AIRPORT_COVER_FRAC):
+                # The box rule passed it, but it misses part of the
+                # airport too: the better airport cover of the two stays
+                # (KDLS: USGS 1 m covers 77 %, OREGONDOGAMI 25 %).
+                attempt["outcome"] = "partial"
+                if (attempt["airport_valid_fraction"]
+                        > attempts[partial[0]]["airport_valid_fraction"]):
+                    partial = (index, rung_path, provenance, native)
+                _say(attempt, len(rungs))
+                continue
             if index > 0 or attempt["outcome"] != "delivered":
                 _say(attempt, len(rungs))
             if attempt["outcome"] == "delivered":
@@ -4567,6 +4579,18 @@ def ladder_recheck(lat, lon, icao, provider_code, bounding_box,
     if selection is None:
         return None
     (sidecar, meta, ladder, labels, stored, finer) = selection
+    tried = ladder["rungs_tried"]
+    kept = next((attempt.get("airport_valid_fraction") for attempt in tried
+                 if attempt.get("rung") == ladder.get("delivered_rung")), None)
+    lost = [str(attempt["label"]) for attempt in tried
+            if kept is not None and attempt.get("outcome") == "partial"
+            and attempt["airport_valid_fraction"] > kept]
+    if lost:
+        # Delivered in place of a rung that held more of the airport
+        # (KDLS): the ladder runs again.
+        return {"rung": None, "rungs_checked": [],
+                "checked": datetime.date.today().isoformat(),
+                "result": "new-listing", "new_source_ids": lost}
     askable = [
         (label, rung_definition) for (label, rung_definition) in finer
         if _coverage_bbox_intersects(rung_definition, bounding_box)

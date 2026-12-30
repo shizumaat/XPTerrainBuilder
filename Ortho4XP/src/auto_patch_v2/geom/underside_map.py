@@ -366,6 +366,20 @@ def ground_sheet(top: np.ndarray, ground: np.ndarray, near_m: float, seed_m: flo
     return near & np.isin(lab, np.unique(lab[seed]))
 
 
+def sheet_on(g: Layers, plan: np.ndarray, ground: np.ndarray, near_m: float) -> np.ndarray:
+    """THE SHEET RUNS ON PAST THE PLAN: the skin cells off ``plan`` joined to
+    it (:data:`SHEET_STEP_M` per 4-neighbour) and within ``near_m`` of the
+    ground ``ground`` (in ``g``'s frame).  ``plan`` ends a storey over its
+    NEAREST FOOT: a forecourt on a hillside is one surface with the ground the
+    group stands on, a storey over the feet below its wall (MEASURED LDSP:
+    10,600 m2 of the pack's forecourt and car park)."""
+    with np.errstate(invalid="ignore"):
+        on = (np.isfinite(g.top) & ~plan & ((g.top - g.low) <= SKIN_M)
+              & (np.abs(g.top - ground) <= near_m))
+    lab = _joined(plan | on, np.where(np.isfinite(g.foot), _contact(g), g.top), SHEET_STEP_M)
+    return on & np.isin(lab, np.unique(lab[plan]))
+
+
 def _window(vals: np.ndarray, P: np.ndarray, ii: np.ndarray, jj: np.ndarray,
             r: int) -> np.ndarray:
     """``(k, (2r + 1)^2)`` of ``vals`` over ``P`` in the window of radius

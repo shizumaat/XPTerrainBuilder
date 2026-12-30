@@ -916,7 +916,28 @@ def publication(planar: PlanarMap, law: Law, airport: Airport,
     # MEASURED ZERO.  See ``_renode_rows``.
     if _doc.get("pad_airside_renode") is None:
         _doc.pop("pad_airside_renode", None)
+    if z is not None:       # SEATING-CONTRACT C9 and rail grade: on the solved surface
+        from ..verify.way_step import read_ways
+        _doc["way_step"], _doc["rail_grade"] = read_ways(
+            way_profiles(planar, z, airport, law), law, airport.frame.transformers()[1])
     return _doc
+
+
+def way_profiles(pm, z, airport, law) -> _t.Iterator[tuple]:
+    """``(kind, way, xy, z, may be on a deck)`` along every mapped at-grade way
+    (``planar/grade_separation.graded_ways``), ``z`` nan off the patch and
+    where the way runs on a road the pack draws over the ground."""
+    import numpy as np
+
+    from ..geom.triangulate import surface_at
+    from ..planar.grade_separation import graded_ways
+    ways = graded_ways(airport, law, getattr(pm, "authored_ground", None))
+    if not ways:
+        return
+    zs = surface_at(pm, z, *np.concatenate([xy for _k, _w, xy, *_on in ways]).T)[0]
+    for (kind, w, xy, on, may), h in zip(ways, np.split(zs, np.cumsum(
+            [len(q[2]) for q in ways])[:-1]), strict=True):
+        yield kind, w, xy, np.where(on, h, np.nan), may
 
 
 def _deck_anchor_records(planar: PlanarMap, law: Law) -> list[dict]:
@@ -1183,7 +1204,7 @@ def late_stage(stage: _t.Mapping[str, _t.Any]) -> dict[str, _t.Any]:
     """Sidecar ``late_stage`` (spec §55 (15) rule B 1): what the last stage
     USED, as ``terrace_joints`` publishes the joints — ``floor_m`` (the
     floor its all-unknown ceilings were widened by) and ``followers`` (the
-    follower ribbons' refs) — from ``pipeline/late_stage.run_late_stage``'s
+    follower ribbons' refs) — from ``pipeline/late_stage.run_last_stages``'s
     ``report["stage"]``.  A LAW-INPUT key (``check_grade.SIDECAR_LAW_KEYS``):
     the census prices a pair of two last-stage unknowns at ``cap·d +
     floor_m``.  Written only by a build that ran the last stage."""

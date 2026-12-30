@@ -115,7 +115,7 @@ def way_key(w) -> WayKey:
     bare-id join between the aeroway half of §45 (1) (a) and the road /
     rail half of (1) (b)/(c) or (13) (b) therefore matches ways that are
     not the same way.  ``OsmWay.kind`` is the feed
-    (``airport/load``: ``OsmWay(_osm_id(w.id), feed, ...)``), so it is
+    (``airport/load``: ``OsmWay(way_id(w.id, feed), feed, ...)``), so it is
     the qualifier — one derivation, here."""
     return (str(getattr(w, "kind", "") or ""), int(w.id))
 

@@ -56,6 +56,7 @@ from ..geom import exact
 from ..geom.diameter import plan_diameter as _diameter_m
 from .runway_chord import dem_degraded
 from .surface_trend import cell_samples, surface_trend_of
+from ..geom.trend import dem_many
 from ..law import Law
 from ..law.tables import airside_stage_roles, apron_roles, role_cap
 from ..model.airport import Airport
@@ -126,17 +127,6 @@ def _apron_bodies(pm: PlanarMap, law: Law,
     return out
 
 
-def _dem_many(airport: Airport, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-    """The production DEM at many points — its vectorised reader where it
-    has one (``airport/dem_production.ProductionDem.z_many``), else point
-    by point.  The same shape ``planar/build._sample`` uses."""
-    dem = airport.dem
-    many = getattr(dem, "z_many", None)
-    if callable(many):
-        return np.asarray(many(xs, ys), dtype=float)
-    return np.array([dem.z(float(a), float(b)) for a, b in zip(xs, ys)], float)
-
-
 def _dry(pm: PlanarMap, airport: Airport):
     """The DEM reader of the cells: no value under a deck over water (#2156:
     the sea under the pier beside an apron is not its ground), nor inside a
@@ -145,12 +135,12 @@ def _dry(pm: PlanarMap, airport: Airport):
     ground = getattr(pm, "authored_ground", None)
     decks = [shapely.Polygon(d.ring) for d in getattr(pm, "water_decks", ()) or ()]
     if not decks and ground is None:
-        return lambda a, b: _dem_many(airport, a, b)
+        return lambda a, b: dem_many(airport.dem, a, b)
     plan = shapely.union_all(decks + ([] if ground is None else [ground.plan]))
     shapely.prepare(plan)
 
     def z(a, b) -> np.ndarray:
-        return np.where(shapely.contains_xy(plan, a, b), np.nan, _dem_many(airport, a, b))
+        return np.where(shapely.contains_xy(plan, a, b), np.nan, dem_many(airport.dem, a, b))
     return z
 
 

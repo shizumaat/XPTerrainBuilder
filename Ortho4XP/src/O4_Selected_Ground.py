@@ -34,8 +34,11 @@ gentle ground alone.  The ground may be missed by :data:`NEAR_MISS_M` beside
 an airport and by :data:`TILE_MISS_M` far from one.  Inside an airport's
 boundary and an inset's box nothing of this applies.  Where the data is fine
 enough to draw a knife edge, a ridge that falls away steeply on BOTH sides is
-rounded (:func:`_rounded`): a cliff's edge falls away on one side only and
-stays sharp.
+rounded as weather does it (:func:`_rounded`): a cliff's edge falls away on
+one side only and stays sharp.  The SHARP GROUND (:mod:`O4_Sharp_Ground`) is
+fitted to its own 1 m data on a finer lattice, inside its area only; its boxes
+share one budget, so the points go to the roughest rock, and only the holes in
+that data are rounded: what the lidar measured is worn already.
 """
 
 from __future__ import annotations
@@ -47,8 +50,10 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
+import O4_Layer_Shore_Fill as SHORE_FILL
 import O4_Parallel_Utils as PARALLEL
 import O4_Rock_Mesh as ROCK_MESH
+import O4_Sharp_Ground as SHARP
 import O4_Triangle_Binary as TRI_BIN
 import O4_Triangle_IO as TRI_IO
 import O4_UI_Utils as UI
@@ -58,20 +63,35 @@ __all__ = ["apply_heights", "fit", "plan", "plan_tile"]
 #: The fit's lattice, and the most the open ground may miss it by.
 LATTICE_M = 3.0
 TOLERANCE_M = 0.75
+#: The lattice of the sharp ground: 1 m data averaged over 3 m lost the
+#: notches of a crest and half of the ribs on a face (Smith Rock).
+SHARP_LATTICE_M = 1.5
 #: The most points a box may take; its tolerance grows until they fit.  The
 #: density X-Plane was timed at (KBIL, 8 s preload against 93 s), over
 #: at least the box it was timed on.
 POINTS_PER_KM2 = 4500.0
 MIN_BOX_KM2 = 17.0
+#: ... and of the sharp ground, all its boxes together: a budget for each left
+#: the roughest cliff the loosest fit, up to 9 m off its lidar.
+SHARP_POINTS_PER_KM2 = 6750.0
+#: ... of which one range (sharp ground with no wider gap than this) takes this
+#: many, or :data:`POINTS_PER_KM2` when that is more: the rim of Crater Lake
+#: took half of its tile's.  Smith Rock and the walls round it take 120,000.
+RANGE_POINTS = 140_000
+RANGE_GAP_M = 500.0
 #: Ground beside a held edge eases from its height to the lidar over this.
 EASE_M = 15.0
 #: ... at this grade at most (1:4).
 EASE_GRADE = 0.25
 #: ... and from the raster at the box's edge over this.
 EDGE_EASE_M = 60.0
-#: The slopes the ground is SHADED by are smoothed over this; its heights
-#: are not.
+#: The slopes the ground is SHADED by are smoothed over this, or over one step
+#: of a finer lattice; its heights are not.
 SHADE_M = 3.0
+#: The sharp ground is cut into boxes of this many degrees, which overlap by
+#: this much: one box over a whole range would not fit in memory.
+SHARP_BOX = 0.05
+SHARP_PAD_M = 100.0
 #: One cell of the curvature weight map, in degrees.
 CELL = 0.001
 #: The curvature weight inside a fitted box.
@@ -100,12 +120,8 @@ TILE_PAD_M = 200.0
 TILE_SHARE = 0.9
 #: Every so many-th block tells the tolerance that affords.
 SAMPLE = 7
-#: A ridge is rounded where the ground falls away on both sides, at each of
-#: these distances, by an angle (degrees) in this ramp; its heights are
-#: smoothed over ROUND_M, on a lattice at least this fine.
-RIDGE_REACH_M = (30.0, 60.0)
-RIDGE_FALL = (20.0, 32.0)
-ROUND_M = 11.0
+#: A knife-edge ridge is weathered (:func:`_weathered`) on a lattice at least
+#: this fine, one step of it round: more takes real pinnacles.
 ROUND_LATTICE_M = 12.0
 #: Beside a road, a pin or the tile's edge the rounding fades out over this.
 ROUND_EASE_M = 45.0
@@ -120,17 +136,19 @@ class _Box:
     the points chosen so far (``chosen``).  A box of the rest of the tile
     has no ``lidar``: it is fitted to the raster, in its ``core`` (row and
     column slices) and off the ``closed`` ground, within ``allow`` metres
-    times its ``tolerance``."""
+    times its ``tolerance``.  A box of the sharp ground has all of these but
+    ``allow``, and its ``area`` in tile-relative degrees."""
 
     def __init__(self, x, y, lidar, scale, dem, lattice=None):
         (self.x, self.y, self.lidar, self.scale) = (x, y, lidar, scale)
         self.lattice = lattice or LATTICE_M
-        self.allow = self.core = self.closed = None
+        self.allow = self.core = self.closed = self.area = None
         self.raster = (dem.x0, dem.x1, dem.y0, dem.y1, dem.nxdem, dem.nydem)
         self.step = (x[1] - x[0], y[0] - y[1])
         self.target = self.open = self.chosen = None
         self.tolerance = TOLERANCE_M
-        self.start = START
+        self.start = max(1, round(START * LATTICE_M / self.lattice))
+        self.most = POINTS_PER_KM2 * max(self.area_km2, MIN_BOX_KM2)
 
     @property
     def area_km2(self):
@@ -167,29 +185,32 @@ def _bilinear(values, col, row):
                            output=numpy.float64)
 
 
-def _read_box(tile, box, path):
-    """The inset's :class:`_Box`, or ``None`` when too little of it lies in
-    the tile."""
+def _read_box(tile, box, path, lattice=LATTICE_M):
+    """The inset's :class:`_Box` on a ``lattice``, or ``None`` when too little
+    of it lies in the tile."""
     margin = 1.0e-4
-    step = ROCK_MESH._step_degrees(tile, LATTICE_M)
+    step = ROCK_MESH._step_degrees(tile, lattice)
     west = max(box[0] - tile.lon, 0.0) + margin
     east = min(box[2] - tile.lon, 1.0) - margin
     south = max(box[1] - tile.lat, 0.0) + margin
     north = min(box[3] - tile.lat, 1.0) - margin
     (cols, rows) = (int((east - west) / step[0]), int((north - south) / step[1]))
-    if min(cols, rows) < 4 * EDGE_EASE_M / LATTICE_M:
+    if min(cols, rows) < 4 * EDGE_EASE_M / lattice:
         return None
-    # read at a third of the lattice and averaged: one return is not ground
-    fine = (step[0] / 3, step[1] / 3)
+    # read at about a metre and averaged: one return is not ground
+    parts = max(2, round(lattice))
+    fine = (step[0] / parts, step[1] / parts)
     lidar = ROCK_MESH._lidar_heights(
         [path], west + tile.lon + 0.5 * fine[0],
-        north + tile.lat - 0.5 * fine[1], fine, (3 * rows, 3 * cols))
-    lidar = lidar.reshape(rows, 3, cols, 3).mean(axis=(1, 3))
+        north + tile.lat - 0.5 * fine[1], fine,
+        (parts * rows, parts * cols))
+    lidar = lidar.reshape(rows, parts, cols, parts).mean(axis=(1, 3))
     if not numpy.isfinite(lidar).any():
         return None
     return _Box(west + step[0] * (numpy.arange(cols) + 0.5),
                 north - step[1] * (numpy.arange(rows) + 0.5), lidar,
-                (GEO.lon_to_m(tile.lat + 0.5), GEO.lat_to_m), tile.dem)
+                (GEO.lon_to_m(tile.lat + 0.5), GEO.lat_to_m), tile.dem,
+                lattice)
 
 
 def plan(tile, weight_array):
@@ -214,6 +235,44 @@ def plan(tile, weight_array):
         inner = (tile.lon + read.x[0] + CELL, tile.lat + read.y[-1] + CELL,
                  tile.lon + read.x[-1] - CELL, tile.lat + read.y[0] - CELL)
         weight_array[DATA_POSTING.box_cell_slices(tile, inner)] = BOX_WEIGHT
+    sharp = SHARP.sharp_layer(tile)
+    return found if sharp is None else found + _sharp_boxes(tile, *sharp)
+
+
+def _sharp_boxes(tile, path, area):
+    """The boxes over the sharp ground ``area`` (EPSG:4326) of ``path``."""
+    import shapely
+
+    (east_m, north_m) = (GEO.lon_to_m(tile.lat + 0.5), GEO.lat_to_m)
+    pad = numpy.array((SHARP_PAD_M / east_m, SHARP_PAD_M / north_m))
+    count = round(1.0 / SHARP_BOX)
+    found = []
+    for k in range(count * count):
+        (west, south) = (tile.lon + k % count * SHARP_BOX,
+                         tile.lat + k // count * SHARP_BOX)
+        part = area.intersection(
+            shapely.box(west, south, west + SHARP_BOX, south + SHARP_BOX))
+        if part.is_empty or not part.area:
+            continue
+        (low, high) = numpy.reshape(part.bounds, (2, 2))
+        box = _read_box(tile, (*(low - pad), *(high + pad)), path,
+                        SHARP_LATTICE_M)
+        if box is None:
+            continue
+        inside = shapely.contains_xy(area, *numpy.meshgrid(
+            box.x + tile.lon, box.y + tile.lat))
+        box.lidar[~inside] = numpy.nan
+        box.closed = ~inside
+        box.area = shapely.transform(
+            part, lambda xy: xy - (tile.lon, tile.lat))
+        ((x0, y0), (x1, y1)) = (low - (tile.lon, tile.lat),
+                                high - (tile.lon, tile.lat))
+        box.core = (slice(*(-box.y).searchsorted((-y1, -y0))),
+                    slice(*box.x.searchsorted((x0, x1))))
+        box.most = SHARP_POINTS_PER_KM2 * (~box.closed[box.core]).sum() * (
+            box.lattice / 1000.0) ** 2
+        if box.most:
+            found.append(box)
     return found
 
 
@@ -251,7 +310,8 @@ def plan_tile(tile, weight_array, insets):
     metres = shapely.transform(shapely.GeometryCollection(airports),
                                lambda xy: xy * scale)
     closed = shapely.union_all(airports + [
-        shapely.box(b.x[0], b.y[-1], b.x[-1], b.y[0]) for b in insets])
+        b.area or shapely.box(b.x[0], b.y[-1], b.x[-1], b.y[0])
+        for b in insets])
     shapely.prepare(closed)
     # a weight cell an airport reaches into keeps its weight
     cells = numpy.arange(len(weight_array)) * CELL
@@ -298,28 +358,36 @@ def plan_tile(tile, weight_array, insets):
     return boxes
 
 
-def _falls_both_sides(z, reach):
-    """Degrees the ground falls away by, ``reach`` cells off on the side it
-    falls least, in the direction where that is most (negative: it rises)."""
-    worst = numpy.full(z.shape, -numpy.inf)
-    padded = numpy.pad(z, reach, mode="edge")
-    (rows, cols) = z.shape
+def _weathered(z, lattice, radius_m, share):
+    """``z`` after weather has worn it, ``share`` (0 to 1) of it at a point:
+    rock is lost where it stands out into the air, the faster the more, so
+    the surface draws back along its normal at its own curvature.  Walls
+    stay steep, gullies are not filled, and an edge ends about ``radius_m``
+    round."""
+    lasts = radius_m ** 2 / 2.0
+    steps = int(numpy.ceil(lasts / (0.2 * lattice ** 2)))
+    z = z.astype(numpy.float64)
+    for _step in range(steps):
+        p = numpy.pad(z, 1, mode="edge")
+        (north, south) = (p[:-2, 1:-1], p[2:, 1:-1])
+        (west, east) = (p[1:-1, :-2], p[1:-1, 2:])
+        (x, y) = ((east - west) / (2 * lattice), (south - north) / (2 * lattice))
+        xx = (east - 2 * z + west) / lattice ** 2
+        yy = (south - 2 * z + north) / lattice ** 2
+        xy = (p[2:, 2:] - p[2:, :-2] - p[:-2, 2:] + p[:-2, :-2]) / (
+            4 * lattice ** 2)
+        area = 1.0 + x * x + y * y
+        lost = -((1 + y * y) * xx - 2 * x * y * xy + (1 + x * x) * yy) / area
+        # a point thinner than the lattice is as sharp as the lattice shows
+        z -= lasts / steps * share * numpy.clip(
+            lost, 0.0, 2.0 / lattice * numpy.sqrt(area))
+    return z
 
-    def at(down, right):
-        return padded[reach + down:reach + down + rows,
-                      reach + right:reach + right + cols]
 
-    for angle in numpy.arange(6) * numpy.pi / 6:
-        down = int(round(reach * numpy.sin(angle)))
-        right = int(round(reach * numpy.cos(angle)))
-        numpy.maximum(worst, z - numpy.maximum(at(down, right),
-                                               at(-down, -right)), out=worst)
-    return worst
-
-
-def _rounded(box, raster, kept):
-    """``raster`` with its knife-edge ridges rounded (module doc); as it is
-    on and beside ``kept`` ground and along the tile's edge."""
+def _rounded(box, raster, kept, radius_m, ease_m=ROUND_EASE_M):
+    """``raster`` with its knife-edge ridges weathered ``radius_m`` round
+    (module doc); as it is on ``kept`` ground and along the tile's edge, and
+    less within ``ease_m`` of them."""
     from scipy.ndimage import distance_transform_edt, gaussian_filter
 
     lattice = box.lattice
@@ -330,28 +398,21 @@ def _rounded(box, raster, kept):
     share = numpy.ones(raster.shape)
     if fixed.any():
         share = numpy.clip(distance_transform_edt(~fixed) * lattice
-                           / ROUND_EASE_M, 0.0, 1.0)
+                           / ease_m, 0.0, 1.0)
     out = raster.copy()
 
     def one(block):
         (core, padded) = block
         z = raster[padded]
-        if numpy.ptp(z) < RIDGE_REACH_M[0] * numpy.tan(
-                numpy.radians(RIDGE_FALL[0])):
+        if numpy.ptp(z) < SHARP.RIDGE_REACH_M[0] * numpy.tan(
+                numpy.radians(SHARP.RIDGE_FALL[0])):
             return
-        smooth = gaussian_filter(z, 8.0 / lattice)
-        ridge = numpy.zeros(z.shape)
-        for reach_m in RIDGE_REACH_M:
-            reach = max(1, int(round(reach_m / lattice)))
-            fall = numpy.degrees(numpy.arctan(
-                _falls_both_sides(smooth, reach) / (reach * lattice)))
-            numpy.maximum(ridge, numpy.interp(fall, RIDGE_FALL, (0.0, 1.0)),
-                          out=ridge)
-        if not ridge.any():
+        ridge = SHARP.ridges(z, lattice)
+        if not (ridge * share[padded]).any():
             return
         ridge = numpy.minimum(1.3 * gaussian_filter(ridge, 10.0 / lattice),
                               1.0) * share[padded]
-        done = z + ridge * (gaussian_filter(z, ROUND_M / lattice) - z)
+        done = _weathered(z, lattice, radius_m, ridge)
         out[core] = done[tuple(
             slice(s.start - p.start, s.stop - p.start)
             for (s, p) in zip(core, padded, strict=True))]
@@ -383,7 +444,15 @@ def _raster_window(alt_file, box):
         return raster, raster, numpy.zeros(box.shape, dtype=bool)
     size = tuple(2 * int(numpy.ceil(p / s)) + 1
                  for (p, s) in ((py, box.step[1]), (px, box.step[0])))
-    lidar = numpy.where(numpy.isfinite(box.lidar), box.lidar, raster)
+    void = ~numpy.isfinite(box.lidar)
+    lidar = numpy.where(void, raster, box.lidar)
+    if box.area is not None:
+        # steep faces are where a lidar has its holes: the raster's shape
+        # fills them, moved to meet it
+        (lidar, _covered) = SHORE_FILL.reconcile(
+            lidar, ~void, ~box.closed, None,
+            int(EDGE_EASE_M / box.lattice), raster)
+        void = box.closed
     (nx, ny) = numpy.meshgrid(numpy.arange(c0, c1), numpy.arange(r0, r1))
     nodes = numpy.column_stack(((x0 + nx * px).ravel(),
                                 (y1 - ny * py).ravel()))
@@ -395,8 +464,7 @@ def _raster_window(alt_file, box):
            | (z < minimum_filter(lidar, size)[nr, nc] - slack))
     edited = numpy.zeros(lidar.shape, dtype=bool)
     edited[nr[odd], nc[odd]] = True
-    edited = binary_dilation(edited | ~numpy.isfinite(box.lidar),
-                             iterations=max(size) // 2 + 1)
+    edited = binary_dilation(edited | void, iterations=max(size) // 2 + 1)
     return raster, lidar, edited
 
 
@@ -536,17 +604,18 @@ def _set_target(box, raster, lidar, edited, held, held_z):
         gap = numpy.where(away <= EASE_M + box.lattice, edge - lidar, 0.0)
         ground = lidar + numpy.clip(offset, numpy.minimum(gap, 0.0),
                                     numpy.maximum(gap, 0.0))
-        clear = away >= 1.4 * box.lattice
+        clear = away >= 1.4 * max(box.lattice, LATTICE_M)
     share = numpy.clip(to_rim / EDGE_EASE_M, 0.0, 1.0)
     if edited.any():
         share = numpy.minimum(share, numpy.clip(
             distance_transform_edt(~edited) * box.lattice / EASE_M, 0.0, 1.0))
     box.target = numpy.where(held, held_z, raster + share * (ground - raster))
     box.open = clear & ~held & (to_rim >= 3 * box.lattice)
-    if box.lidar is None:
+    if box.core is not None:
         core = numpy.zeros(box.shape, dtype=bool)
         core[box.core] = True
         box.open &= core & ~box.closed
+    if box.lidar is None or box.area is not None:
         box.target = box.target.astype(numpy.float32)
 
 
@@ -621,7 +690,8 @@ def _fit_blocks(boxes, step=1):
     """The points of every ``step``-th block of ``boxes`` (``[(box, its held
     lines)]``) at each box's tolerance: ``[(box, core, mask)]``."""
     work = [(box, lines, block) for (box, lines) in boxes
-            for block in _blocks(box, OVERLAP)][::step]
+            for block in _blocks(box, max(
+                OVERLAP, int(OVERLAP * LATTICE_M / box.lattice)))][::step]
 
     def one(item):
         (box, lines, (core, padded)) = item
@@ -667,6 +737,35 @@ def _tolerance_for(boxes, most):
             box.tolerance *= max(1.03, count / (share * most))
 
 
+def _ranges(sharp):
+    """``sharp`` (``[(box, its held lines)]``) by range."""
+    import shapely
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    areas = [shapely.transform(box.area, lambda xy, scale=box.scale: xy * scale)
+             for (box, _lines) in sharp]
+    (a, b) = shapely.STRtree(areas).query(areas, "dwithin", RANGE_GAP_M)
+    (count, of) = connected_components(coo_matrix(
+        (numpy.ones(len(a)), (a, b)), shape=(len(sharp), len(sharp))))
+    return [[sharp[i] for i in numpy.flatnonzero(of == k)]
+            for k in range(count)]
+
+
+def _fit_sharp(sharp):
+    """Fit the sharp ground to its shared budget, then again each range that
+    takes more of it than its own."""
+    most = sum(box.most for (box, _lines) in sharp)
+    _tolerance_for(sharp, most)
+    _fit_boxes(sharp, 1.1 * most)
+    for boxes in _ranges(sharp):
+        most = max(RANGE_POINTS, POINTS_PER_KM2 / SHARP_POINTS_PER_KM2
+                   * sum(box.most for (box, _lines) in boxes))
+        if sum(int(box.chosen.sum()) for (box, _lines) in boxes) > 1.1 * most:
+            _tolerance_for(boxes, most)
+            _fit_boxes(boxes, 1.1 * most)
+
+
 def _choose(boxes, alt_file, poly_file, node_path, ele_path, given):
     """Pick every box's points from the first run's ``.node`` / ``.ele``;
     the rest of the tile takes at most its share of the vertices that run
@@ -679,7 +778,7 @@ def _choose(boxes, alt_file, poly_file, node_path, ele_path, given):
     levelled = numpy.zeros(len(nodes), dtype=bool)
     levelled[triangles[attribute >= _INTERP_ALT]] = True
     height = numpy.where(levelled, nodes[:, 5], nodes[:, 2])
-    rest = []
+    (rest, sharp) = ([], [])
     for box in boxes:
         (raster, lidar, edited) = _raster_window(alt_file, box)
         # the rest of the tile is all mesh: what is not under a taken face
@@ -698,15 +797,24 @@ def _choose(boxes, alt_file, poly_file, node_path, ele_path, given):
         fresh = ~held[r, c]
         held_z[r[fresh], c[fresh]] = lines[fresh, 2]
         held[r, c] = True
+        kept = held & ((bits & _WATER) == 0)
         if box.lidar is None:
             if box.lattice <= ROUND_LATTICE_M:
-                kept = held & ((bits & _WATER) == 0) | box.closed
-                raster = lidar = _rounded(box, raster, kept)
+                raster = lidar = _rounded(box, raster, kept | box.closed,
+                                          box.lattice)
             rest.append((box, lines))
+        elif box.area is not None:
+            # measured rock is worn as it stands; the lidar's holes have
+            # their shape from the data under it, as coarse as that
+            coarse = SHARP.LOOK.resolution_m
+            lidar = _rounded(box, lidar, kept | box.closed
+                             | numpy.isfinite(box.lidar), coarse, coarse)
+            sharp.append((box, lines))
         _set_target(box, raster, lidar, edited, held, held_z)
-        if box.lidar is not None:
-            _fit_boxes([(box, lines)],
-                       POINTS_PER_KM2 * max(box.area_km2, MIN_BOX_KM2))
+        if box.lidar is not None and box.area is None:
+            _fit_boxes([(box, lines)], box.most)
+    if sharp:
+        _fit_sharp(sharp)
     if rest:
         # the start points are at most half of it, on a flat tile too
         most = max(TILE_SHARE * (len(nodes) - given), 100.0 * len(rest))
@@ -771,15 +879,18 @@ def fit(boxes, alt_file, poly_file, binary_poly, run):
         if not last:
             missed = _refine(boxes, node_path, ele_path)
     lidar = [box for box in boxes if box.lidar is not None]
+    sharp = [box for box in lidar if box.area is not None]
+    lidar = [box for box in lidar if box.area is None]
     rest = [box for box in boxes if box.lidar is None]
     UI.vprint(
         1, "   Selected ground: %d point(s) (%d of them where the mesh's own"
         " triangles missed the ground)." % (points, missed))
-    if lidar:
-        UI.vprint(1, "     %d airport box(es): %d, within %s m of the lidar."
-                  % (len(lidar), sum(int(b.chosen.sum()) for b in lidar),
-                     " / ".join(sorted({"%.2f" % b.tolerance
-                                        for b in lidar}))))
+    for (name, some) in (("airport", lidar), ("sharp ground", sharp)):
+        if some:
+            UI.vprint(1, "     %d %s box(es): %d, within %s m of the lidar."
+                      % (len(some), name, sum(int(b.chosen.sum()) for b in some),
+                         " / ".join(sorted({"%.2f" % b.tolerance
+                                            for b in some}))))
     if rest:
         UI.vprint(1, "     the rest of the tile: %d, within %.1f m of the"
                   " ground far from an airport, on %s m lattices." % (
@@ -824,7 +935,8 @@ def apply_heights(boxes, vertices, taken):
             continue                # its points stand on the raster already
         inside = _to_target(box, table[:, :2], table[:, 2], taken)
         (col, row) = box.cells(table[inside, :2])
-        shade = gaussian_filter(box.target, SHADE_M / box.lattice)
+        shade = gaussian_filter(
+            box.target, min(1.0, SHADE_M / box.lattice))
         east = (_bilinear(shade, col + 1, row)
                 - _bilinear(shade, col - 1, row)) / (
                     2 * box.step[0] * box.scale[0])

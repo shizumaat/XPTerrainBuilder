@@ -370,13 +370,17 @@ def viaduct_road_groups(airport, law: Law, cells, polys, seeds: _t.Sequence = ()
                         ) -> tuple[list[Group], list[str], list[str]]:
     """``(groups, notes, refused)`` — the R6 build groups (module doc);
     a run in a level seed's passage is refused by name
-    (:func:`passage_roads`)."""
+    (:func:`passage_roads`), and one whose level the pack's ground states:
+    the depth below the apron is for a road no author gave a level
+    (docs/SEATING-CONTRACT.md, "Depth of a cut")."""
     from ..law.tables import design as design_law
     tn = law.tables.structures.tunnel
     near = float(design_law(law).pad_frontage_m)
     groups: list[Group] = []
     notes: list[str] = []
     refused: list[str] = []
+    ground = getattr(airport, "authored_ground", None)
+    his = unary_union([s.polygon for s in ground.ground()]) if ground is not None else None
     for k, (route, s0, s1, half_w, ids) in enumerate(_covered_runs(airport, law)):
         rid = f"{ID_PREFIX}:{k}"
         run = substring(route, s0, s1)
@@ -386,16 +390,20 @@ def viaduct_road_groups(airport, law: Law, cells, polys, seeds: _t.Sequence = ()
                            f"main floor its kerbside stands on is the road's (RULINGS "
                            f"2026-11-11e)")
             continue
+        if his is not None and (on := run.intersection(his).length) > _STEP_M:
+            refused.append(f"{rid} ({ids}): the pack's ground gives the road's level on "
+                           f"{on:.0f} m of the {s1 - s0:.0f} m run")
+            continue
         apron = _apron_level(airport, law, run, cells, polys, tn.viaduct_apron_reach_m)
         if apron is None:
             refused.append(f"{rid} ({ids}): no airside apron within "
                            f"{tn.viaduct_apron_reach_m:.0f} m of the {s1 - s0:.0f} m run")
             continue
         floor = apron - tn.mouth_depth_m
-        ground = [dem_z_at(airport, (p.x, p.y)) for p in
-                  (run.interpolate(f * run.length) for f in (0.0, 0.25, 0.5, 0.75, 1.0))]
-        ground = [z for z in ground if not math.isnan(z)]
-        if not ground or min(ground) - floor <= law.tables.structures.placement.split_tol_m:
+        dem = [dem_z_at(airport, (p.x, p.y)) for p in
+               (run.interpolate(f * run.length) for f in (0.0, 0.25, 0.5, 0.75, 1.0))]
+        dem = [z for z in dem if not math.isnan(z)]
+        if not dem or min(dem) - floor <= law.tables.structures.placement.split_tol_m:
             refused.append(f"{rid} ({ids}): the ground already stands at the floor "
                            f"{floor:.2f} (apron {apron:.2f} − {tn.mouth_depth_m})")
             continue
@@ -408,7 +416,7 @@ def viaduct_road_groups(airport, law: Law, cells, polys, seeds: _t.Sequence = ()
                            f"{'far' if up is None else 'near'} end (within "
                            f"{tn.max_ramp_length_m:.0f} m) nor inside the run")
             continue
-        g_mid = statistics.median(ground)
+        g_mid = statistics.median(dem)
         note = (f"R6 (RULINGS 2026-10-28k Q228 a): road {ids} runs {s1 - s0:.0f} m under "
                 f"layer>={tn.viaduct_min_layer} viaducts inside the aerodrome boundary — "
                 f"floor {floor:.2f} = apron {apron:.2f} − {tn.mouth_depth_m}, trench "

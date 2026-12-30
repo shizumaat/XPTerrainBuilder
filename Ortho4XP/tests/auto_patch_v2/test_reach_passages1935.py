@@ -99,3 +99,22 @@ def test_a_building_with_no_pad_of_ours_still_parts_the_pavement(law):
         out, _n = unreachable_after_pads(regions, [], law, _Field([STAND]), cells=cells)
         assert [role_side(law, r.role) for r in _at(out, LOT)] == [side]
         assert [r.role for r in _at(out, STAND)] == ["apron"]
+
+
+def test_stage_ones_map_reads_the_page_as_the_full_map_does(law):
+    """A pad only the full map carries (``Classification.unborne_pads``)
+    parts the page on stage 1's map too: the lot behind it is no airside
+    there either (CYYZ 43.6763,-79.6282), the stands stay apron."""
+    from auto_patch_v2.classify.roles import Cell
+    page = box(0.0, 25.0, 400.0, 240.0)
+    pad = Cell(0, "building", "pier", tuple(PIER.exterior.coords[:-1]), (), None, None,
+               "groundside", "building", {})
+    out, counts = unreachable_after_pads(_regions(law, page), [], law, _Field([STAND]),
+                                         unborne=(pad,))
+    assert counts["beyond_unborne_pads"] == 1
+    assert [role_side(law, r.role) for r in _at(out, LOT)] == ["groundside"]
+    assert [r.role for r in _at(out, STAND)] == ["apron"]
+    out, counts = unreachable_after_pads(_regions(law, page), [], law, _Field([STAND, LOT]),
+                                         unborne=(pad,))
+    assert counts["beyond_unborne_pads"] == 0
+    assert [r.role for r in _at(out, LOT)] == ["apron"]

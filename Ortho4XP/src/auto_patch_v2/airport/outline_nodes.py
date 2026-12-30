@@ -16,7 +16,8 @@ THE CLASSES (one per solid component of a file, ``[outline_groups]``):
   zero -- no fence (a fence stands on its ground): a sunk station's
   platform.  No outline, links nothing; it rides its FILE's group, else the
   group it stands in (owner 2026-12-15T13:15Z: the station's pad takes its
-  platforms).
+  platforms).  A line under the zero of a model whose zero is set over its
+  own ground hangs from nothing: a FENCE (:func:`_grounded`).
 * SHEET: no thicker than ``[placement] isolated_sheet_max_aspect`` x its
   length (capped at ``sheet_aspect_cap_m``) or than ``sheet_thin_max_m``,
   its top at or under ``sheet_top_max_m``.  No outline (13a (2)).
@@ -201,6 +202,40 @@ def _plan(g: _t.Any, c: _t.Any, face_m2: float) -> tuple[np.ndarray, np.ndarray,
     return tri, ys, np.asarray(pick, dtype=float)
 
 
+def _grounded(rows: _Rows, shapes: tuple, base_m: float, storey_m: float) -> tuple:
+    """``shapes`` with the HANGING lines of a model (one anchor) whose zero
+    stands over its ground read as the FENCES they are: the line's foot is
+    less than a storey under the zero and more of the model stands with it
+    than at the zero (a converted model's origin 2 m up; HECA's hangar yard
+    hung 3 km of sheet fence and every shed inside it on one hangar)."""
+    models: dict[tuple, list[int]] = {}
+    for k, xy in enumerate(rows.xy):
+        models.setdefault((round(float(xy[0]), 2), round(float(xy[1]), 2)), []).append(k)
+    out = list(shapes)
+    for ks in models.values():
+        ks = [k for k in ks if shapes[k] is not None]
+        if not any((shapes[k].kind == HANGING).any() for k in ks):
+            continue
+        foot = np.concatenate([shapes[k].min_y + rows.lift[k] for k in ks])
+        area = np.array([_plan_m2(t) if kd == BODY else 0.0 for k in ks
+                         for kd, t in zip(shapes[k].kind.tolist(), shapes[k].tris, strict=True)])
+        at_zero = float(area[np.abs(foot) < base_m].sum())
+        for k in ks:
+            fs, kind = shapes[k], shapes[k].kind.copy()
+            for i in np.flatnonzero(kind == HANGING).tolist():
+                y = float(fs.min_y[i] + rows.lift[k])
+                if -y < storey_m and float(area[np.abs(foot - y) < base_m].sum()) > at_zero:
+                    kind[i] = FENCE
+            out[k] = _dc.replace(fs, kind=kind)
+    return tuple(out)
+
+
+def _plan_m2(tris: np.ndarray) -> float:
+    """The plan area of triangles ``(m, 6)``, overlaps counted."""
+    a, b = tris[:, 2:4] - tris[:, :2], tris[:, 4:] - tris[:, :2]
+    return 0.5 * float(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum())
+
+
 def _file_shape(path: str, cache: _t.Any, r: _Rules, memo: dict) -> "_FileShape | None":
     """``path`` read at rest and classed (module doc), memoised in ``memo``;
     ``None`` for a file that cannot be read."""
@@ -331,7 +366,9 @@ def nodes(airport: _t.Any, cache: _t.Any, law: _t.Any,
     r = _rules(law)
     rows = _rows_of(airport, ground)
     memo = {} if memo is None else memo
-    shapes = tuple(_file_shape(p, cache, r, memo) for p in rows.path)
+    shapes = _grounded(rows, tuple(_file_shape(p, cache, r, memo) for p in rows.path),
+                       r.fence_base_m,
+                       float(law.tables.structures.building_pad.low_level_min_step_m))
     place_i, comp_i, picks, bottoms, tris, owners, tys = [], [], [], [], [], [], []
     n = 0
     for k, fs in enumerate(shapes):

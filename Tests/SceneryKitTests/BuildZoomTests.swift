@@ -2,7 +2,7 @@ import Testing
 @testable import SceneryKit
 
 /// #1539: a never-built tile selected after a built one shows the default
-/// zoom (so the default preset card, Sharper airports, matches); a built
+/// zoom (so the default preset card, Sharper, matches); a built
 /// tile shows the zoom it recorded; the user's choice outranks adoption.
 /// Qt twin: tests/test_qt_build_controls_sync.py (build_zl).
 struct BuildZoomTests {

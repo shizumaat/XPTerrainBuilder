@@ -30,6 +30,8 @@ THE PATCH v2 WRITES:
     2026-09-06b (1)): the void face's exterior at the ground, tagged
     ``o4_feature=structure_rim`` with the structure's ``ref`` — a
     constrained ring the mesh makes the wall up to (no wall face);
+  * one closed way per PAD KERB (``emit.graded.KERB_KIND``), tagged
+    ``o4_feature=pad_kerb``;
   * one open way per ``runway_profile`` breakline tagged
     ``o4_feature=crown_spine`` — the ridge the census's ``runway_crown``
     reader measures the declared drops against (a ``DUMMY`` constrained
@@ -125,6 +127,9 @@ SIDECAR_KEYS: tuple[str, ...] = (
     # RULINGS 2026-11-27a (6): trench floor vertices pinched to a deck's
     # pavement -- EVIDENCE for the ``deck_floor_pinch`` census family
     "deck_floor_pinch",
+    # SEATING-CONTRACT C9: the places a mapped road or rail steps -- EVIDENCE
+    # for the ``way_step`` census family -- and each rail's grade as one track
+    "way_step", "rail_grade",
     # RULINGS 2026-11-20a (1): the pack placements left under a generated
     # deck after the one decision -- LAW INPUT for ``pack_bridge_under_deck``
     "pack_bridge_under_deck",
@@ -530,7 +535,8 @@ def render_patch_body(surface: GradedSurface, law: Law,
             lines.append(f"    <tag k={_q(k)} v={_q(val)} />")
         lines.append("  </way>")
 
-    from .graded import RIM_KIND
+    from .graded import KERB_KIND, RIM_KIND
+    ring_features = {RIM_KIND: RIM_FEATURE, KERB_KIND: KERB_KIND}
     hole_cover = _hole_cover(surface, law)
 
     for f in surface.faces:
@@ -582,13 +588,13 @@ def render_patch_body(surface: GradedSurface, law: Law,
                 continue     # covered, or a hairline that can carry nothing
             way(h, [("o4_feature", HOLE_FEATURE), ("shapeID", str(f.id))], True)
     for b in surface.breaklines:
-        if b.kind == RIM_KIND and len(b.vertices) >= 3:
-            # the rim: closed where the run is the whole ring (the first
+        if b.kind in ring_features and len(b.vertices) >= 3:
+            # a rim or a pad's kerb: closed where the run is the whole ring (the first
             # vertex repeated), an open constrained chain where a tile
             # piece holds only part of it
             closed = b.vertices[0] == b.vertices[-1]
             way(b.vertices[:-1] if closed else b.vertices,
-                [("o4_feature", RIM_FEATURE), ("ref", b.ref.split("@")[0])], closed)
+                [("o4_feature", ring_features[b.kind]), ("ref", b.ref.split("@")[0])], closed)
             continue
         feat = _OPEN_WAY_KINDS.get(b.kind)
         if feat is None or len(b.vertices) < 2:

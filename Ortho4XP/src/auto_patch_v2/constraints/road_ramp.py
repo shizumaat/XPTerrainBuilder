@@ -16,7 +16,10 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import math
+import types as _types
 import typing as _t
+
+import numpy as np
 
 from ..geom import exact
 from ..geom.ramp_grade import built_grade, grade_envelope, least_grade
@@ -25,6 +28,7 @@ from ..law.tables import family
 from ..model.airport import Airport
 from ..model.constraints import Band, ConstraintSet, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
+from ..model.wall_reach import ON_GROUND
 from .edge_floor import seat_pair
 from .mouth_back import road_climb
 from .public_road_release import contact_cap, steep_vertex_caps
@@ -32,7 +36,8 @@ from .public_road_release import contact_cap, steep_vertex_caps
 __all__ = ["GEN", "RULING", "RULING_CEILING", "JOIN_RULING",
            "CONTACT_RULING", "road_ramp_rows", "road_join_rows",
            "road_contact_rows", "reach_seed_rewrite", "BANK_RULING",
-           "between_levels_rewrite", "airside_joins", "welded_join_release",
+           "between_levels_rewrite", "strip_to_road_rewrite",
+           "airside_joins", "welded_join_release",
            "terrace_rewrite", "terrace_profile", "wall_terrace_rows",
            "wall_release", "pad_weld_release", "WALL_LOT_RULING", "WALL_STEP_RULING"]
 
@@ -327,7 +332,8 @@ WALL_FOOT_RULING = ("zones.adjacent_ground at the wall's foot (owner RULINGS "
 _ZONE_LAW_GENERATORS = frozenset({"zones", "strips"})
 
 
-def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
+def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet,
+                 levels: _t.Mapping[int, float] = _types.MappingProxyType({})
                  ) -> tuple[ConstraintSet, dict[str, _t.Any]]:
     """OWNER RULINGS 2026-10-03c (#291): THE WALL IS THE STEP — between
     §20b's stages, every stage-2 pair row (``Diff``, multi-term ``Linear``)
@@ -336,7 +342,8 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     the step across the wall is the declared ``wall_terrace`` joint's
     (``pipeline/publication.wall_terrace_joints``), not a grade the road or
     the lot must climb.  Only the wall's own line is read — a row that does
-    not cross it is untouched.
+    not cross it is untouched.  ``levels``: the solved airside's, which a wall
+    stands on where it is lower than its footing (``wall_zone.standing_on``).
 
     MEASURED HECA arm (sw1018 capture): ``route3``'s kerb is shared with
     lot ``dsf:objpav394`` and ``metal_strip_2.obj`` comp 117 stands 0.8 m
@@ -347,9 +354,11 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     # RULINGS 2026-12-18c: a structure's own wall separates levels too
     from .structure_wall_step import structure_wall_step
     cs, step = structure_wall_step(planar, law, cs)
+    cs, strip = _level_to_walls(planar, law, cs, levels) if levels and any(
+        f.role == "retaining_wall" for f in planar.faces.values()) else (cs, {})
     walls = (getattr(planar, "road_terrace", None) or {}).get("wall") or {}
     rep: dict[str, _t.Any] = {"walls": len(walls), "released": 0,
-                              "structure_wall_step": step}
+                              "structure_wall_step": step, "strip": strip}
     if not walls:
         return cs, rep
     from shapely.geometry import LineString, Point, Polygon
@@ -371,14 +380,29 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     # only a pair with its LOW end on a wall's lot side is the wall's step
     # (a road's own longitudinal chord past a bent wall is not)
     low = {v for r in walls.values() for v in (r.get("lower") or ())}
+    # -- or with ONE end on a face of a wall that retains, where the ground and
+    # the groundside pavement are held at that face's own level
+    from .wall_zone import retaining_lines, standing_on
+    held = standing_on(retaining_lines(walls), planar, levels)
+    tops = _wall_levels(planar, law, held, xy)
+    level = dict.fromkeys(low, WALL_FOOT_RULING) | {v: r for v, (_z, r) in tops.items()}
+
+    # (of a pack that ships no ground every wall here holds ground, and a lot or an apron
+    # beside it carries no label of its side: MEASURED KBIL 45.802722,-108.535923, one lot
+    # on both sides of a wall, its halves 0.05 m apart where the survey has 1.0)
+    own = getattr(planar, "authored_ground", None)
+    is_step = own is not None and not own.stated
+    htree = STRtree([w.poly.buffer(-0.1) for w in held]) if is_step and held else None
 
     def crosses(vs, any_side: bool = False) -> bool:
         vs = [v for v in vs if v in xy]
         for i, a in enumerate(vs):
             for b in vs[i + 1:]:
-                if not any_side and (a in low) == (b in low):
-                    continue
                 seg = LineString([xy[a], xy[b]])
+                if htree is not None and len(htree.query(seg, predicate="crosses")):
+                    return True
+                if not any_side and level.get(a) == level.get(b):
+                    continue
                 if len(ltree.query(seg, predicate="intersects")):
                     return True
         return False
@@ -396,9 +420,7 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     # #1139: a RETAINING wall splits the adjacent ground — the pavement's
     # side is flat at its edge, the far side (an overhanging edge included)
     # is released (``constraints/wall_zone``)
-    from .wall_zone import retaining_lines, split
-    held = retaining_lines(walls)
-    tops = _wall_levels(planar, held, xy)   # wall-slope ground at top / foot
+    from .wall_zone import split
     rep["zone_flat"] = 0
     pave = frozenset(r for r, spec in law.tables.precedence.roles.items()
                      if spec.value and spec.side == "airside")
@@ -477,10 +499,19 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet
     # top (upper face) or its foot (lower face)
     seated = _reseat_seats(planar, law, held)
     faces: dict[int, list] = {}
+    beside = _ground_beside(planar, held, xy, ltree)
+    over_foot = _over_the_foot(planar, held, xy, htree, pave)
     for v, (tz, ruling) in sorted(tops.items()):
         if v in beyond:
             continue
         src = Source("wall_terrace", ruling, (f"vertex:{v}",))
+        row = beside(v, src)
+        if ruling == WALL_TOP_RULING:
+            row = over_foot(v, tz, src, row)
+        if row is not None:
+            linears.append(row)
+            rep["wall_ground_carried"] = rep.get("wall_ground_carried", 0) + 1
+            continue
         if tz is None:
             # 2120-W3 F1: a retaining block's fill rides its upper face
             row = _fill_row(held, v, xy, faces, src)
@@ -553,10 +584,243 @@ def _fill_row(held: _t.Sequence, v: int, xy: _t.Mapping[int, tuple],
     return fill_row(w, v, xy[v], faces[k], src)
 
 
-def _wall_levels(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple]
+def _edges_of(planar: PlanarMap, xy: _t.Mapping[int, tuple], use: _t.Callable):
+    """``(their end vertices, a tree of them)`` of the edges in ``xy`` of the faces
+    ``use`` takes, as ``wall_zone.carried`` reads them."""
+    import shapely
+    ends = sorted({(min(p), max(p)) for f in planar.faces.values() if use(f)
+                   for vs in (planar.ring_vertices(r) for r in (f.ring, *f.holes))
+                   for p in zip(vs, (*vs[1:], vs[0]), strict=True)
+                   if p[0] in xy and p[1] in xy and p[0] != p[1]})
+    return ends, shapely.STRtree(shapely.linestrings(
+        np.array([[xy[a], xy[b]] for a, b in ends], float).reshape(-1, 2, 2)))
+
+
+def _inside(planar: PlanarMap, v: int, face) -> tuple[float, float]:
+    """A point of ``face`` beside its vertex ``v``: one snapped onto a thin wall
+    is on both its sides."""
+    import shapely
+
+    from .wall_zone import TOP_FACE_M
+    p = planar.vertices[v].xy
+    near = shapely.make_valid(shapely.Polygon([
+        planar.vertices[u].xy for u in planar.ring_vertices(face.ring)])).intersection(
+            shapely.Point(p).buffer(TOP_FACE_M))
+    return p if near.is_empty else near.representative_point().coords[0]
+
+
+#: how far a road or lot looks for the ground in front of it and the wall behind:
+#: a cap on the search's cost, never a bar (KPHX: 1,766 vertices at 60 m, 1,852 at 100)
+_SIGHT_M = 60.0
+
+
+def _strip_levels(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float], ours: _t.Callable
+                  ) -> dict[int, float]:
+    """A ROAD OR A LOT BETWEEN FIXED GROUND AND A WALL LIES AT THAT GROUND'S LEVEL, TO
+    THE WALL (owner KPHX read 2026-12-24: "mostly rough roads that should have just
+    been flat with the apron"): vertex -> level of every vertex the faces ``ours``
+    and walls alone hold, with no level in ``fixed``, that sees over them the nearest
+    levelled edge of another face (the locked airside, a pad; the level at its foot)
+    and, on its other side, a wall with ground a step off that level at it.  A pad at
+    that same level hides no wall."""
+    import shapely
+
+    from ..law.tables import airside_stage_roles
+    from .unrouted_pavement import _face_poly
+    vx, faces = planar.vertices, planar.faces
+    own = {k for k, f in faces.items() if ours(f)}
+    air = airside_stage_roles(law)
+    step = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    # (a line along an edge lies in the face, by the map's grid)
+    grid = float(law.tables.emit.identity.min_distinct_spacing_m) / 10.0
+
+    def levelled(use: _t.Callable, whole: bool) -> tuple[np.ndarray, np.ndarray]:
+        """The plans of the faces ``use`` takes that stand at (``whole``: all round)
+        levels, and the least and the greatest of each."""
+        got = []
+        for k, f in faces.items():
+            vs = [v for r in (f.ring, *f.holes) for v in planar.ring_vertices(r)] if use(f) else ()
+            z = [fixed[v] for v in vs if v in fixed]
+            if z and (not whole or len(z) == len(vs)):
+                got.append((_face_poly(planar, k), min(z), max(z)))
+        return (np.array([q[0] for q in got], dtype=object),
+                np.array([q[1:] for q in got], float).reshape(-1, 2))
+    walls, wall_z = levelled(lambda f: f.role == "retaining_wall", False)
+    pads, pad_z = levelled(lambda f: f.role == "object_pad", True)
+    beside = own.union(k for k, f in faces.items() if f.role == "retaining_wall")
+    at = np.array([v for v, q in vx.items() if v not in fixed and own.intersection(
+        q.incident_faces) and beside.issuperset(q.incident_faces)], int)
+    ends, edges = _edges_of(planar, {v: vx[v].xy for v in fixed},
+                            lambda f: f.role == "object_pad" or f.role in air)
+    if not len(at) or not len(walls) or not ends:
+        return {}
+    over = shapely.union_all([_face_poly(planar, k) for k in sorted(own)]).buffer(grid)
+    level_too = shapely.union_all([over, *pads]).buffer(grid)
+    shapely.prepare([over, level_too])
+    pts, rims = shapely.points([vx[v].xy for v in at]), shapely.STRtree(shapely.boundary(walls))
+    left = np.unique(rims.query(pts, predicate="dwithin", distance=_SIGHT_M)[0])
+    z, foot = np.full(len(at), np.nan), shapely.get_coordinates(pts)
+    for reach in (_SIGHT_M / 8.0, _SIGHT_M / 4.0, _SIGHT_M / 2.0, _SIGHT_M):
+        i, k = edges.query(pts[left], predicate="dwithin", distance=reach)
+        i = left[i]
+        to = shapely.shortest_line(pts[i], edges.geometries[k])
+        o = np.lexsort((shapely.length(to), i))
+        o = o[shapely.covers(over, to[o])]
+        o = o[np.unique(i[o], return_index=True)[1]]        # (each one's nearest in sight)
+        end = shapely.get_point(to[o], 1)
+        t = shapely.line_locate_point(edges.geometries[k[o]], end, normalized=True)
+        za, zb = np.array([[fixed[v] for v in ends[j]] for j in k[o]], float).reshape(-1, 2).T
+        z[i[o]], foot[i[o]] = za * (1.0 - t) + zb * t, shapely.get_coordinates(end)
+        left = left[np.isnan(z[left])]
+
+    def off(i: np.ndarray, zs: np.ndarray) -> np.ndarray:
+        return np.maximum(z[i] - zs[:, 0], zs[:, 1] - z[i]) > step
+    front = np.flatnonzero(~np.isnan(z))
+    i, w = rims.query(pts[front], predicate="dwithin", distance=_SIGHT_M)
+    i = front[i]
+    to = shapely.shortest_line(pts[i], rims.geometries[w])
+    p, end = shapely.get_coordinates(pts[i]), shapely.get_coordinates(shapely.get_point(to, 1))
+    ok = (((foot[i] - p) * (end - p)).sum(1) <= 0.0) & off(i, wall_z[w]) & shapely.covers(
+        level_too, to)
+    n, j = shapely.STRtree(shapely.buffer(walls, -grid)).query(to, predicate="intersects")
+    ok[n[j != w[n]]] = False
+    n, j = shapely.STRtree(shapely.buffer(pads, -grid)).query(to, predicate="intersects")
+    ok[n[off(i[n], pad_z[j])]] = False
+    return {int(at[k]): float(z[k]) for k in np.unique(i[ok])}
+
+
+def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
+                    levels: _t.Mapping[int, float]) -> tuple[ConstraintSet, dict[str, _t.Any]]:
+    """:func:`_strip_levels` as LEVELS, a pad of ours' (``[design] level_ranks``):
+    where a senior level (the author's, a deck's) says otherwise it stands
+    (``senior``).  Where a road's grade does not lead to it from another fixed level
+    along the pavement (``pad_road_reach.network_windows``: two grounds that disagree,
+    a pad below with no wall between), nor from one of these to the next, it is not
+    held and keeps the rows it had (``transition``)."""
+    from ..law.tables import role_cap, standing_levels
+    from ..model.structures import OBJECT_FLOOR_REF
+    from ..model.wall_reach import is_wall_slope_ref
+    from .groundside import groundside_face_roles
+    from .pad_road_reach import network_windows
+    vx = planar.vertices
+    paved = frozenset(groundside_face_roles(law))
+    decks = {d.ref for tn in getattr(planar, "structures", ()) or () for d in tn.decks}
+
+    def ours(f) -> bool:
+        return is_wall_slope_ref(f.ref) or f.role in paved and f.ref not in decks \
+            and not f.ref.startswith(OBJECT_FLOOR_REF)
+
+    def standing(rows) -> dict[int, float]:
+        return {v: z for v, (_k, z) in standing_levels(
+            law, rows, levels, lambda v: vx[v].dem_z).items()}
+    # (a floor's contact with the pavement is a level too, stated as a band of no width)
+    fixed = {**{b.v: b.hi for b in cs.bands if b.source.generator == _FLOOR_GEN
+                and b.lo == b.hi}, **standing((*cs.pins, *cs.bands))}
+    strip = _strip_levels(planar, law, fixed, ours)
+    pins = {v: Pin(v, z, Source(_FLOOR_GEN, _PAD_RULING, (STRIP,))) for v, z in strip.items()}
+    held = standing((*pins.values(), *cs.bands))
+    senior = {v for v, z in strip.items() if held[v] != z}
+    cap = role_cap(law, "service_road").longitudinal
+    tol = float(law.tables.emit.cockpit.visual_m) / 10.0
+    pairs = [(a, b, exact.dist(vx[a].xy, vx[b].xy), cap) for a, b in _edges_of(
+        planar, {v: q.xy for v, q in vx.items()}, ours)[0]]
+    on = {v for a, b, _d, _c in pairs for v in (a, b)}
+    # (and a road's rows across it: a kerb follows the other)
+    pairs += [(r.a, r.b, r.d, r.cap) for r in cs.diffs
+              if r.source.generator == "roads" and r.a in on and r.b in on]
+    runs: dict[int, list[tuple[int, float, float]]] = {}
+    for a, b, d, c in pairs:
+        runs.setdefault(a, []).append((b, d, c))
+        runs.setdefault(b, []).append((a, d, c))
+    free = {v for a, b, d, c in pairs if a in strip and b in strip
+            and abs(strip[a] - strip[b]) > max(tol, c * d) for v in (a, b)}
+    # (a ceiling of the floors', the room under a deck, bounds the road from above: each
+    # a holder of its own, one step off its vertex)
+    tops: dict[int, float] = {}
+    for r in cs.bands:
+        if r.source.generator == _FLOOR_GEN and r.hi is not None and r.v in runs:
+            tops[-1 - r.v] = min(r.hi, tops.get(-1 - r.v, r.hi))
+    low = network_windows(runs, fixed)
+    for t in tops:
+        runs[-1 - t].append((t, 0.0, 0.0))
+        runs[t] = [(-1 - t, 0.0, 0.0)]
+    free |= {v for v, w in network_windows(runs, {**fixed, **tops}).items() if v in strip
+             and (strip[v] > w.hi + tol or v in low and strip[v] < low[v].lo - tol)}
+    free -= senior
+    rep = {"recognised": len(strip), "senior": len(senior), "transition": len(free),
+           "pinned": len(strip.keys() - senior - free)}
+    if not strip:
+        return cs, rep
+    print(f"[wall-strip] roads and lots level up to a wall: {rep['pinned']} of {len(strip)} "
+          f"vertices; {len(senior)} at a senior level, {len(free)} left to a road's grade "
+          f"between two levels (strip_transition)")
+    return _dc.replace(cs, pins=(*cs.pins, *(
+        p for v, p in sorted(pins.items()) if v not in senior | free))), rep
+
+
+def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls
+                   ) -> _t.Callable[[int, Source], "Linear | None"]:
+    """``(vertex, source)`` -> its row to the ground beside the walls read by the
+    ground that lies there (``wall_zone.carried``: every face but the walls' own
+    strips and voids); ``None`` for every other wall's vertex."""
+    from ..model.wall_reach import is_wall_slope_ref
+    from .wall_zone import carried
+    if not any(w.low_side == ON_GROUND for w in held):
+        return lambda v, src: None
+    ends, edges = _edges_of(planar, xy, lambda f: f.role != "retaining_wall"
+                            and not is_wall_slope_ref(f.ref))
+    reach = max(w.reach for w in held)
+
+    def row(v: int, src: Source) -> "Linear | None":
+        f = planar.faces[next(iter(planar.vertices[v].incident_faces))]
+        return carried(v, _inside(planar, v, f), walls, ends, edges, reach, src)
+    return row
+
+
+def _over_the_foot(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls,
+                   pave: _t.Collection[str]) -> _t.Callable[..., "Linear | None"]:
+    """``(vertex, its wall's top there, source)`` -> the row that stands the open ground
+    behind a wall over the airside AS SOLVED at its foot, by the height the wall holds
+    (its top over its foot, as both are read): of a pack that ships no ground
+    (``Ground.stated``) nobody states a height of either, and an apron solved off the
+    survey would take the step with it (MEASURED KBIL 45.803677,-108.541235: 0.46 m of
+    1.0).  ``beside``: the vertex's row to the ground on its own side, kept
+    with no airside at the foot and wherever it is one (not where what it
+    reads is nearer the low face: a wall 1 m thick is passed round its end)."""
+    from .wall_zone import carried, face_foot, face_top
+    if walls is None:
+        return lambda v, top, src, beside: beside
+    ends, edges = _edges_of(planar, xy, lambda f: f.role in pave)
+
+    def row(v: int, top: float, src: Source, beside: "Linear | None") -> "Linear | None":
+        import shapely
+        w = next((w for w in held if face_top([w], xy[v]) is not None), None)
+        if w is None or w.lower_face is None:
+            return beside
+        if beside is not None:
+            read = shapely.Point(-sum(c * np.array(planar.vertices[u].xy)
+                                      for u, c in beside.terms if u != v))
+            if w.upper_face.distance(read) <= w.lower_face.distance(read):
+                return beside
+        s_ = w.lower_face.project(shapely.Point(xy[v]))
+        at = w.lower_face.interpolate(s_).coords[0]
+        foot = face_foot([w], at)
+        out = shapely.offset_curve(w.lower_face, -0.1)      # (off the face, on its side)
+        if foot is None or out.is_empty:
+            return beside
+        got = carried(v, out.interpolate(out.project(shapely.Point(at))).coords[0], walls,
+                      ends, edges, w.smear, src)
+        return beside if got is None else _dc.replace(got, lo=top - foot, hi=top - foot)
+    return row
+
+
+def _wall_levels(planar: PlanarMap, law: Law, held: _t.Sequence, xy: _t.Mapping[int, tuple]
                  ) -> dict[int, tuple[float | None, str]]:
-    """#1661 (Q299 (a)) / #1662: every vertex only wall slopes hold
-    (``planar/wall_slope``) that stands on a wall's upper face, -> the
+    """#1661 (Q299 (a)) / #1662: every vertex only wall slopes
+    (``planar/wall_slope``) and GROUNDSIDE PAVEMENT hold (a road, a lot: the
+    ground is flush with it at both levels, RULINGS 2026-12-23b; never an
+    airside or pad vertex, never a deck, and not at a wall read by the ground
+    that lies there) that stands on a wall's upper face, -> the
     wall's top as it sits there (``wall_zone.face_top``; in its fill,
     ``wall_zone.fill_top``, #1600 -- ``None`` in a retaining block's fill,
     which its upper face carries: ``wall_zone.fill_wall``, 2120-W3 F1), or
@@ -567,10 +831,22 @@ def _wall_levels(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple
     if not any(getattr(w, "top_profile", None) or getattr(w, "foot_profile", None)
                for w in held):
         return {}
+    from .groundside import groundside_face_roles
+    paved = groundside_face_roles(law) if held[0].low_side != ON_GROUND else ()
+    decks = {d.ref for tn in getattr(planar, "structures", ()) or () for d in tn.decks}
     out: dict[int, tuple[float, str]] = {}
     for v, p in xy.items():
-        inc = planar.vertices[v].incident_faces
-        if not inc or not all(is_wall_slope_ref(planar.faces[f].ref) for f in inc):
+        inc = [planar.faces[f] for f in planar.vertices[v].incident_faces]
+        if not inc:
+            continue
+        if not all(is_wall_slope_ref(f.ref) for f in inc):
+            if all(is_wall_slope_ref(f.ref) or f.role in paved and f.ref not in decks
+                   for f in inc):
+                for z, ruling in ((face_top(held, p), WALL_TOP_RULING),
+                                  (face_foot(held, p), WALL_FOOT_RULING)):
+                    if z is not None:
+                        out[v] = (z, ruling)
+                        break
             continue
         z = face_top(held, p)
         if z is None and fill_wall(held, p) is not None:
@@ -584,6 +860,9 @@ def _wall_levels(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple
         z = face_foot(held, p)
         if z is not None:
             out[v] = (z, WALL_FOOT_RULING)
+        elif held[0].low_side == ON_GROUND and planar.vertices[v].dem_z is not None:
+            # (the strip's rim: level with the ground it is read from)
+            out[v] = (float(planar.vertices[v].dem_z), WALL_FOOT_RULING)
     return out
 
 
@@ -644,10 +923,14 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     """THE STAGE-2 REWRITE of the groundside road (§20b's
     ``stage2_rewrite``): the reach seed (27a (11), :func:`_reach_seed`)
     and then the between-levels road (29x, :func:`between_levels_rewrite`)
-    — both read stage 1's solved airside levels as constants.  The report
+    and the strip beside a higher road (:func:`strip_to_road_rewrite`)
+    — all read stage 1's solved airside levels as constants.  The report
     carries the seed's keys and the between-levels report under
     ``between_levels``."""
+    from .agp_level import REPORT_KEY, datum_rewrite, restand
+    cs, stood = restand(planar, cs, levels)
     cs, rep = _reach_seed(planar, law, cs, levels)
+    rep["restood"] = stood
     # spec 2026-11-25 §3.2 (step 3): a road meeting a two-floor unit's
     # frontage ramps from its groundside floor (``constraints/frontage_ramp``)
     from .frontage_ramp import REPORT_KEY as _FR
@@ -660,8 +943,9 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     # band's ceiling (``constraints/cut_kerb``)
     from .cut_kerb import cut_kerb_rewrite
     cs, rep["cut_kerb"] = cut_kerb_rewrite(planar, law, cs, levels)
-    cs, rep["wall_release"] = wall_release(planar, law, cs)
+    cs, rep["wall_release"] = wall_release(planar, law, cs, levels)
     cs, rep["between_levels"] = between_levels_rewrite(planar, law, cs, levels)
+    cs, rep["strip_to_road"] = strip_to_road_rewrite(planar, law, cs, levels)
     cs, rep["welded_join"] = welded_join_release(planar, law, cs, levels)
     # LAST: the rewrites above carry every vertex's §37 (6) row as the
     # floor of their profiles, so the rim's rows leave after them
@@ -676,7 +960,6 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     cs, rep["shelf_release"] = shelf_release(planar, law, cs, levels)
     # #2090 A4, LAST: the AGP groups' datum read on stage 1's levels; every
     # row a group's geometry minted moves by its delta (``constraints/agp_level``)
-    from .agp_level import REPORT_KEY, datum_rewrite
     cs, rep[REPORT_KEY] = datum_rewrite(planar, law, cs, levels)
     # #2062 R5: a deck's road run out over the airside lies on the airside
     # once it meets it (``constraints/deck_runout``)
@@ -717,6 +1000,9 @@ def _join_record(planar: PlanarMap, p: Pin, stage: str) -> dict:
 #: ``constraints.object_floor.GEN``, by name: importing it would put the
 #: object floor's closure under every road stage's code key
 _FLOOR_GEN = "object_floor"
+#: ``constraints.object_floor.PAD_RULING``, a pad of ours, and what a strip's names
+_PAD_RULING = "authored_ground.pad of ours (RULINGS 2026-12-21b)"
+STRIP = "road or lot beside a wall"
 
 
 def pad_weld_release(planar: PlanarMap, law: Law, cs: ConstraintSet
@@ -1623,6 +1909,91 @@ def between_levels_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     rep["max_step_m"] = round(rep["max_step_m"], 3)
     rep["max_bank_slope"] = round(rep["max_bank_slope"], 3)
     return _dc.replace(cs, linears=tuple(linears), bands=tuple(bands)), rep
+
+
+def strip_to_road_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
+                          levels: _t.Mapping[int, float]
+                          ) -> tuple[ConstraintSet, dict[str, _t.Any]]:
+    """A TAXIWAY'S STRIP RISES TO THE ROAD BESIDE IT (owner RULINGS 2026-12-23i /
+    23k: the locked airside's edge slopes to the locked groundside beside it,
+    never a step).  29x's one bank where the road stands over ONE pavement: a
+    strip vertex across the stand-off from a groundside road or lot that stands
+    over the band's ceiling there gives up its band for the plane from the road's
+    edge to its pavement foot, no steeper than ``[design] bank_slope``: what a
+    narrower strip leaves is a step at the road (``bank_over_slope``).  The road's
+    level is stage 1's where they weld, else its pin's or its own row's; none
+    (``unlevelled``), or at or under the band, leaves the band as it is.  After
+    :func:`between_levels_rewrite`, whose lowered targets it reads and whose
+    low-side ceiling it replaces.  MEASURED KPHX (33.427213, -112.020240): 3 m of
+    strip held down from an apron, 0.72 m under the road on its other side."""
+    from .groundside import groundside_face_roles
+    rep: dict[str, _t.Any] = {"strip": 0, "unlevelled": 0, "bank_over_slope": 0,
+                              "max_bank_slope": 0.0}
+    taxi = "adjacent_ground:taxi"
+    level, bands = {**levels, **{p.v: float(p.z) for p in cs.pins}}, {}
+    for row in cs.linears:
+        v = row_vertex(row.source)
+        if len(row.terms) == 1 and row.lo is not None and row.lo == row.hi:
+            level.setdefault(row.terms[0][0], row.hi)
+        elif (row.source.generator == _ZONE_GEN and row.hi is not None
+              and row.source.ruling.split(" (")[0].strip() == _ZONE_HEAD
+              and all(t in levels for t, _c in row.terms if t != v)
+              and all(planar.faces[f].ref.startswith(taxi)
+                      for f in planar.vertices[v].incident_faces)):
+            bands[v] = row
+    banked = (getattr(planar, "road_terrace", None) or {}).get("bank") or {}
+    ids = sorted(v for v in bands if v not in banked)
+    edges = sorted({(min(a, b), max(a, b)) for f in planar.faces.values()
+                    if f.role in groundside_face_roles(law) for cyc in (f.ring, *f.holes)
+                    for vs in (planar.ring_vertices(cyc),)
+                    for a, b in zip(vs, (*vs[1:], vs[0]), strict=True) if a != b})
+    if not ids or not edges:
+        return cs, rep
+    from shapely import STRtree
+    from shapely.geometry import LineString, Point
+
+    from ..law.tables import snap_margin_m
+    xy = lambda v: planar.vertices[v].xy                   # noqa: E731
+    lines = [LineString([xy(a), xy(b)]) for a, b in edges]
+    pts = [Point(xy(v)) for v in ids]
+    (src, hit), gap = STRtree(lines).query_nearest(
+        pts, max_distance=(float(law.tables.zones.adjacent_ground.groundside_cutback_m)
+                           + float(law.tables.emit.identity.weld_spacing_m)
+                           + snap_margin_m(law)),
+        return_distance=True, all_matches=False)
+    steep = float(law.tables.emit.design.bank_slope)
+    banks: dict[int, Linear] = {}
+    for i, k, w in zip(src.tolist(), hit.tolist(), gap.tolist(), strict=True):
+        v, (a, b), foot = ids[i], edges[k], [(t, -c) for t, c in bands[ids[i]].terms
+                                             if t != ids[i]]
+        t = lines[k].project(pts[i], normalized=True)
+        road = [(q, c) for q, c in ((a, 1.0 - t), (b, t)) if c > 1e-6]
+        if any(q not in level for q, _c in road):
+            rep["unlevelled"] += 1
+            continue
+        rise = sum(c * level[q] for q, c in road) - sum(c * float(levels[q]) for q, c in foot)
+        if rise <= bands[v].hi:
+            continue
+        d = pts[i].distance(Point(sum(c * xy(q)[0] for q, c in foot),
+                                  sum(c * xy(q)[1] for q, c in foot)))
+        slope = rise / max(w + d, 1e-6)
+        rep["max_bank_slope"] = max(rep["max_bank_slope"], round(slope, 3))
+        over = slope > steep
+        rep["bank_over_slope"] += int(over)
+        lam = 1.0 if over else w / max(w + d, 1e-6)
+        terms = {v: 1.0}
+        for q, c in (*((q, (1.0 - lam) * c) for q, c in road), *((q, lam * c) for q, c in foot)):
+            if c:
+                terms[q] = terms.get(q, 0.0) - c
+        lift = steep * d if over else 0.0
+        banks[v] = Linear(tuple(terms.items()), lift, lift,
+                          Source(_ZONE_GEN, BANK_RULING, (f"vertex:{v}", f"road:{a}")),
+                          follows=v)
+    rep["strip"] = len(banks)
+    kept = [r for r in cs.linears if not (
+        r.source.generator == _ZONE_GEN and row_vertex(r.source) in banks
+        and r.source.ruling.split(" (")[0].strip() in (_ZONE_HEAD, BANK_RULING.split(" (")[0]))]
+    return _dc.replace(cs, linears=(*kept, *banks.values())), rep
 
 
 def _cut_kerb(planar: PlanarMap, law: Law) -> frozenset[int]:

@@ -19,10 +19,11 @@ which its reuse re-hashes before it serves a record (#879).
 
 NOT RECORDED: code (``.py``, ``.pyc``, extension modules — a stage's code
 is its ``stage_code`` digest), the stage cache's own files (``o4_stage*``),
-the machine memory ledger (``O4_Machine_Memory``: machine state another
-build rewrites at any moment, read by this process's admission thread and
-no stage's input, #2205), the per-file readings (``o4_v2_file_*``: a memo of
-what a stage reads off the pack's files, rewritten at the end of the build
+the machine memory ledger and the measured job peaks (``O4_Machine_Memory``,
+``O4_Machine_Jobs``: machine state another build rewrites at any moment, read
+by this process's admission thread and pools and no stage's input, #2205),
+the per-file readings (``o4_v2_file_*``: a memo of what a stage reads off the
+pack's files, rewritten at the end of the build
 that recorded it and by every other airport of the pack folder; the pack
 reading's name and ``FileReadings.names`` are in the stage's key instead) and
 files opened for writing.  What a file
@@ -76,11 +77,14 @@ def _as_str(path: _t.Any) -> "str | None":
 
 
 def _is_machine_state(path: str) -> bool:
+    import O4_Machine_Jobs as _jobs  # (its measured peaks, read by every pool)
     import O4_Machine_Memory as _memory  # the ledger's one path reader
     import O4_Machine_Shm as _blocks  # and the block records' (#2354)
 
     path = os.path.abspath(path)
     if path.startswith("/proc/"):         # who a process is (its liveness)
+        return True
+    if path == os.path.abspath(_jobs._peaks_path()):
         return True
     return any(path.startswith(os.path.abspath(root) + os.sep)
                for root in (_memory.ledger_dir(), _blocks.record_dir()))

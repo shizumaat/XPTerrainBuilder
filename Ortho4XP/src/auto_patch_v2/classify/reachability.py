@@ -52,23 +52,27 @@ would make apron (:class:`Access`, ``airside_edge``).
 """
 from __future__ import annotations
 
+import math
 import typing as _t
 
+import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import linemerge, unary_union
 from shapely.strtree import STRtree
 
+from ..geom.capped_plane import capped_plane, plane_at
 from ..geom.parts import line_parts
 from ..geom.valid_area import valid_area
 from ..law import Law
 from ..law.tables import role_side, taxi_half_width_m
 from ..model.planar import BEYOND
 from .evidence import polygon_parts
+from .open_default import unclassified_groundside_role
 from .rules import Rules
 
-__all__ = ["Access", "ACCESS_KEY", "SERVICE_LANE_KEY", "smallest_half_width",
-           "split_by_reach", "unreachable_aprons"]
+__all__ = ["Access", "ACCESS_KEY", "Bounds", "SERVICE_LANE_KEY",
+           "smallest_half_width", "split_by_reach", "unreachable_aprons"]
 
 #: 12-02b: the evidence key of a face the aircraft-access rule judged: the
 #: passage width (m) an aircraft of the airport's smallest code needs
@@ -162,10 +166,12 @@ class Access:
     (the fences, as thin polygons) is no pavement: "airside never crosses
     a fence" (RULINGS 2026-11-13s (2))."""
 
-    def __init__(self, r: float, weld: float, barrier=None):
+    def __init__(self, r: float, weld: float, barrier=None, ground=None):
         self.r = float(r)
         self.weld = float(weld)
         self.barrier = barrier
+        #: the ground a piece stands on (``storey_edge.OwnGround``)
+        self.ground = ground
         self.tree: STRtree | None = None
         #: no taxi face, runway or stand to start from: access is not read
         self.blind = False
@@ -261,7 +267,6 @@ def _slice_beyond(final: list[list], i: int, room: "_Room", lot_room: "_Room",
     sweep; each piece beyond that is a LOT by the 19ag test goes groundside
     (``open_default.unclassified_groundside_role``), appended to ``extra``
     as ``<ref>#reach<k>``.  Returns the m2 sent groundside."""
-    from .open_default import unclassified_groundside_role
     f = final[i]
     floor = 2.0 * r * r
     air, far = split_by_reach(f[2], room.reach_sweep(f[2]), r, floor)
@@ -283,11 +288,169 @@ def _slice_beyond(final: list[list], i: int, room: "_Room", lot_room: "_Room",
     return float(sum(p.area for p in lots))
 
 
+class Bounds(_t.NamedTuple):
+    """What bounds the pavement aircraft stand on (RULINGS 2026-12-23o): the
+    mapped roads and parking aisles (centrelines), the mapped car parks, the
+    buildings and the fences (areas)."""
+
+    roads: _t.Sequence
+    aisles: _t.Sequence = ()
+    car_parks: _t.Sequence = ()
+    buildings: _t.Sequence = ()
+    fences: _t.Sequence = ()
+
+
+def _out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: float,
+                      law: Law, rules: Rules, surface=None):
+    """``ground`` and the pavement continuous with it (owner RULINGS
+    2026-12-23o: pavement continuous with a taxiway or apron and at its level
+    is apron, whether or not aircraft are kept off it today, out to the road
+    that bounds it): what an aircraft of half-width ``r`` reaches over
+    ``slabs`` from ``taxi`` without crossing one of ``bounds``.  A part along a
+    mapped car park or parking aisle is car park, and one whose ground
+    (``surface``, ``storey_edge.OwnGround``) is no pavement's -- it departs so
+    that it shows (``[cockpit] visual_m``) from the plane nearest it a
+    pavement may take -- is not at that level: neither is given back."""
+    half = 0.5 * float(rules.service.road_width_m)
+    weld = float(law.tables.emit.identity.weld_spacing_m)
+    parked = [*[ln.buffer(half) for ln in bounds.aisles], *bounds.car_parks]
+    divided = unary_union([*[ln.buffer(half) for ln in bounds.roads], *parked,
+                           *bounds.buildings, *bounds.fences])
+    pavement = unary_union([*slabs, taxi]).buffer(weld)
+    room = _Room(pavement.difference(divided), taxi, r, 0.0)
+    sides = polygon_parts(pavement.difference(divided))
+    tree = STRtree(sides)
+    # (only a ring that crosses itself is mended: ``valid_area`` also takes the grid off,
+    # and an apron's reach moved with it.  MEASURED KUAO one ring; KPHX 33.4232,-112.0190
+    # none, and a 0.5 m ridge when all were mended)
+    around = {j: room.pieces[j].buffer(2.0 * r) for j in room.reach}
+    around = {j: a if a.is_valid else valid_area(a) for j, a in around.items()}
+    grown = [around[j].intersection(sides[int(k)])
+             for j in sorted(room.reach)
+             for k in tree.query(room.pieces[j], predicate="intersects")]
+    cars = STRtree(parked)
+    more = [q for q in polygon_parts(valid_area(unary_union(grown).difference(ground)))
+            if q.area >= float(rules.cells.min_area_m2)
+            and not len(cars.query(q, predicate="dwithin", distance=weld))
+            and is_level(q, surface, law)]
+    out = unary_union([ground, *more])
+    # (a building with apron all round it stands on the apron, a road with
+    # apron on both sides runs on it)
+    out = unary_union([out, *[b for b in bounds.buildings if b.buffer(weld).difference(b)
+                              .difference(out).area < float(rules.cells.min_area_m2)]])
+    shut = half + weld
+    both = valid_area(out.buffer(shut, join_style="mitre").buffer(-shut, join_style="mitre"))
+    return valid_area(unary_union([out, both.intersection(divided)]))
+
+
+def _road_along(face: Polygon, edge, roads: _t.Sequence, rules: Rules):
+    """The ground in ``face`` of the ``roads`` that run along ``edge``, with
+    the sliver between; empty where none runs a road's length."""
+    half, reach = 0.5 * float(rules.service.road_width_m), float(rules.lot.narrow_road_width_m)
+    # (a face cut on the snap grid carries its precision into the overlay, which
+    # GEOS refused: MEASURED KPHX, "side location conflict")
+    side = valid_area(face).intersection(edge.buffer(reach))
+    on = line_parts(unary_union(roads).intersection(side)) if roads and not side.is_empty else []
+    if sum(ln.length for ln in on) < max(float(rules.service.min_run_m), reach):
+        return Polygon()
+    run = unary_union(on)
+    shut = unary_union([edge.buffer(rules.cells.on_tol_m).intersection(run.buffer(2.0 * reach)),
+                        run.buffer(half)]).buffer(half, join_style="mitre").buffer(
+                            -half, join_style="mitre")
+    return face.intersection(shut).intersection(run.buffer(reach))
+
+
+def _name_bounding_roads(final: list[list], cut: _t.Sequence[int], bounds: Bounds | None,
+                         stands: STRtree | None, law: Law, rules: Rules) -> None:
+    """A mapped road that runs along an apron and bounds it (RULINGS
+    2026-12-23o) is a road, on the apron's own page too (KPHX ``pav202``,
+    1,391 m of it): cut out of the lots ``cut`` (indices of ``final``: parts
+    the slice took off an apron), and, the road being one, out of the airside
+    face it runs on along, on that face's side away from the airside.  Ground
+    with a stand on it (``stands``) is no road, and what the roads cut off from
+    all the airside is a lot past them (KPHX 33.43620, -112.01229: car park)."""
+    if bounds is None or not len(bounds.roads):
+        return
+    roads, grid = STRtree(list(bounds.roads)), float(rules.cells.snap_grid_m)
+    weld = float(law.tables.emit.identity.weld_spacing_m)
+    bounding: set[int] = set()
+
+    def take(f: list, edge, which: _t.Sequence[int], tag: str) -> bool:
+        road = _road_along(f[2], edge, [roads.geometries[k] for k in which], rules)
+        parts = [] if road.is_empty else [
+            q for q in cell_pieces([valid_area(road)], grid)
+            if stands is None or not len(stands.query(q, predicate="contains"))]
+        rest = cell_pieces([valid_area(f[2].difference(unary_union(parts)))], grid) \
+            if parts else []
+        if not rest:
+            return False
+        f[2] = rest[0]
+        final.extend([*f[:2], q, *f[3:]] for q in rest[1:])
+        final.extend(["service_road", f"{f[1]}{tag}{k}", q, None,
+                      {"kind": "service_road", "bounding_road": 1.0}, *f[5:]]
+                     for k, q in enumerate(parts))
+        return True
+
+    air = [f for f in final if role_side(law, f[0]) == "airside"]
+    tree = STRtree([f[2] for f in air])
+    aprons = unary_union([f[2] for f in air if f[0] == "apron"])
+    for f in [final[i] for i in cut]:
+        which = [int(k) for k in roads.query(f[2], predicate="intersects")]
+        if take(f, aprons.intersection(f[2].buffer(float(rules.lot.narrow_road_width_m))),
+                which, "#road"):
+            bounding.update(which)
+    if not bounding:
+        return
+    pieces: list[list] = []
+    for f in air:
+        which = [int(k) for k in roads.query(f[2], predicate="intersects") if int(k) in bounding]
+        if which:
+            near = [air[int(k)][2] for k in tree.query(f[2].buffer(weld))
+                    if air[int(k)] is not f]
+            n = len(final)
+            if take(f, f[2].boundary.difference(unary_union(near).buffer(weld)), which, "#road"):
+                pieces.extend([f, *(q for q in final[n:] if q[0] == f[0])])
+    air = [f for f in final if role_side(law, f[0]) == "airside"]
+    tree = STRtree([f[2] for f in air])
+    for f in pieces:
+        if f[0] == "apron" and len(tree.query(f[2], predicate="dwithin", distance=weld)) < 2 \
+                and (stands is None or not len(stands.query(f[2], predicate="contains"))):
+            f[0], evid = unclassified_groundside_role(f[2], rules, road_reached=True)
+            f[3], f[4] = None, {**dict(f[4]), **evid, "kind": f[0]}
+
+
+def is_level(area, surface, law: Law) -> bool:
+    """Whether the ground under ``area`` is a pavement's
+    (:func:`_out_to_its_bounds`); ground that cannot be read is."""
+    if surface is None or getattr(surface.airport, "dem", None) is None:
+        return True
+    x0, y0, x1, y1 = area.bounds
+    step = max(math.sqrt(area.area) / 20.0, 1.0)
+    x, y = (g.ravel() for g in np.meshgrid(np.arange(x0, x1, step), np.arange(y0, y1, step)))
+    on = shapely.contains_xy(area, x, y)
+    x, y = x[on], y[on]
+    z = np.asarray(surface.z_many(x, y), dtype=float)
+    ok = np.isfinite(z)
+    if ok.sum() < 6:
+        return True
+    plane = capped_plane(np.column_stack([x[ok], y[ok]]), z[ok],
+                         float(law.tables.common.pavement_max_grade))
+    off = z[ok] - plane_at(plane, x[ok], y[ok])
+    return bool(np.sqrt(np.mean(off ** 2)) <= float(law.tables.emit.cockpit.visual_m))
+
+
+def _airside_round(face: Polygon, air, weld: float) -> bool:
+    """Whether airside pavement (``air``) runs along half ``face``'s boundary."""
+    around = air.intersection(face.buffer(2.0 * weld)).difference(face)
+    return 2.0 * face.boundary.intersection(around.buffer(weld)).length >= face.length
+
+
 def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
                        startups: _t.Sequence[tuple[float, float]] = (),
                        bridge=None, helipads: _t.Sequence = (),
                        slice_beyond: bool = False, fixed: _t.Sequence[tuple] = (),
-                       letters: _t.Sequence = (), ground=None) -> dict[str, float]:
+                       letters: _t.Sequence = (), ground=None, bounds: Bounds | None = None,
+                       surface=None) -> dict[str, float]:
     """Demote every apron face of ``final`` aircraft cannot reach (module
     docstring), in place.  ``runways`` are the runway polygons, ``startups``
     the apt.dat 1300 positions in the frame.  ``bridge`` -- the building
@@ -304,12 +467,21 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
     ``letters`` the code letters of those taxi cells.  ``ground`` -- the only
     ground aircraft use (``sources.aircraft_ground``; ``None``: not stated) --
     takes the aprons' parts beyond it off, where together they are
-    :data:`LEAST_LOT_M2` and more.  Returns the report counters."""
-    from .open_default import unclassified_groundside_role
+    :data:`LEAST_LOT_M2` and more; with ``bounds`` it runs on over the
+    pavement continuous with it (:func:`_out_to_its_bounds`, the levels read
+    on ``surface``).  Returns the report counters."""
     out = {"reach_demoted": 0, "reach_demoted_m2": 0.0, "reach_kept_passage": 0,
            "reach_sliced": 0, "reach_sliced_m2": 0.0}
     aprons = [f for f in final if f[0] == "apron" and not f[4].get(SERVICE_LANE_KEY)]
-    taxis = [f for f in final if f[0] in _TAXI_ROLES]
+    # (a neck no taxi centreline, named or not, touches is taxi family on no
+    # evidence, §43 (1): where the ground aircraft use is known it is judged as
+    # the apron it was -- KPHX ``pav73``, a truck yard 381 m from any route; so
+    # is what a page's routes leave, taxi family on its width alone)
+    loose = [f for f in final if ground is not None and f[0] == "junction"
+             and (f[4].get("neck_cut") and not float(f[4].get("n_taxi") or 0.0)
+                  and not float(f[4].get("n_taxi_unnamed") or 0.0)
+                  or f[4].get("q3_taxiway") and f[4].get("near_route") == 0.0)]
+    taxis = [f for f in final if f[0] in _TAXI_ROLES and not any(f is q for q in loose)]
     if not aprons or not (taxis or runways):
         return out
     air = unary_union([f[2] for f in final if role_side(law, f[0]) == "airside"]
@@ -374,13 +546,20 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
         out["reach_demoted_m2"] += float(face.area)
     final.extend(extra)
     grid = float(rules.cells.snap_grid_m)
-    slabs = [f for f in final if ground is not None and f[0] == "apron"]
+    slabs = [f for f in final if ground is not None and f[0] == "apron"] + loose
+    if slabs and bounds is not None:
+        ground = _out_to_its_bounds(ground, [f[2] for f in slabs], unary_union(
+            [taxi, *[p.buffer(weld) for p in stands]]), bounds, float(r),
+                                   law, rules, surface)
     # (measured across the pages: a street is drawn as many)
     beyond = unary_union([q for q in polygon_parts(unary_union(
         [valid_area(f[2].difference(ground)).buffer(weld) for f in slabs]))
         if q.area >= LEAST_LOT_M2])
+    cut: list[int] = []
     for f in slabs:
         lots = cell_pieces([valid_area(f[2].difference(ground).intersection(beyond))], grid)
+        if f[4].get("q3_taxiway"):   # (a fire station's yard has the airside round it)
+            lots = [q for q in lots if not _airside_round(q, air, weld)]
         if not lots:
             continue
         rows = [[*f[:2], q, *f[3:]] for q in cell_pieces(
@@ -389,9 +568,13 @@ def unreachable_aprons(final: list[list], runways, law: Law, rules: Rules,
             role, evid = unclassified_groundside_role(q, rules, road_reached=False)
             rows.append([role, f[1], q, None, {**dict(f[4]), **evid, "kind": role}, *f[5:]])
         f[:] = rows[0]
+        if f[0] != "apron":
+            cut.append(next(i for i, q in enumerate(final) if q is f))
+        cut.extend(len(final) + k for k, r in enumerate(rows[1:]) if r[0] != "apron")
         # (the mark says a lot: an apron's other parts do not carry it)
         final.extend([r[0], f"{r[1]}{'#air' if r[0] == 'apron' else BEYOND}{k}", *r[2:]]
                      for k, r in enumerate(rows[1:], 1))
         out["reach_sliced"] += 1
         out["reach_sliced_m2"] += float(sum(q.area for q in lots))
+    _name_bounding_roads(final, cut, bounds, stree, law, rules)
     return out

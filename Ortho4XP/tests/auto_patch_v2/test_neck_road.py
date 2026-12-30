@@ -39,3 +39,13 @@ def test_a_stand_on_the_leg_keeps_it():
 def test_no_territory_no_reading():
     face = box(0, 20, 200, 31)
     assert road_beyond_routes(face, None, RULES, _no_stand) == (None, [])
+
+
+def test_of_a_corridor_page_only_an_arm_met_end_on_is_the_road():
+    """KDFW ``pav1130``: the perimeter road, 4.8 km on a taxiway's page; a
+    strip that runs along the taxiway is its shoulder."""
+    arm = unary_union([TERRITORY, box(60, 20, 360, 28)])
+    assert len(road_beyond_routes(arm, TERRITORY, RULES, _no_stand, True)[1]) == 1
+    way = box(0, 0, 400, 60)
+    along = unary_union([way, box(0, 60, 400, 68)])
+    assert road_beyond_routes(along, way, RULES, _no_stand, True) == (None, [])

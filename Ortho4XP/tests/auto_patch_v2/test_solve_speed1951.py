@@ -53,7 +53,7 @@ def _problem(seed: int, n: int = 60):
     for _ in range(n // 6):                   # a few rigid groups
         red.union(rnd.randrange(n), rnd.randrange(n))
     for _ in range(n // 10):                  # a few pins
-        red.fixed[rnd.randrange(n)] = rnd.uniform(200.0, 300.0)
+        red.fixed[rnd.randrange(n)] = (0, rnd.uniform(200.0, 300.0))
     red.finish()
     rows = _Rows(red)
     for _ in range(n // 4):

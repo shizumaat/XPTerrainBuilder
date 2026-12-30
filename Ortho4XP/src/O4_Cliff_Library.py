@@ -1,13 +1,14 @@
 """X-Plane's own rock for the cliff overlay (#2096).
 
-* :func:`rock_picture` -- a picture of steep rock, planted or bare, that the
-  overlay draws on the tile's steep faces in the photo's colours;
+* :func:`region_cliff_textures` -- the picture of the climate a cliff stands
+  in, which the overlay draws on it in the photo's colours;
 * the landclass textures the rocks in the sea are drawn in
-  (``O4_Cliff_Rocks``): the ``.ter`` X-Plane's DEFAULT mesh puts at that spot
-  (the default Global Scenery DSF, ``O4_Default_Terrain_Map``) names a
-  texture for flat, hilly (``AUTO_SLOPE_HILL``) and cliff
-  (``AUTO_SLOPE_CLIFF``) ground.  X-Plane projects them from above; the
-  overlay lays them W x H metres on the face (:class:`_CliffTexture`).
+  (``O4_Cliff_Rocks``).
+
+The ``.ter`` X-Plane's DEFAULT mesh puts at a spot (the default Global
+Scenery DSF, ``O4_Default_Terrain_Map``) names a texture for flat, hilly
+(``AUTO_SLOPE_HILL``) and cliff (``AUTO_SLOPE_CLIFF``) ground.  X-Plane
+projects them from above; the overlay lays them on the face.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import O4_Default_Terrain_Map as DEFTER
 import O4_UI_Utils as UI
 
 __all__ = ["MATERIAL_KEYS", "install_texture", "region_cliff_textures",
-           "region_slope_bands", "rock_picture", "scenery_dir"]
+           "picture", "region_slope_bands", "scenery_dir"]
 
 def scenery_dir():
     """The Custom Scenery folder set in the app (``custom_scenery_dir``):
@@ -84,21 +85,10 @@ def _world_library(xplane_root):
     return out
 
 
-#: Pictures of steep rock with plants on it, and bare.
-_ROCKS = {True: "rock_tmp_wet_steep_d.dds", False: "rock_cld_dry_steep_d.dds"}
-
-
-def rock_picture(tile, planted):
-    """X-Plane's picture of steep rock as (h, w, 3) uint8 RGB; an OSError
-    when the X-Plane install or the file cannot be found."""
-    import O4_Overlay_Utils as OVL
+def picture(dds):
+    """The picture ``dds`` as (h, w, 3) uint8 RGB."""
     from PIL import Image
-    root = DEFTER.xplane_root_of(OVL.source_dsf(tile.lat, tile.lon,
-                                                scenery_dir()))
-    if not root:
-        raise FileNotFoundError("no X-Plane install")
-    with Image.open(os.path.join(root, _WORLD_TERRAIN, "textures10", "soil",
-                                 _ROCKS[planted])) as image:
+    with Image.open(dds) as image:
         return numpy.asarray(image.convert("RGB"))
 
 

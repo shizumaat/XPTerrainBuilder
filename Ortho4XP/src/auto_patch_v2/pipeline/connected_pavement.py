@@ -16,12 +16,13 @@ the replay between the stages:
    rows, so a cut that must be falls in the sheet, never in a road;
 4. THE WINDOWS (``constraints/pad_road_reach.pavement_windows``): the least and
    the highest level the fixed holders leave every vertex through the whole
-   network.  A road's ramp ceiling under its least level is raised to it (at
-   the design grade where the pavement brings the level), so the lift a pad
-   sends through a piece runs on down the road, and a free pad's roads are
-   opened to the level they can serve it at; a pad road between two fixed
-   levels no cap-grade ramp joins is released over its run (13e,
-   ``pad_grade_release``); an EMPTY window is the proof
+   network.  A road's ramp target rises by as much as the pavement and the
+   pads lift the line of the ramps' grade there, never past that line and
+   never over ``visual_m`` under the least level, so the lift a pad sends runs
+   on down the road and centimetres of a pad move it centimetres; a free
+   pad's roads are so opened to the level they can serve it at; a pad road
+   between two fixed levels no cap-grade ramp joins is released over its run
+   (13e, ``pad_grade_release``); an EMPTY window is the proof
    that no surface within the caps joins its two holders, and is reported.
 
 Between 3 and 4 every WIDE PLACE with no direction becomes one sheet
@@ -39,19 +40,23 @@ from ..constraints.free_pads import (free_groups, served_levels, touched_groups,
                                      unserved_pads, weld_groups)
 from ..constraints.gap_follow import (BehindStep, connected_pavement, contact_rows,
                                       reach_m)
+from ..constraints.group_seat import GEN as SEAT_GEN
+from ..constraints.object_floor import GEN as AUTHORED_GEN
 from ..constraints.pad_frontage_gs import GEN_GS
 from ..constraints.pad_road_reach import (pad_grade_release, pad_road_reach,
-                                          pavement_windows, wide_place_reach)
+                                          pavement_windows, way_rows, wide_place_reach)
 from ..constraints.road_ramp import (CONTACT_RULING, RULING, RULING_CEILING,
                                      raise_targets)
 from ..emit.graded import FLOOR_ROLES
 from ..law import Law
-from ..law.tables import design, is_rigid_role, storey_m
+from ..law.tables import design, is_rigid_role, standing_levels, storey_m
 from ..model.constraints import ConstraintSet, Diff, Linear
 from ..model.deck_ends import way_of_ref
 from ..model.level_pads import level_pads, pad_seed_id
-from ..model.planar import face_vertex_set, is_gap_ref, pad_block
+from ..model.planar import face_vertex_set, is_gap_ref, is_sheet_ref, pad_block
+from ..model.structures import BRIDGE_GEN
 from ..planar.basins import WALL_ROLE
+from ..planar.grade_separation import graded_ways
 from ..solve.design_roles import hard_rulings, ruling_head
 from ..solve.feasibility import SIDE_RANKED_HEADS
 from .stage_one_map import PAVEMENT_SUFFIX, row_vertices, stage_head
@@ -75,6 +80,15 @@ def _pad_levels(pm, law: Law, levels: _t.Mapping[int, float]) -> dict[int, float
     return {v: float(p.level) + delta[pad_seed_id(p.block)]
             for p in level_pads(pm) if not seen[pad_seed_id(p.block)]["unread"]
             for q in p.faces for v in face_vertex_set(pm, pm.faces[q])}
+
+
+def _sheet_levels(pm, cs: ConstraintSet) -> dict[int, float]:
+    """``vertex -> level`` of every ground sheet a seated group draws
+    (``constraints/sheet_pins``: pinned with its group's seat)."""
+    on = {v for f in pm.faces.values() if is_sheet_ref(f.ref) for v in face_vertex_set(pm, f)}
+    return {v: float(r.hi) for r in cs.linears
+            if on and r.source.generator == SEAT_GEN and len(r.terms) == 1
+            for v, c in r.terms if c > 0.0 and v in on}
 
 
 def _entering(pm, touch) -> _t.Callable[[_t.Any, str], bool]:
@@ -186,7 +200,10 @@ def connected_pavement_rewrite(pm, law: Law, airport, cs: ConstraintSet,
     carry no level of their own, ``followers``)``."""
     t0 = time.perf_counter()
     cs, lot_z, rep = join_pavement(pm, law, airport, cs, levels, seats)
-    for line in _lines(pm, rep, airport.frame.transformers()[1], storey_m(law)):
+    to_ll = airport.frame.transformers()[1]
+    cs, gave = way_rows(pm, law, graded_ways(
+        airport, law, getattr(pm, "authored_ground", None)), cs, levels)
+    for line in (*_lines(pm, rep, to_ll, storey_m(law)), *_way_lines(gave, to_ll)):
         out(line)
     return cs, lot_z, {
         "rows": rep["rows"], "meets": len(rep["meets"]), "holds": len(rep["holds"]),
@@ -196,7 +213,8 @@ def connected_pavement_rewrite(pm, law: Law, airport, cs: ConstraintSet,
         "served": {b: round(z, 3) for b, z in sorted(rep["served"].items())},
         "released": rep["released"],
         "wide": {"places": len(rep["wide"]["bodies"]), "grades": rep["wide"]["grades"]},
-        "empty_windows": empty_windows(pm, rep), "wall_s": round(time.perf_counter() - t0, 2)}
+        "way_yield": gave, "empty_windows": empty_windows(pm, rep),
+        "wall_s": round(time.perf_counter() - t0, 2)}
 
 
 def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
@@ -207,7 +225,12 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
     group-seat records (``constraints/group_seat``)."""
     touch = road_touch(pm, law, airport, reach_m(law, pad=True))
     enters = _entering(pm, touch)
-    fixed = {**_pad_levels(pm, law, levels), **{int(v): float(z) for v, z in levels.items()}}
+    # (his own levels, pinned: the roads climb away from them too)
+    fixed = {**_pad_levels(pm, law, levels),
+             **_sheet_levels(pm, cs), **{v: z for v, (_k, z) in standing_levels(
+        law, (p for p in (*cs.pins, *cs.bands)
+              if p.source.generator in (AUTHORED_GEN, BRIDGE_GEN)), levels,
+        lambda v: pm.vertices[v].dem_z).items()}}
     groups = free_groups(pm, law, fixed, seats)
     rows, rep = contact_rows(pm, law, fixed, enters, BEHIND_STEP, groups)
     touched = touched_groups(pm, groups, (f for q in connected_pavement(pm, law) for f in q),
@@ -232,14 +255,13 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
     # step 4: what the pavement's contacts add to the network the base map joins
     grade = float(law.tables.emit.road_contact.ramp_grade)
     chords = hard_chords()
-    alone = pavement_windows(pm, law, fixed, None, chords, stubs=touch.stubs)
+    alone = pavement_windows(pm, law, fixed, None, chords, grade, touch.stubs)
     whole = pavement_windows(pm, law, fixed, rep, chords, stubs=touch.stubs)
     visual = float(law.tables.emit.cockpit.visual_m)
     target = {next(iter(r.terms))[0]: float(r.hi) for r in cs.linears
               if r.source.ruling == RULING and len(r.terms) == 1}
     served = served_levels(pm, groups, touched, target, whole)
     pads = {v: z + y for b, z in served.items() for v, y in groups[b].at.items()}
-    n = len(rep["holds"])
     welds = weld_groups(pm, groups, rep["welds"])
     built = pavement_windows(pm, law, {**fixed, **pads}, {**rep, "holds": [*rep["holds"], *(
         (c.v, served[g.blocks[0]] + (1.0 - c.t) * g.at[c.a] + c.t * g.at[c.b], c.cap * c.d,
@@ -250,10 +272,12 @@ def join_pavement(pm, law: Law, airport, cs: ConstraintSet,
         w, b = whole.get(v), built.get(v)
         if b is None or (w is not None and w.short_m > visual):
             continue
-        lead = b.lo_at in pads or b.lo_at < -n           # a free pad's roads
-        before = alone[v].lo if v in alone else float("-inf")
-        z = (min(b.lo, w.hi if w is not None else b.lo)
-             if lead or w.lo > before + visual else w.lo - visual)
+        # as much over its own target as the pavement and the pads lift the line of
+        # the ramps' grade, never past that line or far under the least level: no
+        # choice between two levels, so centimetres of a pad move it centimetres
+        z = min(b.lo, t + b.lo - (alone[v].lo if v in alone else float("-inf")))
+        if w is not None:
+            z = max(min(z, w.hi), w.lo - visual)
         if z > t:
             lift[v] = z
     # a road vertex on a free pad's rim is the pad's: open to its served level
@@ -316,6 +340,22 @@ def holder_name(pm, rep: _t.Mapping, u: int) -> str:
     fs = sorted((pm.faces[f] for f in pm.vertices[u].incident_faces if f in pm.faces),
                 key=lambda f: (f.role != "building", is_gap_ref(f.ref), f.role, str(f.ref)))
     return f"{fs[0].role}:{str(fs[0].ref).split('#')[0]}" if fs else f"vertex:{u}"
+
+
+def _way_lines(gave: _t.Sequence[_t.Mapping], to_ll) -> _t.Iterator[str]:
+    """Along a road or a track (C9), every one named: the levels that give
+    way, and where levels that stay leave no grade between them."""
+    for tag, got, said in (
+            ("way_level_yields", [r for r in gave if r["vertices"]], "a level gives way on"),
+            ("way_between_levels", [r for r in gave if not r["vertices"]],
+             "levels that stay leave no grade, and no row is set, on")):
+        if got:
+            yield (f"WARNING {tag}: {said} {len(got)} stretch(es) of road or track, "
+                   f"{sum(r['vertices'] for r in got)} heights (docs/SEATING-CONTRACT.md, C9)")
+        for r in got:
+            lat, lon = to_ll(*r["at"])
+            yield (f"  {tag}: {r['kind']} {r['way']} at {lat:.7f},{lon:.7f}: "
+                   f"{r['off_m']:+.2f} m over {r['over_m']:.0f} m of {', '.join(r['holders'][:6])}")
 
 
 def _wide_lines(pm, rep: _t.Mapping, to_ll) -> _t.Iterator[str]:

@@ -19,6 +19,7 @@ import pytest
 from auto_patch.dsf_reader import _dsftool_path
 from auto_patch_v2.airport import dsf_additions as A
 from auto_patch_v2.airport import dsf_write as W
+from auto_patch_v2.model.placement import BACKUP_SUFFIX, PlacementPlan, Provenance
 
 HEAD = ("A\n800 written by DSFTool 2.4.0-b1\nDSF2TEXT\n\n"
         "DIVISIONS 16\nHEIGHTS 0.50000 0.0\n"
@@ -109,3 +110,61 @@ def test_the_line_ending_mark_is_not_content():
     other = "I" + HEAD[1:]
     report = W.compare_dumps(HEAD, other)
     assert not any("structural" in f for f in report.findings), report.findings
+
+
+# ── #2357: a rewrite keeps the pack's own coordinates ───────────────────
+
+@pytest.mark.skipif(_dsftool_path() is None, reason="no DSFTool on this machine")
+def test_a_pack_of_fine_pools_keeps_every_coordinate(tmp_path):
+    """DSFTool prints ``DIVISIONS 32`` for a file of 1/1024 degree pools;
+    encoded from that row its points moved by up to 5 cm."""
+    tool = _dsftool_path()
+    row = [(-62.9 + 0.00731 * k, 17.1 + 0.00537 * k) for k in range(100)]
+    body = ("OBJECT_DEF a.obj\nPOLYGON_DEF p.pol\n"
+            + "".join(f"OBJECT 0 {x:.9f} {y:.9f} {3.3 * k:.6f}\n"
+                      for k, (x, y) in enumerate(row))
+            + "".join("BEGIN_POLYGON 0 65535 2\nBEGIN_WINDING\n"
+                      + "".join(f"POLYGON_POINT {x + a:.9f} {y + b:.9f}\n"
+                                for a, b in ((0, 0), (1.3e-5, 0), (0, 1.7e-5)))
+                      + "END_WINDING\nEND_POLYGON\n" for x, y in row))
+
+    def written(name, text):
+        (tmp_path / name).write_text(text, encoding="utf-8", newline="\n")
+        dsf = W.encode(str(tmp_path / name), str(tmp_path / (name + ".dsf")), tool)
+        back = W.dump(dsf, str(tmp_path / (name + ".back")), tool)
+        with open(back, encoding="utf-8") as fh:
+            return dsf, fh.read()
+
+    def points(text):
+        return sorted(tuple(map(float, r.split()[-3:-1] if r.startswith("OBJECT ")
+                                else r.split()[1:3]))
+                      for r in text.splitlines() if r.startswith(("OBJECT ", "POLYGON_POINT")))
+
+    def drift(a, b):
+        return max(abs(p - q) for u, v in zip(points(a), points(b), strict=True)
+                   for p, q in zip(u, v, strict=True))
+
+    pack, dump = written("pack", HEAD.replace("DIVISIONS 16", "DIVISIONS 1024") + body)
+    assert "DIVISIONS 32\n" in dump, "DSFTool prints the cut now: the repair can go"
+    _dsf, coarse = written("coarse", dump)
+    step = 1 / 1024 / 65535                      # 1.7 mm
+    assert drift(coarse, dump) > 20 * step
+    edited = W.with_pool_cut(dump, pack)
+    dsf, same = written("fine", edited)
+    assert drift(same, dump) < 1.5 * step
+    report = W.verify_roundtrip(dsf, edited, tool)
+    assert report.ok, report.findings
+
+    # the pack's own write takes that road
+    root = tmp_path / "a pack"
+    live = root / "Earth nav data" / "+10-070" / "+17-063.dsf"
+    live.parent.mkdir(parents=True)
+    with open(pack, "rb") as fh:
+        author = fh.read()
+    live.write_bytes(author)
+    W.write_pack(str(root), PlacementPlan("", "a pack", str(root), str(live),
+                                          str(live) + BACKUP_SUFFIX,
+                                          Provenance("", "t", "", {})), tool)
+    back = W.dump(str(live), str(tmp_path / "live.back"), tool)
+    with open(back, encoding="utf-8") as fh:
+        assert drift(fh.read(), dump) < 1.5 * step

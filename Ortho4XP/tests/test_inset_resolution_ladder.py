@@ -1073,6 +1073,47 @@ def test_partial_rung_zero_yields_to_a_same_resolution_rung(tmp_path,
 
 
 @requires_gdal
+@pytest.mark.parametrize("wider", ["FAKE3DEP", "FAKEPIT"])
+def test_of_two_partial_rungs_the_wider_airport_cover_stays(two_providers,
+                                                            wider):
+    """KDLS: both 1 m rungs pass the box rule and miss part of the airport
+    (77 % and 25 %); the one that holds more of it is delivered, whichever
+    was asked first, and its holes fill down the ladder."""
+    plan, _calls, chain, other, _raise = two_providers
+    other.pop("ladder_judge", None)
+    (most, least) = ((BOX[0], BOX[1], east, BOX[3])
+                     for east in (-106.8685, -106.8750))
+    plan.update({"FAKE3DEP:1": {"valid": 1.0, "listing": ["u1"],
+                                "keep": most if wider == "FAKE3DEP"
+                                else least},
+                 "FAKEPIT": {"valid": 1.0, "listing": ["T1"],
+                             "keep": most if wider == "FAKEPIT" else least},
+                 "FAKE3DEP:10": {"valid": 1.0, "listing": ["n1"]}})
+    INSETS.ensure_airport_insets(39, -107, {"KASE": BOX}, [chain], None,
+                                 airport_polygons={"KASE": _airport()})
+    meta = _sidecar()
+    tried = meta["ladder"]["rungs_tried"]
+    assert meta["ladder"]["delivered_provider"] == wider
+    assert meta["airport_valid_fraction"] == max(
+        rung["airport_valid_fraction"] for rung in tried[:2])
+    assert sorted(rung["outcome"] for rung in tried[:2]) == [
+        "delivered", "partial"]
+    assert meta["airport_filled_fraction"] == 1.0
+    # one stored the other way round is fetched again
+    assert INSETS.ladder_recheck(39, -107, "KASE", "FAKE3DEP", BOX)["result"] == "unchanged"
+    path = FNAMES.airport_inset_provenance(39, -107, "KASE", "FAKE3DEP")
+    lost = meta["ladder"]
+    for rung in tried[:2]:
+        rung["outcome"] = ("partial" if rung["outcome"] == "delivered"
+                           else "delivered")
+    lost["delivered_rung"] = 1 - lost["delivered_rung"]
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(meta, handle)
+    assert INSETS.ladder_recheck(39, -107, "KASE", "FAKE3DEP",
+                                 BOX)["result"] == "new-listing"
+
+
+@requires_gdal
 def test_partial_rung_zero_stands_when_no_same_resolution_rung_covers(
         two_providers):
     """No 1 m-class alternative answers (an outage): rung 0 is delivered

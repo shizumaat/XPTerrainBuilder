@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from authored_world import old_path
 
 from auto_patch_v2.airport import apt_dat as A
 from auto_patch_v2.airport import cifp as C
@@ -38,7 +39,7 @@ def fixture_inputs() -> Inputs:
 
 @pytest.fixture(scope="module")
 def cyxy():
-    return load_with_report("CYXY", fixture_inputs(), Law.for_airport("CYXY"))
+    return load_with_report("CYXY", fixture_inputs(), old_path(Law.for_airport("CYXY")))
 
 
 def test_a_missing_footprint_file_is_said_and_the_capture_tells_lost_from_none(cyxy, tmp_path):
@@ -57,7 +58,7 @@ def test_a_missing_footprint_file_is_said_and_the_capture_tells_lost_from_none(c
     for p in gone:
         p.unlink()
     b, bare = load_with_report("CYXY", dc.replace(fixture_inputs(), mod_cache_root=str(root)),
-                               Law.for_airport("CYXY"))
+                               old_path(Law.for_airport("CYXY")))
     assert len(a.buildings) - len(b.buildings) == rep.buildings_by_source["dsf:object"]
     assert len(bare.footprints_missing) == 1
     assert "no building-footprint file for 1 scenery pack tile(s)" in footprint_warning(bare)

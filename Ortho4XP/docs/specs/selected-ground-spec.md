@@ -136,9 +136,12 @@ for the steepest, near vertical walls".
   gullies and ledges cut Billings' rim into 110 pieces, and only one was large
   enough alone (owner, 2026-12-25: "we would want cliff textures because
   there's steep cliffs"). Na Pali and Palermo gain 4 % and 0.03 %.
-- X-Plane's picture of steep rock, 150 m a repeat, in at most three colours
-  taken from the tile's own photo round those faces, blended on each face.
-  Planted rock where a fifth of the faces are green, bare rock elsewhere.
+- X-Plane's own picture of steep rock for the climate of the ground under each
+  face (its landclass names one: bare cracked rock at Smith Rock and Billings,
+  wet crags at Na Pali), 600 m a repeat, in at most three colours taken from
+  the tile's own photo round those faces, blended on each face. Until
+  2026-12-29 it was one picture a tile, chosen by how green the faces were:
+  the trees round Redmond gave Smith Rock's dry walls a mossy rock.
   A face in shadow is drawn grey, without the sky's blue.
 - Rocks in the sea the photo does not show (#2358) are drawn as before.
 

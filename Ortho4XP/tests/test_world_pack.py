@@ -517,3 +517,27 @@ def test_2370_an_earlier_sources_texture_is_not_staged(tmp_path):
     assert res["stale"] == [os.path.join("textures", tile,
                                          "21040_21648_GO216.dds")]
     assert WP._remove_stale(pack, res["stale"]) == 1
+
+
+def test_a_rocks_bump_texture_goes_to_the_pack(tmp_path):
+    """``NORMAL_TEX`` has its scale before the file name: the file is
+    staged, and one that is gone is a problem."""
+    lat, lon = 45, 7
+    build = _build_dir(tmp_path, os.path.join(FIXTURES, "full_ortho.dsf"),
+                       lat, lon)
+    for name in os.listdir(os.path.join(build, "terrain")):
+        with open(os.path.join(build, "terrain", name), "a",
+                  encoding="utf-8", newline="\n") as h:
+            h.write("NORMAL_TEX 1.0 ../textures/cliff_rock_0_NML.png\n")
+    with open(os.path.join(build, "textures", "cliff_rock_0_NML.png"),
+              "wb") as h:
+        h.write(b"PNG ")
+    staged = str(tmp_path / "staged")
+    assert WP.relayout_tile(build, staged, lat, lon)["unnamed"] == 0
+    bump = os.path.join(staged, "textures", WP.tile_name(lat, lon),
+                        "cliff_rock_0_NML.png")
+    assert os.path.isfile(bump)
+    assert WP.verify_tile(staged, lat, lon)["problems"] == []
+    os.remove(bump)
+    assert any("missing" in p and "cliff_rock_0_NML.png" in p
+               for p in WP.verify_tile(staged, lat, lon)["problems"])

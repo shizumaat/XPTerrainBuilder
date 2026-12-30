@@ -147,6 +147,26 @@ def one_drop(drops, *points) -> bool:
     return any(all(p in low or p in high for p in points) for low, high in drops)
 
 
+def through_wall(nodes, rims, xy):
+    """``(p, q) -> bool``, metres: does the way from ``p`` to ``q`` lead through the inside of
+    a wall the patch leaves free (its rims, ``WALL_BODY_REF``)?  Its two faces stand a wall's
+    thickness apart by law.  Two points beside each other along one face are none."""
+    from auto_patch_v2.model.structures import WALL_BODY_REF
+    from shapely import make_valid, prepare
+    from shapely.geometry import Point, Polygon
+    body = Polygon()
+    for w in rims:
+        ring = [xy(nodes[n]) for n in w.nids if n in nodes]
+        if w.ref == WALL_BODY_REF and len(ring) > 3:        # (a hole's rim takes its own out)
+            body = body.symmetric_difference(make_valid(Polygon(ring)))
+    prepare(body)
+
+    def through(p, q):
+        mid = Point(0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]))
+        return body.contains(mid) and body.boundary.distance(mid) > 0.25 * math.dist(p, q)
+    return (lambda p, q: False) if body.is_empty else through
+
+
 def across_wall(wall_lines, ll_to_m):
     """``(p, q) -> bool``: does the pair of points stand on the two sides of
     one walled drop (nearer its face's foot and nearer the line its rise ends

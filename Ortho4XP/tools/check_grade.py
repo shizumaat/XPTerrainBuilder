@@ -8998,11 +8998,11 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
             for cy in range(int(min(pa[1], pb[1]) // cell), int(max(pa[1], pb[1]) // cell) + 1):
                 grid.setdefault((cx, cy), []).append(i)
 
-    def d_pt_seg(p, a, b):
+    def on_seg(p, a, b):
         dx, dy = b[0] - a[0], b[1] - a[1]
         L = dx * dx + dy * dy
         t = 0.0 if L <= 0.0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L))
-        return math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
+        return a[0] + t * dx, a[1] + t * dy
 
     def _row(way_a, way_b, lat, lon, gap, reading) -> Violation:
         v = Violation(
@@ -9015,6 +9015,7 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
 
     out: List[Violation] = []
     drops = _fam_wall_face.drop_rings(wall_lines, nodes, ways, feature_ways)
+    through = _fam_wall_face.through_wall(nodes, feature_ways, xy)
     # (1)/(2) THE VERTEX against every foreign edge, and against its own
     # endpoints — one pass, worst foreign feature per vertex
     vertex_of: Dict[Tuple[float, float], Way] = {}
@@ -9034,9 +9035,10 @@ def _check_hairline_pair(shore_edges_ll, nodes, ways, feature_ways,
                     if _fam_wall_face.one_drop(drops, p, fa, fb):
                         continue          # the two ends of one wall's drop (#2356)
                     pa, pb = fxy[i]
-                    gap = d_pt_seg(q, pa, pb)
-                    if gap > spacing:
-                        continue
+                    at = on_seg(q, pa, pb)
+                    gap = math.dist(q, at)
+                    if gap > spacing or through(q, at):
+                        continue          # (a wall's two faces: its thickness)
                     if fw is not None and same_unit_levels(w, fw):
                         same = True       # one unit's own levels (12-04l)
                         continue

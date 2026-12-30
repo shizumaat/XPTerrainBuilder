@@ -716,3 +716,18 @@ def test_a_corner_the_jogs_dropped_is_no_rim_corner():
     from auto_patch_v2.emit.wall_weld import _Weld
     weld = types.SimpleNamespace(bare=set(), extra={(1, 2): [9]}, carriers={}, seqs={})
     _Weld._level_rim(weld, set(), ())
+
+
+def test_the_two_faces_of_a_wall_are_no_pair_too_near_two_points_along_one_are():
+    """KBIL 1.0.651: 361 of the census's hairlines led through a wall the map leaves free."""
+    from check_grade_lib.families.wall_face_step import through_wall
+    from check_grade_lib.rows import Way
+    at = {1: (0.0, 0.0), 2: (10.0, 0.0), 3: (10.0, 0.4), 4: (0.0, 0.4)}
+    rim = Way("-1", "structure_rim", "wall_body", "", [1, 2, 3, 4, 1], [], {})
+    through = through_wall(at, [rim], lambda q: q)
+    assert through((5.0, 0.0), (5.0, 0.4))
+    assert not through((5.0, 0.0), (5.1, 0.0))              # along its front
+    assert not through((5.0, 0.0), (5.0, -0.3))             # before it
+    other = through_wall(at, [Way("-2", "structure_rim", "pit", "", [1, 2, 3, 4, 1], [], {})],
+                         lambda q: q)
+    assert not other((5.0, 0.0), (5.0, 0.4))

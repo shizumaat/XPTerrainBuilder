@@ -1129,7 +1129,7 @@ cfg_tile_vars = {
             "Textures the cliffs and rock features that get detailed "
             "elevation (steep_elevation) at the airport imagery's zoom level "
             "(cover_zl). Needs steep_elevation on. More download and disk: "
-            "about 70 to 320 more textures on a mountainous tile at ZL18."
+            "about 50 to 170 more textures on a mountainous tile at ZL18."
         ),
     },
     "cover_zl": {

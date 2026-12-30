@@ -3568,8 +3568,10 @@ def _approach_ring_layer_vrt(tile, layer, paths):
         "approach_ring_%s_%s.vrt" % (layer["ring"], _class_key(
             layer["class_m"]).replace(".", "_")),
     )
+    # whole, then in place: the photo prefetch reads it beside the bake
+    part_path = "%s.%d_%d" % (vrt_path, os.getpid(), threading.get_ident())
     mosaic = gdal.BuildVRT(
-        vrt_path,
+        part_path,
         list(paths),
         options=gdal.BuildVRTOptions(
             resolution="highest",
@@ -3579,4 +3581,10 @@ def _approach_ring_layer_vrt(tile, layer, paths):
         ),
     )
     mosaic = None
-    return vrt_path if os.path.isfile(vrt_path) else None
+    if not os.path.isfile(part_path):
+        return None
+    try:
+        os.replace(part_path, vrt_path)
+    except OSError:                     # held open by its other reader
+        return part_path
+    return vrt_path

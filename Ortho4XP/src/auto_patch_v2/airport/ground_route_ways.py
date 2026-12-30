@@ -15,14 +15,11 @@ route_chains`` joins them end to end as it joins mapped ways.  Over a
 Nothing here names a pack, a resource or an airport."""
 from __future__ import annotations
 
-import typing as _t
 
-from shapely.geometry import LineString
-from shapely.ops import split
 
 from ..model.airport import OsmWay
 
-__all__ = ["ground_route_ways", "bridged"]
+__all__ = ["ground_route_ways"]
 
 #: the tag every ground-route way carries
 GROUND_ROUTE_TAG = "o4:ground_route"
@@ -41,21 +38,3 @@ def ground_route_ways(airport) -> tuple[OsmWay, ...]:
         out.append(OsmWay(ID_BASE + k, "ground_route", (tuple(a.xy), tuple(b.xy)), False,
                           {"highway": "service", GROUND_ROUTE_TAG: "1"}))
     return tuple(out)
-
-
-def bridged(ways: _t.Sequence[OsmWay], ring) -> list[OsmWay]:
-    """``ways`` cut at the plate outline ``ring`` (a flag deck's): each piece
-    keeps its way's id, the pieces inside the plate tagged ``bridge=yes``."""
-    out: list[OsmWay] = []
-    cut = LineString(ring.exterior.coords)
-    inner = ring.buffer(1e-6)
-    for w in ways:
-        line = LineString(w.points)
-        if not line.intersects(ring):
-            continue
-        for g in getattr(split(line, cut), "geoms", ()):
-            tags = dict(w.tags)
-            if inner.contains(g):
-                tags["bridge"] = "yes"
-            out.append(OsmWay(w.id, w.kind, tuple(tuple(c) for c in g.coords), False, tags))
-    return out

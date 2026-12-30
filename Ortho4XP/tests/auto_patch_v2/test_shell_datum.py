@@ -104,27 +104,3 @@ def test_the_ramp_stays_level_along_a_shell_on_its_floor_or_refuses_it_by_name()
     assert far == pytest.approx(50.0) and not why and len(plans) == 1
     far, why, plans = shell_level_s([sl], "t", axis, 3.0, 0.0, 5.0)
     assert far is None and why and "refused" in why[0]
-
-
-def test_pavement_on_a_plates_end_band_is_no_class_a_witness():
-    """E (master ruling 2026-11-15): pavement only on one end of a plate does
-    not run across it; pavement over its mid-span does."""
-    from auto_patch_v2.airport.deck_stack import _across
-    plate = box(0, 0, 60, 24)
-    assert not _across(plate, box(52, 0, 60, 24))
-    assert _across(plate, box(10, 0, 50, 24)) and _across(plate, box(25, 0, 35, 24))
-
-
-def test_a_ground_route_over_a_flag_plate_is_bridged_inside_it_only():
-    """E: an apt.dat ground route is a W1 way; over a flag plate the bridge
-    stretch is the part inside its plate, every piece keeping the edge's id."""
-    from auto_patch_v2.airport.ground_route_ways import bridged, ground_route_ways
-    nodes = {1: types.SimpleNamespace(xy=(-20.0, 10.0)), 2: types.SimpleNamespace(xy=(80.0, 10.0))}
-    ap = types.SimpleNamespace(taxi_nodes=nodes, ground_routes=(
-        types.SimpleNamespace(a=1, b=2, name="", one_way=False),))
-    (w,) = ground_route_ways(ap)
-    assert w.tags["highway"] == "service"
-    parts = bridged([w], box(0, 0, 60, 24))
-    assert {p.id for p in parts} == {w.id}
-    inside = [p for p in parts if p.tags.get("bridge") == "yes"]
-    assert len(inside) == 1 and LineString(inside[0].points).length == pytest.approx(60.0)

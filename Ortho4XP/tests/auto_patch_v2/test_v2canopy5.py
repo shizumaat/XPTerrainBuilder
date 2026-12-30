@@ -31,16 +31,11 @@ from __future__ import annotations
 import subprocess
 
 import pytest
-from shapely.geometry import Polygon
 
 from auto_patch_v2.airport import obj8 as O
 from auto_patch_v2.airport import skirt as SK
 from auto_patch_v2.classify import evidence as EV
 from auto_patch_v2.law import Law
-from auto_patch_v2.airport.pack_partition import PackPartition
-from auto_patch_v2.model.rebake import Member, Part, Unit
-from auto_patch_v2.planar import group as G
-from test_v2canopy import view_of
 
 LAT, LON = 40.48, -3.56
 DLAT = 1.0 / 111_132.0
@@ -139,19 +134,6 @@ class _Airport:
         self.dsf_objects = [_Obj(path)]
 
 
-def _group(path, comps, rise: float = 2.4, dz: float = 0.0):
-    """A one-body group over ``ncomps`` components with the column feet on
-    a line (the authored frame's ``(x, z)`` reaches the frame through
-    ``placement_affine`` at heading 0: ``(x, -z)``)."""
-    feet = tuple(G.Foot(LAT + (-dz) * DLAT, LON + (i * _PITCH) * DLON,
-                        i * rise / 8.0) for i in range(9))
-    return G.GroupSet(
-        (G.Group(gid="canopy#b0", bodies=((0, 0, 0),), senior=(0, 0, 0),
-                 y_zero=0.0, feet=feet, span_m=_PITCH * 8, cross_placement=False,
-                 long_span=False, body_comps=((0, 0, tuple(comps)),)),),
-        {(0, 0, 0): 0}, {})
-
-
 def _pads(airport, law, pavement=None, runway=None):
     from shapely.geometry import Polygon as _P
     pav = pavement if pavement is not None else _P()
@@ -176,7 +158,6 @@ def test_component_footprint_is_only_the_named_components(canopy, law):
     assert roof.area == pytest.approx((_ROOF_L + 1.0) * _ROOF_W, rel=1e-6)
     assert whole.area == pytest.approx(roof.area, rel=1e-6)   # the roof covers
     assert SK.component_footprint(cache, path, ()) is None
-
 
 
 # ── 2/3 WITHDRAWN (owner RULINGS 2026-09-11q; spec §11b (1)) ────────────
@@ -205,51 +186,6 @@ def test_component_footprint_is_only_the_named_components(canopy, law):
 
 
 # ── 4. THE NEGATIVE RELIEF OFFSET IS THE CROSS-PLACEMENT GROUP'S ────────
-
-def _part(pid, comp, feet, area=100.0):
-    ff = tuple((LAT + b * DLAT, LON + a * DLON, float(y)) for a, b, y in feet)
-    lat, lon = ff[0][0], ff[0][1]
-    return Part(pid, comp, lat, lon, min(f[2] for f in ff), area,
-                (lat, lon, lat, lon), ff, False)
-
-
-def _member(mid, parts, deck=False):
-    return Member(mid, f"objects/{mid}.obj", f"/p/objects/{mid}.obj",
-                  f"/p/objects/{mid}.obj", 0.0, tuple(parts), elevated_deck=deck)
-
-
-def _plan(members, abutments=((1, 2),)):
-    unit = Unit("unit:0", (LAT, LON), 0.0, tuple(members))
-    counts = {"members": len(members),
-              "parts": sum(len(m.parts) for m in members),
-              "contacts": 0, "abutments": len(abutments)}
-    return PackPartition("ZZZZ", "pack", "/p", (unit,), (), counts, (), (),
-                         {(0, i): (m.id, m.resource) for i, m in enumerate(members)},
-                         footprint=view_of(members, abutments))
-
-
-def test_a_negative_offset_needs_a_cross_placement_group(law):
-    """MEASURED (11p (2)): all 12 of LEMD's negative-offset groups are
-    CROSS-PLACEMENT.  ``y_zero`` is the SENIOR body's lowest ground
-    contact (``Group.y_zero``), so a junior deck standing below it reads
-    negative — and a single-body group cannot, its zero being the minimum
-    over its own feet.  Not the skirt rule's class: 10 of the 12 carry no
-    skirt reading anywhere in the group."""
-    building = _member("TERM", [_part(1, 0, [(-10, -10, 0.0), (10, -10, 0.0),
-                                             (10, 10, 0.0), (-10, 10, 0.0)],
-                                      area=400.0)])
-    # the canopy's feet stand 3 m BELOW the building's own low side
-    canopy_m = _member("CANOPY", [_part(2, 0, [(30, 0, -3.0), (60, 0, -3.0)],
-                                        area=90.0)], deck=True)
-    gs = G.derive(_plan([building, canopy_m]), 0.0, 0.0)
-    joined = next(g for g in gs.groups if len(g.bodies) == 2)
-    offs = [f.y - joined.y_zero for f in joined.feet]
-    assert min(offs) == pytest.approx(-3.0, abs=1e-9)
-    assert joined.cross_placement
-    # ... and every SINGLE-body group's offsets are non-negative by
-    # construction, whatever its feet were authored at
-    alone = G.derive(_plan([canopy_m], abutments=()), 0.0, 0.0).groups[0]
-    assert min(f.y - alone.y_zero for f in alone.feet) >= 0.0
 
 
 # ── 5. THE DSFTool STAND-IN IS ISOLATED (11p (3)) ───────────────────────

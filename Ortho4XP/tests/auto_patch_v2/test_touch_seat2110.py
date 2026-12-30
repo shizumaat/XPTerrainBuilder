@@ -157,12 +157,12 @@ def test_fixed_kinds_are_never_moved():
     group needs a non-fixed partner."""
     w = _World()
     w.body("a", (0, 0, 20, 20), 431.0)
-    p = w.body("plate", (20.05, 0, 40, 20), 431.6, plate_kind="wall_top")
+    p = w.body("plate", (20.05, 0, 40, 20), 431.6, plate_kind="portal_cut")
     w.body("c", (100, 0, 120, 20), 431.0, frame="unit:2")
     d = w.body("d", (120.05, 0, 140, 20), 431.6, frame="unit:2")
     out, _t, counts = w.run(fixed=TS.Fixed(frames={"unit:2": "open_frame"}))
     assert (_zero(out[p]), _zero(out[d])) == (431.6, 431.6)
-    assert counts["touch_fixed_plate_wall_top"] == 1
+    assert counts["touch_fixed_plate_portal_cut"] == 1
     assert counts["touch_fixed_open_frame"] == 2
 
 

@@ -28,7 +28,6 @@ from ..law.tables import base_slab_law, pad_admission
 from ..model.airport import Airport, Runway, Surface
 from ..model.frame import XY
 from .rules import Rules
-from .wall_clip import clip_at_walls, cutting_walls
 from ..geom.parts import line_parts
 from ..geom.outline_pads import is_addition
 from ..model.outline_pad import outline_arm
@@ -125,8 +124,6 @@ class Evidence:
     #: :func:`_with_jetways`) — the ground stays pavement-senior for the
     #: pad's relief target (``constraints/pad_relief``).
     jetway_ground: list[Polygon] = _dc.field(default_factory=list)
-    #: THE WALL CLIP (#1158, ``classify/wall_clip``): its stats
-    wall_clip: dict = _dc.field(default_factory=dict)
     #: THE REFUSED GROUND (lane ``lk1fix``, owner RULINGS 2026-11-19k (2)
     #: with 19m (3)): every candidate footprint the route rule refused — a
     #: 1202 route passes over it, so it is no building and mints no pad —
@@ -359,12 +356,6 @@ def build_evidence(airport: Airport, rules: Rules,
               if w.closed and w.tags.get("aeroway") == "apron" and len(w.points) > 3
               and (g := polygon_from(w.points, ())) is not None]
     apt_pav += _clear_pavements(clear, airport, unary_union([g for _i, g in apt_pav]), rules)
-    # RULINGS 2026-10-20ak / 20ax (#1158): pavement never crosses a pack
-    # retaining wall — cut at the wall, each side its own shape
-    wall_cut = _wall_cut(airport, rules)
-    apt_pav, clip_a = clip_at_walls(apt_pav, wall_cut, rules.cells.min_area_m2)
-    dsf_raw, clip_d = clip_at_walls(dsf_raw, wall_cut, rules.cells.min_area_m2)
-    wall_clip = {k: clip_a[k] + clip_d[k] for k in clip_a}
     apt_union = unary_union([g for _i, g in apt_pav]) if apt_pav else Polygon()
     dsf_pav, dsf_dropped = _dsf_pavements(dsf_raw, apt_union, boundary, rules)
     pav = apt_pav + dsf_pav
@@ -438,7 +429,7 @@ def build_evidence(airport: Airport, rules: Rules,
                     taxi_chains, truck_chains, pads, pad_union, boundary,
                     terminal, dropped, leadins, len(dsf_pav), dsf_dropped,
                     road_chains, parking, skirted, letter_counts, base_pads,
-                    jetway_ground=jetway_ground, wall_clip=wall_clip,
+                    jetway_ground=jetway_ground,
                     refused_ground=refused_ground,
                     outline_refs=outline_refs(pads),
                     pad_groups=_stamps(airport, pads), pad_levels=dict(PAD_LEVELS),
@@ -460,13 +451,6 @@ def parking_polys(airport: Airport) -> list[tuple[str, Polygon]]:
         if p is not None:
             out.setdefault(f"osm:{w.id}", p)
     return list(out.items())
-
-
-def _wall_cut(airport: Airport, rules: Rules):
-    """The pack retaining walls pavement stops at (``classify/wall_clip``)."""
-    from ..airport.wall_class import wall_class_components
-    return cutting_walls(airport, wall_class_components(airport, rules.service),
-                         rules.service)
 
 
 def _network_reach(edges: _t.Sequence[tuple],

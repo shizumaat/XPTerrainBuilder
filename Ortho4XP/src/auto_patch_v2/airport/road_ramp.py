@@ -79,7 +79,6 @@ import math
 import typing as _t
 
 from ..geom import exact
-from ..geom.parts import nonempty_polygon_parts
 from ..geom.ramp_grade import grade_envelope
 from ..law import Law
 from ..law.reference_code import ref_status
@@ -96,19 +95,16 @@ from ..law.tables import (
     zone_edge_offset_m,
 )
 from ..model.airport import Airport
-from ..model.frame import rotated_rectangle
 from ..model.grade_separation import crossing_vertices, far_keys, other_side, road_key
 from ..model.planar import PlanarMap, is_bank_ref, is_car_lot_ref, is_collar_ref, is_osm_ribbon_ref
 from ..model.platform import fill_levels, held_levels
-from ..model.wall_reach import ON_GROUND
-from .foot_lot import foot_vertices, lots_at_foot
 from .road_descent import STAND_M, climb, descend, envelope
 
 __all__ = ["deck_refs", "contact_roles", "road_ramp_targets",
            "road_route_frame", "reach_contacts", "merge_routes",
            "with_road_ramp", "RampTargets", "between_levels",
-           "road_terrace", "wall_pieces", "wall_terraces", "WallPiece",
-           "wall_midline", "mouth_wall_pieces"]
+           "road_terrace", "wall_terraces", "WallPiece",
+           "mouth_wall_pieces"]
 
 class RampTargets(_t.NamedTuple):
     """The derivation's product: ``targets`` vertex id -> the ramp target,
@@ -978,7 +974,7 @@ def _carries_on(group: _t.Iterable[int], r, adj, frame) -> bool:
 
 def road_ramp_targets(pm: PlanarMap, law: Law, airport: Airport,
                       profiles=None, retaining: _t.Sequence = (),
-                      foot: _t.Mapping[int, float] | None = None, *,
+                      *,
                       deck_ends: _t.Mapping[int, tuple[float, float]] | None = None
                       ) -> RampTargets:
     """§37 (6)'s target for every groundside-road vertex, AS A FUNCTION OF
@@ -1026,25 +1022,12 @@ def road_ramp_targets(pm: PlanarMap, law: Law, airport: Airport,
     does not leave the airside there, it runs at the wall's foot, and no
     ramp descends from the wall's top edge.
 
-    ``foot`` -- A ROAD LEAVES A FOOT LOT FROM THE FOOT (#1952): ``{vertex:
-    foot}`` of the lots at a wall's foot (``airport/foot_lot.
-    foot_vertices``).  A road vertex on such a ring is at the lot's foot
-    (its foot Band, ``constraints/road_ramp._foot_lot_rows``); the road's
-    ramp is SEEDED there -- a cut (:func:`road_descent.climb`) where the
-    foot stands over ``STAND_M`` under the road's floor, a mouth
-    (:func:`road_descent.descend`) where over -- and beyond it the road
-    climbs or descends at the design grade, cap-limited.  The vertex's own
-    target is withdrawn by :func:`with_road_ramp` (``rep["_foot"]``), as a
-    mouth's is.  MEASURED KMCI ``small_roads:-12627`` shares five ring
-    vertices with lot ``dsf:objpav660`` (foot 299.82 m) and carried "ramp
-    to the DEM" targets 303.29-303.43 m there: the lot tilted to 301.47 m.
-
-    ``deck_ends`` -- A ROAD LEAVES A PACK DECK'S END AS IT LEAVES A FOOT LOT
+    ``deck_ends`` -- A ROAD LEAVES A PACK DECK'S END FROM ITS LEVEL
     (#1971, spec ``interchange-levels-v2-20261113.md`` §3.4; owner question
     Q1's default): ``{vertex: (zero + the plate's top, distance to the end
     line)}`` of a deck stack's end-line road vertices (``airport/deck_ends.
     deck_end_seeds``: the end line and the approach slab beyond it).  They
-    join the feet with ONE difference, the HOLD: a vertex ``d`` beyond the
+    carry a HOLD: a vertex ``d`` beyond the
     end line seeds the descent at ``top + g x (H - d)`` and the cut at
     ``top - g x (H - d)`` (``g`` the design grade, ``H`` ``[bridge]
     abutment_sample_step_m``), so the ramp starts one sample step out of
@@ -1200,14 +1183,8 @@ def road_ramp_targets(pm: PlanarMap, law: Law, airport: Airport,
     # vertex.
     lane = float(prof_f.lane_width_m)
     floor_of = _floors(pm, owned, frame, ways)
-    # #1952: the road leaves a foot lot from the foot (docstring ``foot``)
-    feet = {v: float(z) for v, z in (foot or {}).items() if v in floor_of and v not in in_cut}
-    seeds = {**mouths, **{v: z for v, z in feet.items() if z > floor_of[v] + STAND_M}}
-    cut_from = {**cut_from, **{v: z for v, z in feet.items()
-                               if z < floor_of[v] - STAND_M}}
-    rep["foot_seeds"] = len(seeds) - len(mouths)
-    rep["foot_cuts"] = sum(1 for v, z in feet.items() if z < floor_of[v] - STAND_M)
-    # #1971 v2 §3.4: the deck ends, a foot with the HOLD (docstring)
+    seeds, cut_from = dict(mouths), dict(cut_from)
+    # #1971 v2 §3.4: the deck ends, with the HOLD (docstring)
     step = float(law.tables.structures.bridge.abutment_sample_step_m)
     holds = {v: float(rc.ramp_grade) * max(0.0, step - float(off))
              for v, (_z, off) in (deck_ends or {}).items() if v in floor_of}
@@ -1217,7 +1194,7 @@ def road_ramp_targets(pm: PlanarMap, law: Law, airport: Airport,
     cut_from.update({v: z - holds[v] for v, z in ends.items() if z < floor_of[v] - STAND_M})
     rep["deck_end_seeds"] = sum(1 for v, z in ends.items() if z > floor_of[v] + STAND_M)
     rep["deck_end_cuts"] = sum(1 for v, z in ends.items() if z < floor_of[v] - STAND_M)
-    rep["_foot"] = frozenset(feet) | frozenset(ends)
+    rep["_foot"] = frozenset(ends)
 
     def _level(v: int) -> float | None:
         if v in seeds:
@@ -1610,15 +1587,13 @@ def road_terrace(pm: PlanarMap, law: Law, owned: _t.Mapping[int, str],
       embankment "does not rise up to the runway height ... cut into the
       embankment with a retaining wall").
 
-    ``walls`` — the WALL-CLASS pack pieces (plan polygons,
-    ``airport/wall_class.wall_class_components``): a road vertex whose
+    ``walls`` — the plan polygons of :func:`mouth_wall_pieces`: a road vertex whose
     way to a groundside lot crosses one does NOT meet that lot (RULINGS
     2026-10-03c: the wall IS the step between the road at the airside level
     and the lot at its building's level — ``wall_terrace``).
 
-    ``retaining`` — the pieces of the walls that RETAIN THEIR OWN HEIGHT
-    (``WallPiece.retains``): owner RULINGS 2026-10-15a (2), "the wall is
-    the step" — a road vertex whose way to a pavement foot crosses one (or
+    ``retaining`` — the pieces of the walls that RETAIN THEIR OWN HEIGHT:
+    owner RULINGS 2026-10-15a (2), "the wall is the step" — a road vertex whose way to a pavement foot crosses one (or
     starts inside one) is NOT bordered by that pavement: the road below a
     retaining wall sits at the lower ground, released from the upper level
     (:func:`_across_retaining`).
@@ -2022,86 +1997,11 @@ def _way_crosses(pm: PlanarMap, v: int, a: int, b: int, u: float,
 
 
 class WallPiece(_t.NamedTuple):
-    """One footprint piece of a wall-class pack component (frame xy);
-    ``retains`` — the component retains its own height
-    (``airport/wall_class``, owner RULINGS 2026-10-15a (2))."""
+    """One wall piece (frame xy) that retains its own height."""
 
     poly: _t.Any
     height_m: float
-    label: str          # ``<resource>#comp<N>``
-    retains: bool = False
-    #: a walled tunnel MOUTH's piece (:func:`mouth_wall_pieces`): its outline
-    #: bounds the open cut too, so it declares only the step it carries
-    mouth: bool = False
-    #: the UPPER face's line of a wall that retains its height
-    #: (``airport/wall_sides``, #1633 round 3), ``None`` where not read
-    upper_face: _t.Any = None
-    #: the wall's top as it sits along its upper face, absolute
-    #: (``WallSides.top_profile``, #1661)
-    top_profile: tuple | None = None
-    #: the LOWER face's line and the wall's foot along it
-    #: (``WallSides.lower_face`` / ``foot_profile``, #1662)
-    lower_face: _t.Any = None
-    foot_profile: tuple | None = None
-    #: the band beside the LOWER face (``WallSides.lower``) and what
-    #: witnessed the low side's ground (``WallComponent.low_side_source``,
-    #: #1952): a lot touching that band of a ``"sheets"`` wall takes its foot
-    lower_band: _t.Any = None
-    low_side: str = ""
-    #: #2099 F2 P4b: the placement id and, for a wall the entrance re-read
-    #: seats, that zero (``WallComponent.reseated``; ``None`` otherwise)
-    placement: str = ""
-    reseat_z: float | None = None
-    #: 2120-W3 F1: a retaining block's fill drop under its upper face
-    #: (``WallSides.fill_drop_m``), ``None`` for every other wall
-    fill_drop_m: float | None = None
-    #: how far the wall reaches under the ground it holds back
-    #: (``WallComponent.retained_top_y``), ``None`` where that is not stated
-    footing_m: float | None = None
-
-
-def wall_pieces(airport: Airport | None, cfg=None) -> tuple[WallPiece, ...]:
-    """The WALL-CLASS pack pieces — the one classifier,
-    :func:`airport.wall_class.wall_class_components` (fences excluded by
-    name, 29h) — less every piece SHORTER THAN ITS OWN HEIGHT (#291: a post,
-    a pier or a stub is not a wall a terrace runs along; HECA's witness
-    carried 9 sub-metre records).  Empty with no partition.
-
-    ``cfg`` is ``classify/rules.toml``'s ``[service]`` record, supplied BY
-    THE CALLER: ``airport`` may not read ``classify``
-    (``test_model.py::test_dependency_direction``), and the ruleset table
-    is bound to ``classify/rules.toml`` beside its loader.  Empty without
-    it — no thresholds, no wall class."""
-    sides = tuple(getattr(airport, "retaining_walls", ()) or ())
-    if airport is None or getattr(airport, "partition", None) is None \
-            or cfg is None:
-        # (a pack that ships its ground: its walls are read with its cells)
-        return tuple(WallPiece(w.poly, w.height_m, w.resource, True, False, w.upper_face,
-                               w.top_profile, w.lower_face, w.foot_profile, w.lower,
-                               w.low_side) for w in sides if w.low_side == ON_GROUND)
-    from .wall_class import wall_class_components
-    out = []
-    for c in wall_class_components(airport, cfg):
-        # 2026-11-09a (14): a retaining wall's height is the height it
-        # retains, never its solid height (its footing is below ground)
-        h = float(c.retained_m if c.retains and c.retained_m > 0.0 else c.height_m)
-        for g in c.pieces:
-            if _piece_length(g) >= h:
-                side = next((w for w in sides if w.poly.equals(g)), None)
-                out.append(WallPiece(g, h, f"{c.resource}#comp{c.comp}",
-                                     bool(c.retains), False,
-                                     getattr(side, "upper_face", None),
-                                     getattr(side, "top_profile", None),
-                                     getattr(side, "lower_face", None),
-                                     getattr(side, "foot_profile", None),
-                                     getattr(side, "lower", None),
-                                     str(getattr(c, "low_side_source", "") or ""),
-                                     str(getattr(c.member, "id", "") or ""),
-                                     c.seat_z if getattr(c, "reseated", False) else None,
-                                     getattr(side, "fill_drop_m", None),
-                                     None if c.retained_top_y is None or c.top_y is None
-                                     else float(c.retained_top_y - c.top_y + c.height_m)))
-    return tuple(out)
+    label: str          # ``<resource>#mouth``
 
 
 def mouth_wall_pieces(pm: PlanarMap) -> tuple[WallPiece, ...]:
@@ -2117,29 +2017,8 @@ def mouth_wall_pieces(pm: PlanarMap) -> tuple[WallPiece, ...]:
         g = _Poly(ring)
         g = g if g.is_valid else g.buffer(0.0)
         if not g.is_empty and g.geom_type == "Polygon":
-            out.append(WallPiece(g, float(depth), f"{path}#mouth", True, True))
+            out.append(WallPiece(g, float(depth), f"{path}#mouth"))
     return tuple(out)
-
-
-def _piece_length(g) -> float:
-    """A thin piece's length along its own course: half its outline less
-    its width (``2·area / perimeter``) — a bent wall is as long as it runs,
-    not as its rectangle."""
-    if g.length <= 0.0:
-        return 0.0
-    return g.length / 2.0 - 2.0 * g.area / g.length
-
-
-def wall_midline(g) -> list[tuple[float, float]]:
-    """The wall LINE of a thin piece: the midline of its minimum rotated
-    rectangle along the long axis (the witness's own reading)."""
-    cs = list(rotated_rectangle(g).exterior.coords)
-    if len(cs) < 5:
-        return []
-    e = sorted(((cs[i], cs[i + 1]) for i in range(4)), key=lambda ab: -exact.dist(*ab))
-    (a0, a1), (b0, b1) = e[0], e[1]
-    return [((a0[0] + b1[0]) / 2, (a0[1] + b1[1]) / 2),
-            ((a1[0] + b0[0]) / 2, (a1[1] + b0[1]) / 2)]
 
 
 def _is_lot_page(face, lot_roles: frozenset, roads: frozenset) -> bool:
@@ -2177,22 +2056,6 @@ def _lot_roles(law: Law) -> frozenset[str]:
                      and is_value_role(law, r) and not is_structure_role(law, r))
 
 
-def _foot_vertices(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece]
-                   ) -> dict[int, float]:
-    """``airport/foot_lot.foot_vertices`` over every lot page of ``pm``
-    (:func:`_is_lot_page`) -- for the road that leaves a foot lot
-    (:func:`road_ramp_targets` ``foot``)."""
-    from shapely.geometry import Polygon as _Poly
-    lot_roles, roads = _lot_roles(law), _road_roles(law)
-    lot_f: dict[int, _t.Any] = {}
-    for fid, f in pm.faces.items():
-        ring = list(pm.ring_vertices(f.ring))
-        if _is_lot_page(f, lot_roles, roads) and len(ring) >= 3:
-            g = _Poly([pm.vertices[v].xy for v in ring])
-            lot_f[fid] = g if g.is_valid else g.buffer(0.0)
-    return foot_vertices(pm, lot_f, walls, _pad_roles(law)) if lot_f else {}
-
-
 def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
                   terr: _t.Mapping[str, _t.Mapping], reach: float
                   ) -> dict[int, dict[str, _t.Any]]:
@@ -2200,7 +2063,7 @@ def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
     31.4052094): A PLACED WALL BETWEEN THE AIRSIDE LEVEL AND A LOWER LOT IS
     A DECLARED TERRACE — geometry only, pre-solve.
 
-    A wall piece (:func:`wall_pieces`) qualifies when, within ``reach``
+    A wall piece (:func:`mouth_wall_pieces`) qualifies when, within ``reach``
     (``[service] retaining_wall_reach_m``, the §47 reader's "along") of its
     footprint, an AIRSIDE-LEVEL vertex — a road vertex the terrace BORDERS
     (``terr['foot']``) or a §20b stage-1 pavement vertex — and a LOT vertex
@@ -2209,8 +2072,8 @@ def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
     piece).  Per qualifying piece ``{line, height_m, label, upper, lower,
     lots, pairs}``:
 
-    * ``line`` — the piece's own OUTLINE (a pack wall bends: the declared
-      joint and the release read the footprint, never a chord of it);
+    * ``line`` — the piece's own OUTLINE (the declared joint and the release
+      read the footprint, never a chord of it);
     * ``upper`` / ``lower`` — the airside-level and lot vertices across the
       wall from each other (the step the publication declares and measures;
       ``constraints/road_ramp.wall_release`` withdraws the pair rows
@@ -2222,9 +2085,8 @@ def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
       foot is at its building's level, the wall is the step.
 
     OWNER RULINGS 2026-10-15a (2) (#715, KATL ``muro_concreto5``): at a
-    wall that RETAINS ITS OWN HEIGHT (``WallPiece.retains``; a walled
-    tunnel mouth, :func:`mouth_wall_pieces`, is one) the LOWER side is a
-    road's too, a road vertex inside the wall is below it, and no lot is
+    wall that RETAINS ITS OWN HEIGHT (a walled tunnel mouth is one) the
+    LOWER side is a road's too, a road vertex inside the wall is below it, and no lot is
     needed: the roads below sit at the lower ground, released from the
     upper level (the road terrace no longer borders them across the wall —
     :func:`road_terrace`'s ``retaining`` — and ``wall_release`` withdraws
@@ -2246,7 +2108,6 @@ def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
     roads = _road_roles(law)
     pad_roles = _pad_roles(law)
     lot_roles = _lot_roles(law)
-    lane = float(law.tables.emit.road_profile.lane_width_m)
     foot = terr.get("foot") or {}
     # every vertex with a side to stand on
     up_v: set[int] = set(foot)
@@ -2262,7 +2123,7 @@ def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
         elif f.role in pad_roles and len(ring) >= 3:
             g = _Poly([pm.vertices[v].xy for v in ring])
             pad_f[fid] = g if g.is_valid else g.buffer(0.0)
-    if not up_v or not (lot_f or pad_f or any(w.retains for w in walls)):
+    if not up_v:
         return out
     ids = sorted(pm.vertices)
     vtree = STRtree([Point(pm.vertices[v].xy) for v in ids])
@@ -2270,58 +2131,40 @@ def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
     ltree = STRtree([lot_f[i] for i in lot_ids]) if lot_ids else None
     ptree = STRtree([pad_f[i] for i in pad_ids]) if pad_ids else None
     air_or_pad = up_v | {v for i in pad_ids for v in pm.ring_vertices(pm.faces[i].ring)}
-    all_foot: dict[int, float] = {}
-    for w in walls:
-        all_foot.update(lots_at_foot(w, lot_f))
-    # a vertex a pad also carries is the pad's: the lot steps down from it
-    # (owner RULINGS 2026-11-10a (2), the kerb ``planar/foot_kerb``)
-    at_foot = {v for i in all_foot for v in _face_vertices(pm, i)}
-    pad_v = at_foot - foot_vertices(pm, lot_f, walls, pad_roles).keys()
     wall_polys = [w.poly for w in walls]
     wall_tree = STRtree(wall_polys)
     for k, w in enumerate(walls):
-        # THE WALL IS ITS OWN FOOTPRINT, never a chord of it: a pack wall
-        # bends (HECA ``metal_strip_2.obj`` comp 117: one 262 m piece fills
-        # 1.9 % of its minimum rotated rectangle), so "across the wall" is
-        # "the segment crosses the piece" and the declared line is the
-        # piece's own outline
+        # THE WALL IS ITS OWN FOOTPRINT, never a chord of it: "across the
+        # wall" is "the segment crosses the piece" and the declared line is
+        # the piece's own outline
         ring = list(w.poly.exterior.coords)
         if len(ring) < 4:
             continue
         zone = w.poly.buffer(reach)
         near = [ids[int(j)] for j in vtree.query(zone, predicate="intersects")]
-        # a vertex INSIDE the wall stands on neither side — except, at a wall
-        # that retains its height, a ROAD vertex no airside face shares: it
-        # is below (15a (2); a portal's open cut, a road under the wall)
+        # a vertex INSIDE the wall stands on neither side — except a ROAD
+        # vertex no airside face shares: it is below (15a (2); a portal's
+        # open cut, a road under the wall)
         near = [v for v in near if not w.poly.contains(Point(pm.vertices[v].xy))
-                or (w.retains and v not in air_or_pad and any(
+                or (v not in air_or_pad and any(
                     pm.faces[g_].role in roads for g_ in pm.vertices[v].incident_faces))]
         upper_all = [v for v in near if v in up_v]
         lots = sorted({lot_ids[int(j)] for j in ltree.query(zone, predicate="intersects")}
                       if ltree is not None else set())
-        # #1139: a PACK wall that retains its height is a declared step
-        # whether or not a road, a lot or a pavement stands within reach of
-        # it (KATL ``muro_ladrillo``: the taxiway's adjacent ground above,
-        # the tower's pad below) — its record may carry empty sides; the
-        # adjacent ground reads its line (``constraints/wall_zone``)
-        bare = w.retains and not w.mouth
-        if (not upper_all or not (lots or w.retains)) and not bare:
+        if not upper_all:
             continue
         lot_set = set(lots)
 
         def _low(v: int) -> bool:
-            # a lot vertex (10-03c); at a wall that RETAINS ITS OWN HEIGHT
-            # a road vertex too (15a (2): "roads and lots below sit at the
-            # lower ground, released from the upper level") — a road the
+            # a lot vertex (10-03c), and a road vertex too (15a (2): "roads and
+            # lots below sit at the lower ground, released from the upper level") — a road the
             # terrace still borders is in ``up_v`` and never here
             inc = pm.vertices[v].incident_faces
             on_road = any(pm.faces[g_].role in roads
                           and not pm.faces[g_].road_by_proportions for g_ in inc)
-            if w.retains and on_road:
-                return True
-            return not on_road and any(g_ in lot_set for g_ in inc)
+            return on_road or any(g_ in lot_set for g_ in inc)
         low_all = [v for v in near if v not in air_or_pad and _low(v)]
-        if not low_all and not bare:
+        if not low_all:
             continue
 
         def across(a: int, b: int) -> bool:
@@ -2334,11 +2177,9 @@ def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
         # the LOWER side: lot vertices whose nearest airside-level vertex is
         # across the wall; the UPPER side: airside-level vertices whose
         # nearest lot vertex is across it (the wall stands BETWEEN them)
-        lower = [v for v in low_all if across(v, nearest(v, upper_all))] \
-            if upper_all else []
-        upper = [v for v in upper_all if across(v, nearest(v, low_all))] \
-            if low_all else []
-        if (not lower or not upper) and not bare:
+        lower = [v for v in low_all if across(v, nearest(v, upper_all))]
+        upper = [v for v in upper_all if across(v, nearest(v, low_all))]
+        if not lower or not upper:
             continue
         # THE LOT AT THE WALL'S FOOT (10-03c: "graded flat to the
         # building's level at the wall's foot"): every lower lot vertex
@@ -2347,50 +2188,21 @@ def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
         # (sw1018 capture) — lot ``dsf:objpav394`` is one 264-vertex page
         # over 8 m of relief (95.6-104.0 m), and coupling all of it to
         # ``building15`` (99.04 m) left it at 96.3-103.6 m, flat nowhere
-        # #1952 (R5): a lot at the foot of a wall whose low side the pack's
-        # sheets name is flat at that foot, never at a building's level
-        # (its vertices stay LOWER: the rows across the wall are released)
-        # A FOOT LOT IS AT THE FOOT FOR EVERY WALL (2026-11-10a (2)): no
-        # other wall's lot->pad pair lifts it to a building's level (MEASURED
-        # KMCI: ``dsf:objpav405``, at ``wallslat.obj``'s foot too, followed
-        # ``building26/b1`` to 304.86 m over a 299.82 m foot)
-        foot_lots = lots_at_foot(w, {i: lot_f[i] for i in lots})
-        lots = [i for i in lots if i not in all_foot]
         pairs: list[tuple[int, int]] = []
         for lv in lower:
-            if lv in at_foot or _on_road(pm, lv, roads):
+            if _on_road(pm, lv, roads):
                 continue          # 2120-WF2 W1: a LOT vertex pairs, never a road's
             p = Point(pm.vertices[lv].xy)
             cand = ([pad_ids[int(j)] for j in ptree.query(p, predicate="dwithin",
                                                           distance=2.0 * reach)]
                     if ptree is not None else [])
             pv = _same_side_pad(pm, lv, sorted(cand, key=lambda i: (pad_f[i].distance(p), i)),
-                                pad_f, w, wall_tree, wall_polys)
+                                wall_tree, wall_polys)
             if pv is not None:
                 pairs.append((lv, pv))
         out[k] = {"line": [tuple(c) for c in ring], "height_m": w.height_m,
-                  "label": w.label, "retains": bool(w.retains),
-                  "mouth": bool(w.mouth),
-                  "upper_face": (None if getattr(w, "upper_face", None) is None
-                                 else [tuple(c) for c in w.upper_face.coords]),
-                  "top_profile": (None if getattr(w, "top_profile", None) is None
-                                  else [tuple(t) for t in w.top_profile]),
-                  "lower_face": (None if getattr(w, "lower_face", None) is None
-                                 else [tuple(c) for c in w.lower_face.coords]),
-                  "foot_profile": (None if getattr(w, "foot_profile", None) is None
-                                   else [tuple(t) for t in w.foot_profile]),
-                  "upper": upper, "lower": lower,
-                  "low_side": str(getattr(w, "low_side", "") or ""),
-                  "placement": str(getattr(w, "placement", "") or ""),
-                  "reseat_z": getattr(w, "reseat_z", None),
-                  "fill_drop_m": getattr(w, "fill_drop_m", None),
-                  "footing_m": getattr(w, "footing_m", None),
-                  "lower_band": [[tuple(c) for c in part.exterior.coords]
-                                 for part in nonempty_polygon_parts(w.lower_band)]
-                  if getattr(w, "lower_band", None) is not None else None,
-                  "lots": lots, "pairs": pairs,
-                  "foot_lots": {v: z for i, z in sorted(foot_lots.items())
-                                for v in _face_vertices(pm, i) if v not in pad_v}}
+                  "label": w.label, "retains": True, "mouth": True,
+                  "upper": upper, "lower": lower, "lots": lots, "pairs": pairs}
     return out
 
 
@@ -2401,15 +2213,14 @@ def _on_road(pm: PlanarMap, v: int, roads: frozenset) -> bool:
                for g in pm.vertices[v].incident_faces)
 
 
-def _same_side_pad(pm: PlanarMap, lv: int, cand: _t.Sequence[int], pad_f: _t.Mapping,
-                   w: WallPiece, wall_tree, wall_polys: _t.Sequence) -> "int | None":
+def _same_side_pad(pm: PlanarMap, lv: int, cand: _t.Sequence[int], wall_tree,
+                   wall_polys: _t.Sequence) -> "int | None":
     """THE LOT'S OWN BUILDING (10-03c as 2120-WF2 W1 reads it): the ring
     vertex, nearest the lot vertex ``lv``, of the nearest pad face of
     ``cand`` (nearest first) on the lot's SIDE -- the segment between them
     crosses no wall -- that is no riser strip or collar (a level's storey
     or bank, never a building: KATL katl125's road stood 5 m over its
-    ground, held by a terminal landing's collar) and no UPPER pad (nearer
-    the wall's upper face than its lower).  ``None`` where none is."""
+    ground, held by a terminal landing's collar).  ``None`` where none is."""
     from shapely.geometry import LineString
 
     from ..model.planar import COLLAR_SUFFIX, STRIP_SUFFIX
@@ -2417,10 +2228,6 @@ def _same_side_pad(pm: PlanarMap, lv: int, cand: _t.Sequence[int], pad_f: _t.Map
     for i in cand:
         ref = str(pm.faces[i].ref)
         if ref.endswith(STRIP_SUFFIX) or ref.endswith(COLLAR_SUFFIX):
-            continue
-        g = pad_f[i]
-        if (w.upper_face is not None and w.lower_face is not None
-                and g.distance(w.upper_face) < g.distance(w.lower_face)):
             continue
         ring = list(dict.fromkeys(pm.ring_vertices(pm.faces[i].ring)))
         pv = min(ring, key=lambda q: (exact.hypot(pm.vertices[q].xy[0] - x,
@@ -2433,14 +2240,6 @@ def _same_side_pad(pm: PlanarMap, lv: int, cand: _t.Sequence[int], pad_f: _t.Map
             continue
         return pv
     return None
-
-
-def _face_vertices(pm: PlanarMap, fid: int) -> list[int]:
-    """A face's ring and hole vertices."""
-    f = pm.faces[fid]
-    return list(dict.fromkeys([*pm.ring_vertices(f.ring),
-                               *(v for h in getattr(f, "holes", ()) or ()
-                                 for v in pm.ring_vertices(h))]))
 
 
 def gate_merged(spans: _t.Sequence[tuple[float, float, float]],
@@ -2633,15 +2432,15 @@ def with_road_ramp(pm: PlanarMap, law: Law, airport: Airport,
     order in ``tools/v2_solve_replay.py``): a mouth's level is read from
     the airside's own published target where it carries one.
     """
-    # the pack walls first (15a (2)): a wall that retains its height takes
+    # the walls first (15a (2)): a wall that retains its height takes
     # the mouths on it away from the ramp, the feet across it from the
     # terrace, and the rows across it from the road (``wall_release``)
-    walls = wall_pieces(airport, service) + mouth_wall_pieces(pm)
+    walls = mouth_wall_pieces(pm)
     # ... and a storey shell's kerbs (#2062 A2 (3)): the road on a kerb's
     # high side meets the wall, never the cut below it
     from .riser_wall import shell_kerbs
     bodies = getattr(pm, "walls", None)
-    retaining = tuple(w.poly for w in walls if w.retains) + shell_kerbs(pm) + (
+    retaining = tuple(w.poly for w in walls) + shell_kerbs(pm) + (
         () if bodies is None else tuple(w.poly for w in bodies.footprints()))
     from .deck_ends import deck_end_seeds
     seed_stack: dict[int, str] = {}
@@ -2651,7 +2450,6 @@ def with_road_ramp(pm: PlanarMap, law: Law, airport: Airport,
     for v, (_z, pid) in _welded_pad_levels(pm).items():
         seed_stack.setdefault(v, pid)
     tg = road_ramp_targets(pm, law, airport, profiles, retaining,
-                           _foot_vertices(pm, law, walls) if walls else None,
                            deck_ends=ends)
     deck_ramp = tg.report.pop("_deck_ramp", {})
     ramp_group = _ramp_groups(pm, airport, deck_ramp, seed_stack)

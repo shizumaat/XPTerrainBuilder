@@ -68,8 +68,8 @@ registry                             written by (stage)             read by     
                                                                                                         ``--from classify|
                                                                                                         planar``)
 ``classify.evidence.CLUSTER_PADS``   ``classify/evidence``          ``tools/v2_solve_replay``            NOT CARRIED: printed
-                                                                    (``--from classify``),               by the arm that just
-                                                                    ``tools/pad_airside_arm``            re-ran classify
+                                                                    (``--from classify``)                by the arm that just
+                                                                                                         re-ran classify
 ``planar.platform.MERGE_READ``       ``planar/platform``            ``planar/overlay``                   NOT CARRIED: written
                                                                                                         and read INSIDE the
                                                                                                         planar stage

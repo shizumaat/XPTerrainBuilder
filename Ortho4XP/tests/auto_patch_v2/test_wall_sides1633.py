@@ -6,15 +6,13 @@ the upper level west of it, the lower level east (``airport/wall_sides``).
 """
 from __future__ import annotations
 
-import types
-
 import numpy as np
 import pytest
 from auto_patch_v2.airport import wall_sides as WS
 from auto_patch_v2.airport.road_profile import ROUTE, RoadProfiles, Way
 from auto_patch_v2.airport.road_ramp import merge_routes
 from auto_patch_v2.law import Law
-from shapely.geometry import LineString, Point, Polygon, box
+from shapely.geometry import Polygon, box
 
 WALL = box(60.0, -100.0, 65.0, 100.0)
 
@@ -24,24 +22,10 @@ def law():
     return Law.for_airport("ZZZZ")
 
 
-class _StepDem:
-    """Upper ground 300 m west of the wall, lower 280 m east, and the lidar
-    SMEAR: a linear blend over 10 m either side of the wall."""
-
-    def z_many(self, xs, ys):
-        xs = np.asarray(xs, float)
-        t = np.clip((xs - 50.0) / 25.0, 0.0, 1.0)
-        return 300.0 - 20.0 * t
-
-    def z(self, x, y):
-        return float(self.z_many([x], [y])[0])
-
-
 def _walls():
-    a, b = WS._wall_faces(WALL)
     up = box(40.0, -100.0, 60.0, 100.0)
     lo = box(65.0, -100.0, 85.0, 100.0)
-    return (WS.WallSides(WALL, 20.0, 20.0, up, lo, 6.8, "synthetic",
+    return (WS.WallSides(WALL, 20.0, 20.0, up, lo, "synthetic",
                          WALL.buffer(-0.5)),)
 
 
@@ -51,51 +35,6 @@ def test_the_two_faces_of_a_thin_wall():
     bent = Polygon([(0, 0), (100, 0), (100, 50), (95, 50), (95, 5), (0, 5)])
     f = WS._wall_faces(bent)
     assert f is not None and abs(f[0].length - f[1].length) < 12.0
-
-
-def test_the_upper_face_is_the_high_ground():
-    comp = types.SimpleNamespace(retains=True, retained_m=20.0, height_m=20.0,
-                                 pieces=(WALL,), top_y=6.8, resource="w")
-    ap = types.SimpleNamespace(dem=_StepDem(), partition=object())
-    cfg = types.SimpleNamespace(retaining_wall_clear_step_m=2.0)
-    (w,) = WS.wall_sides(ap, cfg, [comp])
-    assert w.upper.centroid.x < 60.0 < 65.0 < w.lower.centroid.x
-    assert w.smear == 20.0 and w.side_of((55.0, 0.0)) == "upper"
-
-
-def test_a_road_is_never_on_both_sides_of_a_wall():
-    """§1 (1): the road band that ran round the wall's end and on to its
-    back (the 27R trench) is cut back: no road inside the footprint or in
-    the upper band; its own (lower) side stands."""
-    road = box(50.0, -120.0, 75.0, 120.0)          # mostly lower + ends
-    road = road.union(box(62.0, -120.0, 75.0, 120.0)).difference(box(40, -100, 55, 100))
-    kept = WS.far_side_cut(road, _walls())
-    assert kept.intersection(WALL).area < 1e-6
-    assert kept.intersection(box(40.0, -100.0, 60.0, 100.0)).area < 1e-6
-    assert kept.intersection(box(65.0, -100.0, 75.0, 100.0)).area == pytest.approx(10 * 200)
-
-
-def test_the_cells_and_the_centreline_are_cut_at_one_site():
-    from auto_patch_v2.classify.roles import Cell, CutLine
-    from auto_patch_v2.classify.wall_cutback import cut_lines_at_walls, cut_roads_at_walls
-    ring = tuple(box(56.0, -120.0, 75.0, 120.0).exterior.coords)[:-1]
-    cells = [Cell(0, "service_road", "route1", ring, (), None, None,
-                  "groundside", "service_road", {}),
-             Cell(1, "apron", "pav1", ring, (), None, None, "airside", "apron", {})]
-    out, st = cut_roads_at_walls(cells, {"service_road"}, _walls(), 1.0)
-    road = [c for c in out if c.role == "service_road"]
-    assert st["wall_cut_cells"] == 1 and [c.id for c in out] == list(range(len(out)))
-    assert all(not WALL.buffer(-0.1).contains(Point(p)) and not
-               box(40.0, -100.0, 60.0, 100.0).buffer(-0.1).contains(Point(p))
-               for c in road for p in c.ring)
-    assert any(c.role == "apron" and c.ring == ring for c in out)   # roads only
-    # route U: along the upper level, INTO the wall's end, inside it, out
-    # on the lower side — three parts, the inside one dropped
-    line = CutLine("road_centerline", "route7",
-                   ((0.0, -110.0), (62.0, -110.0), (62.0, -60.0), (70.0, -50.0), (70.0, 90.0)))
-    parts, ls = cut_lines_at_walls([line], _walls())
-    assert ls["wall_cut_lines"] == 1 and len(parts) == 2
-    assert all(not LineString(p.points).intersects(WALL.buffer(-0.01)) for p in parts)
 
 
 def _way(ref, xs, ys, z):
@@ -146,54 +85,17 @@ def test_a_chord_from_the_wall_line_crosses_it():
     assert d.allowance(0.8, 50.0, 5.0, 50.0) == 0.0                      # beside it
 
 
-def _sheet_comp(paved_east: bool):
-    """#1952 R3: a wall whose low side the pack's sheets name, on a DEM
-    with NO step (the lidar predates it): its side witness found the apron
-    beside one face."""
-    faces = WS._wall_faces(WALL)
-    east = 0 if min(x for x, _y in faces[0].coords) > 62.5 else 1
-    return types.SimpleNamespace(retains=True, retained_m=3.81, height_m=11.24,
-                                 pieces=(WALL,), top_y=-0.93, resource="sheets.obj",
-                                 low_side_source="sheets",
-                                 paved_face=(east if paved_east else 1 - east,))
-
-
-class _FlatDem:
-    def z_many(self, xs, ys):
-        return np.full(len(np.asarray(xs)), 300.0)
-
-
-@pytest.mark.parametrize("paved_east", [True, False])
-def test_a_sheet_walls_upper_face_is_its_paved_face_not_the_dem(paved_east):
-    from auto_patch_v2.airport.wall_class import retaining_sides
-    ap = types.SimpleNamespace(dem=_FlatDem(), partition=object())
-    cfg = types.SimpleNamespace(retaining_wall_clear_step_m=2.0)
-    comp = _sheet_comp(paved_east)
-    (w,) = WS.wall_sides(ap, cfg, [comp])
-    assert w.smear == pytest.approx(3.81) and w.height_m == pytest.approx(3.81)
-    assert w.low_side == "sheets"      # 2026-11-10a (1): its foot is the pack's
-    assert (w.upper.centroid.x > 65.0) is paved_east
-    assert (w.lower.centroid.x < 60.0) is paved_east
-    # classify's reading of the same wall (``wall_clip``) is the same bands
-    up, lo, ring = retaining_sides(ap, comp, cfg, 2.0)
-    assert ring == pytest.approx(3.81)
-    assert up.symmetric_difference(w.upper).area < 1e-6
-    assert lo.symmetric_difference(w.lower).area < 1e-6
-
-
 def test_a_lot_running_on_past_both_sides_keeps_both_levels():
     """RULINGS 2026-10-20ax (KBIL ``dsf:pol70``, one car park at the top and at
-    the foot of ``KBIL_Wall_E1..7``): a page loses the footprint alone, a road
-    its far side; what of a page only overhangs the wall goes as well."""
+    the foot of ``KBIL_Wall_E1..7``): a page loses the footprint alone; what of it
+    only overhangs the wall goes as well."""
     walls = _walls()
     lot = box(20.0, -90.0, 105.0, 90.0)
-    kept = WS.far_side_cut(lot, walls, page=True)
+    kept = WS._far_side_cut(lot, walls)
     assert kept.area == pytest.approx(lot.area - 5.0 * 180.0)
-    road = WS.far_side_cut(lot, walls)
-    assert road.area < kept.area - 1000.0
     hung = box(20.0, -90.0, 68.0, 90.0)               # 3 m over the low side
-    assert WS.far_side_cut(hung, walls, page=True).bounds[2] <= 60.0 + 1e-6
+    assert WS._far_side_cut(hung, walls).bounds[2] <= 60.0 + 1e-6
     # round the wall's end only: a corner is no run past the band
     corner = hung.union(box(60.0, 89.0, 85.0, 89.5))
-    assert WS.far_side_cut(corner, walls, page=True).intersection(
+    assert WS._far_side_cut(corner, walls).intersection(
         box(65.1, -80.0, 85.0, 80.0)).area < 1e-6

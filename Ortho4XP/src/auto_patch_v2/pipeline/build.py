@@ -15,7 +15,7 @@ import typing as _t
 from pathlib import Path
 
 from ..airport import pack_local as _pack_local
-from ..airport.load import Inputs, footprint_warning, load_with_report
+from ..airport.load import Inputs, load_with_report
 from ..classify import classify, load_rules
 from ..constraints.routes import RIDGE_KIND  # noqa: F401
 from ..constraints.runway_profile import RUNWAY_FAMILY  # noqa: F401
@@ -143,29 +143,14 @@ def _say(msg: str, out: _t.Callable[[str], None]) -> None:
     out(msg)
 
 
-def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
-               out: _t.Callable[[str], None] = print, *,
-               write_cache: bool = True, partition_cache: bool = True) -> dict:
-    """THE PACK STAGE — read the pack, partition it (or revive the cached
-    partition), derive the groups and the clusters — exactly as ``build``
-    runs it; ``build`` and ``tools/pack_stage_profile.py`` call THIS (one
-    code path, never a second spelling of the drive site).  Returns
-    ``{"airport", "ocache", "objects", "report", "partition", "groups",
-    "clusters", "cache", "wall"}`` — ``airport`` carries the partition,
-    the groups and the clusters; ``cache`` is ``HIT`` / ``MISS`` / ``OFF``;
-    ``wall`` the stage seconds by part (``read``, ``partition``,
-    ``groups``, ``clusters``, ``total``).  ``write_cache=False`` reads a
-    cached partition but never writes one (the dry ``planar --stage
-    structures`` replay, issue #75: a replay writes nothing shared).
-    ``pool`` is the stage's work pool's own account (``airport/pool.py``
-    ``WorkPool.report``: workers, parallel, fell_back, reason, wall_s,
-    tasks) — said on the ``[pool]`` line too, so a stage that ran on one
-    core cannot read as a pooled one.  ``partition_cache=False`` neither
-    reads nor writes the partition cache (the per-file readings still are:
-    ``tools/pack_stage_profile.py --cache files``, the build after a
-    pack-code change)."""
-    wall: dict[str, float] = {}
-    _sub: dict[str, float] = {}
+def pack_stage(icao: str, airport, law: Law, inputs: Inputs,
+               out: _t.Callable[[str], None] = print, *, write_cache: bool = True) -> dict:
+    """THE PACK STAGE: the cache the pack's models are read through, and no object read.
+    The pack's ground and every object's place are ``Airport.authored_ground``'s (owner
+    2026-12-20, its own file's or read off its models; ``None``: it places no object).
+    ``build``, the dry ``planar`` run and ``tools/v2_solve_replay.py`` call THIS.  Returns
+    ``{"airport", "ocache", "objects", "report", "wall"}``.  ``write_cache=False`` writes
+    no per-file reading (a replay writes nothing shared)."""
     t = time.perf_counter()
     # ONE ``ResourceCache`` for the whole build (spec §22): the skirt
     # reader runs inside classify, the structure passes and the re-seat
@@ -189,406 +174,17 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
     ocache = _RCache(law.tables.structures.basin.min_solid_thickness_m,
                      _fe.quantum(law))
     # #2176: THE PER-FILE READINGS, kept across builds in the pack's
-    # mod-cache folder (``airport/file_readings``) — warm after a pack-code
-    # edit that makes the partition cache below miss
+    # mod-cache folder (``airport/file_readings``)
     from ..airport.file_readings import FileReadings as _Files, folder_for as _ffolder
     ocache.files = _Files(_ffolder(airport, inputs.mod_cache_root), law, write=write_cache)
-    if airport.authored_ground is not None:
-        # owner 2026-12-20: the file states the ground and every object's
-        # place (``airport/authored_ground``): nothing is read or partitioned
-        from ..planar.basins import read_objects as _none
-        objects, report = _none(_dc.replace(airport, dsf_objects=()), law, ocache)
-        _say("  [partition] none: " + (
-            "the pack ships its authored ground" if airport.authored_ground.stated else
-            "its ground is read off its models"), out)
-        return {"airport": airport, "ocache": ocache, "objects": objects, "report": report,
-                "partition": None, "groups": None, "clusters": (), "cache": "OFF",
-                "wall": {"total": time.perf_counter() - t}, "pool": {}}
-    # THE PACK PARTITION IS A LOAD-STAGE INPUT (owner RULINGS 2026-09-11j;
-    # spec §11a (3)).  The pad law needs the pack's BODIES, FEET and
-    # ABUTMENTS, and the pads are minted inside ``classify`` — so the pack
-    # is read and partitioned HERE, once, and ``rebake_plan.plan()``
-    # FILTERS this reading after the solve instead of re-partitioning a
-    # filtered object set.  ``planar`` is handed the same objects, so the
-    # pack is still read once.
-    # THE PACK PARTITION IS CACHED (lane ``v2cost2``, RULINGS 2026-09-14q
-    # item 1): the pack reading and the partition are a pure function of
-    # the pack files, the dump, the law, the frame and the code, so they
-    # are stored beside ``o4_object_footprints_<tile>.cache`` in the
-    # pack's mod-cache folder under the same fingerprint discipline
-    # (``airport/partition_cache.py`` carries the whole argument, and why
-    # the write is that cache's class and not a ``--refresh-data`` act).
-    # ``_derive_groups`` reads the DEM and is NEVER cached.
-    from ..airport import partition_cache as _pcache
-    from ..airport.pack_partition import partition_pack as _partition_pack
-
-    # THE STAGE'S WORK POOL (issue #362): opened here so its lines reach
-    # the build log through ``out`` and its account reaches the report;
-    # lazily started, so a cache HIT spawns nothing
-    from ..airport.pack_work import open_pool as _open_pool
-    from ..law.tables import group_span_max_m as _span_max
-    from ..planar.basins import read_objects as _read_objects
-    from ..planar.group import derive as _derive_groups
-    _wpool = _open_pool(law, ocache, out=lambda m: _say("  " + m, out))
-    # #1645: keyed on the FULL dump set the load read (origin first), so
-    # every tile build of one airport names one partition
-    _dumps = [p for _t, p in (getattr(lrep, "dsf_dump_paths", ()) or ())] \
-        or [lrep.dsf_dump_path]
-    _fp = _pcache.fingerprint(airport, law, dump_path=_dumps[0],
-                              radius_deg=inputs.radius_deg,
-                              pristine=getattr(inputs, "pack_pristine", None),
-                              more_dumps=tuple(_dumps[1:]))
-    _cpath = _pcache.cache_path(airport, inputs.mod_cache_root if partition_cache
-                                else None, _dumps[0])
-    _hit = _pcache.read(_cpath, _fp)
-    # spec §B.4: the ``[partition] cache HIT|MISS|WROTE`` line is REQUIRED
-    # on every build — its absence is how a cache that never hit went
-    # unnoticed (TNCM + TFFG overwrote one tile-named file, issue #27)
-    _cstate = "OFF" if not (_cpath and _fp) else ("HIT" if _hit is not None else "MISS")
-    if _cstate == "OFF":
-        _say(f"  [partition] cache OFF (no pack, dump or mod-cache root)", out)
-    if _hit is not None:
-        pack_objects, pack_report, _part, _cached_clusters, _derived = _hit
-        # the reading goes back on the ONE ``ResourceCache`` (RULINGS
-        # 2026-09-14v item 2 — ``partition_cache.put_back`` carries it)
-        _nd = _pcache.put_back(ocache, _hit)
-        _rd = _pcache.resolved_digest(airport)
-        _say(f"  [partition] cache HIT {_cpath} ({_nd} resource reading(s) "
-             f"restored; resolved {_rd[0]} sha {_rd[1][:12]})", out)
-    else:
-        if _cstate == "MISS":
-            # issue #88: a miss whose stored resolved set differs from
-            # this run's names BOTH digests (the stale-key case)
-            _rd = _pcache.resolved_digest(airport)
-            _was = _pcache.peek(_cpath)
-            _why = ""
-            if _was is not None and _was != _rd:
-                _why = (f" (resolved set moved: cached {_was[0]} sha "
-                        f"{_was[1][:12]} -> now {_rd[0]} sha {_rd[1][:12]})")
-            _say(f"  [partition] cache MISS {_cpath} (resolved {_rd[0]} sha "
-                 f"{_rd[1][:12]}){_why}", out)
-        _cached_clusters = None
-        try:                # the workers never outlive a stage that raised
-            _t = time.perf_counter()
-            _pulse.tick("reading the pack's objects")
-            # issue #382: the reading asks the DEM through a witness, so
-            # the cache file can say which ground it was read on
-            pack_objects, pack_report = _read_objects(
-                _dc.replace(airport, dem=_pcache.ground_witness(_fp, airport.dem)),
-                law, ocache, pool=_wpool)
-            _sub["read"] = time.perf_counter() - _t
-            _t = time.perf_counter()
-            _pulse.tick("partitioning the pack")
-            _part = _partition_pack(airport, pack_objects, ocache, law, pool=_wpool)
-            _sub["partition"] = time.perf_counter() - _t
-        except BaseException:
-            _wpool.close()
-            raise
-    # THE FEASIBILITY BAR IS THE GROUND'S, NOT THE PAD'S (owner RULINGS
-    # 2026-09-11j; spec §11 (4) "the emitted surface stays lawful").  The
-    # terrain under an object's feet is GROUND, and the slope a pilot
-    # reads as ground rather than a wall is ``emit.design.bank_slope``
-    # (1:3).  Priced at the pad's own 1 % tilt instead, every body with
-    # any authored relief came out infeasible (LEMD 7,627 of 13,064
-    # groups), which is a verdict that says nothing.
-    # THE FEASIBILITY VERDICT PRICES THE DEM'S FALL (owner RULINGS
-    # 2026-09-11q; spec §11b (3)).  Round 5's reading judged the AUTHORED
-    # relief alone, which says a colonnade rising 2.63 m over 52.8 m is
-    # feasible on flat ground and infeasible on the hillside it was
-    # authored for — exactly backwards.  The body's level is FITTED to the
-    # ground under its feet and the residual judged against the bank the
-    # terrain may lawfully make (``bank_slope``, 1:3).
-    # §46 (9) census row 8: the ``(lat, lon)`` handed to ``_dem_at`` are
-    # the groups' own INPUT feet — the ENTRY projection, so the §11b (3)
-    # verdict samples the DEM at the same point ``foot_rows`` does
-    _to_xy = airport.frame.entry()
-
-    def _dem_at(lat: float, lon: float) -> float | None:
-        x, y = _to_xy(lon, lat)
-        try:
-            z = airport.dem.z(x, y)
-        except Exception:
-            return None
-        if z is None:
-            return None
-        z = float(z)
-        return None if z != z else z        # NaN outside the raster
-
-    # the pool stays open through the clusters (their profile compositions
-    # are pooled, issue #362) and never outlives a stage that raised
-    try:
-        _bank = float(law.tables.emit.design.bank_slope)
-        _t = time.perf_counter()
-        _pulse.tick("deriving the pack's groups")
-        _groups = _derive_groups(_part, _span_max(law), _bank,
-                                 dem_at=_dem_at, bank_slope=_bank)
-        _sub["groups"] = time.perf_counter() - _t
-        # §16g / §30 (4) THE TERMINAL CLUSTERS (owner RULINGS 2026-09-13bj
-        # item 1, 13bo): the FOOTPRINT UNITS whose union passes
-        # ``[placement] cluster_pad_min_m2``, derived from the same partition
-        # so the design surface's pad and the object stage's unit are one
-        # relation.  Carried on the airport because ``constraints`` may not
-        # import ``planar``.
-        from ..planar.cluster import clusters as _derive_clusters
-
-        # THE LINKS SPLIT THEIR GROUPS (RULINGS 2026-12-13a (3),
-        # ``airport/outline_groups.split_links``): a group whose buildings
-        # cannot share one height splits at its long thin link, and each cut
-        # link is THE ONE CONNECTOR VERDICT (unit-platform spec §2), stamped
-        # on the partition -- ``plan_clusters`` reads it here and the rebake
-        # plan carries it to the object stage.  It reads the DEM, which the
-        # partition cache does not fingerprint, so it is derived on every
-        # build from the cached labels; a cached cluster set derived under
-        # different verdicts is re-derived.
-        from ..airport.outline_groups import split_links as _split_links
-        # THE FLAT-PACK WITNESS is read before the links: the link test
-        # reads a level-built pack's piers on the ground it drew them on
-        # (``flat_pack.drawn_level``, RULINGS 2026-12-04c)
-        from ..airport import flat_pack as _flat_pack
-        airport = _dc.replace(airport, flat_pack=_flat_pack.detect(
-            _dc.replace(airport, partition=_part), law))
-        _t = time.perf_counter()
-        _pulse.tick("splitting the groups at their links")
-        _stamped = getattr(_part, "connectors", None)
-        _fv0 = getattr(_part, "footprint", None)
-        # a walled plate's rows are structure rows: they join no groups
-        # (``group_identity``); the plates travel on the airport below
-        from ..airport import walled_plate as _walled_plate
-        _fv1, _verdicts = (_split_links(_dc.replace(airport, walled_plates=_walled_plate.plates_of(
-            pack_objects)), _fv0, law, _part.units) if _fv0 is not None else (None, ()))
-        _sub["connectors"] = time.perf_counter() - _t
-        for _ln in _pcache.companion_notes():       # [topology] cache HIT|MISS
-            _say("  " + _ln, out)
-        if _cached_clusters is not None and _stamped != _verdicts:
-            _cached_clusters = None
-        _part = _dc.replace(_part, connectors=_verdicts, footprint=_fv1)
-        _nl = len(getattr(getattr(_fv1, "outline", None), "links", ()) or ())
-        _say(f"  [connectors] {_nl} link(s) read, {len(_verdicts)} cut "
-             f"(outline groups split at their links)", out)
-        # RULINGS 2026-12-02a stage 1: the footprint view read with the
-        # partition (cached with it; read by nothing yet)
-        from ..airport.footprint_view import log_line as _groups_line
-        _say("  " + _groups_line(icao, getattr(_part, "footprint", None)), out)
-        # owner RULINGS 2026-10-27t/u (#1201): the walled plates the pack reading
-        # recognised travel on the airport to the end area, the ground and the seat
-        airport = _dc.replace(airport, partition=_part,
-                              walled_plates=_walled_plate.plates_of(pack_objects))
-        # #2099 F2 P4a: the entrance pins, read once -- a wall the entrance
-        # re-read seats has that one seat in the wall class below
-        from ..airport.entrance_shade import entrance_pins
-        from ..airport.wall_reseat import attach_wall_reseats
-        _pins = entrance_pins(airport, pack_objects, ocache, law)
-        airport = attach_wall_reseats(airport, _pins)
-        # issue #1633: the retaining walls' footprints, which no pad takes,
-        # and their families, which no group frame below reads (2026-12-19c)
-        from ..airport.wall_shade import attach_wall_shade
-        airport = attach_wall_shade(airport, load_rules().service, ocache)
-        # RULINGS 2026-11-25m: THE UNDERSIDE MAPS, one per footprint unit,
-        # cached beside the partition (held BEFORE its write so a MISS
-        # writes them with it; ``airport/unit_underside``)
-        from ..airport import unit_underside as _under
-
-        def _undersides(clusters):
-            _t = time.perf_counter()
-            got, (_s, st) = _under.attach_undersides(
-                _dc.replace(airport, partition=_part, clusters=clusters), law, ocache,
-                write_cache=write_cache)
-            _sub["undersides"] = time.perf_counter() - _t
-            return got, st
-        if _cached_clusters is not None:
-            _clusters = _cached_clusters
-            _maps = _undersides(_clusters)
-        else:
-            _t = time.perf_counter()
-            _pulse.tick("deriving the terminal clusters")
-            _clusters = _derive_clusters(_dc.replace(airport, partition=_part), law,
-                                         pool=_wpool)
-            _sub["clusters"] = time.perf_counter() - _t
-            _maps = _undersides(_clusters)
-            if write_cache and _pcache.write(_cpath, _fp,
-                             (pack_objects, pack_report, _part, _clusters,
-                              ocache.derived_state())):
-                _rd = _pcache.resolved_digest(airport)
-                _say(f"  [partition] cache WROTE {_cpath} (resolved {_rd[0]} "
-                     f"sha {_rd[1][:12]})", out)
-            for _ln in _pcache.companion_notes():   # [topology] cache WROTE
-                _say("  " + _ln, out)
-    finally:
-        _wpool.close()
-    # the airport as ``attach_undersides`` returned it (partition and clusters
-    # with it): EVERYTHING it set, never a list of fields picked here -- the
-    # groups' frames were left off one (bc6e48ea8) and the seat read every
-    # block's floor at its own zero, in builds only
-    airport = _dc.replace(_maps[0], groups=_groups)
-    _say("  " + _under.log_line(icao, airport.undersides, _sub.get("undersides", 0.0),
-                                _maps[1]), out)
-    _say("  " + _walled_plate.log_line(icao, airport.walled_plates), out)
-    # issue #1730: the terrain-shaped decks the pack reading recognised
-    from ..airport import terrain_shaped as _terrain_shaped
-    airport = _dc.replace(airport, terrain_decks=tuple(
-        o.terrain_fit for o in pack_objects if getattr(o, "terrain_fit", None) is not None))
-    _say("  " + _terrain_shaped.log_line(icao, airport.terrain_decks), out)
-    # owner RULINGS 2026-11-13i: the terrain models' origin sets
-    from ..airport import terrain_model as _terrain_model
-    airport = _dc.replace(airport, terrain_models=tuple(
-        (o.id, o.path, o.terrain_model, o.agl_m) for o in pack_objects
-        if getattr(o, "terrain_model", None) is not None))
-    _say("  " + _terrain_model.log_line(icao, (r[2] for r in airport.terrain_models)), out)
-    # #2400 (owner 2026-12-07): a helipad the pack carries on a structure
-    # mints no pad; its ground stays natural
-    from ..airport import helipad_structure as _helipad_structure
-    airport, _on_structure = _helipad_structure.split(airport, pack_objects, ocache, law)
-    _say("  " + _helipad_structure.log_line(icao, _on_structure), out)
-    from ..airport import bridged_ground as _bridged_ground
-    _say("  " + _bridged_ground.log_line(icao, (r[2] for r in airport.terrain_models)), out)
-    from ..airport import ground_shell as _ground_shell
-    _say("  " + _ground_shell.log_line(icao, (r[2] for r in airport.terrain_models)), out)
-    from ..airport import relief_skin as _relief_skin
-    _say("  " + _relief_skin.log_line(icao, (r[2] for r in airport.terrain_models)), out)
-    # #2156 / #2363: the pack's hard plates over the water are decks, never ground
-    from ..airport import water_deck as _water_deck
-    airport, _wd = _water_deck.attach_water_decks(airport, ocache, law)
-    for _ln in _water_deck.log_lines(icao, airport.water_decks, _wd):
-        _say("  " + _ln, out)
-    # RULINGS 2026-11-03 (answer 4, #1738): a companion terrain mesh's cuts
-    # are a portal witness (``airport/terrain_mesh_witness``)
-    from ..airport import terrain_mesh_witness as _tmw
-    try:
-        _mesh = _tmw.read(airport, law, inputs.mod_cache_root)
-    except (OSError, ValueError) as exc:             # an unreadable mesh: no witness
-        _mesh = None
-        _say(f"  [terrain-mesh] {icao}: unread ({type(exc).__name__}: {exc})", out)
-    airport = _dc.replace(airport, terrain_mesh=_mesh)
-    _say("  " + _tmw.log_line(icao, _mesh), out)
-    # issue #1362: the pack's own ground -- kept as authored on a companion
-    # mesh, else seated rigid with our ground under it and the user told
-    from ..airport import pack_ground as _pack_ground
-    _ground = [f for f in airport.terrain_decks if getattr(f, "ground", False)]
-    _say("  " + _pack_ground.log_line(icao, _ground, _mesh is not None), out)
-    if _ground and _mesh is not None:
-        airport = _dc.replace(airport, terrain_decks=tuple(
-            f for f in airport.terrain_decks if not getattr(f, "ground", False)))
-    elif _ground:
-        lrep.pack_ground_no_mesh = _pack_ground.notice(
-            icao, _ground, getattr(airport.pack, "name", "") or "")
-    # #2274: the buildings the pack's .agp rows drape, seated by their ground
-    from ..airport import fixed_body as _fixed_body
-    airport = _fixed_body.attach_fixed_bodies(airport, law, ocache)
-    _say("  " + _fixed_body.log_line(icao, airport.fixed_bodies), out)
-    # issue #516: the sunken ramps' ground, beside the clusters it trims
-    from ..airport.sunken_ramp import attach_sunken_ramps
-    airport = attach_sunken_ramps(airport, law, ocache)
-    # spec 2068 A2 F1: a unit's own fences join the one fence list
-    from ..airport.unit_fence import attach_unit_fences
-    airport = attach_unit_fences(airport, load_rules(), law, ocache)
-    # #2120 R2 P1: the portals in a cut, read once (the shade, the mouth walls, the seat)
-    from ..airport.cut_portal import attach_cut_portals
-    airport = attach_cut_portals(airport, pack_objects, ocache, law)
-    # #1747 (RULINGS 2026-11-06b (6)): the tunnel mouths' walls, which no pad takes
-    from ..airport.entrance_shade import attach_entrance_shade
-    airport = attach_entrance_shade(airport, pack_objects, ocache, law, _pins)
-    # spec pack-pads-beyond-gate-20261215 R4: the structure floors' ground,
-    # which no group body takes (read once; the planar stage reuses it)
-    from ..planar.floor_shade import attach_floor_shade
-    _t_fs = time.perf_counter()
-    airport = attach_floor_shade(airport, pack_objects, ocache, law)
-    _say(f"  [floor-shade] {len(airport.floor_frame_ids)} frame row(s), "
-         f"{0.0 if airport.floor_shade is None else airport.floor_shade.area:.0f} m2 "
-         f"({time.perf_counter() - _t_fs:.1f} s)", out)
-    # RULINGS 2026-12-15f (2): the floorless ramps leave every pad
-    from ..planar.ramp_shade import attach_ramp_shade
-    airport, _n_rs = attach_ramp_shade(airport, pack_objects, ocache, law)
-    _say(f"  [ramp-shade] {_n_rs} floorless ramp(s), "
-         f"{0.0 if airport.ramp_shade is None else airport.ramp_shade.area:.0f} m2", out)
-    # #2090 (RULINGS 2026-11-14f (1)): the routes around every pack deck,
-    # wherever it stands — a deck past the feed box had no mapped route
-    from ..airport.deck_routes import attach_deck_routes
-    airport, _dr_notes = attach_deck_routes(airport, pack_objects, inputs.osm_root, law,
-                                            inputs.radius_deg)
-    for _n in _dr_notes:
-        _say(f"  [deck-routes] {_n}", out)
-    # #1971: a trench's floor and the hard decks spanning it, ONE zero
-    from ..planar.deck_stack_attach import attach_deck_stacks
-    _t_ds, _ds_notes = time.perf_counter(), []
-    airport = attach_deck_stacks(airport, pack_objects, ocache, law, _ds_notes)
-    from ..airport.deck_stack import log_line as _ds_line
-    _say("  " + _ds_line(icao, airport.deck_stacks, time.perf_counter() - _t_ds), out)
-    for _n in _ds_notes:
-        if "no floor (" not in _n:              # walls with no route in them: silent
-            _say(f"  [deck-stack] {_n}", out)
-    # #2065 S1: the free-standing bridges, read by their positive witness
-    from ..planar.free_bridge import attach_free_bridges
-    from ..planar.free_bridge import log_line as _fb_line
-    _t_fb, _fb_notes = time.perf_counter(), []
-    airport = attach_free_bridges(airport, pack_objects, ocache, law, _fb_notes)
-    _say("  " + _fb_line(icao, airport.free_bridges, time.perf_counter() - _t_fb), out)
-    for _n in _fb_notes:
-        _say(f"  [free-bridge] {_n}", out)
-    # THE FLAT-PACK WITNESS (owner direction 2026-10-20, answers 59-66; spec
-    # ``flat-pack-terracing-spec.md`` §1): read with the partition, before
-    # the links (above); a REPORT in phase 1 (``law/flat_pack.toml``
-    # ``terrace = false``) but for ``flat_pack.drawn_level``.
-    _fpv = airport.flat_pack
-    lrep.flat_pack = _flat_pack.record(_fpv)
-    _say("  " + _flat_pack.log_line(icao, _fpv), out)
-    # spec beta12-seating-core §2.2 (G1): THE GROUP RECORDS, built ONCE here
-    # off the view, the clusters and the maps above (``airport/group_record``)
-    from ..airport import group_record as _grec
-    _t = time.perf_counter()
-    airport, _gst = _grec.attach_group_records(airport, law)
-    _sub["group_records"] = time.perf_counter() - _t
-    _say("  " + _grec.log_line(icao, airport.group_records, _gst), out)
-    from ..airport.group_frame import step_lines as _step_lines
-    for _ln in _step_lines(icao, _gst.get("group_frames")):
-        _say("  " + _ln, out)
-    # §16g (8)/(9) (owner RULINGS 2026-09-14w): the cluster count, SAID.
-    # HECA's round-5 build priced 0 cluster cross-links while
-    # ``plan_clusters`` on the same plan returned 2, and nothing in the
-    # build named the difference — an empty derivation must say why.
-    from ..planar.cluster import WHY as _cwhy
-    # §16g (9)/(10) (owner RULINGS 2026-09-14x): the population is now
-    # EVERY footprint chain split at its ground floor, not the two
-    # families §16f's gates left, so the count is the airport's buildings
-    # and the say-line names what the PAD derivation will get: how many
-    # carry an outline (a pre-14o plan carries none and the pads then
-    # fall back to the footprint cache) and how many clear the cluster
-    # PAD PLANE threshold.
-    _say(f"  [clusters] {len(_clusters)} cluster(s)"
-         + (f"  -- {_cwhy['gate']}" if not _clusters and _cwhy.get("gate")
-            else "")
-         + (f"  (partition units {_cwhy.get('units')}, touch "
-            f"{_cwhy.get('touch_m')} m, floor split "
-            f"{_cwhy.get('floor_split_m')} m, "
-            f"{_cwhy.get('with_rings')} with an outline, "
-            f"{sum(1 for _c in _clusters if _c.area_m2 >= _cwhy.get('min_m2', 0.0))} "
-            f"over the cluster-pad threshold {_cwhy.get('min_m2')} m2)"), out)
-    # issue #14 (``welded-deck-spec.md`` §1 (4)): the welded decks the load
-    # read and the shade that leaves every cluster outline, SAID
-    from ..planar.cluster import deck_shades as _deck_shades
-    _ds = _deck_shades(airport)
-    if _ds["members"]:
-        _say(f"  [deck shades] {_ds['shades']} of {len(_ds['members'])} hard deck(s) "
-             f"read DECK, shade {_ds['area_m2']:,.0f} m2  ("
-             + ", ".join(f"{q['resource']} {q['ratio']}" for q in _ds["members"])
-             + ")", out)
-    _say("  " + _wpool.line(), out)
-    _nf = ocache.files.flush()
-    _say(f"  {ocache.files.line()}" + (f"; WROTE {_nf}" if _nf else ""), out)
-    wall["partition"] = time.perf_counter() - t
-    _say(f"[{icao}] pack partition {wall['partition']:.2f} s  "
-         f"members {_part.counts['members']}  parts {_part.counts['parts']}  "
-         f"contacts {_part.counts['contacts']}  abutments {_part.counts['abutments']}  "
-         f"bodies {_groups.counts['bodies']}  groups {_groups.counts['groups']} "
-         f"(cross-placement {_groups.counts['cross_groups']}, long span "
-         f"{_groups.counts['long_span']}, relief {_groups.counts['relief_bodies']}, "
-         f"infeasible {_groups.counts['infeasible']} of which short "
-         f"{_groups.counts['infeasible_short']}, released "
-         f"{_groups.counts['released']})", out)
-    return {"airport": airport, "ocache": ocache, "objects": pack_objects,
-            "report": pack_report, "partition": _part, "groups": _groups,
-            "clusters": _clusters, "cache": _cstate,
-            "wall": {**_sub, "total": wall["partition"]},
-            "pool": _wpool.report()}
+    from ..planar.basins import read_objects
+    objects, report = read_objects(airport, law, ocache)
+    ground = airport.authored_ground
+    _say("  [pack] " + (
+        "no object" if ground is None else "the pack ships its authored ground"
+        if ground.stated else "its ground is read off its models"), out)
+    return {"airport": airport, "ocache": ocache, "objects": objects, "report": report,
+            "wall": {"total": time.perf_counter() - t}}
 
 
 def build(icao: str, inputs: Inputs, out_dir: str | Path,
@@ -665,8 +261,6 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
          + ("" if lrep.osm_shore_feeds else
             " — NOT FILLED: every coast reads natural "
             "(build_airport.py --refresh-data shore)"), out)
-    if footprint_warning(lrep):
-        _say(f"  [load] {footprint_warning(lrep)}", out)
     # §44 (4) THE PAVEMENT BORROW (owner RULINGS 2026-09-15f): ONE line,
     # only when the pack's own pavement did not stand.
     for _line in lrep.cifp_coordinate_joins:     # #119: named, every one
@@ -688,10 +282,6 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         _say(f"[load] {lrep.pavement_borrow_line}", out)
     # §42 (3) THE CENSUS (RULINGS 2026-09-13cv): the pack's draped OBJ8
     # ground polygons admitted as source polygons, per resource.
-    if lrep.object_pavements.line():
-        _say(f"  [load] {lrep.object_pavements.line()}", out)
-        for ln in lrep.object_pavements.resource_lines():
-            _say(ln, out)
     if lrep.dsf_gap_sheets:
         # the ``.pol`` sheets are the LAST ``dsf_gap_sheets`` of the tuple
         _defs = len({g.description
@@ -701,7 +291,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
              f"{_defs} defs) — never a pavement source (§60)", out)
     if getattr(lrep, "network_pages_line", ""):
         _say(f"  [load] {lrep.network_pages_line}", out)
-    _ps = pack_stage(icao, airport, law, inputs, lrep, out)
+    _ps = pack_stage(icao, airport, law, inputs, out)
     airport, ocache = _ps["airport"], _ps["ocache"]
     pack_objects, pack_report = _ps["objects"], _ps["report"]
     wall["partition"] = _ps["wall"]["total"]
@@ -1208,7 +798,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     # in a digest — ``pipeline/xplat.py`` reads the model, not this report)
     # ``verify`` is ``None`` when the apron chords were read on one core by
     # the budget or the size rule (a small airport), or verify did not run
-    report["pool"] = {"pack": _ps["pool"], "planar": _pack_read_pool(ocache),
+    report["pool"] = {"planar": _pack_read_pool(ocache),
                       "verify": _vpool[-1] if _vpool else None}
     # #2176: the per-file readings the later stages took (classify's skirts)
     if getattr(ocache, "files", None) is not None and ocache.files.flush():

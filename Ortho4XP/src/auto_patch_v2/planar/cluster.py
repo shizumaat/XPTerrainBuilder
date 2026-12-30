@@ -62,7 +62,7 @@ from ..law import Law
 from ..model.airport import Airport
 from ..law.tables import footprint_touch_m
 
-__all__ = ["cluster_min_m2", "clusters", "PlanCluster", "deck_shades",
+__all__ = ["clusters", "PlanCluster", "deck_shades",
            "connector_verdicts", "profile_law"]
 
 #: The derivation is O(bodies^2) inside a unit and the constraint pass

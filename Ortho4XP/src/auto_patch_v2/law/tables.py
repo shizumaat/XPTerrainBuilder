@@ -44,9 +44,7 @@ __all__ = [
     "runway_end_zone_cap", "runway_end_zone_grade_change", "runway_mean_slope_max",
     "flat_site", "flat_datum_group", "flat_declared", "flat_pack", "runway_ends",
     "flat_source_class", "flat_relief_floor_m", "design",
-    "design_weight", "sliver_area_factor", "group_span_max_m",
-    "bend_class", "apron_roles", "PadAdmission", "pad_admission",
-]
+    "design_weight", "sliver_area_factor", "bend_class", "apron_roles", "PadAdmission", "pad_admission"]
 
 #: The DEM source classes the flat-site detector knows (flat_site.toml
 #: ``[detector]`` ``relief_floor_m`` keys + the lidar short-circuit).
@@ -81,15 +79,6 @@ def law_tables_digest(law_dir: str | Path | None = None) -> dict:
         h.update(q.name.encode()); h.update(b"\0"); h.update(q.read_bytes()); h.update(b"\0")
     return {"dir": str(d), "files": [q.name for q in files],
             "sha256": h.hexdigest() if files else None}
-
-
-def group_span_max_m(law: Law) -> float:
-    """THE LONG SPAN (owner RULINGS 2026-09-11i; spec §11 (4)) — ONE
-    derivation site: ``[placement] group_span_max_m``, the pack-wide
-    value at every airport (RULINGS 2026-10-05g (2)).  A group longer
-    than this is the HECA railway class: the only group an infeasible
-    pad may RELEASE.  0 disarms the exception."""
-    return float(law.tables.structures.placement.group_span_max_m)
 
 
 # ── roles ────────────────────────────────────────────────────────────────
@@ -1086,8 +1075,8 @@ def road_family_roles(law: Law) -> tuple[str, ...]:
     """The roles whose vertices prefer the core profile: the road
     cross-section family (service_road, service_junction) and the
     groundside classes ``roads.road_within_shape`` prices with them.
-    (Read here, below ``classify``, so the road cut-back at a retaining
-    wall — ``classify/wall_cutback``, #1633 — names the same set as the
+    (Read here, below ``classify``, so the road cut-back
+    at a wall — ``classify/wall_cutback``, #1633 — names the same set as the
     road profile, ``airport/road_profile``, which re-exports it.)"""
     return tuple(family(law, "road_cross_section").roles) + \
         ("groundside_pavement", "parking_lot")

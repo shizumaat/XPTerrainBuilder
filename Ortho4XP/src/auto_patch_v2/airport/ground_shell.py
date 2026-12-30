@@ -82,7 +82,7 @@ from . import terrain_shaped as _ts
 from .file_verdict import FileVerdict
 
 __all__ = ["SEATED", "HIDDEN", "shape_of", "verdict", "placement_shells",
-           "off_the_shell", "hidden_by_pack", "airside_capped", "log_line"]
+           "off_the_shell", "hidden_by_pack", "airside_capped"]
 
 SEATED = "seated"
 HIDDEN = "hidden"
@@ -299,16 +299,3 @@ def _rim_cap(m: _tm.TerrainModel, px: np.ndarray, py: np.ndarray, pz: np.ndarray
         return None
     cap = float(min(caps))
     return cap if cap < m.z0 else None
-
-
-def log_line(icao: str, models: _t.Iterable[_tm.TerrainModel]) -> str:
-    """The build log's one line on the ground shells."""
-    shells = sorted({m.id: m for m in models if getattr(m, "ground", "")
-                     and not getattr(m, "fill", False)}.values(),
-                    key=lambda m: m.id)
-    if not shells:
-        return f"[{icao}] ground shells: none"
-    return f"[{icao}] ground shells: " + "; ".join(
-        f"{m.path} ({m.id}) {m.ground.upper()}: {m.fit_m:.0%} of its "
-        f"{m.area_m2:,.0f} m2 on the ground at its seat {m.z0:.2f} m"
-        for m in shells)

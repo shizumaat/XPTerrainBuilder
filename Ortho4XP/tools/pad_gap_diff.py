@@ -5,8 +5,7 @@ the 29g ruling cites).
 
     venv/bin/python tools/pad_gap_diff.py CAPTURE.pkl [--a 1.0] [--b LAW] [--json OUT]
 
-Over a capture's (``v2_solve_replay --capture``) or ``pack_stage_profile
---pickle``'s PARTITION, re-derive the clusters with THIS tree's code and
+Over the PARTITION of a capture taken while packs were partitioned, re-derive the clusters with THIS tree's code and
 mint the derived-pad outlines exactly as ``classify/evidence._pads`` does
 (``geom.cluster_outlines``: walled_only, ``cluster_pad_min_m2``, the welded
 deck shades, airside=None under ``pad_airside_clip``) at two values of

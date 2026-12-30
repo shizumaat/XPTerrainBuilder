@@ -31,6 +31,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
+from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
 from ..law import Law
@@ -115,9 +116,20 @@ def _rises(wa: _WalledApron, rec: _t.Any, dem: _t.Any, law: Law) -> bool:
     return float(rec.z0_est) + wa.door_y - float(np.nanmedian(z)) > split
 
 
+def _part_poly(part, to_xy):
+    polys = []
+    for rg in getattr(part, "rings", None) or ():
+        if len(rg) < 3:
+            continue
+        g = Polygon([to_xy(lon, lat) for lat, lon in rg])
+        g = g if g.is_valid else g.buffer(0.0)
+        if not g.is_empty:
+            polys.append(g)
+    return unary_union(polys) if polys else None
+
+
 def _group_parts(airport: _t.Any, recs: list) -> dict[int, list]:
     """``gid -> [(part, plan polygon)]`` over the partition's members."""
-    from .wall_sheets import _part_poly
     gid_of = {p: r.gid for r in recs for p in r.pids}
     to_xy = airport.frame.transformers()[0]
     out: dict[int, list] = {}

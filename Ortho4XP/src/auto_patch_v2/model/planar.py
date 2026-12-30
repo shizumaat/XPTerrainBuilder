@@ -102,8 +102,7 @@ def is_strip_ref(ref: object) -> bool:
     return str(ref).endswith(STRIP_SUFFIX)
 
 
-#: owner RULINGS 2026-11-10a (2) (#1950): a held pad's KERB over a lot at a
-#: retaining wall's foot is ``<pad>#kerb#strip`` (``planar/foot_kerb``) — a
+#: a storey shell's KERB (``planar/low_level``) is ``<pad>#kerb#strip`` — a
 #: bank face (:func:`is_bank_ref`) whose ``<pad>#kerb`` is no platform's
 KERB_SUFFIX = "#kerb"
 

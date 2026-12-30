@@ -65,7 +65,6 @@ import numpy as np
 
 from ..model.placement import TOL_DEG as _TOL_DEG
 from .cut_portal_seat import CUT_BRIDGE_PLATE, PORTAL_PLATE
-from .hung_wall_seat import WALL_TOP_PLATE
 
 __all__ = ["BodyClass", "Anchor", "Datum", "PadRing", "RimRing", "classify_body",
            "anchor_for", "roof_on_posts", "datum_of", "keep_off_row", "rim_of", "ring_of_part", "rim_anchor_point",
@@ -709,20 +708,11 @@ def datum_of(m: _t.Any, *, abutment_step_m: float = 0.0,
                      "split-level lower floor (#1909)")
     # an EDGE BRIDGE's top is flush with the airside it edges (owner RULINGS
     # 2026-10-27r; ``pipeline/rebake_inputs._edge_seat_plates``): its zero at
-    # its seat, ahead of the basin rim its trench draws.  A HUNG WEDGE
-    # WALL's top is flush the same way, at any sign of its top y (#2099 P5b)
-    if (plate_y is not None and getattr(m, "plate_kind", "") in ("edge", WALL_TOP_PLATE)
+    # its seat, ahead of the basin rim its trench draws
+    if (plate_y is not None and getattr(m, "plate_kind", "") == "edge"
             and getattr(m, "plate_stations", ())):
         return Datum(float(plate_y), tuple(m.plate_stations),
-                     "edge bridge (RULINGS 2026-10-27r)"
-                     if m.plate_kind == "edge" else "wall-top plate (#2099 P5b)")
-    # a RETAINING WALL's footing stands on the lowest ground beside it
-    # (RULINGS 2026-11-20m, replacing 16d's upper ground; #1934 R3;
-    # ``airport/retaining_seat``)
-    if (plate_y is not None and getattr(m, "plate_kind", "") == "retaining"
-            and getattr(m, "plate_stations", ())):
-        return Datum(float(plate_y), tuple(m.plate_stations),
-                     "retaining wall footing (RULINGS 2026-11-20m)")
+                     "edge bridge (RULINGS 2026-10-27r)")
     # a PORTAL IN A CUT stands its top on the cover beside the cut (#2120 R2
     # P2; ``airport/cut_portal_seat``): its foot goes where that puts it
     # ... and a BRIDGE OVER A PORTAL'S CUT its deck top at its cover-side

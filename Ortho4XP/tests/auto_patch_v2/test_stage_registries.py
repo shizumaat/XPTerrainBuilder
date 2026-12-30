@@ -60,8 +60,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     **{(_P + "constraints.cluster_pad", n): _UNCACHED
        for n in ("YIELDED", "REFERENCE", "DERIVED", "OFFSET_SPREAD",
                  "TOUCHING_STEPS")},
-    (_P + "planar.cluster", "WHY"): (
-        "spec §3: a diagnostic of its own stage; a hit prints 'served'"),
 }
 
 #: FOUND BY THIS CENSUS AND NOT IN THE SPEC'S §3 TABLE (issue #840 lane

@@ -44,7 +44,6 @@ from .placement_family import (FAMILY_CONTACTS_MAX, Family, _all_on_pavement,
                                _clusters, _contacts_of, _median,
                                cluster_plane, pad_plurality, parted_bodies,
                                union_area_m2)
-from .hung_wall_seat import WALL_TOP_PLATE
 from .open_frame_seat import UNIT_FREE_PLATES, WALLED_SRC, walled_unit_zero
 # §16g (3)/(11) THE UNIT CARRY AND THE UNIT'S CONTENTS live in
 # ``footprint_carry`` (issue #303: this file passed the 1,500-line split
@@ -366,9 +365,9 @@ def plan_units_and_connectors(plan: _t.Any, touch_m: float,
     for key, pids in sorted(bodies.items()):
         ui, mi, _gi = key
         kind = getattr(plan.units[ui].members[mi], "plate_kind", "")
-        if kind == WALL_TOP_PLATE or kind in UNIT_FREE_PLATES:
+        if kind in UNIT_FREE_PLATES:
             if counts is not None:
-                k = f"unit_members_left_{'wall_top' if kind == WALL_TOP_PLATE else kind}"
+                k = f"unit_members_left_{kind}"
                 counts[k] = counts.get(k, 0) + 1
             continue
         live = [parts_of[q] for q in pids

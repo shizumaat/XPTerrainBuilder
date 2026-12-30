@@ -58,23 +58,16 @@ may not import this layer) read that one value.
 """
 from __future__ import annotations
 
-import typing as _t
 
 import numpy as np
-from shapely.geometry import Polygon, box
-from shapely.ops import unary_union
+from shapely.geometry import Polygon
 
 from ..geom.place_matrix import OBJECT_METRES, place, xplane_m_per_deg
 
-__all__ = ["sunken_ramp_shades", "attach_sunken_ramps", "member_vertices", "SUNKEN"]
+__all__ = []
 
-#: the last derivation's report (per cluster: member, cells, area)
-SUNKEN: dict[str, _t.Any] = {}
 
 _MEMO: list = []
-
-#: how far, in cells, the accepted deck reaches to take its own walls
-_REACH_CELLS = 2
 
 
 def _law(law):
@@ -106,19 +99,6 @@ def _local_frame(to_xy, lat: float, lon: float):
     J = np.array([[(xe - x0) / 100.0, (xn - x0) / 100.0],
                   [(ye - y0) / 100.0, (yn - y0) / 100.0]])
     return x0, y0, J
-
-
-def _dem_many(dem, xs, ys) -> np.ndarray:
-    zm = getattr(dem, "z_many", None)
-    if zm is not None:
-        return np.asarray(zm(xs, ys), dtype=float)
-    return np.array([float(dem.z(float(a), float(b))) for a, b in zip(xs, ys)])
-
-
-def _box_xy(b, to_xy):
-    """A part's ``(lat0, lon0, lat1, lon1)`` box in the frame."""
-    (ax, ay), (bx, by) = to_xy(b[1], b[0]), to_xy(b[3], b[2])
-    return box(min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
 
 
 def _member_tris(m, origin, to_xy, cache=None):
@@ -210,143 +190,3 @@ def _components(ok, T, step):
                     stack.append((c, d))
         comps.append(cells)
     return comps
-
-
-def _cluster_shades(c, members, dem, to_xy, law_v, report, cache=None) -> list:
-    grid, climb, grade, band = law_v
-    outs = [q for q in (_poly(r, to_xy) for r in c.rings) if q is not None]
-    if not outs:
-        return []
-    outline = unary_union(outs)
-    x0, y0, x1, y1 = outline.bounds
-    xs = np.arange(x0 + 0.5 * grid, x1, grid)
-    ys = np.arange(y0 + 0.5 * grid, y1, grid)
-    if not len(xs) or not len(ys):
-        return []
-    import shapely
-    X, Y = np.meshgrid(xs, ys)
-    inside = shapely.contains_xy(outline, X, Y)
-    if not inside.any():
-        return []
-    G = np.full(X.shape, np.nan)
-    G[inside] = _dem_many(dem, X[inside], Y[inside])
-    D = float(np.nanmedian(G[inside]))
-    high = inside & (G > D + band)
-    if not high.any():
-        return []
-    high_poly = unary_union([box(X[a, b] - 0.5 * grid, Y[a, b] - 0.5 * grid,
-                                 X[a, b] + 0.5 * grid, Y[a, b] + 0.5 * grid)
-                             for a, b in zip(*np.nonzero(high))]
-                            ).buffer(grid, join_style=2)   # the outline's edge cells
-    got = []
-    for m, origin in members:
-        # cheap reject: no part of the member over the candidate ground
-        # cheap reject before the file is parsed: a ramp that sinks into
-        # the ground is AUTHORED to — some part of it over the candidate
-        # ground reaches under its own zero (SPJC's ramp walls run 8.76 m
-        # under it); a member with nothing under its zero there is not one
-        if not any(float(getattr(p, "base_y", -1e9)) < -band
-                   and (not getattr(p, "box", None)
-                        or high_poly.intersects(_box_xy(p.box, to_xy)))
-                   for p in m.parts):
-            continue
-        mfoot = unary_union([q for p in m.parts for r in (p.rings or ())
-                             for q in [_poly(r, to_xy)] if q is not None])
-        if mfoot.is_empty or not mfoot.intersects(box(*outline.bounds)):
-            continue
-        T = _top_surface(_member_tris(m, origin, to_xy, cache), xs, ys, high)
-        ok = high & ~np.isnan(T)
-        if not ok.any():
-            continue
-        for cells in _components(ok, T, grade * grid):
-            ii = np.array([a for a, _b in cells])
-            jj = np.array([b for _a, b in cells])
-            t, gz = T[ii, jj], G[ii, jj]
-            sunk = (D + t < gz - band) & (t >= -band)
-            over = D + t > gz + band
-            # a RAMP: under the ground at one end and over it further on,
-            # climbing, and coming down to its own zero (the ramp end's
-            # lip, 10-03e's landing band) — a roof's eave never does
-            if not (sunk.any() and over.any() and float(t.min()) <= band
-                    and float(t.max() - t.min()) >= climb):
-                continue
-            sq = unary_union([box(X[a, b] - 0.5 * grid, Y[a, b] - 0.5 * grid,
-                                  X[a, b] + 0.5 * grid, Y[a, b] + 0.5 * grid)
-                              for a, b in cells])
-            # the deck's own walls and parapets: a top-surface step breaks
-            # the chain at the deck's edge, so the accepted deck is widened
-            # by ``_REACH_CELLS`` cells and clipped to the member's
-            # footprint over the candidate ground (never the pad's other
-            # ground)
-            reach = _REACH_CELLS * grid
-            q = (sq.buffer(reach, join_style=2)
-                 .intersection(mfoot).intersection(high_poly))
-            q = q.buffer(0.5 * grid, join_style=2).buffer(
-                -0.5 * grid, join_style=2).intersection(mfoot)
-            if q.is_empty:
-                continue
-            got.append(q)
-            report.setdefault("ramps", []).append(
-                {"cluster": str(c.id), "member": str(m.resource),
-                 "cells": len(cells), "sunk_cells": int(sunk.sum()),
-                 "area_m2": round(q.area, 1), "datum_est": round(D, 2),
-                 "deepest_m": round(float((gz - D - t)[sunk].max()), 2)})
-    return got
-
-
-def sunken_ramp_shades(airport, law, to_xy, cache=None):
-    """The union (planar frame metres) of every sunken ramp's ground of
-    ``airport`` (module docstring), or None; memoised per airport."""
-    # keyed on what the derivation READS (an airport is ``replace``d
-    # between the mint and the census; its partition, clusters and DEM
-    # are the same objects)
-    key = tuple(getattr(airport, k, None) for k in ("partition", "clusters",
-                                                    "dem"))
-    for ap, val, rep in _MEMO:
-        if len(ap) == len(key) and all(a is b for a, b in zip(ap, key)):
-            SUNKEN.clear()
-            SUNKEN.update(rep)
-            return val
-    SUNKEN.clear()
-    val = None
-    lv = _law(law) if law is not None else (0.0, 0.0, 0.0, 0.0)
-    part = getattr(airport, "partition", None)
-    cl = getattr(airport, "clusters", None) or ()
-    dem = getattr(airport, "dem", None)
-    if lv[0] > 0.0 and part is not None and cl and dem is not None:
-        by_res: dict[tuple[str, str], list] = {}
-        for u in part.units:
-            for m in u.members:
-                org = getattr(m, "origin", None) or u.anchor
-                by_res.setdefault((str(u.id), str(m.resource)), []).append(
-                    (m, org))
-        polys: list = []
-        pad_min = float(law.tables.structures.placement.cluster_pad_min_m2)
-        for c in cl:
-            # only a cluster that MINTS a pad (``cluster_outlines`` rule 5:
-            # walled, over ``cluster_pad_min_m2``) has ground to give back
-            if (not getattr(c, "rings", ()) or not getattr(c, "walled", 1)
-                    or float(getattr(c, "area_m2", pad_min)) < pad_min):
-                continue
-            ms = [x for r in c.members
-                  for x in by_res.get((str(c.unit), str(r)), ())]
-            if ms:
-                polys.extend(_cluster_shades(c, ms, dem, to_xy, lv, SUNKEN, cache))
-        if polys:
-            val = unary_union(polys)
-            SUNKEN["area_m2"] = round(val.area, 1)
-    SUNKEN["count"] = len(SUNKEN.get("ramps", ()))
-    _MEMO.append((key, val, dict(SUNKEN)))
-    del _MEMO[:-2]
-    return val
-
-
-def attach_sunken_ramps(airport, law, cache=None):
-    """``airport`` with :attr:`Airport.sunken_ramps` derived — called once
-    where the clusters are attached (``pipeline/build``, the replay)."""
-    import dataclasses as _dc
-    frame = getattr(airport, "frame", None)
-    if frame is None or law is None:
-        return airport
-    return _dc.replace(airport, sunken_ramps=sunken_ramp_shades(
-        airport, law, frame.entry(), cache))

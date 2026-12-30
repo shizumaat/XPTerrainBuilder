@@ -73,7 +73,7 @@ from ..geom.place_matrix import place
 from .deck_carry import route_chains
 from .deck_signature import is_bridge_way
 
-__all__ = ["Witness", "route_of", "frame_witness", "axis_witness", "NO_ROUTE", "any_route",
+__all__ = ["Witness", "frame_witness", "NO_ROUTE", "any_route",
            "placed_faces", "up_faces", "SURFACE_SHARE", "ROOF_SHARE", "ROOF_UNDER_SHARE",
            "STUB_WIDTH_RATIO"]
 

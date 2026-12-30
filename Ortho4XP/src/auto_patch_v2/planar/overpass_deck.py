@@ -54,7 +54,7 @@ import dataclasses as _dc
 from shapely.geometry import LineString, Point
 from shapely.ops import unary_union
 
-__all__ = ["road_overpasses", "road_crossings"]
+__all__ = ["road_overpasses"]
 
 XY = tuple[float, float]
 

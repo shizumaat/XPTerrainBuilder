@@ -67,8 +67,7 @@ class StoreyShell:
     anchor_xy: tuple[float, float]
     #: THE BACK CUT ``T`` (at the block's level) and THE KERB ``R`` (the
     #: declared riser between it and the higher lot, spec A2 (3)), frame
-    #: polygons (empty: none), and the kerb's wall records in
-    #: ``planar/foot_kerb``'s shape (``ring``, ``upper`` -- the lot's side,
+    #: polygons (empty: none), and the kerb's wall records (``ring``, ``upper`` -- the lot's side,
     #: high -- ``height_m``)
     back_cut: _t.Any = None
     kerb: _t.Any = None

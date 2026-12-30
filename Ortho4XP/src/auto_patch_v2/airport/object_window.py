@@ -27,57 +27,16 @@ import functools
 import os
 import typing as _t
 
-import numpy as np
 
 from . import apt_dat as _apt
 from .apt_dat import airports_in
 from .object_pack import region_in
 
-__all__ = ["Window", "box_xy", "own_claim", "pack_apt_dat", "rivals",
-           "served_airports"]
+__all__ = ["own_claim", "pack_apt_dat",            "served_airports"]
 
 #: neighbours whose reference point is farther than this (deg) cannot reach
 #: this airport's extent and are not projected (a pre-filter only)
 _RIVAL_PREFILTER_DEG = 0.5
-
-
-class Window:
-    """``extent`` (this airport's grown extent, metres), ``own`` (its
-    region, the distance origin) and ``rivals`` ``((icao, region), ...)``
-    of the same pack."""
-
-    def __init__(self, icao: str, extent, own, rivals=()):
-        self.icao, self.extent, self.own = icao.upper(), extent, own
-        self.rivals = tuple(rivals)
-        self.n_outside = self.n_rival = 0
-
-    def admits(self, xy: _t.Sequence[tuple[float, float]],
-               also: _t.Sequence[bool] | None = None) -> np.ndarray:
-        """One bool per point: inside the extent (or flagged in ``also``)
-        and nearest this airport.  Counts the refusals on ``n_outside`` /
-        ``n_rival``."""
-        import shapely
-        if not len(xy):
-            return np.zeros(0, dtype=bool)
-        pts = np.asarray(xy, dtype=float)
-        if self.extent is None:
-            keep = np.ones(len(pts), dtype=bool) if also is None \
-                else np.asarray(also, dtype=bool).copy()
-        else:
-            keep = shapely.contains_xy(self.extent, pts[:, 0], pts[:, 1])
-            if also is not None:
-                keep |= np.asarray(also, dtype=bool)
-        self.n_outside += int((~keep).sum())
-        if self.rivals and keep.any() and self.own is not None:
-            idx = np.flatnonzero(keep)
-            geoms = shapely.points(pts[idx])
-            d_own = shapely.distance(self.own, geoms)
-            for icao, region in self.rivals:
-                d = shapely.distance(region, geoms)
-                lost = (d < d_own) | ((d == d_own) & (icao < self.icao))
-                keep[idx[lost]] = False
-            self.n_rival += int(len(idx) - keep[idx].sum())
-        return keep
 
 
 def box_xy(to_xy, lat0: float, lon0: float, r: float):
@@ -92,33 +51,6 @@ def pack_apt_dat(pack_root: str) -> str | None:
     """The pack's own apt.dat (``Earth nav data/apt.dat``), or ``None``."""
     p = os.path.join(pack_root, "Earth nav data", "apt.dat")
     return p if os.path.isfile(p) else None
-
-
-def rivals(apt_dat_path: str | None, icao: str, ref: tuple[float, float],
-           to_xy, extent) -> tuple:
-    """``((icao, region), ...)``: the OTHER airports of the pack's apt.dat
-    whose region reaches ``extent``, in this airport's ``to_xy`` frame."""
-    if not apt_dat_path or extent is None:
-        return ()
-    try:
-        st = os.stat(apt_dat_path)
-    except OSError:
-        return ()
-    out = []
-    lat0, lon0 = ref
-    for other, apt in _parsed(apt_dat_path, st.st_mtime_ns, st.st_size):
-        if other == icao.upper():
-            continue
-        try:
-            la, lo = apt.reference_point()
-        except ValueError:          # a block the reader cannot place (a
-            continue                # seaplane base: water runways, no datum)
-        if abs(la - lat0) > _RIVAL_PREFILTER_DEG or abs(lo - lon0) > _RIVAL_PREFILTER_DEG:
-            continue
-        region = region_in(apt, to_xy)
-        if region is not None and region.distance(extent) == 0.0:
-            out.append((other, region))
-    return tuple(sorted(out, key=lambda r: r[0]))
 
 
 def own_claim(apt_dat_path: str | None, ref: tuple[float, float], to_xy,

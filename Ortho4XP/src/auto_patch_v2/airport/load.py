@@ -20,7 +20,7 @@ from ..law import Law
 from ..law.reference_code import is_instrument, runway_code_number
 from ..law.tables import identity_dp, input_quantum_m
 from ..model.airport import (GAP_SHEET_PREFIX, Airport, Boundary, Building,
-                             DsfObject, FacadeRead, GroundRoute, LinearFeature, OsmWay, Pavement,
+                             FacadeRead, GroundRoute, LinearFeature, OsmWay, Pavement,
                              Runway, RunwayEnd, Startup, Surface, TaxiEdge,
                              TaxiNode)
 from ..model.frame import XY, Frame
@@ -45,20 +45,16 @@ from . import dsf as _dsf
 from .backup_state import pristine_dsf_path
 from . import facade as _facade
 from . import obj8 as _obj8
-from . import object_pack as _object_pack
 from . import neighbour_ground as _neighbour_ground
-from . import object_window as _window
-from . import object_pavement as _objpav
 from . import network_pages as _netpages
 from . import osm as _osm
 from . import osm_content as _osm_content
 from . import pack as _pack
-from . import riders as _riders
 
 _log = logging.getLogger(__name__)
 
 __all__ = ["Inputs", "LoadReport", "load", "load_with_report", "join_cifp",
-           "footprint_warning", "normalise_surface", "read_apt", "tiles_of"]
+           "normalise_surface", "read_apt", "tiles_of"]
 
 #: OSM tags that make a closed way a building footprint (v1
 #: ``_extract_osm_terminals`` / ``_is_building_evidence_tags``).
@@ -68,7 +64,7 @@ BUILDING_AEROWAY_TAGS = frozenset(("terminal", "hangar", "tower"))
 @_dc.dataclass(frozen=True)
 class Inputs:
     """Where the inputs live — all read-only.  ``apt_dat_path`` /
-    ``dsf_dump_path`` / ``footprint_cache_path`` override pack discovery
+    ``dsf_dump_path`` override pack discovery
     (fixtures); ``elevation_root`` may be ``""`` to skip the DEM (then
     ``Airport.dem`` is a sampler over nothing and the planar build
     refuses at I7)."""
@@ -84,7 +80,6 @@ class Inputs:
     #: a ``str`` is the ORIGIN tile's dump; a mapping ``{(lat, lon): path}``
     #: names one per tile (#1645: every tile the airport touches is read)
     dsf_dump_path: "str | _t.Mapping[tuple[int, int], str] | None" = None
-    footprint_cache_path: str | None = None
     #: ``"production"`` (03j: the core's composed tile DEM the mesh drapes
     #: on, ``dem_production.py``) or ``"authored"`` (the ``.hgt`` + inset
     #: sampler, fixtures and probes).
@@ -213,25 +208,6 @@ class LoadReport:
     #: because a Global Airports entry draws the airport (the Gateway
     #: offer's candidates, ``planar/deck_generated.GLOBAL_OFFER``)
     generated_offers: tuple[str, ...] = ()
-    #: §42 (3) (RULINGS 2026-09-13cv): the pack's DRAPED OBJ8 ground
-    #: polygons admitted as source polygons — bodies, m2, per resource,
-    #: and every draped resource refused with its reason
-    object_pavements: _objpav.ObjectPavementReport = _dc.field(
-        default_factory=_objpav.ObjectPavementReport)
-    footprint_cache_path: str | None = None
-    #: the pack DSFs whose objects this load read while their footprint
-    #: sidecar was not on disk (:func:`footprint_warning`)
-    footprints_missing: tuple[str, ...] = ()
-    unresolved_objects: int = 0
-    objects_resolved: int = 0
-    #: #1653: ``.obj`` / ``.agp`` placements of the dump outside the
-    #: airport's own extent, and those inside it nearer another airport
-    #: of the same pack (``object_window``) — neither is read
-    objects_outside_extent: int = 0
-    objects_nearer_other_airport: int = 0
-    #: placements whose geometry was read from ``<obj>.anchor_bak`` — the
-    #: pack's AUTHORED state, restored for the read (RULINGS 04f-1)
-    objects_restored_for_read: int = 0
     library_index_path: str | None = None
     osm_sources: tuple[str, ...] = ()
     #: ``osm.feed_witness`` of the feeds this load could read — the patch
@@ -307,22 +283,6 @@ def normalise_surface(code: int) -> Surface:
 def load(icao: str, inputs: Inputs, law: Law | None = None) -> Airport:
     """The airport, loaded once."""
     return load_with_report(icao, inputs, law)[0]
-
-
-def footprint_warning(rep: LoadReport) -> "str | None":
-    """The line of a load that read a pack's objects and found no footprint
-    sidecar for them, else ``None``.  ``engine_v2.fresh_object_footprints``
-    writes it before every load; it writes none for a pack no object of which
-    stands as a building, so the file's absence alone is said, not refused
-    (``tools/v2_solve_replay.py`` tells the two apart).  MEASURED KPHX: a
-    capture on an empty cache folder kept 16 of 279 buildings in silence."""
-    n = len(rep.footprints_missing)
-    if not n:
-        return None
-    return (f"WARNING: no building-footprint file for {n} scenery pack tile(s) ("
-            + ", ".join(os.path.basename(p) for p in rep.footprints_missing)
-            + "): either none of the pack's objects is a building, or the file is lost "
-              "and their buildings get no pad")
 
 
 def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
@@ -559,8 +519,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         if _line:
             print(_line)
 
-    # ── DSF: facades, object footprints, placements ────────────────
-    dsf_objects: list[DsfObject] = []
+    # ── DSF: facades, pavement pages ────────────────
     # THE READ FRAME (RULINGS 2026-09-11m): the PRISTINE DSF — the
     # ``.dsf.anchor_bak`` the object stage moved aside, else the live
     # file.  A plan derived from a WRITTEN DSF names the bodies the last
@@ -586,8 +545,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
     rep.dsf_dump_paths = tuple((t, dp) for t, _m, dp, _p in reads if dp)
     # the pristine dumps by the DSF names the authored-ground file uses
     texts: dict[str, str] = {}
-    from_models = ground is None and bool(sel.root) \
-        and law.tables.structures.placement.ground_from_models
+    from_models = ground is None and bool(sel.root)
     for _t1, _m, dp, _pp in reads if ground is not None or from_models else ():
         if dp and os.path.isfile(dp):
             with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
@@ -600,7 +558,6 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         for _line in (_authored.log_line(icao, ground),
                       *(f"[authored-ground] {icao}: WARNING {w}" for w in _warn)):
             print(_line)
-    n_fac = n_obj = n_agp = n_lot = 0
     # THE ADMISSION GATE (RULINGS 2026-09-06a): the tile DSF carries EVERY
     # airport's pavement pages; a page is this airport's only within
     # ``identity.dsf_pavement_admission_m`` of its own apt.dat extent.
@@ -620,160 +577,22 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
             if inputs.mod_cache_root and inputs.xplane_root else ""
         index = _obj8.read_library_index(lib_path)
         rep.library_index_path = lib_path if index is not None else None
-    place_at = frame.placer(to_xy)
     polys = _DsfPolygons(to_xy, own_extent)
-    dumps = []                  # (mark, dump) of every tile with objects
     for _t1, mark, dp, pp in reads:
         if split and _is(pp):
             polys.read(pp, sel.pages_root, index, pages=True, rest=False, mark=mark)
         if _is(dp):
-            got = polys.read(dp, sel.root, index, pages=not split,
-                             rest=ground is None or not ground.stated,
-                             mark=mark)
-            if ground is None:
-                dumps.append((mark, got))
+            polys.read(dp, sel.root, index, pages=not split,
+                       rest=ground is None or not ground.stated, mark=mark)
     buildings.extend(polys.buildings)
     dsf_pavements, pol_sheets = polys.pavements, polys.sheets
-    n_fac, n_lot, n_far = polys.n_fac, polys.n_lot, polys.n_far
-    window = None
-    for mark, dump in dumps:
-        # #1653: the placements inside the airport's OWN extent (the
-        # pages' admission extent), each given to the nearest airport of
-        # its pack — never a degree box about the reference point
-        placed = [(i, pl) for i, pl in enumerate(dump.placements)
-                  if pl.def_path.lower().endswith((".obj", ".agp"))]
-        # beta 5 (#1653): the old ``radius_deg`` box is KEPT beside the
-        # extent, so nothing a build read before is dropped; the rival-
-        # airport guard that would retire it is filed after beta 5
-        r = inputs.radius_deg
-        in_box = [abs(pl.lat - lat0) <= r and abs(pl.lon - lon0) <= r
-                  for _i, pl in placed]
-        if window is None:
-            box_xy = _window.box_xy(to_xy, lat0, lon0, r)
-            reach = box_xy if own_extent is None else own_extent.union(box_xy)
-            window = _window.Window(
-                icao, own_extent, _object_pack.region_in(apt, to_xy),
-                _window.rivals(_window.pack_apt_dat(sel.root) if sel.custom else None,
-                               icao, (lat0, lon0), to_xy, reach))
-        admitted = window.admits([to_xy(pl.lon, pl.lat) for _i, pl in placed],
-                                 also=in_box)
-        rep.objects_outside_extent = window.n_outside
-        rep.objects_nearer_other_airport = window.n_rival
-        for (i, pl), ok in zip(placed, admitted, strict=True):
-            if not ok:
-                continue
-            resolved = _obj8.resolve_resource(pl.def_path, sel.root, index)
-            if resolved is None:
-                rep.unresolved_objects += 1
-            else:
-                rep.objects_resolved += 1
-                if law.tables.structures.rebake.restore_before_read:
-                    # RESTORE BEFORE READ (04f-1): the authored file, never
-                    # a previous bake — ``airport/pack.py``
-                    resolved, restored = _pack.authored_source(resolved,
-                                                               sel.root)
-                    if restored:
-                        rep.objects_restored_for_read += 1
-            # the AGL offset, or the MSL elevation (``kind`` says which;
-            # the tunnel-object floor law reads an MSL seat as absolute)
-            agl = float(pl.elevation) if pl.kind in ("OBJECT_AGL", "OBJECT_MSL") \
-                and pl.elevation is not None else 0.0
-            # hardness / deck top / below-grade solids are read by the
-            # structure pass from ``resolved_path`` (``airport/obj8.py``)
-            dsf_objects.append(DsfObject(
-                _dsf.on_tile(f"dsf:obj{i}", mark), pl.def_path, place_at(pl.lon, pl.lat),
-                pl.heading_deg, None, False, None, agl, resolved, pl.kind))
-            # ── .agp point-placed HANGARS are buildings (issue #263) ──
-            # v1 ``dsf_reader.read_dsf_buildings``'s second source
-            # (``AGP_BUILDINGS``, user 2026-06-17): a stock-library hangar
-            # ``.agp`` is ONE placement whose footprint is the file's own
-            # TILE / CROP_POLY about its ANCHOR_PT.  v2 read every ``.agp``
-            # as a RIDER (spec §1 (1): "a placement the plan holds no
-            # geometry for") and never as a footprint, so CYXY's
-            # ``Med_Blue_Hangar.agp`` (``hangar_40x26_3_lb.agp``, 46 x 26 m)
-            # got no pad.  Admitted like the ``.fac`` hangars: by def path
-            # (``dsf.agp_building_role``), source ``dsf:agp:hangar``,
-            # ``[buildings] sources`` gates it in ``classify/evidence``.
-            _agp_role = _dsf.agp_building_role(pl.def_path)
-            if _agp_role is not None and resolved is not None:
-                _agp_ring = _riders.agp_footprint_xy(
-                    resolved, dsf_objects[-1].xy, pl.heading_deg)
-                if _agp_ring is not None and len(_agp_ring) >= 3:
-                    buildings.append(Building(
-                        _dsf.on_tile(f"dsf:agp{i}", mark), _agp_ring, (), f"dsf:agp:{_agp_role}",
-                        None, None, dsf_objects[-1]))
-                    n_agp += 1
-    rep.buildings_by_source["dsf:agp"] = n_agp
     rep.dsf_pavements = len(dsf_pavements)
-    rep.dsf_pavements_far = n_far
-    # issue #713: the sidecar the pack refresh writes for the PRISTINE DSF
-    # (``engine_v2.fresh_object_footprints``) — named, as v1 names it, by
-    # that file's stem: ``+30+031`` before the object stage first writes
-    # the pack, ``+30+031.dsf`` (the ``.anchor_bak``'s) after
-    # (#1645: one sidecar per tile DSF read, the origin's first)
-    for t, mark, dp, _pp in reads if ground is None else ():
-        pack_dsf = pristine_dsf_path(_dsf.dsf_path_in_pack(sel.root, *t))
-        cache_path = (inputs.footprint_cache_path if mark is None else None) or (
-            os.path.join(_dsf.mod_cache_dir(inputs.mod_cache_root, sel.name),
-                         _dsf.footprint_cache_name(pack_dsf))
-            if inputs.mod_cache_root else None)
-        if not (cache_path and os.path.isfile(cache_path)):
-            if _is(dp):
-                rep.footprints_missing += (pack_dsf,)
-            continue
-        rep.footprint_cache_path = rep.footprint_cache_path or cache_path
-        for i, (ring, kind) in enumerate(_dsf.read_footprint_cache(cache_path)):
-            buildings.append(Building(_dsf.on_tile(f"dsf:object{i}", mark),
-                                      _ring(ring, to_xy), (),
-                                      f"dsf:object:{kind}", None, None))
-            n_obj += 1
-    rep.buildings_by_source["dsf:fac"] = n_fac
-    rep.buildings_by_source["dsf:lot"] = n_lot
-    rep.buildings_by_source["dsf:object"] = n_obj
-
-    # ── §42 OBJECT-BASED PAVEMENT (RULINGS 2026-09-13cv) ───────────────
-    # The pack's DRAPED OBJ8 ground polygons, per disjoint body, as source
-    # polygons beside the ``.pol`` pages: ``airport/object_pavement.py``
-    # holds the identification law and the measurement behind it.  They
-    # are read AFTER the object footprints because the pads win where the
-    # two overlap (§42 (1)), and admitted with a ``dsf:`` id so classify's
-    # draped-page gates (``classify/evidence._dsf_pavements``: inside the
-    # boundary buffer, the apt.dat overlay drop, the area floor) judge
-    # them exactly as they judge a ``.pol`` page — §42 (2): no privileged
-    # role, and where a body meets a mapped page the mapped page's
-    # evidence governs.
-    pads = [b for b in buildings if b.source.startswith("dsf:object")]
-    pad_union = None
-    if pads:
-        from shapely.ops import unary_union as _uu
-        parts = [_shape_of(b.outer) for b in pads if len(b.outer) >= 3]
-        pad_union = _uu(parts) if parts else None
-    op_bodies, rep.object_pavements = _objpav.read_object_pavements(
-        [_objpav.Placement(o.id, o.path, o.resolved_path or "", o.xy,
-                           o.heading_deg)
-         for o in dsf_objects if o.resolved_path],
-        law, pad_union)
-    # 04o (a): a GAP SHEET's bodies never join the sources; the others keep
-    # the numbering they had (a gap body takes no ``objpav`` index)
-    gap_sheets: list[Pavement] = []
-    k = 0
-    for body in op_bodies:
-        if body.gap_only:
-            pid, into = f"{GAP_SHEET_PREFIX}{len(gap_sheets)}", gap_sheets
-        else:
-            pid = (f"{_objpav.HARD_PLANE_PREFIX}{k}" if body.hard_plane
-                   else f"dsf:objpav{k}")
-            into, k = dsf_pavements, k + 1
-        into.append(Pavement(
-            pid, normalise_surface(_dsf.pavement_surface_code(body.resource)),
-            tuple((float(x), float(y)) for x, y in body.polygon.exterior.coords[:-1]),
-            tuple(tuple((float(x), float(y)) for x, y in r.coords[:-1])
-                  for r in body.polygon.interiors),
-            body.resource))
-    # §60: the ``.pol`` sheets follow the object sheets, in dump order
-    for sheet in pol_sheets:
-        gap_sheets.append(_dc.replace(
-            sheet, id=f"{GAP_SHEET_PREFIX}{len(gap_sheets)}"))
+    rep.dsf_pavements_far = polys.n_far
+    rep.buildings_by_source["dsf:fac"] = polys.n_fac
+    rep.buildings_by_source["dsf:lot"] = polys.n_lot
+    # §60: the ``.pol`` sheets, in dump order
+    gap_sheets = [_dc.replace(sheet, id=f"{GAP_SHEET_PREFIX}{i}")
+                  for i, sheet in enumerate(pol_sheets)]
     rep.dsf_gap_sheets = len(pol_sheets)
     rep.dsf_gap_sheet_m2 = float(sum(_sheet_area(s) for s in pol_sheets))
     pavements = pavements + tuple(dsf_pavements)
@@ -815,10 +634,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
     # sheets (``airport/network_pages.py``)
     # sheets, and (RULINGS 2026-10-30e, #2215) a page that alone holds a
     # taxiway no source holds is one too
-    n_pol = len(pol_sheets)
-    pol_part = tuple(gap_sheets[len(gap_sheets) - n_pol:]) if n_pol else ()
     netdec, net_pages = _netpages.decide(
-        pavements, pol_part, taxi_nodes, taxi_edges,
+        pavements, tuple(gap_sheets), taxi_nodes, taxi_edges,
         float(law.tables.structures.load.network_pages_share_max),
         [_shape_of(r.slab_corners) for r in runways],
         float(law.tables.structures.load.network_page_unheld_min_m),
@@ -829,9 +646,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         pavements = pavements + net_pages
         taken = set(netdec.ids) | set(netdec.photos)
         gap_sheets = [g for g in gap_sheets if g.id not in taken]
-        kept = [g for g in pol_part if g.id not in taken]
-        rep.dsf_gap_sheets = len(kept)
-        rep.dsf_gap_sheet_m2 = float(sum(_sheet_area(s) for s in kept))
+        rep.dsf_gap_sheets = len(gap_sheets)
+        rep.dsf_gap_sheet_m2 = float(sum(_sheet_area(s) for s in gap_sheets))
 
     # ── DEM ────────────────────────────────────────────────────────
     if inputs.elevation_root and inputs.dem_frame == "production":
@@ -895,7 +711,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         icao, apt.name, frame, apt.elevation_ft * _apt.FT_TO_M,
         tuple(runways), pavements, lines, taxi_nodes, taxi_edges, routes,
         boundaries, startups, tuple(osm_ways), tuple(buildings),
-        tuple(dsf_objects), pack, dem, law.ruleset_key,
+        (), pack, dem, law.ruleset_key,
         gap_sheets=tuple(gap_sheets), edge_lines=tuple(polys.edge_lines),
         authored_ground=ground, role_overrides=tuple((i, "service_road") for i in ramps))
     airport = _dc.replace(airport, neighbours=_neighbour_ground.neighbour_grounds(

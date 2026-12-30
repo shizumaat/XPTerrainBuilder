@@ -6,9 +6,7 @@ F1  a body of a frame read at its airside floor touches ground only on one
 F3  the frame's lower level is its own plan (no unwitnessed extension).
 F5  no lower level under the frame's concourse.
 W1  a wall terrace pairs a LOT vertex with the nearest pad on its own side:
-    never a road vertex, never across a wall, never a strip / collar, never
-    an upper pad.
-W3  a retaining wall's footprint -- a deck block's cover too -- is no level.
+    never a road vertex, never across a wall, never a strip / collar.
 """
 from __future__ import annotations
 
@@ -16,7 +14,7 @@ import types
 
 import pytest
 from auto_patch_v2.geom import foot_planes as AF
-from shapely.geometry import LineString, box
+from shapely.geometry import box
 
 # ── F1: which feet touch ground ─────────────────────────────────────────
 
@@ -67,11 +65,6 @@ def _pm(verts, faces):
     return types.SimpleNamespace(vertices=V, faces=F, ring_vertices=lambda r: list(r))
 
 
-def _wall(poly, upper=None, lower=None):
-    from auto_patch_v2.airport.road_ramp import WallPiece
-    return WallPiece(poly, 5.0, "w.obj#comp0", True, upper_face=upper, lower_face=lower)
-
-
 def test_a_road_vertex_never_pairs():
     from auto_patch_v2.airport import road_ramp as RR
     pm = _pm({1: ((0.0, 0.0), (10,)), 2: ((5.0, 0.0), (11,))},
@@ -80,11 +73,9 @@ def test_a_road_vertex_never_pairs():
     assert not RR._on_road(pm, 2, frozenset({"service_road"}))
 
 
-def test_the_lot_pairs_its_own_side_never_a_collar_an_upper_pad_or_across_a_wall():
+def test_the_lot_pairs_its_own_side_never_a_collar_or_across_a_wall():
     from auto_patch_v2.airport import road_ramp as RR
     wall = box(10.0, -50.0, 12.0, 50.0)                      # the lot west, pads east
-    w = _wall(wall, upper=LineString([(12.0, -50), (12.0, 50)]),
-              lower=LineString([(10.0, -50), (10.0, 50)]))
     verts = {1: ((0.0, 0.0), ()),
              2: ((-5.0, 0.0), ()), 3: ((-5.0, 8.0), ()),        # collar, west
              4: ((-20.0, 0.0), ()), 5: ((-20.0, 8.0), ()),      # the lot's building, west
@@ -93,23 +84,15 @@ def test_the_lot_pairs_its_own_side_never_a_collar_an_upper_pad_or_across_a_wall
              21: ("b2", "building", (4, 5)),
              22: ("b3", "building", (6, 7))}
     pm = _pm(verts, faces)
-    pad_f = {20: box(-6, 0, -5, 8), 21: box(-21, 0, -20, 8), 22: box(20, 0, 21, 8)}
     tree_polys = [wall]
     from shapely.strtree import STRtree
     tree = STRtree(tree_polys)
     # nearest first: the collar, the pad across the wall, then the lot's own
-    got = RR._same_side_pad(pm, 1, [20, 22, 21], pad_f, w, tree, tree_polys)
+    got = RR._same_side_pad(pm, 1, [20, 22, 21], tree, tree_polys)
     assert got == 4
-    # across the wall only (no faces read): refused, never paired
-    w0 = _wall(wall)
-    assert RR._same_side_pad(pm, 1, [22], pad_f, w0, tree, tree_polys) is None
-    # an UPPER pad on the lot's side of the line still is the wall's upper one
-    up = _wall(wall, upper=LineString([(-21.0, -50), (-21.0, 50)]),
-               lower=LineString([(10.0, -50), (10.0, 50)]))
-    assert RR._same_side_pad(pm, 1, [21], pad_f, up, tree, tree_polys) is None
+    # across the wall only: refused, never paired
+    assert RR._same_side_pad(pm, 1, [22], tree, tree_polys) is None
 
-
-# ── F3 / F5 / W3: the frame's lower level ───────────────────────────────
 
 @pytest.fixture(scope="module")
 def law():
@@ -138,23 +121,3 @@ def test_a_pad_never_fronts_an_apron_across_a_wall(law):
     lot2 = _fid(pm2, "lotG")
     pm2.faces[lot2] = dc.replace(pm2.faces[lot2], role="graded_strip")
     assert pad_fronting.facing(pm2, law) != {}          # bare ground: faced
-
-
-def test_a_pad_never_fronts_an_apron_across_a_walls_cover(law):
-    """2120-WF3 W-A: a plate-capped block's COVER is no fill face, yet it is
-    the wall's plan -- a pad never fronts an apron across it
-    (``Airport.wall_shade``; MEASURED KATL K1 replay: ``building40`` took
-    ``pav4``'s 300.81 m across ``katl126_wall``'s cover, 10.7 m over its
-    own ground)."""
-    import dataclasses as dc
-    from types import SimpleNamespace as NS
-
-    from auto_patch_v2.constraints import pad_fronting
-    from auto_patch_v2.planar.index import face_polygon
-    from test_hecaroad_fronting import _built, _cells, _fid
-    pm, _a = _built(law, _cells(blocker=True))
-    lot = _fid(pm, "lotG")
-    pm.faces[lot] = dc.replace(pm.faces[lot], role="graded_strip")
-    assert pad_fronting.facing(pm, law) != {}                      # bare ground: faced
-    cover = face_polygon(pm, lot)
-    assert pad_fronting.facing(pm, law, NS(wall_shade=cover)) == {}

@@ -267,10 +267,3 @@ def test_complexity_guard_20000_points():
     assert len(edges) == len(pts) - 1
     assert feet_graph.fallback_count() == before
     assert wall < 30.0, f"{wall:.1f}s for n=20000"
-
-
-def test_group_report_carries_mst_fallback():
-    from auto_patch_v2.planar import group as group_mod
-    src = pathlib.Path(group_mod.__file__).read_text(encoding="utf-8")
-    assert '"mst_fallback"' in src
-    assert "pairs=_pairs_fast" in src

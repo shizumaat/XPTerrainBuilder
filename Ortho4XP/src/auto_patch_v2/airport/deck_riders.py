@@ -40,7 +40,7 @@ from .bridge_family import CONTACT_M, DeckPrint
 from .placement_family import DECK_VERDICTS
 
 __all__ = ["FAMILY_KIND", "FrameDatums", "end_tops", "riding_frames", "objects_ride",
-           "frame_datum", "with_end_tops"]
+           "with_end_tops"]
 
 #: ``Member.deck_kind`` of a member of an accepted deck family that has no
 #: plate of its own (``deck_signature._apply``)

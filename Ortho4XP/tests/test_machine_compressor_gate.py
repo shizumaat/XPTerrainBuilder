@@ -162,7 +162,6 @@ ENTRY_POINTS = {
     "tools/v2_rebake_replay.py": ("admit",),
     "tools/end_area_census.py": ("admit_process",),
     "tools/terrain_model_census.py": ("admit_process",),
-    "tools/pack_stage_profile.py": ("admit",),
     "tools/profile_tile_build.py": ("step", "claim_lane_memory"),
     "tools/run_tile_mesh_only.py": ("step", "claim_lane_memory"),
     "tests/conftest.py": ("_admit_suite_workers",),

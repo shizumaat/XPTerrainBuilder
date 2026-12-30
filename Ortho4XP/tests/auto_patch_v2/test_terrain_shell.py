@@ -126,4 +126,3 @@ def test_placement_models_marks_the_small_shell(tmp_path):
     assert found["dsf:obj8"].small and found["dsf:obj8"].datum is None
     m = found["dsf:obj7"]
     assert m.small and m.fill and m.datum == 2.0 and m.z0 == pytest.approx(2.0)
-    assert "its author's datum, a small shell" in TM.log_line("TEST", found.values())

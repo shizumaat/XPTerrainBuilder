@@ -60,7 +60,7 @@ import typing as _t
 import numpy as np
 
 __all__ = ["pid_p", "self_placed", "member_zeros", "GroupFrames", "frames_of",
-           "cluster_lifts", "step_lines"]
+           "cluster_lifts"]
 
 
 def _dem_at(airport: _t.Any, lat: float, lon: float) -> "float | None":
@@ -134,8 +134,6 @@ def member_zeros(units: _t.Sequence[_t.Any]) -> dict[int, tuple[float, float, bo
             for p in m.parts:
                 out[int(p.pid)] = z
     return out
-
-
 
 
 def _msl_of(airport: _t.Any) -> dict[str, float]:
@@ -456,23 +454,6 @@ def _lands(qs: _t.Sequence[int], node: _t.Mapping[int, tuple], where: _t.Mapping
     for k, by in big.items():
         out[k] = float(msl[max(by, key=lambda i: (by[i], i))])
     return out
-
-
-def step_lines(icao: str, frames: "GroupFrames | None") -> list[str]:
-    """The build log's lines on the group steps (RULINGS 2026-12-17a (2)
-    as amended: every pair the files decided, with its rule; every pair
-    the ground picked or was asked to, with the files' step, its want and
-    margin; every pair nothing decided, LISTED), one per group with any."""
-    if frames is None:
-        return []
-    by: dict[int, list] = collections.defaultdict(list)
-    for (g, k), (s, rule, pick) in sorted(frames.steps.items(), key=str):
-        why = ("" if pick is None else
-               f" (files {pick[0]:+.2f} want {pick[2]:+.2f} margin {pick[3]:.2f})")
-        by[g].append(f"{k[0]} {k[1]} {rule} {s:+.2f}{why}")
-    return [f"[{icao}] [groups] g{g} root pid {frames.root.get(g)}: steps "
-            + "; ".join(v[:12]) + (f" (+{len(v) - 12} more)" if len(v) > 12 else "")
-            for g, v in sorted(by.items())]
 
 
 def cluster_lifts(qs: _t.Sequence[int], area: _t.Mapping[int, float],

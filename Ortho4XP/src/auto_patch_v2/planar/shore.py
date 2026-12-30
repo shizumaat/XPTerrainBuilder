@@ -8,14 +8,13 @@ the coastline and every zone part that REACHES the water has a CONTACT — the
 stretch of its boundary standing on the water line.  That contact is what
 is decided, here, once (:func:`shore_verdict`).
 
-HOW, by precedence — the first witness that speaks decides:
+HOW, by precedence — the first witness that speaks decides
+(the numbers are RULINGS 29a's; its (2), a pack wall along the shore, is read
+no more: the authored ground states the pack's walls):
 
 1. DECLARED — an OSM ``man_made=quay/pier/breakwater/seawall/groyne/dyke/
    embankment``, ``barrier=wall/retaining_wall/seawall``, ``wall=seawall/
    retaining_wall`` or ``landuse=reclaimed`` way on the contact → WALL.
-2. PACK WALL — a wall-class pack object (``classify/retaining_wall``'s one
-   classifier: thin, >= 2 m tall, >= 10 m long) along the shore within one
-   identity spacing of the contact → WALL, at the object's height.
 3. PAVEMENT — the contact lies within the lip of the pavement: the pavement
    edge IS the coastline and there is no land to slope on → WALL.
 4. TERRAIN PROFILE — the DEM across the last ``shore_profile_run_m`` (10 m)
@@ -48,7 +47,6 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import math
-import typing as _t
 
 import numpy as np
 import shapely
@@ -59,8 +57,8 @@ from ..law.tables import snap_margin_m
 from ..airport.dem import dem_z_many
 from ..geom.water_level import water_level_beside
 
-__all__ = ["SHORE_WALL_TAGS", "SHORE_WITNESSES", "ShoreVerdict", "PackWall",
-           "shore_declarations", "pack_shore_walls", "shore_contact",
+__all__ = ["SHORE_WALL_TAGS", "SHORE_WITNESSES", "ShoreVerdict",
+           "shore_declarations", "shore_contact",
            "shore_profile", "shore_verdict", "BUILT_SHORE_SPILL"]
 
 _MITRE = dict(join_style="mitre", mitre_limit=2.0)
@@ -76,7 +74,7 @@ SHORE_WALL_TAGS: dict[str, frozenset] = {
 }
 
 #: The witnesses, in precedence order (29a (1)–(5)).
-SHORE_WITNESSES = ("declared", "pack_wall", "pavement", "profile", "default")
+SHORE_WITNESSES = ("declared", "pavement", "profile", "default")
 
 #: §37 (11) (7): the share of a zone part's coastline contact that may lie
 #: beyond the lip while the part still reads "the pavement edge IS the
@@ -115,15 +113,6 @@ class ShoreVerdict:
         return self.witness == "default"
 
 
-@_dc.dataclass(frozen=True)
-class PackWall:
-    """One footprint piece of a wall-class pack component (frame xy)."""
-
-    poly: Polygon
-    height_m: float
-    resource: str
-
-
 def shore_declarations(osm_ways=()) -> tuple:
     """29a (1): the frame geometry of every loaded OSM way that DECLARES a
     built shore (:data:`SHORE_WALL_TAGS`) — a line, or a polygon for a
@@ -147,21 +136,6 @@ def shore_declarations(osm_ways=()) -> tuple:
                 continue
         out.append(LineString(pts))
     return tuple(out)
-
-
-def pack_shore_walls(airport, cfg=None) -> tuple[PackWall, ...]:
-    """29a (2): every piece of every WALL-CLASS pack component — the one
-    classifier ``classify/retaining_wall.wall_class_components`` (the §47
-    addendum's retaining wall), read here against the shore instead of a
-    road edge.  ``cfg`` is ``classify/rules.toml``'s ``[service]``."""
-    if getattr(airport, "partition", None) is None:
-        return ()
-    from ..classify.retaining_wall import wall_class_components
-    if cfg is None:
-        from ..classify.rules import load_rules
-        cfg = load_rules().service
-    return tuple(PackWall(g, c.height_m, c.resource)
-                 for c in wall_class_components(airport, cfg) for g in c.pieces)
 
 
 def shore_contact(part, water, law: Law):
@@ -249,15 +223,13 @@ def shore_profile(contact, water, dem, law: Law):
 
 
 def shore_verdict(contact, *, pavement, water, law: Law, declared=(),
-                  pack_walls: _t.Sequence[PackWall] = (), dem=None
-                  ) -> ShoreVerdict:
+                  dem=None) -> ShoreVerdict:
     """THE SHORE DECISION for one contact (module docstring, 29a (1)–(5)).
 
     ``contact`` the zone part's boundary on the water line
     (:func:`shore_contact`); ``pavement`` the pavement union the zone
     serves; ``water`` the shore region (``planar/zones.shore_region``);
-    ``declared`` :func:`shore_declarations`; ``pack_walls``
-    :func:`pack_shore_walls`; ``dem`` the airport's DEM sampler."""
+    ``declared`` :func:`shore_declarations`; ``dem`` the airport's DEM sampler."""
     L = float(contact.length) if contact is not None else 0.0
     at = None
     if contact is not None and L > 0.0:
@@ -274,12 +246,6 @@ def shore_verdict(contact, *, pavement, water, law: Law, declared=(),
     for g in declared or ():
         if g.distance(contact) <= lip:
             return ShoreVerdict("quay", "declared", None, L, at)
-    # (2) A PACK WALL along the shore, within one identity spacing
-    spacing = float(law.tables.emit.identity.min_distinct_spacing_m)
-    walls = [w for w in pack_walls or () if w.poly.distance(contact) <= spacing]
-    if walls:
-        return ShoreVerdict("quay", "pack_wall",
-                            max(w.height_m for w in walls), L, at)
     # (3) THE PAVEMENT EDGE ON THE COASTLINE, within the lip
     if pavement is not None and not pavement.is_empty:
         far = contact.difference(pavement.buffer(lip + tol, **_MITRE)).length

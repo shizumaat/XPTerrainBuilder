@@ -443,36 +443,26 @@ def _overlay(a, b, op: str, grid: float):
                                     shapely.set_precision(b, g), grid_size=g)
 
 
-def plan_up(P, air, lots, rise: float, law, grid: float, others=None, floor=None
+def plan_up(P, air, lots, rise: float, law, grid: float, others=None
             ) -> "tuple[_t.Any, _t.Any, _t.Any, dict] | None":
     """``(high, upper, strip, record)`` for one held pad ``P`` touching the
     storey lots ``lots`` (one geometry) whose storey stands ``rise`` above
-    the pad's floor (module docstring), or ``None``.  ``floor``: the unit's
-    airside floor where its pack draws the RETAINING WALL
-    (``planar/upper_level``): the level runs straight to the wall, a riser
-    off the floor, no frontage's width off the airside beside it."""
+    the pad's floor (module docstring), or ``None``."""
     from ..law.tables import design as design_law
     near = float(design_law(law).pad_frontage_m)
     pmin = float(law.tables.structures.building_pad.min_area_m2)
     w = max(float(law.tables.emit.identity.min_distinct_spacing_m), 2.0 * float(grid))
     U = P.intersection(lots.buffer(near, join_style=2))
-    U = U.difference(air.buffer(near + w, join_style=2) if floor is None else
-                     unary_union([air, floor]).buffer(w, join_style=2))
+    U = U.difference(air.buffer(near + w, join_style=2))
     if others is not None and not others.is_empty:
         U = U.difference(others.buffer(w, join_style=2))
     # a piece the riser could not stand beside is no level
     keep = [q for q in nonempty_polygon_parts(U) if q.area >= near * 2.0 * w]
-    if not keep and floor is None:
+    if not keep:
         return None
     U = unary_union(keep)
     S = P.intersection(U.buffer(w, join_style=2)).difference(U)
     H = P.difference(U.buffer(w, join_style=2))
-    if floor is not None:
-        # the block ends at the wall's airside face: what it drew of the
-        # wall itself is the riser's beside the level, and nobody's beside
-        # a lot (the wall stands there; a block's rim at the floor would
-        # hold the level's lot down: MEASURED PHLI, 4.1 m over 60 m of it)
-        S, H = S.difference(floor), H.intersection(floor)
     if H.is_empty or H.area < pmin:
         return None
     return H, U, S, {"y": round(float(rise), 3), "area_m2": round(U.area, 1)}
@@ -509,7 +499,7 @@ def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
                     law, grid: float, counts: dict, *, reg: Registries,
                     storey_lots: _t.Sequence = (),
                     shells: _t.Sequence = (),
-                    upper: _t.Mapping[str, tuple] | None = None, past=None) -> list:
+                    upper: _t.Mapping[str, tuple] | None = None) -> list:
     """The pad regions ``out`` with every held block over a COVERED CUTTING
     split into its high block, the cut's level ``<ref>/p1`` and the riser
     strip (``planar/covered_cut``: a cut into the terrain keeps its own
@@ -518,8 +508,7 @@ def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
     out (:func:`_shell_kerb`).  ``storey_lots`` -- ``(polygon, rise)`` of
     the lots met across a storey -- give the held pads they touch an UPPER
     level; ``upper`` the pads under a unit's upper storey
-    (``planar/group_up``, #2068); ``past`` the floors and levels either side
-    of the units' retaining walls (``planar/upper_level.past_wall``).
+    (``planar/group_up``, #2068).
 
     EVERY LOWER LEVEL of a group is its underside's (owner RULINGS
     2026-12-04k (2)/(3): the underside reader is the ONLY level source,
@@ -594,7 +583,7 @@ def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
         cut_levels[low] = (L, ref, float(rec["y_lo"]))
     _upper_split({r: g for r, g in groups.items() if r not in by_pad and not (
                      r in done and r in (upper or {}))}, done, out, tree,
-                 air_polys, storey_lots, law, grid, reg, airport, past)
+                 air_polys, storey_lots, law, grid, reg)
     if cut_levels:
         # the cut's ENDS grade to the open cut at the rail grade (28r (3),
         # ``planar/cut_runout``): landing run-outs of the level
@@ -631,7 +620,7 @@ def _shell_kerb(ref: str, regs: list, shell, grid: float, reg: Registries) -> li
     """A storey shell's pad regions ``regs`` with its KERB
     (``StoreyShell.kerb``, spec A2 (3)) carved out and minted
     ``<pad>#kerb#strip``, its wall records on the pad's held record
-    (``planar/foot_kerb``'s shape, read by ``airport/riser_wall``).  The
+    (read by ``airport/riser_wall``).  The
     shell's storeys are its underside's levels (``planar/low_slices``,
     RULINGS 2026-12-04k): no level is minted here."""
     from ..model.planar import kerb_ref
@@ -651,27 +640,20 @@ def _shell_kerb(ref: str, regs: list, shell, grid: float, reg: Registries) -> li
 
 
 def _upper_split(groups, done, out, tree, air_polys, storey_lots, law,
-                 grid: float, reg: Registries, airport=None, past=None) -> None:
+                 grid: float, reg: Registries) -> None:
     """THE UPPER LEVELS (module docstring): every held pad in ``groups``
     touching a storey lot -- a block a lower level split keeps it, as
     ``<block>/p2`` on its high remainder (RULINGS 2026-10-23b: a two-level
-    group's pads at both levels, the upper one where the lots meet it).
-    ``past``: a unit's level past its retaining wall is a storey lot itself,
-    and a pad wholly past the wall is the level (``planar/upper_level``)."""
-    if not storey_lots and past is None:
+    group's pads at both levels, the upper one where the lots meet it)."""
+    if not storey_lots:
         return
-    from .upper_level import level_block
-    storey_lots = [*storey_lots, *((g, y) for g, y, _u in (past.levels if past else ()))]
     lots = [g for g, _y in storey_lots]
     ltree = STRtree(lots)
 
     def air_of(P):
         return unary_union([air_polys[int(j)] for j in
                             tree.query(P.buffer(50.0), predicate="intersects")])
-    whole, main = _pads_past(out, done, past, airport, law, grid, reg, air_of)
     for ref, regs in sorted(groups.items()):
-        if ref in whole:
-            continue
         lower = done.get(ref) or []
         high = [r for r in lower if str(r.ref) == ref] if lower else regs
         rest = [r for r in lower if str(r.ref) != ref]
@@ -679,15 +661,11 @@ def _upper_split(groups, done, out, tree, air_polys, storey_lots, law,
         hit = [int(j) for j in ltree.query(P, predicate="dwithin", distance=max(grid, 0.01))]
         if P.is_empty or not hit:
             continue
-        wall = past is not None and any(g.intersects(P) for g, _y, _u in past.levels)
         near = [r.polygon for r in out if str(r.ref) != ref
                 and r.polygon is not None and r.polygon.intersects(P.buffer(1.0))]
-        # the pads past the wall stand on the level: only the floor's are others
-        others = unary_union([g.intersection(past.floor) if wall else g for g in near]
-                             + [r.polygon for r in rest if r.polygon is not None])
+        others = unary_union(near + [r.polygon for r in rest if r.polygon is not None])
         got = plan_up(P, air_of(P), unary_union([lots[j] for j in hit]),
-                      min(storey_lots[j][1] for j in hit), law, grid, others,
-                      past.floor if wall else None)
+                      min(storey_lots[j][1] for j in hit), law, grid, others)
         if got is None:
             continue
         H, U, S, rec = got
@@ -695,11 +673,7 @@ def _upper_split(groups, done, out, tree, air_polys, storey_lots, law,
         done[ref] = ([_dc.replace(regs[0], polygon=q) for q in nonempty_polygon_parts(H)]
                      + rest + _level_faces(regs[0], up, U, S))
         if not U.is_empty:
-            # a pad split at the wall: its level is the unit's one level
-            block = (level_block(main, [us for g, _y, us in past.levels if g.intersects(P)])
-                     if wall else None) or ref
-            reg.landings[up] = {"block": block, "deck": None, "kind": UP_KIND, **rec,
-                                **({"split_at_wall": ref} if block != ref else {})}
+            reg.landings[up] = {"block": ref, "deck": None, "kind": UP_KIND, **rec}
 
 
 def _level_faces(tmpl, up: str, U, S) -> list:
@@ -707,24 +681,3 @@ def _level_faces(tmpl, up: str, U, S) -> list:
     return ([_dc.replace(tmpl, ref=up, polygon=q) for q in nonempty_polygon_parts(U)]
             + [_dc.replace(tmpl, ref=up + STRIP_SUFFIX, polygon=q)
                for q in nonempty_polygon_parts(S)])
-
-
-def _pads_past(out, done, past, airport, law, grid: float, reg: Registries, air_of
-               ) -> tuple[set, list]:
-    """The pads wholly past a retaining wall, minted as the unit's upper
-    level (``planar/upper_level.past_the_wall``): their refs, and the
-    units' main blocks (``upper_level.unit_blocks``)."""
-    if past is None or airport is None:
-        return set(), []
-    from .upper_level import past_the_wall, unit_blocks
-    pads: dict[str, list] = {}
-    for r in out:
-        if r.role == "building" and r.polygon is not None and str(r.ref) not in reg.landings:
-            pads.setdefault(str(r.ref), []).append(r)
-    whole = {k: unary_union([r.polygon for r in v]) for k, v in pads.items()}
-    got = past_the_wall(whole, done, past, airport, law, grid, reg, air_of)
-    for ref, (U, S, rec) in got.items():
-        up = plane_ref(ref, 1)
-        done[ref] = _level_faces(pads[ref][0], up, U, S)
-        reg.landings[up] = {**rec, "deck": None, "kind": UP_KIND}
-    return set(got), unit_blocks(whole, past, airport, law, reg)

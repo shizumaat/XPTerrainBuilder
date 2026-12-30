@@ -59,7 +59,7 @@ from ..geom.place_matrix import anchor_at, place
 from . import group_frame as _gf
 
 __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
-           "attach_undersides", "log_line"]
+           "attach_undersides"]
 
 #: a station within this of airside pavement is an airside contact (m)
 AIRSIDE_NEAR_M = 3.0
@@ -71,20 +71,14 @@ LABEL = "undersides"
 
 def unit_population(airport) -> list[tuple[tuple[str, ...], str, frozenset]]:
     """``(key, cluster id, part ids)`` per footprint unit with parts
-    (module doc, THE POPULATION), in the clusters' order; a retaining wall
-    family's parts (``Airport.wall_rows``) are in none, also where the wall
-    shares a cluster with a building's pieces: its plan is no floor of the
-    group (MEASURED KATL: katl126's plan was cut as Terminal F's pad)."""
-    from .structure_rows import row_pids
+    (module doc, THE POPULATION), in the clusters' order."""
     part = getattr(airport, "partition", None)
     if part is None:
         return []
     member_of = {p.pid: m.id for u in part.units for m in u.members for p in m.parts}
-    walls = row_pids(airport, getattr(airport, "wall_rows", frozenset()))
     out, seen = [], set()
     for c in getattr(airport, "clusters", None) or ():
-        pids = frozenset(q for q in getattr(c, "pids", ()) or ()
-                         if q in member_of and q not in walls)
+        pids = frozenset(q for q in getattr(c, "pids", ()) or () if q in member_of)
         if not pids:
             continue
         key = tuple(sorted({str(member_of[q]) for q in pids}))
@@ -415,11 +409,10 @@ def _with(m, **kw):
 def _digest(airport, law) -> str:
     """What the maps read beyond the partition's fingerprint (which keys
     this code, the law and the pack: ``partition_code.ENTRY_MODULES``):
-    the clusters' part sets, the wall families, and whether the DEM is credible lidar (the
+    the clusters' part sets, and whether the DEM is credible lidar (the
     group frames' ground pick reads it only then, ``group_frame``)."""
     h = hashlib.sha256()
     h.update(f"lidar:{_gf._credible_dem(airport, law) is not None}|".encode())
-    h.update(f"walls:{sorted(getattr(airport, 'wall_rows', ()) or ())}|".encode())
     for c in getattr(airport, "clusters", None) or ():
         h.update(f"{c.id}|{sorted(getattr(c, 'pids', ()) or ())}".encode())
     return h.hexdigest()
@@ -464,17 +457,3 @@ def attach_undersides(airport, law, cache, *, write_cache: bool = False,
     return (_dc.replace(airport, undersides=maps, water=got["water"],
                         group_frames=got.get("frames")),
             (time.perf_counter() - t0, state))
-
-
-def log_line(icao: str, maps: "dict | None", seconds: float = 0.0, state: str = "") -> str:
-    """The build log's one line on the underside maps."""
-    ms = list((maps or {}).values())
-    if not ms:
-        return f"[{icao}] underside maps: none"
-    comp = [m for m in ms if m.composite]
-    sunk = sum(len(m.interiors) for m in ms)
-    return (f"[{icao}] underside maps: {len(ms)} grounded unit(s), {len(comp)} composite"
-            + (" (" + ", ".join(f"{m.unit} t {m.t:+.2f}" for m in comp
-                                if m.t is not None) + ")" if comp else "")
-            + f", {sunk} below-grade interior(s), {seconds:.2f} s"
-            + (f" (cache {state})" if state else ""))

@@ -54,14 +54,9 @@ road_width_m     = 6.0     # the 1206 ground-route corridor width outside paveme
 free_max_width_m = 25.0    # a route station is FREE (cuts its own face) only where the pavement cross-section is at most this wide or absent (owner 2026-07-27 free-road ruling)
 sample_step_m    = 5.0     # station spacing of the cross-section test
 min_run_m        = 12.0    # free stations group into runs; shorter runs stay with the apron
-# §47 ADDENDUM — A WALL ALONG A ROAD EDGE IS A RETAINING WALL (owner RULINGS
-# 2026-09-27a (8), issue #8): a pack component at least this tall, this long
-# and at most this wide in plan is WALL-CLASS; a footprint piece of it with
-# at least this fraction of its area within one lane width of a service-road
-# ribbon RETAINS that road, and the road's graded strip extends to it.
-retaining_wall_min_height_m   = 2.0
+# How long a wall is at least, and what runs along a road: at least this
+# fraction of it within the reach of the road.
 retaining_wall_min_length_m   = 10.0
-retaining_wall_max_width_m    = 1.0
 retaining_wall_along_fraction = 0.8
 # "within one lane width" of the road EDGE: the 1206 corridor is minted
 # `road_width_m` 6.0 wide, narrower than the two-lane road the pack draws,
@@ -71,30 +66,12 @@ retaining_wall_along_fraction = 0.8
 # 0.96 / 2.59 m off the corridor, with 97-100 % of their area inside 8 m and
 # 49-55 % inside 4 m.  DEVIATION from "one lane width" for the spec author.
 retaining_wall_reach_m        = 8.0
-# #715 / RULINGS 2026-10-15a (2) A WALL THAT RETAINS ITS OWN HEIGHT (thin
-# or thick: a thick one is wall-class only so): its width is at most this
-# share of its height AND the ground steps ACROSS it (each point of a ring
-# its height out — at least retaining_wall_step_ring_m — against the point
-# as far out on the far side; the 90th percentile) by this band of its
-# height — the step equals the wall (#507, RULINGS 2026-10-03c).  Such a
-# wall is a declared terrace for the roads and lots below it
-# (airport/road_ramp).  KATL muro_concreto5: 10.65 m tall, 3.46 m thick.
-retaining_wall_thick_width_per_height = 0.5
-retaining_wall_step_min_fraction = 0.75
-retaining_wall_step_max_fraction = 1.25
-retaining_wall_step_ring_m    = 3.0
-# RULINGS 2026-10-20ak / 20ax / 20ba (#1158): PAVEMENT NEVER CROSSES A PACK
-# RETAINING WALL.  A wall that retains its own height and stands taller
-# than this — the owner's clear elevation step, "more than 2 m of elevation
-# change in less than 3 m" — cuts every pavement polygon it crosses at its
-# outline, each side its own shape (classify/wall_clip).
-retaining_wall_clear_step_m   = 2.0
 # RULINGS 2026-12-23b, 2026-10-20ax ("a noticeable elevation difference on
 # either side of a wall"): the ground on a wall's two sides is TWO LEVELS where
 # it stands further apart than this, the ground's own visibility bar (12y; the
 # figure of [placement] split_bar_m)
 retaining_wall_level_m        = 0.5
-# #2054 WHAT A PACK LINE OBJECT IS, read from its geometry and texture (airport/line_solidity.kind_of; owner 2026-11-13 15:36Z): the height of its OPAQUE band and how far it is authored under its zero. Read by the wall classifier (a buried solid wall retains whatever its name says) and by [edge_lines] (the rest stand on the upper level)
+# #2054 WHAT A PACK LINE OBJECT IS, read from its geometry and texture (airport/line_solidity.kind_of; owner 2026-11-13 15:36Z): the height of its OPAQUE band and how far it is authored under its zero. Read by [edge_lines] (a buried solid wall retains, the rest stand on the upper level)
 line_wire_max_solid_m        = 0.3  # a WIRE / see-through fence: solid band under this. MEASURED: LEMD LEMDzaun.obj 0.00 m (chain link from the foot, 39 % opaque)
 line_low_barrier_max_solid_m = 1.5  # a LOW BARRIER: solid band up to this. MEASURED: KSFO Fence_Concrete_Barrier.fac 1.25 m (a jersey barrier with chain link to 3.99 m above it). Taller and NOT buried = a SOLID WALL standing on its zero (KSFO Fence_Steel.fac 4.00 m, base -0.02): it too stands on the upper level
 line_retaining_buried_min_m  = 1.0  # a RETAINING WALL: authored at least this far under its zero (a buried footing), solid over it. MEASURED: KLAX Fence_Terminal_1.obj 4.20 m under, solid 8.00 m. A fence sunk by design reads 0.50-0.62 m (4,540 fence-named OBJs in the installed packs: Orbx NEWFENCE -0.61, KPDX -0.60, LEMDzaun -0.59, nss-fence -0.62); the deeper readings are whole-perimeter fences authored over the relief (EGGW Fence2019 -30.9 m over 2.8 km) or split bodies standing wholly under their zero, and the wall classifier admits a buried wall only as ONE thin part with a ground step across it

@@ -7,7 +7,6 @@ import types
 
 import numpy as np
 from auto_patch_v2.airport import group_frame as gf
-from auto_patch_v2.law import Law
 
 
 def _unit(anchor_z, agl, pids):
@@ -128,15 +127,6 @@ def test_a_guideway_node_is_never_the_root():
     assert gf._never_root([1, 2, 3], node, area, frozenset({1})) == frozenset()
 
 
-def test_the_build_log_names_who_chose_each_step():
-    fr = gf.GroupFrames({}, {}, {}, {(4, ("unit", 2)): (6.75, "contact/margin",
-                                                        (6.75, 6.75, 3.18, 0.39)),
-                                     (4, ("unit", 3)): (0.0, "none", None)}, {4: 11})
-    (line,) = gf.step_lines("XXXX", fr)
-    assert "unit 2 contact/margin +6.75 (files +6.75 want +3.18 margin 0.39)" in line
-    assert "unit 3 none +0.00" in line
-
-
 def _part_area(units, area):
     for u in units:
         for m in u.members:
@@ -173,59 +163,3 @@ def _wall_fam(anchor_z, pids, heights, lines=()):
     for p, h in zip(u.members[0].parts, heights, strict=True):
         p.comp, p.height_m, p.line = p.pid, h, p.pid in lines
     return u
-
-
-def _retaining(unit, *pids):
-    return [types.SimpleNamespace(member=unit.members[0], comp=q, retains=True) for q in pids]
-
-
-def test_a_wall_family_is_walls_alone_with_their_railing_and_cap_sheet():
-    """Owner RULINGS 2026-12-19c, spec retaining-wall-seat §3 P: every tall
-    body retains; a building's file with one retaining component is a
-    building, and so is a family with a component that retains nothing."""
-    from auto_patch_v2.airport.wall_class import wall_family_rows
-    wall = _wall_fam(301.0, [1, 2, 3], [20.0, 2.0, 0.0], lines=(2,))
-    hall = _wall_fam(299.0, [4, 5], [20.0, 12.0])
-    part = types.SimpleNamespace(units=[wall, hall], member_object={(0, 0): ("row1", "w.obj")})
-    got = wall_family_rows(part, _retaining(wall, 1) + _retaining(hall, 4))
-    assert got == {"row1"}
-    mute = [types.SimpleNamespace(member=wall.members[0], comp=1, retains=False)]
-    assert wall_family_rows(part, mute) == frozenset()
-
-
-def test_a_wall_family_never_frames_its_group(monkeypatch):
-    """The wall is the largest node and touches the split building; the
-    building's frame is the one it has alone (MEASURED KATL terminal F,
-    ``katl126_wall``)."""
-    from shapely.geometry import box
-    x = {1: (0.0, 30.0), 2: (30.0, 50.0), 3: (50.0, 60.0)}
-
-    def geometry(h):                       # one slab on the ground, 20 m deep
-        (x0, x1), z = x[h[1].pid], 0.0
-        return np.array([[(x0, 0, z), (x1, 0, z), (x1, 20, z)],
-                         [(x0, 0, z), (x1, 20, z), (x0, 20, z)]], float)
-    monkeypatch.setattr(gf, "_plan", lambda ap: (
-        lambda h: box(x[h[1].pid][0], 0.0, x[h[1].pid][1], 20.0), None))
-    law = Law.load()
-    units = [_fam(301.0, 0.0, [1]), _fam(299.0, 0.0, [2]), _fam(298.0, 0.0, [3])]
-    ap = _part_area(units, {1: 600.0, 2: 400.0, 3: 200.0})
-    both, rest = {1: 7, 2: 7, 3: 7}, {2: 7, 3: 7}
-    assert gf.frames_of(ap, law, both, geometry).root[7] == 1
-    ap.wall_rows = frozenset({"m1"})
-    fr, alone = (gf.frames_of(ap, law, g, geometry) for g in (both, rest))
-    assert fr.root[7] == alone.root[7] == 2 and fr.ref == alone.ref
-    assert fr.lift[2] == 0.0 and {q: fr.lift[q] for q in (2, 3)} == alone.lift
-
-
-def test_two_building_halves_holding_a_wall_keep_their_step():
-    """A T4-like group: each family is a building with a retaining
-    component, so no row is a wall's and the files' step stands."""
-    from auto_patch_v2.airport import structure_rows as sr
-    from auto_patch_v2.airport.wall_class import wall_family_rows
-    units = [_wall_fam(100.0, [1, 2], [20.0, 9.0]), _wall_fam(106.75, [3, 4], [20.0, 9.0])]
-    ap = _part_area(units, {1: 90.0, 2: 9.0, 3: 50.0, 4: 9.0})
-    before = gf.frames_of(ap, None, {1: 7, 2: 7, 3: 7, 4: 7})
-    ap.wall_rows = wall_family_rows(ap.partition, _retaining(units[0], 2) + _retaining(units[1], 4))
-    fr = gf.frames_of(ap, None, {1: 7, 2: 7, 3: 7, 4: 7})
-    assert ap.wall_rows == frozenset() == sr.bridge_pids(ap)
-    assert fr == before and fr.steps[(7, ("unit", 1))][0] == 6.75

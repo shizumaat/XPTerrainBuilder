@@ -20,8 +20,7 @@ witnesses holds a floor — the part of its plate at least
 region itself is closed at) is under ``bank_band_plate_min`` of that plate
 (the share §47 (3) AMENDED uses for "the floor inside still keeps this
 share of the witnessed plate") — AND its narrow plate runs as long as a
-wall: ``[service] retaining_wall_min_length_m`` (the wall-class
-classifier's own length, ``airport/wall_class``) or more along its
+wall: ``[service] retaining_wall_min_length_m`` or more along its
 minimum rotated rectangle.  A footing strip keeps a few corner slivers
 (KMCI: 22 m2 of 868, 2.6 %, ~750 m long); a pit's floor keeps nearly all of
 it (LEMD85 100 %, VHHH ``sea.obj`` 93 %, the sea-barrier wells 71-95 %).

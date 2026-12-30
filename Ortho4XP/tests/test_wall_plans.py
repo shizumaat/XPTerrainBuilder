@@ -9,7 +9,6 @@ import sys
 from types import SimpleNamespace as NS
 
 import pytest
-from shapely.geometry import LineString, box
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for _p in (os.path.join(_ROOT, "tools"), os.path.join(_ROOT, "src"), _ROOT):
@@ -100,23 +99,6 @@ def test_the_census_reads_the_plan_inside_one_strip_and_across_two():
 
 
 # -- what the build publishes ----------------------------------------------
-
-def test_a_retaining_wall_publishes_its_foot_and_top():
-    from auto_patch_v2.pipeline.wing_wall_joints import retaining_levels
-
-    def to_ll(x, y):
-        return (y, x)
-    up, low = LineString([(0, 4), (10, 4)]), LineString([(10, 0), (0, 0)])
-    wall = NS(upper_face=up, lower_face=low, height_m=6.0, poly=box(0, 0, 10, 4),
-              top_profile=((0.0, 110.0), (5.0, None), (10.0, 111.0)), foot_profile=None)
-    got = retaining_levels(wall, to_ll)
-    assert [r[2] for r in got["top"]] == [110.0, None, 111.0]
-    assert [r[2] for r in got["foot"]] == [104.0, None, 105.0]       # its own height under it
-    wall.foot_profile = ((0.0, 103.0), (10.0, None))
-    assert retaining_levels(wall, to_ll)["foot"] == [[0.0, 10.0, 103.0], [0.0, 0.0, None]]
-    wall.top_profile = None
-    assert retaining_levels(wall, to_ll) == {}
-
 
 @pytest.mark.parametrize("hi, stays", [(106.0, False), (106.3, True)])
 def test_a_wing_wall_is_declared_at_its_own_foot_and_top(monkeypatch, hi, stays):

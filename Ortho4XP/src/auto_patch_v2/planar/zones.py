@@ -321,7 +321,7 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
                  edge_report: EdgeReport | None = None,
                  declared: tuple = (),
                  shore_wedge_m: float | None = None,
-                 pack_walls: tuple = (), runways: tuple = (),
+                 runways: tuple = (),
                  carriageways: tuple = (),
                  yields: list | None = None,
                  rsa_carriageways: tuple | None = None,
@@ -672,8 +672,7 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
                 if reach:
                     verdict = shore_verdict(
                         shore_contact(g, water, law), pavement=u, water=water,
-                        law=law, declared=declared, pack_walls=pack_walls,
-                        dem=dem)
+                        law=law, declared=declared, dem=dem)
                     quay = verdict.kind == "quay"
                     natural = not quay
                     if natural and shore_wedge_m is not None:

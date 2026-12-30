@@ -4,7 +4,6 @@ spec.md`` R1-R6).  Synthetic ways and files; law values read from the
 tables, never retyped; nothing here names an airport."""
 from __future__ import annotations
 
-import struct
 from types import SimpleNamespace
 
 import pytest
@@ -103,78 +102,6 @@ def test_r5_bore_roads_take_rail_only_for_hard_decks(law):
         OsmWay(-2, "b", ((0.0, 5.0), (50.0, 5.0)), False, {"highway": "service"})])
     assert [w.id for w in bore_roads(ap, law)] == [-2]
     assert sorted(w.id for w in bore_roads(ap, law, rail=True)) == [-2, -1]
-
-
-def _dsf_header(path, props: dict) -> None:
-    body = b"".join(k.encode() + b"\0" + v.encode() + b"\0" for k, v in props.items())
-    prop = struct.pack("<4sI", b"PORP", 8 + len(body)) + body
-    head = struct.pack("<4sI", b"DAEH", 8 + len(prop)) + prop
-    path.write_bytes(b"XPLNEDSF" + struct.pack("<I", 1) + head)
-
-
-def test_r6_the_screen_reads_overlays_and_our_own_tiles_out(tmp_path):
-    from auto_patch_v2.airport.terrain_mesh_witness import _screened
-    mesh, ovl, own = tmp_path / "m.dsf", tmp_path / "o.dsf", tmp_path / "t.dsf"
-    _dsf_header(mesh, {"sim/creation_agent": "Some Mesh Tool"})
-    _dsf_header(ovl, {"sim/overlay": "1"})
-    _dsf_header(own, {"sim/creation_agent": "XPTerrainBuilder 1.0.1 (engine 1.0)"})
-    (tmp_path / "z.dsf").write_bytes(b"7z\xbc\xaf\x27\x1c")
-    assert _screened(str(mesh))
-    assert not _screened(str(ovl)) and not _screened(str(own))
-    assert not _screened(str(tmp_path / "z.dsf"))
-
-
-def test_r6_candidates_by_coverage_never_by_name(tmp_path, monkeypatch):
-    """R6: the candidate meshes are the enabled packs covering the tile
-    (``pack_local.tile_candidates``) whose DSF header screens in."""
-    from auto_patch_v2.airport import pack_local, terrain_mesh_witness
-    rel = "Earth nav data/+10+020/+10+020.dsf"
-    roots = {}
-    for name, props in (("a mesh", {"sim/creation_agent": "Mesh Tool"}),
-                        ("an overlay", {"sim/overlay": "1"})):
-        p = tmp_path / name / rel
-        p.parent.mkdir(parents=True)
-        _dsf_header(p, props)
-        roots[name] = str(tmp_path / name)
-    monkeypatch.setattr(pack_local, "tile_candidates",
-                        lambda main, lat, lon: sorted(roots.values()))
-    assert terrain_mesh_witness.dump_candidates(str(tmp_path / "main"), 10, 20) == [roots["a mesh"]]
-
-
-def _tri(lines, pts):
-    lines.append("BEGIN_PRIMITIVE 0")
-    for x, y, z in pts:
-        lines.append(f"PATCH_VERTEX {x} {y} {z} 0 0")
-    lines.append("END_PRIMITIVE")
-
-
-def test_r6_read_cuts_finds_a_trench_under_a_flat_field():
-    """A flat field with a narrow 10 m-deep slot: one cut, its depth under
-    the field; the field triangles are no cut."""
-    from auto_patch_v2.airport.terrain_mesh_witness import _read_cuts
-    f = 100.0
-    lines = ["PROPERTY sim/creation_agent Some Mesh Tool", "BEGIN_PATCH 0 0 -1 1 5"]
-    for t in (((0, 0, f), (1, 0, f), (1, 1, f)), ((0, 0, f), (1, 1, f), (0, 1, f))):
-        _tri(lines, [(x * 0.01, y * 0.01, z) for x, y, z in t])
-    s = [(0.0045, 0.002, f - 10), (0.0055, 0.002, f - 10), (0.0055, 0.008, f - 10),
-         (0.0045, 0.008, f - 10)]
-    _tri(lines, [s[0], s[1], s[2]])
-    _tri(lines, [s[0], s[2], s[3]])
-    lines.append("END_PATCH")
-
-    def enter(lon, lat):
-        return (lon * 10000.0, lat * 10000.0)
-    boundary = Polygon([(0, 0), (100, 0), (100, 100), (0, 100)])
-    field, cuts = _read_cuts(lines, None, boundary, enter, (0.0, 0.0, 0.01, 0.01), 2.0)
-    assert field == f
-    assert len(cuts) == 1 and cuts[0].depth_m == pytest.approx(10.0)
-
-
-def test_r6_our_own_dsf_is_never_a_witness():
-    from auto_patch_v2.airport.terrain_mesh_witness import _read_cuts
-    lines = ["PROPERTY sim/creation_agent Ortho4XP 1.3", "BEGIN_PATCH 0 0 -1 1 5", "END_PATCH"]
-    assert _read_cuts(lines, None, Polygon([(0, 0), (1, 0), (1, 1)]), lambda a, b: (a, b),
-                     (0, 0, 1, 1), 2.0) is None
 
 
 def test_r3_station_corridors_take_every_railway_and_keep_to_the_parts(law):

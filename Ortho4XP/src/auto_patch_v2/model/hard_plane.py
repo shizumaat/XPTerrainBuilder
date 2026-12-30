@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from .planar import PlanarMap
 
-__all__ = ["HARD_PLANE_PREFIX", "is_hard_plane_ref", "hard_plane_vertices"]
+__all__ = ["HARD_PLANE_PREFIX", "hard_plane_vertices"]
 
 #: §42 (1b): the pavement-id prefix of a HARD-PLANE body (a sub-prefix of
 #: ``classify/sources.OBJECT_PAVEMENT_PREFIX``, so every object-pavement

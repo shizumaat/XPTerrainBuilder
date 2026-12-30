@@ -41,11 +41,10 @@ from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
 from ..geom.place_matrix import as_placed, place
-from ..geom.terrain_deck import UNDER_M, DeckGrid, TerrainFit
+from ..geom.terrain_deck import DeckGrid, TerrainFit
 from .terrain_shaped import dem_many_of, fit, grid_of_triangles
 
-__all__ = ["RUNWAY_COVER_MIN", "mark", "log_line",
-           "notice"]
+__all__ = ["RUNWAY_COVER_MIN", "mark"]
 
 #: the share of the runway area the hard skin must cover (spec §2, ratified)
 RUNWAY_COVER_MIN = 0.5
@@ -149,28 +148,3 @@ def mark(airport: _t.Any, objects: _t.Sequence[_t.Any], cache: _t.Any) -> list:
         deck_kind="", deck_evidence=(), deck_plate=None, below_grade=None,
         below_grade_comps=(), witnesses=(), buried=())
         for o in objects]
-
-
-def log_line(icao: str, fits: _t.Sequence[TerrainFit], companion: bool) -> str:
-    """The build log's one line on the pack's own ground."""
-    g = [f for f in fits if getattr(f, "ground", False)]
-    if not g:
-        return f"[pack-ground] {icao}: none"
-    skin = max(g, key=lambda f: f.area_m2)
-    head = (f"[pack-ground] {icao}: {len(g)} placement(s) in one frame, hard skin "
-            f"{skin.path} covers {skin.follow:.0%} of the runways ({skin.area_m2:,.0f} m2)")
-    if companion:
-        return head + "; a companion terrain mesh is installed: kept as authored on it"
-    return (head + f"; seated rigid at {skin.z0:.2f} m, our ground "
-            f"{UNDER_M:.1f} m under it; NO companion terrain mesh found")
-
-
-def notice(icao: str, fits: _t.Sequence[TerrainFit], pack: str) -> "dict | None":
-    """The ``PackGroundNoMesh`` event's fields, or ``None`` when the pack
-    supplies no ground of its own."""
-    g = [f for f in fits if getattr(f, "ground", False)]
-    if not g:
-        return None
-    skin = max(g, key=lambda f: f.area_m2)
-    return {"icao": icao, "pack": pack, "resource": skin.path,
-            "ground_m2": round(skin.area_m2, 1), "runway_cover": round(skin.follow, 3)}

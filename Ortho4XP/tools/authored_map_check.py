@@ -308,8 +308,7 @@ def say_map(faces, control, airside, at, to_ll, top: int) -> int:
 def say_rows(airport, pm, cs, of: str, to_ll, top: int) -> None:
     """The rows ``cs`` of the map ``pm`` across the walls of the authored ground, printed."""
     import numpy as np
-    walls = [s.line for s in airport.authored_ground.of("wall")] + [
-        w.upper_face for w in airport.retaining_walls]
+    walls = [s.line for s in airport.authored_ground.of("wall")]
     xy = np.full((max(pm.vertices) + 1, 2), np.nan)
     for v, x in pm.vertices.items():
         xy[v] = x.xy

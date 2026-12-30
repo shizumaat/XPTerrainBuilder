@@ -55,16 +55,12 @@ def test_every_module_the_reading_imports_is_in_the_code_key():
 
 
 def test_the_entry_modules_are_where_the_build_enters_the_reading():
-    """``pipeline/build.pack_stage`` takes the reading from these names; if
-    one moves to another module, the closure must be re-rooted there."""
+    """A companion pack's reading is taken from this name; if it moves to
+    another module, the closure must be re-rooted there."""
     from auto_patch_v2.airport import basin_witness, pack_partition
     from auto_patch_v2.planar import basins, cluster
-    text = (SRC / PKG / "pipeline" / "build.py").read_text(encoding="utf-8")
-    for line in ("from ..airport.pack_partition import partition_pack as _partition_pack",
-                 "from ..planar.basins import read_objects as _read_objects",
-                 "from ..planar.cluster import clusters as _derive_clusters",
-                 "from ..airport.outline_groups import split_links as _split_links"):
-        assert line in text, line
+    text = (SRC / PKG / "airport" / "companion.py").read_text(encoding="utf-8")
+    assert "from .pack_partition import partition_pack" in text
     # ``planar.basins`` only RE-EXPORTS the reader; it is not in the key
     assert basins.read_objects is basin_witness.read_objects
     assert basin_witness.read_objects.__module__ == "auto_patch_v2.airport.basin_witness"

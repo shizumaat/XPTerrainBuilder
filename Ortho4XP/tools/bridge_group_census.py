@@ -15,7 +15,7 @@ import json
 __all__ = ["group_rows", "print_groups"]
 
 _BRIDGE = frozenset({"deck", "overpass", "edge", "cut_bridge", "free"})
-_PIT = frozenset({"portal_cut", "wall_top"})
+_PIT = frozenset({"portal_cut"})
 _PIT_SEATS = frozenset({"portal floor", "entrance face"})
 
 

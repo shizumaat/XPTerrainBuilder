@@ -176,8 +176,6 @@ class _Cut:
         self.pmin = float(law.tables.structures.building_pad.min_area_m2)
         self.near = float(design_law(law).pad_frontage_m)
         self.w = max(float(law.tables.emit.identity.min_distinct_spacing_m), 2.0 * self.grid)
-        ws = getattr(airport, "wall_shade", None)
-        self.shade = valid_area(ws) if ws is not None and not ws.is_empty else Polygon()
         self.ext: list = []
 
     def _near(self, G, own: set, pad: "_t.Any | None" = None) -> list:

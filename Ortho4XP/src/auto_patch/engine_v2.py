@@ -249,7 +249,6 @@ def fresh_pack_dump(xplane_root: str, icao: str, lat: int, lon: int) -> str | No
         dsf_path = pristine_dsf_path(live_dsf)
         if not os.path.isfile(dsf_path):
             return None
-        from auto_patch_v2.airport.authored_ground import digest as _ag_digest
         from O4_DSFTool import DsfToolError
     except Exception as exc:                # the load stage will refuse loudly
         import logging
@@ -265,13 +264,9 @@ def fresh_pack_dump(xplane_root: str, icao: str, lat: int, lon: int) -> str | No
     try:
         dump = _DSFR.ensure_dsf_text_path(dsf_path, cache_dir,
                                           raise_on_failure=True)
-        # (no object is read of a pack that ships its authored ground)
-        if dump and not _ag_digest(sel.root):
-            fresh_object_footprints(dsf_path, cache_dir, xplane_root)
         if getattr(sel, "pages_from", ""):   # #1630: the pages' pack (Global Airports)
             fresh_dumps([sel.pages_root], lat, lon)
         _fresh_companion_dumps(sel.root, lat, lon, icao)
-        _fresh_mesh_dumps(sel.root, lat, lon)
         return dump
     except DsfToolError as exc:
         raise DsfToolError(
@@ -295,21 +290,6 @@ def _fresh_companion_dumps(main_root: str, lat: int, lon: int, icao: str = "") -
     except Exception as exc:                # noqa: BLE001 — never fails a build
         import logging
         logging.getLogger(__name__).warning("companion dumps skipped: %s", exc)
-        return
-    fresh_dumps(roots, lat, lon)
-
-
-def _fresh_mesh_dumps(main_root: str, lat: int, lon: int) -> None:
-    """The text dumps of the installed packs that may be the airport's
-    COMPANION TERRAIN MESH (owner RULINGS 2026-11-03, answer 4;
-    ``airport/terrain_mesh_witness``), made where the serving pack's is.
-    A failure is logged and only leaves that mesh unread."""
-    try:
-        from auto_patch_v2.airport import terrain_mesh_witness as _tmw
-        roots = _tmw.dump_candidates(main_root, lat, lon)
-    except Exception as exc:                # noqa: BLE001 — never fails a build
-        import logging
-        logging.getLogger(__name__).warning("terrain mesh dumps skipped: %s", exc)
         return
     fresh_dumps(roots, lat, lon)
 
@@ -355,33 +335,6 @@ def fresh_dumps(roots, lat: int, lon: int) -> None:
         except Exception as exc:            # noqa: BLE001
             logging.getLogger(__name__).warning(
                 "pack dump skipped for %s: %s", root, exc)
-
-
-def fresh_object_footprints(dsf_path: str, cache_dir: str,
-                            xplane_root: str) -> None:
-    """THE PACK'S OBJ8 STRUCTURE FOOTPRINTS, made with the pack dump
-    (issue #713).  v2's load stage reads them from the per-pack sidecar
-    ``o4_object_footprints_<pristine-dsf-stem>.cache`` (the fallback pad
-    half and the cluster half's vouched evidence), and nothing in the v2
-    path wrote it: only the inset pass did, and only when an inset needed
-    a building mask — so HECA had 930 rings and KASE none, and a fresh
-    machine built approved airports differently from the owner's.
-
-    The reading is v1's ``dsf_reader.read_dsf_object_buildings`` on the
-    PRISTINE DSF (the read frame every object-stage read takes, 11m),
-    which serves the sidecar on a fingerprint match and recomputes and
-    writes it otherwise — so every build reads a sidecar that describes
-    the pack on disk.  Measured: HECA's 930 rings come back identical to
-    the inset pass's file; the cold computation is 111 s at HECA, once
-    per pack version.  A failure is logged and leaves the load stage to
-    build without the rings, as it did before."""
-    try:
-        from . import dsf_reader as _DSFR
-        _DSFR.read_dsf_object_buildings(dsf_path, cache_dir, xplane_root)
-    except Exception as exc:                # noqa: BLE001 — never fails a build
-        import logging
-        logging.getLogger(__name__).warning(
-            "object footprint refresh skipped for %s: %s", dsf_path, exc)
 
 
 def _pack_dump_naming_its_pack(xplane_root: str, icao: str, lat: int,
@@ -710,7 +663,8 @@ def build_write_verify_one_v2(task: dict, tile_dem) -> dict:
     except Exception as exc:
         from auto_patch_v2.pipeline.raised_at import raised_at
         return {"icao": icao, "ok": False, "stage": "build", "engine": ENGINE_V2,
-                "error": f"[v2] {type(exc).__name__}: {exc}{raised_at(exc)}", **_FAIL.record_fields(exc),
+                "error": f"[v2] {type(exc).__name__}: {exc}{raised_at(exc)}",
+                **_FAIL.record_fields(exc),
                 "traceback": traceback.format_exc() + "\n--- v2 build log ---\n"
                 + "\n".join(log_lines)}
     finally:

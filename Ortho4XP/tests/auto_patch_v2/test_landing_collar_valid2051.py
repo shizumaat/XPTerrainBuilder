@@ -7,7 +7,7 @@ fixture is the real collar and the held face cut to a 30 m window around
 the nested shell (``planar/landing.landing_regions``)."""
 import pytest
 import shapely
-from auto_patch_v2.geom.valid_area import _covered_area, minus
+from auto_patch_v2.geom.valid_area import covered_area, minus
 from shapely import wkt
 
 _COLLAR = wkt.loads(
@@ -22,12 +22,12 @@ def test_the_khou_collar_difference_is_refused_by_geos():
         _COLLAR.difference(_HELD)
 
 
-def test_minus_reads_the_covered_area_where_geos_refuses():
+def test_minus_reads_thecovered_area_where_geos_refuses():
     got = minus(_COLLAR, _HELD)
     assert got.is_valid and not got.is_empty
     outer = shapely.get_parts(_COLLAR)[0]
     # the nested copy is covered, never a hole: the outer shell's area
-    assert _covered_area(_COLLAR).area == pytest.approx(outer.area)
+    assert covered_area(_COLLAR).area == pytest.approx(outer.area)
     assert got.area == pytest.approx(outer.difference(_HELD).area)
     assert got.intersection(_HELD).area < 1e-6
 
@@ -36,4 +36,4 @@ def test_minus_is_the_exact_overlay_where_geos_answers():
     a = shapely.box(0, 0, 10, 10)
     b = shapely.box(5, 5, 20, 20)
     assert minus(a, b).equals_exact(a.difference(b), 0.0)
-    assert _covered_area(a) is a
+    assert covered_area(a) is a

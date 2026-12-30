@@ -56,7 +56,7 @@ from .obj8_split import has_motion
 from .outline_walls import is_wall
 from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
-from .wall_class import WallComponent
+from .wall_sides import WallComponent
 from .wall_geometry import _band_polygon, _straight_runs, farthest_ends
 from .wall_sides import upper_ground
 

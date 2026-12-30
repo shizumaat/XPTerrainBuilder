@@ -102,12 +102,6 @@ def test_a_seated_shell_never_stands_over_airside(tmp_path):
     assert GS.airside_capped(rows, surf2, lambda lon, lat: (lon, lat))[0][2] is m
 
 
-def test_the_log_names_the_verdict(tmp_path):
-    m = _shells(TTM._write(tmp_path, "m.obj", _skin), _ground(4.0))["dsf:obj1"]
-    assert "SEATED" in GS.log_line("XXXX", [m])
-    assert TM.log_line("XXXX", [m]).endswith("none")
-
-
 def test_a_rider_of_a_hidden_shell_is_no_pit():
     """SBGL's fence stood on the shell 5 m under its origin: with the shell
     hidden its below-grade reading is dropped, so it is seated on its feet

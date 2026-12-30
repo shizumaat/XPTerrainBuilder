@@ -69,6 +69,9 @@ SLIVER_M = 0.2
 #: two points this near are one, a point this near a line is on it, and no triangle of the
 #: map is thinner
 HAIR_M = 0.01
+#: a point this near a line at a wall is made one of its own (:func:`_on_lines`); near its
+#: end that is as far as the root of two times this from it (:func:`_welds`)
+ON_LINE_M = 2.0 * HAIR_M
 _NOTHING = shapely.Polygon()
 #: two points of the map this near are doubles
 SAME_M = 1e-3
@@ -1246,7 +1249,7 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept, last: bool = F
 
 
 def _on_lines(segs: np.ndarray, edge, held: set, kept) -> list:
-    """The lines ``segs`` with every point within two :data:`HAIR_M` of a line made one of its own:
+    """The lines ``segs`` with every point within :data:`ON_LINE_M` of a line made one of its own:
     beside it, it leaves a triangle that is no ground and that no height settles (KPHX
     33.434877,-111.994222: a point 0.01 mm off a wall's edge, and the ground solve ran 300 m
     down).  A point nothing holds moves onto a wall's ``edge`` and onto the ``kept`` ones."""
@@ -1259,7 +1262,7 @@ def _on_lines(segs: np.ndarray, edge, held: set, kept) -> list:
     for _turn in range(4):
         lines = shapely.linestrings(at[pair])
         n, k = shapely.STRtree(lines).query(shapely.points(at), predicate="dwithin",
-                                            distance=2.0 * HAIR_M)
+                                            distance=ON_LINE_M)
         t = shapely.line_locate_point(lines[k], shapely.points(at[n]))
         inside = (n != pair[k, 0]) & (n != pair[k, 1]) & (t > 1e-5) & (
             t < shapely.length(lines[k]) - 1e-5)
@@ -1288,8 +1291,9 @@ def _unpinched(net, body, held: set, kept):
     33.434742,-112.006595), and so are two that ground runs through between (CYYZ
     43.69088,-79.62384: 2 cm between the tips of two holes); any other's middle point goes:
     off the line it bends, or, a corner,
-    to the far side of the line its neighbours see past it (KPHX 33.434767,-112.004159: 8 mm of
-    a connector before the notch of a pier).  A point ``held`` does not move, and one on a
+    to the far side of the line its neighbours see past it, or away from that line where
+    that is nearer (LPPT -9.12994,38.78602: two corners of a front, each moved to the
+    line past the other, went on 8 mm every turn).  A point ``held`` does not move, and one on a
     ``kept`` edge by no more than the needle is thin."""
     for _turn in range(3):
         cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(net)))
@@ -1330,7 +1334,8 @@ def _unpinched(net, body, held: set, kept):
                 continue
             way = (at[q] - at[p]) / size[k]
             foot = at[p] + ((at[mid] - at[p]) @ way) * way
-            at[mid] = foot + (foot - at[mid]) / h * 3e-5
+            at[mid] = foot + (at[mid] - foot) / h * (
+                1.05 * HAIR_M if h > HAIR_M / 2.0 else -3e-5)
         pair = to[pair]
         net = shapely.union_all(shapely.linestrings(at[pair[pair[:, 0] != pair[:, 1]]]),
                                 grid_size=1e-5)
@@ -1375,12 +1380,17 @@ def _welds(at: np.ndarray, edge, corners: np.ndarray, held: set, kept) -> np.nda
     to = np.arange(len(at))
     taken = np.zeros(len(at), bool)
     # (a point the map beyond has, or on an edge that stays, and its double off the grid of
-    # the cut are one)
+    # the cut are one: all that :func:`_on_lines` would bend an edge to beside its end, and an
+    # edge's own corner stays: KTUL -95.88481,36.21423, 2 cm of one 41 m long)
     beyond = np.array([tuple(p) in held for p in at.tolist()])
-    for i, j in sorted(cKDTree(at).query_pairs(2.0 * HAIR_M)):
+    corner = cKDTree(shapely.get_coordinates(kept)).query(at)[0] < 1e-4
+    first = list(zip(beyond.tolist(), stays.tolist(), corner.tolist(), strict=True))
+    for i, j in sorted(cKDTree(at).query_pairs(np.sqrt(2.0) * ON_LINE_M)):
         if to[i] == i and to[j] == j:
-            a, b = (i, j) if (beyond[i], stays[i]) >= (beyond[j], stays[j]) else (j, i)
+            a, b = (i, j) if first[i] >= first[j] else (j, i)
             to[b], taken[b], stays[a] = a, True, True
+    while (to != to[to]).any():
+        to = to[to]
     near = cKDTree(at).query_ball_point(at, WELD_M)
     for i in np.lexsort((at[:, 1], at[:, 0], ~stays, rank)).tolist():
         if taken[i]:
@@ -1574,6 +1584,24 @@ def _parted_ends(faces, sides: _Sides, near: list[int], body) -> tuple[dict[int,
     return {i: _union(g) for i, g in lose.items()}, wedges
 
 
+def _left_of(plan, keeps):
+    """What pavement that ``keeps`` all of it leaves of the walls' ``plan``.  Where that is
+    thinner than :data:`WELD_M` and the wall is not, the two sides cannot stay apart on it:
+    the ground before it stands back :data:`APART_M`, once and for the whole length (KMEM
+    -89.97013,35.05224: 1 cm of a wall beside a taxiway, tapering; the sides met where
+    it ended, parted there, and met again 0.3 m on, turn after turn)."""
+    def thick(g):
+        return g.buffer(-WELD_M / 2.0, join_style="mitre").buffer(
+            WELD_M / 2.0 + HAIR_M, join_style="mitre")
+    body = _union([p for p in _parts(plan.difference(keeps)) if p.area > 0.02])
+    slim = [p for p in _parts(areal_part(body.intersection(thick(plan)).difference(thick(body))))
+            if p.dwithin(keeps, WELD_M)]
+    if not slim:
+        return body
+    return areal_part(shapely.union_all([body, *(
+        p.buffer(APART_M, join_style="mitre") for p in slim)]).difference(keeps))
+
+
 def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], dem,
         region_of: _t.Callable, sight: float) -> tuple[list[tuple], CutReport]:
     """The arrangement's ``faces`` (``(polygon, region)``) cut along ``walls`` (module doc),
@@ -1581,7 +1609,7 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     report = CutReport()
     polys = np.array([p for p, _r in faces], object)
     keeps = _union([p for p, r in faces if r.role in _KEEPS and p.dwithin(walls.plan, 1.0)])
-    body = _union([p for p in _parts(walls.plan.difference(keeps)) if p.area > 0.02])
+    body = _left_of(walls.plan, keeps)
     if body.is_empty:
         return faces, report
     sides = _Sides(faces, surfaces, walls, dem)

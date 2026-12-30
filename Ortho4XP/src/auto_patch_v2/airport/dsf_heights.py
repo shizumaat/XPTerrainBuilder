@@ -227,21 +227,6 @@ def refused_rows(text: str) -> list[str]:
     return bad
 
 
-#: the finest elevation quantum an overlay's object pools carry:
-#: ``GuessGoodHeights`` halves the plane's 65535 m span at most five times
-#: (:func:`_guess_good_heights`) over a whole-metre base, so a height on
-#: this grid is stored exactly by every pool whose rows span under 1,024 m
-FINEST_QUANTUM_M = 65535.0 / 32.0 / 65535.0
-
-
-def on_finest_grid(z: float) -> float:
-    """``z`` on the :data:`FINEST_QUANTUM_M` grid (nearest): the height a
-    written ``OBJECT_MSL`` row stores without loss, so a level the solve
-    reads and the row drawn at it are one height (#1971: a stack zero of
-    1626.545 m was drawn at 1626.531)."""
-    return round(float(z) / FINEST_QUANTUM_M) * FINEST_QUANTUM_M
-
-
 def nearest_row_elevations(text: str) -> str:
     """``text`` with every elevated object row whose height ``--text2dsf``
     would FLOOR to a lower quantum written so it encodes to its NEAREST.
@@ -284,5 +269,5 @@ def nearest_row_elevations(text: str) -> str:
     return "".join(lines)
 
 
-__all__ = ["FINEST_QUANTUM_M", "cover_row_elevations", "nearest_row_elevations",
-           "on_finest_grid", "pin_heights", "pool_header", "refused_rows"]
+__all__ = ["cover_row_elevations", "nearest_row_elevations",
+           "pin_heights", "pool_header", "refused_rows"]

@@ -30,14 +30,10 @@ the EAT's §36 (5) trend WITHDRAWAL is a channel edit made before the
 solve, not a row, so it is dropped by name here rather than by row
 filter (``eat_anchor_rect`` drops the pins and their reach together).
 
-``--capture`` runs load → PACK PARTITION + GROUPS (owner RULINGS
-2026-09-11j; folded in 2026-09-12u after a replay off a capture without
-them silently solved a different problem — no foot rows, no pad relief)
-→ classify → planar (which labels the SHAPES, owner RULINGS 2026-09-08k)
+``--capture`` runs load → the build's own pack stage → classify → planar (which labels the SHAPES, owner RULINGS 2026-09-08k)
 → flat site → road profile → shape stage exactly as ``pipeline/build.py``
 does and pickles the airport, the classification, the planar map and the
-stage.  A capture predating that is REFUSED BY NAME at replay
-(:func:`capture_has_groups`).  It ALSO records THE CAPTURE STATE — the
+stage.  It ALSO records THE CAPTURE STATE — the
 module registries the planar stage fills and the constraint generators
 read (``auto_patch_v2.pipeline.capture_state``: ``HELD``, ``PLATEAUS``,
 ``PLATFORMS``, ``TERRACES``, ``PAD_AIRSIDE``) — because a LATE resume
@@ -369,42 +365,6 @@ def install_capture_state(rec: dict, icao: str, stage: str, source: str,
     return installed
 
 
-def lost_footprints(missing, pack_name: str, fresh_root: str) -> list[str]:
-    """THE BUILDING FOOTPRINTS THIS CAPTURE LOST: of the pack DSFs the load
-    found no footprint sidecar for (``LoadReport.footprints_missing``), those
-    whose sidecar with rings stands under ``fresh_root``, where this capture's
-    own pack refresh has just written it.  A pack with no object building has
-    none there either, so it is never named."""
-    from auto_patch_v2.airport import dsf as _dsf
-    return [p for p in missing
-            if os.path.isfile(q := os.path.join(_dsf.mod_cache_dir(fresh_root, pack_name),
-                                                _dsf.footprint_cache_name(p)))
-            and _dsf.read_footprint_cache(q)]
-
-
-def capture_has_groups(cap: dict) -> bool:
-    """IS THIS CAPTURE THE BUILD'S WHOLE PRE-SOLVE HALF? (owner RULINGS
-    2026-09-12u, spec \u00a730 (3a)).  A capture written before the pack
-    partition was folded in carries an ``Airport`` with no ``partition``
-    and no derived ``groups``, and a replay off it silently solves a
-    DIFFERENT problem.  One derivation, so the refusal and its twin read
-    the same predicate.
-
-    THE PREDICATE IS "THE DERIVATION RAN", NOT "IT FOUND SOMETHING"
-    (lane ``v2roadcap2``, 2026-09-13).  It read ``bool(groups.groups)``
-    and so refused every capture of an airport that HAS no groups —
-    KCLT's pack partitions 7,163 bodies into 0 groups, and a complete,
-    current capture of it could not be replayed at all.  An empty group
-    set is a measurement, not a missing stage; a capture predating 12u
-    is still caught by ``partition is None``, which is what actually
-    distinguishes the two.  A pack that ships its authored ground has none
-    by rule (owner 2026-12-20)."""
-    ap = cap.get("airport")
-    return getattr(ap, "authored_ground", None) is not None or (
-        getattr(ap, "partition", None) is not None
-        and getattr(ap, "groups", None) is not None)
-
-
 def _placement_override(law, over: dict[str, object]):
     """Return ``law`` with ``[placement]`` keys replaced (the CAPTURE arm).
 
@@ -554,137 +514,6 @@ def _rules_override(rules, over: dict[str, object]):
     return rules
 
 
-def _pack_half(icao: str, airport, law, inputs, t: float) -> tuple:
-    """``(airport, ResourceCache, pack objects, report)``: the pack stage of
-    :func:`capture`, begun at ``t``.  A pack that ships its authored ground
-    takes the build's own ``pipeline/build.pack_stage`` (nothing of it is
-    read or partitioned)."""
-    if airport.authored_ground is not None:
-        from auto_patch_v2.pipeline.build import pack_stage
-        ps = pack_stage(icao, airport, law, inputs, None)
-        return ps["airport"], ps["ocache"], ps["objects"], ps["report"]
-    from auto_patch_v2.airport.frame_entry import quantum as _fe_quantum
-    from auto_patch_v2.airport.obj8 import ResourceCache as _RCache
-    from auto_patch_v2.airport.pack_partition import partition_pack as _partition_pack
-    from auto_patch_v2.law.tables import group_span_max_m as _span_max
-    from auto_patch_v2.planar.basins import read_objects as _read_objects
-    from auto_patch_v2.planar.group import derive as _derive_groups
-    # THE PACK PARTITION AND THE GROUPS (build.py:288-318, verbatim in
-    # kind — the pad law's bodies, feet and abutments, and the feasibility
-    # verdict priced against the DEM's own fall, RULINGS 09-11j / 09-11q).
-    ocache = _RCache(law.tables.structures.basin.min_solid_thickness_m,
-                     _fe_quantum(law))
-    pack_objects, pack_report = _read_objects(airport, law, ocache)
-    _part = _partition_pack(airport, pack_objects, ocache, law)
-    _to_xy, _ = airport.frame.transformers()
-
-    def _dem_at(lat: float, lon: float) -> float | None:
-        x, y = _to_xy(lon, lat)
-        try:
-            z = airport.dem.z(x, y)
-        except Exception:
-            return None
-        if z is None:
-            return None
-        z = float(z)
-        return None if z != z else z        # NaN outside the raster
-
-    _bank = float(law.tables.emit.design.bank_slope)
-    _groups = _derive_groups(_part, _span_max(law), _bank,
-                             dem_at=_dem_at, bank_slope=_bank)
-    airport = _dc.replace(airport, partition=_part, groups=_groups)
-    airport = _outline_groups(airport, law, icao)
-    airport = _stamp_connectors(airport, law, icao)
-    # THE CLUSTERS, beside the partition and the groups (``pipeline/
-    # build.py:370-380``, the same call on the same input).  Without them
-    # ``Airport.clusters`` is empty in every replay of the capture, so
-    # §30 (4)'s CLUSTER PAD and its apron reach — and §16g (10)'s derived
-    # pads — are INERT and a pads-ON arm silently measures the pads-OFF
-    # law (lane ``v2padvert`` 2026-09-14: "pads-ON was NOT measurable off
-    # this capture").  Same trap as 12u's missing groups, same answer.
-    from auto_patch_v2.planar.cluster import clusters as _derive_clusters
-    _cl_t = time.perf_counter()
-    airport = _dc.replace(airport, clusters=_derive_clusters(airport, law))
-    # owner RULINGS 2026-10-27t/u (#1201): the walled plates, as
-    # ``pipeline/build.pack_stage`` carries them
-    from auto_patch_v2.airport import walled_plate as _walled_plate
-    airport = _dc.replace(airport, walled_plates=_walled_plate.plates_of(pack_objects))
-    print(f"[{icao}] " + _walled_plate.log_line(icao, airport.walled_plates))
-    from auto_patch_v2.airport.entrance_shade import entrance_pins
-    from auto_patch_v2.airport.wall_reseat import attach_wall_reseats
-    _epins = entrance_pins(airport, pack_objects, ocache, law)
-    airport = attach_wall_reseats(airport, _epins)                # #2099 F2 P4a
-    from auto_patch_v2.airport.wall_shade import attach_wall_shade
-    from auto_patch_v2.classify import load_rules as _load_rules
-    airport = attach_wall_shade(airport, _load_rules().service)   # issue #1633
-    # RULINGS 2026-11-25m: the underside maps, as ``pipeline/build.pack_stage``
-    # derives them (never cached by a capture)
-    from auto_patch_v2.airport import unit_underside as _under
-    airport, (_us, _ust) = _under.attach_undersides(airport, law, ocache, cached=False)
-    print(_under.log_line(icao, airport.undersides, _us, _ust))
-    # #2274: the buildings the pack drapes
-    from auto_patch_v2.airport import fixed_body as _fixed_body
-    airport = _fixed_body.attach_fixed_bodies(airport, law, ocache)
-    print(_fixed_body.log_line(icao, airport.fixed_bodies))
-    from auto_patch_v2.airport.sunken_ramp import attach_sunken_ramps
-    airport = attach_sunken_ramps(airport, law)       # issue #516
-    from auto_patch_v2.airport.unit_fence import attach_unit_fences
-    airport = attach_unit_fences(airport, _load_rules(), law)      # spec 2068 A2 F1
-    from auto_patch_v2.airport.cut_portal import attach_cut_portals
-    airport = attach_cut_portals(airport, pack_objects, ocache, law)      # #2120 R2 P1
-    from auto_patch_v2.airport.entrance_shade import attach_entrance_shade
-    airport = attach_entrance_shade(airport, pack_objects, ocache, law, _epins)   # #1747
-    airport = _floor_shade(icao, airport, pack_objects, ocache, law)
-    from auto_patch_v2.planar.ramp_shade import attach_ramp_shade
-    airport, _n_rs = attach_ramp_shade(airport, pack_objects, ocache, law)  # 12-15f (2)
-    print(f"[{icao}] [ramp-shade] {_n_rs} floorless ramp(s), "
-          f"{0.0 if airport.ramp_shade is None else airport.ramp_shade.area:.0f} m2")
-    from auto_patch_v2.airport.deck_routes import attach_deck_routes
-    airport, _dr_notes = attach_deck_routes(airport, pack_objects, inputs.osm_root, law,
-                                            inputs.radius_deg)        # #2090
-    for _n in _dr_notes:
-        print(f"[{icao}]   [deck-routes] {_n}")
-    from auto_patch_v2.airport.deck_stack import log_line as _ds_line
-    from auto_patch_v2.planar.deck_stack_attach import attach_deck_stacks
-    airport = attach_deck_stacks(airport, pack_objects, ocache, law)     # #1971
-    print(_ds_line(icao, airport.deck_stacks))
-    from auto_patch_v2.planar.free_bridge import attach_free_bridges
-    from auto_patch_v2.planar.free_bridge import log_line as _fb_line
-    airport = attach_free_bridges(airport, pack_objects, ocache, law)     # #2065
-    print(_fb_line(icao, airport.free_bridges))
-    from auto_patch_v2.airport import flat_pack as _flat_pack  # flat-pack spec §1
-    airport = _dc.replace(airport, flat_pack=_flat_pack.detect(airport, law))
-    print(f"[{icao}] " + _flat_pack.log_line(icao, airport.flat_pack))
-    # owner RULINGS 2026-11-13i: the terrain models' origin sets, as
-    # ``pipeline/build.pack_stage`` carries them
-    from auto_patch_v2.airport import terrain_model as _terrain_model
-    airport = _dc.replace(airport, terrain_models=tuple(
-        (o.id, o.path, o.terrain_model, o.agl_m) for o in pack_objects
-        if getattr(o, "terrain_model", None) is not None))
-    print(_terrain_model.log_line(icao, (r[2] for r in airport.terrain_models)))
-    from auto_patch_v2.airport import bridged_ground as _bridged_ground
-    print(_bridged_ground.log_line(icao, (r[2] for r in airport.terrain_models)))
-    from auto_patch_v2.airport import ground_shell as _ground_shell
-    print(_ground_shell.log_line(icao, (r[2] for r in airport.terrain_models)))
-    # #2156 / #2363: the decks over water, as ``pipeline/build.pack_stage``
-    from auto_patch_v2.airport import water_deck as _water_deck
-    airport, _wd = _water_deck.attach_water_decks(airport, ocache, law)
-    for _ln in _water_deck.log_lines(icao, airport.water_decks, _wd):
-        print(_ln)
-    # RULINGS 2026-11-03 (answer 4, #1738): the companion terrain mesh, read
-    # as the build's ``pipeline/build.pack_stage`` reads it
-    from auto_patch_v2.airport import terrain_mesh_witness as _tmw
-    airport = _dc.replace(airport, terrain_mesh=_tmw.read(airport, law, inputs.mod_cache_root))
-    print(f"[{icao}] " + _tmw.log_line(icao, airport.terrain_mesh))
-    print(f"[{icao}] clusters {len(airport.clusters)} "
-          f"({time.perf_counter() - _cl_t:.0f} s)")
-    print(f"[{icao}] pack partition {time.perf_counter() - t:.0f} s  "
-          f"bodies {_groups.counts['bodies']}  groups {_groups.counts['groups']}  "
-          f"relief {_groups.counts['relief_bodies']}  "
-          f"infeasible {_groups.counts['infeasible']}")
-    return airport, ocache, pack_objects, pack_report
-
-
 def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
             placement: dict[str, object] | None = None,
             rule: dict[str, object] | None = None,
@@ -809,21 +638,10 @@ def capture(icao: str, out: Path | None, mod_cache_root: str | None = None,
     except Exception as exc:                # the load stage refuses loudly
         print(f"  pack dump refresh skipped for {icao}: {exc}")
     t = time.perf_counter()
-    airport, _lrep = load_with_report(icao, inputs, law)
-    import O4_File_Names as _FN
-    from auto_patch_v2.airport.load import footprint_warning as _fp_warning
-    if _fp_warning(_lrep):
-        print(f"[{icao}] {_fp_warning(_lrep)}")
-    _lost = lost_footprints(_lrep.footprints_missing, airport.pack.name,
-                            _FN.airport_mod_cache_root())
-    if _lost:
-        raise SystemExit(
-            f"[{icao}] REFUSED: the building footprints of {len(_lost)} pack tile(s) are not "
-            f"under the cache folder this capture reads ({inputs.mod_cache_root}): "
-            + ", ".join(os.path.basename(p) for p in _lost)
-            + " -- their buildings would be missing; copy the pack's "
-              "o4_object_footprints_*.cache there, or leave out --mod-cache-root")
-    airport, ocache, pack_objects, pack_report = _pack_half(icao, airport, law, inputs, t)
+    airport, _ = load_with_report(icao, inputs, law)
+    from auto_patch_v2.pipeline.build import pack_stage
+    ps = pack_stage(icao, airport, law, inputs)
+    ocache, pack_objects, pack_report = ps["ocache"], ps["objects"], ps["report"]
     _rules = load_rules()
     if rule:
         _rules = _rules_override(_rules, rule)
@@ -2384,72 +2202,6 @@ def _write_planar_only(res: dict, out: Path) -> None:
     print(f"[{res['icao']}] planar map (unsolved) -> {out}")
 
 
-def _stamp_connectors(airport, law, icao: str):
-    """THE ONE CONNECTOR VERDICT stamped on the partition, as
-    ``pipeline/build.py`` stamps it (unit-platform spec §2): a capture never
-    carried it, so a replay's ``footprint_view.cut_view`` (GroupSeat, the
-    rebake plan's ``connectors`` for the object stage) read no connector CUT
-    while the build cuts them (lane lb1b 2026-12-04, HECA).  Derived on the
-    capture's own DEM (``planar.cluster.connector_verdicts``, the call the
-    captured clusters were read with); a stamped capture keeps its stamp."""
-    part = getattr(airport, "partition", None)
-    if part is None or getattr(part, "connectors", None) is not None:
-        return airport
-    from auto_patch_v2.planar.cluster import connector_verdicts
-    got = connector_verdicts(airport, law)
-    print(f"[{icao}] [connectors] {len(got)} connector(s): "
-          f"{sum(1 for v in got if v.solid)} SOLID, "
-          f"{sum(1 for v in got if not v.solid)} CUT (stamped on the partition)")
-    return _dc.replace(airport, partition=_dc.replace(part, connectors=got))
-
-
-def terrain_model_objects(airport) -> tuple:
-    """The captured ``Airport.terrain_models`` rows ``(id, path, model,
-    lift)`` as the objects ``outline_groups.labels`` reads (``.id``,
-    ``.terrain_model``), so a replay names the terrain models the build
-    names."""
-    from types import SimpleNamespace
-    return tuple(SimpleNamespace(id=r[0], terrain_model=r[2])
-                 for r in getattr(airport, "terrain_models", ()) or ()
-                 if r[2] is not None)
-
-
-def _outline_groups(airport, law, icao: str):
-    """THE OUTLINE GROUPS on the captured partition, as ``pipeline/build.py``
-    stamps them (RULINGS 2026-12-13a/d, ``airport/outline_groups``): a
-    capture read before them is drawn here, its terrain models (the
-    captured ``Airport.terrain_models`` rows) left out as the build leaves
-    them out (``pack_partition._footprint``; one-pad review 2026-12-15 §0);
-    the links are split on the capture's own DEM and their verdicts
-    stamped, replacing a capture's older connector stamp."""
-    part = getattr(airport, "partition", None)
-    fv = getattr(part, "footprint", None)
-    if part is None:
-        return airport
-    from auto_patch_v2.airport import outline_groups as _og
-    if getattr(fv, "outline", None) is None:
-        from auto_patch_v2.airport import frame_entry as _fe
-        from auto_patch_v2.airport.obj8 import ResourceCache
-        cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m,
-                              _fe.quantum(law))
-        ground = terrain_model_objects(airport)
-        fv = _og.labels(airport, part.units, ground, cache, law)
-        print(f"[{icao}] [outline groups] drawn on the capture ({fv.seconds:.1f} s; "
-              f"{len(ground)} terrain model(s) left out)")
-    fv, got = _og.split_links(airport, fv, law)
-    print(f"[{icao}] [connectors] {len(fv.outline.links)} link(s) read, {len(got)} cut "
-          f"(outline groups, stamped on the partition)")
-    for ln in link_lines(fv.outline, airport.frame):
-        print(f"[{icao}] [connectors]   {ln}")
-    for v in got:
-        if getattr(v, "line_node", False):
-            print(f"[{icao}] [connectors]   LINE NODE {v.resource} ({len(v.pids)} parts; rule I)")
-    for g, fams in getattr(fv, "merged", ()) or ():
-        print(f"[{icao}] [identity] g{g}: one model's pieces joined its groups "
-              f"({', '.join(fams[:8])}; RULINGS 2026-12-18b (3))")
-    return _dc.replace(airport, partition=_dc.replace(part, footprint=fv, connectors=got))
-
-
 def link_lines(outline, frame) -> list[str]:
     """THE LINK TABLE (pads review 2026-12-15 §4 stage 1 (3)): per link the
     group it was read in, where, each building's need, its own need, its
@@ -2547,42 +2299,6 @@ def site_seat_lines(airport, law, seats, sites) -> list[str]:
     return lines
 
 
-def _floor_shade(icao: str, airport, objects, cache, law):
-    """``airport`` with the structure floors' ground (spec
-    pack-pads-beyond-gate-20261215 R4, ``planar/floor_shade``), as
-    ``pipeline/build.pack_stage`` attaches it beside the entrance shade."""
-    from auto_patch_v2.planar.floor_shade import attach_floor_shade
-    _t0 = time.perf_counter()
-    airport = attach_floor_shade(airport, objects, cache, law)
-    _fs = airport.floor_shade
-    print(f"[{icao}] [floor-shade] {len(airport.floor_frame_ids)} frame row(s), "
-          f"{0.0 if _fs is None else _fs.area:.0f} m2 ({time.perf_counter() - _t0:.1f} s)")
-    return airport
-
-
-def _group_records(icao: str, airport, law, always: bool = False):
-    """``airport`` with its group records (spec beta12-seating-core §2.2,
-    ``airport/group_record``) built under the current tree, as
-    ``pipeline/build.pack_stage`` builds them: ALWAYS on an early resume (the
-    clusters and maps they read were just re-derived), else only for a
-    capture that carries none."""
-    if not always and getattr(airport, "group_records", None) is not None:
-        return airport
-    if getattr(airport, "water", None) is None:
-        return airport
-    from auto_patch_v2.airport import group_record as _grec
-    airport, _gst = _grec.attach_group_records(airport, law)
-    print(f"[{icao}] " + _grec.log_line(icao, airport.group_records, _gst))
-    # spec pack-pads-beyond-gate-20261215 §4 bar 5: building groups with no outline
-    _ol = getattr(getattr(getattr(airport, "partition", None), "footprint", None), "outline", None)
-    if _ol is not None:
-        _bld = [r.gid for r in airport.group_records if r.cls == "building"]
-        _no = [g for g in _bld if g not in _ol.masks]
-        print(f"[{icao}] [outline coverage] building groups {len(_bld)}, "
-              f"without an outline {len(_no)}: {_no[:20]}")
-    return airport
-
-
 def _replay_prelude(pkl, resume: str, placement: dict | None) -> dict:
     """THE REPLAY'S PRELUDE (split from :func:`replay_problem`, #2440): the
     capture read, its channel backfills and every re-derivation the current
@@ -2611,13 +2327,6 @@ def _replay_prelude(pkl, resume: str, placement: dict | None) -> dict:
             f"{_stale}.  The capture's numbers came from the overlay as it was; "
             f"restore it, or re-capture: venv/bin/python tools/v2_solve_replay.py "
             f"--capture {icao} --out {pkl} {DATA_OVERLAY_FLAG} {_overlay['dir']}")
-    if not capture_has_groups(cap):
-        raise SystemExit(
-            f"[{icao}] REFUSED: this capture carries no pack PARTITION / GROUPS, so the "
-            "replay would solve a DIFFERENT problem from the build (no foot rows, no pad "
-            "relief targets, no basin bodies) — the trap owner RULINGS 2026-09-12u names, "
-            "spec \u00a730 (3a).  Re-capture with the current tool: "
-            f"venv/bin/python tools/v2_solve_replay.py --capture {icao} --out {pkl}")
     # THE CAPTURE STATE (issues #208, #224): the module registries the
     # planar stage fills and the constraint generators read.  A LATE resume
     # cannot re-derive them, so a capture that does not carry one REFUSES
@@ -2659,200 +2368,12 @@ def _replay_prelude(pkl, resume: str, placement: dict | None) -> dict:
         # and the override would be silently inert, so it refuses.
         law, _kw = _placement_override(law, placement)
         print(f"[{icao}] REPLAY ARM [placement] {_kw}")
-    if getattr(airport, "authored_ground", None) is not None:
-        # nothing of the pack is read or re-derived: the build's own stage
-        from auto_patch_v2.pipeline.build import pack_stage as _pack_stage
-        _ps = _pack_stage(icao, airport, law, inputs, None)
-        return {"icao": icao, "airport": _ps["airport"], "cl": cl, "pm": pm, "stage": stage,
-                "inputs": inputs, "overlay": _overlay, "law": law, "t0": time.perf_counter(),
-                "ocache": _ps["ocache"], "objs": _ps["objects"], "orep": _ps["report"]}
-    # A CAPTURE PREDATING §46's INPUT QUANTUM says so (spec §46 (8)): its
-    # Frame carries no ``input_quantum_m``, so every ENTRY projection in
-    # the replay (the pack's rings and feet — the load stage is already
-    # in the pickle) is EXACT, i.e. the pre-§46 law.  It is NOT
-    # backfilled: the pickle's own coordinates were produced without the
-    # quantum and a half-quantised replay would be neither law.
-    _fr = getattr(airport, "frame", None)
-    if _fr is not None and "input_quantum_m" not in getattr(_fr, "__dict__", {}):
-        from auto_patch_v2.law.tables import input_quantum_m as _iq
-        print(f"[{icao}] capture predates §46's input quantum — this replay's "
-              f"ENTRY projections are EXACT (the pre-§46 law), not "
-              f"{_iq(law):g} m")
-    airport = _outline_groups(airport, law, icao)
-    airport = _stamp_connectors(airport, law, icao)
-    # A CAPTURE PREDATING THE CLUSTERS derives them HERE, off its own
-    # partition, and says so — the same "the publisher derives the
-    # channel in the replay anyway" rule as the PlanarMap backfill above.
-    # A replay whose ``Airport.clusters`` is empty solves the pads-OFF
-    # problem however the law values are set (§30 (4) / §16g (10)).
-    if not (getattr(airport, "clusters", None) or ()):
-        from auto_patch_v2.planar.cluster import clusters as _derive_clusters
-        _ct = time.perf_counter()
-        airport = _dc.replace(airport, clusters=_derive_clusters(airport, law))
-        print(f"[{icao}] capture predates Airport.clusters — derived "
-              f"{len(airport.clusters)} off its own partition "
-              f"({time.perf_counter() - _ct:.0f} s)")
-    # issue #516: a capture written before ``Airport.sunken_ramps`` reads
-    # it as not derived; the replay derives it off the capture's own
-    # partition, clusters and DEM (the load-time call, the same inputs)
-    if getattr(airport, "sunken_ramps", None) is None:
-        from auto_patch_v2.airport.sunken_ramp import attach_sunken_ramps
-        airport = attach_sunken_ramps(airport, law)
-    # issue #1633: likewise ``Airport.wall_shade`` (the retaining walls no
-    # pad takes) and ``Airport.retaining_walls`` (their two sides, round 3),
-    # derived off the capture's own partition and DEM -- and ALWAYS on an
-    # early resume (#1952): classify and planar re-read the wall class under
-    # the current tree, so the captured walls would be a second reading
-    # (an early resume reads them after the pack's objects below: #2099 F2
-    # P4a's wall re-seats come off the entrance pins)
-    if resume not in ("classify", "planar") and (
-            getattr(airport, "wall_shade", None) is None or
-            not getattr(airport, "retaining_walls", ()) or
-            any(getattr(w, "top_profile", None) is None
-                or getattr(w, "foot_profile", None) is None
-                for w in airport.retaining_walls)):
-        from auto_patch_v2.airport.wall_shade import attach_wall_shade
-        from auto_patch_v2.classify import load_rules as _load_rules
-        airport = attach_wall_shade(airport, _load_rules().service)
-    if getattr(airport, "undersides", None) is None and resume not in ("classify", "planar"):
-        # RULINGS 2026-11-25m: a capture older than the underside maps
-        # derives them here, as ``pipeline/build.pack_stage`` does (the
-        # group seat and the perimeters read them)
-        from auto_patch_v2.airport import frame_entry as _fe0
-        from auto_patch_v2.airport import unit_underside as _under0
-        from auto_patch_v2.airport.obj8 import ResourceCache as _RC0
-        if not any(getattr(c, "pids", None) for c in airport.clusters or ()):
-            # a capture's clusters predate their part sets (``Cluster.pids``)
-            from auto_patch_v2.planar.cluster import clusters as _cl0
-            airport = _dc.replace(airport, clusters=tuple(_cl0(airport, law)))
-        airport, (_us0, _st0) = _under0.attach_undersides(
-            airport, law, _RC0(law.tables.structures.basin.min_solid_thickness_m,
-                               _fe0.quantum(law)), cached=False)
-        print(_under0.log_line(airport.icao, airport.undersides, _us0, _st0))
-    t0 = time.perf_counter()
-    _ocache = _objs = _orep = None
-    if resume in ("classify", "planar"):
-        # THE BUILD'S OWN PACK READ (``pipeline/build.pack_stage``): ONE
-        # ``ResourceCache`` built exactly as the build builds it, the pack's
-        # objects read through it ONCE, and both handed to classify and to
-        # ``build_planar`` — as ``--capture`` and the build do.  Until lane
-        # ``sweep1005attr`` (2026-10-02) the replay let ``build_planar`` read
-        # the objects itself, whose DEFAULT cache carries §51 (6)'s input
-        # quantum while the build's did not: the replay's map lost a KCLT
-        # tunnel_ramp + its wall (14 vertices at 35.2217, -80.9417) and the
-        # arm read 2,381 row-side values off its own build (worst 1.12 m).
-        # The BUILD now carries the quantum too (owner RULINGS 2026-10-02v
-        # (4), issue #222: the snapped read is the law), so the mirror is a
-        # quantised cache on both sides — and the divergence above is what
-        # the fix removes, not something the replay still has to match.
-        from auto_patch_v2.airport import frame_entry as _fe
-        from auto_patch_v2.airport.obj8 import ResourceCache as _RCache
-        from auto_patch_v2.planar.basins import read_objects as _read_objects
-        _ocache = _RCache(law.tables.structures.basin.min_solid_thickness_m,
-                          _fe.quantum(law))
-        _objs, _orep = _read_objects(airport, law, _ocache)
-        # #2099 F2 P4a: the entrance pins, then the wall re-seats, the wall
-        # class (issue #1633) and the unit fences (spec 2068 A2 F1), under the
-        # current tree, in the build's order
-        from auto_patch_v2.airport import fixed_body as _fixed_body
-        from auto_patch_v2.airport.entrance_shade import entrance_pins
-        from auto_patch_v2.airport.unit_fence import attach_unit_fences
-        from auto_patch_v2.airport.wall_reseat import attach_wall_reseats
-        from auto_patch_v2.airport.wall_shade import attach_wall_shade
-        from auto_patch_v2.classify import load_rules as _load_rules
-        # #2274: the draped buildings, under the current tree
-        airport = _fixed_body.attach_fixed_bodies(airport, law, _ocache)
-        print(_fixed_body.log_line(airport.icao, airport.fixed_bodies))
-        _epins = entrance_pins(airport, _objs, _ocache, law)
-        airport = attach_wall_reseats(airport, _epins)
-        airport = attach_wall_shade(airport, _load_rules().service)
-        airport = attach_unit_fences(airport, _load_rules(), law)
-        # #2120 R2 P1: the portals in a cut, and with them the entrance
-        # shade (#1747), re-derived under the current tree on every early
-        # resume, off the pack read the classify / planar stages take
-        from auto_patch_v2.airport.cut_portal import attach_cut_portals
-        from auto_patch_v2.airport.entrance_shade import attach_entrance_shade
-        airport = attach_cut_portals(airport, _objs, _ocache, law)
-        airport = attach_entrance_shade(airport, _objs, _ocache, law, _epins)
-        airport = _floor_shade(icao, airport, _objs, _ocache, law)
-        # RULINGS 2026-12-15f (2): the floorless ramps leave every pad,
-        # re-read every early resume (a capture older than ``Airport.
-        # ramp_shade`` carries none), in the build's order
-        from auto_patch_v2.planar.ramp_shade import attach_ramp_shade
-        airport, _n_rs = attach_ramp_shade(airport, _objs, _ocache, law)
-        print(f"[{icao}] [ramp-shade] {_n_rs} floorless ramp(s), "
-              f"{0.0 if airport.ramp_shade is None else airport.ramp_shade.area:.0f} m2")
-        # #1971: the deck stacks, RE-DERIVED every replay from the ways as
-        # mapped (``Airport.osm_ways_mapped``), so ``--from classify``
-        # iterates on the derivation without a new capture
-        # #2090: the routes around every pack deck, re-read likewise
-        from auto_patch_v2.airport.deck_routes import attach_deck_routes
-        airport, _dr_notes = attach_deck_routes(airport, _objs, inputs.osm_root, law,
-                                                inputs.radius_deg)
-        for _n in _dr_notes:
-            print(f"[{icao}]   [deck-routes] {_n}")
-        from auto_patch_v2.airport.deck_stack import log_line as _ds_line
-        from auto_patch_v2.planar.deck_stack_attach import attach_deck_stacks
-        _ds_t, _ds_notes = time.perf_counter(), []
-        airport = attach_deck_stacks(airport, _objs, _ocache, law, _ds_notes)
-        print(_ds_line(icao, airport.deck_stacks, time.perf_counter() - _ds_t))
-        for _n in _ds_notes:
-            if "no floor (" not in _n:
-                print(f"[{icao}]   [deck-stack] {_n}")
-        # #2065 S1: the free bridges, re-read every replay likewise
-        from auto_patch_v2.planar.free_bridge import attach_free_bridges
-        from auto_patch_v2.planar.free_bridge import log_line as _fb_line
-        _fb_t, _fb_notes = time.perf_counter(), []
-        airport = attach_free_bridges(airport, _objs, _ocache, law, _fb_notes)
-        print(_fb_line(icao, airport.free_bridges, time.perf_counter() - _fb_t))
-        for _n in _fb_notes:
-            print(f"[{icao}]   [free-bridge] {_n}")
-    if resume != "classify":
-        airport = _group_records(icao, airport, law, always=resume == "planar")
-    if resume == "classify":
-        # spec 2123 B: the generated road bridges' spans leave the pavement
-        # sources before classify, as ``pipeline/build`` does (a no-op on a
-        # capture that already carries them)
-        from auto_patch_v2.planar.road_bridge_gen import attach_road_bridges
-        _rb_notes: list = []
-        airport = attach_road_bridges(airport, law, _rb_notes, _objs, _ocache,
-                                      inputs.mod_cache_root)
-        for _n in _rb_notes:
-            if "GENERATED" in _n or "REFUSED" in _n:
-                print(f"[{icao}] {_n}")
-        # §16g (10) (2)'s pad is MINTED AT CLASSIFY TIME off ``Airport.
-        # clusters`` — and BOTH are captured, so a change in the cluster
-        # derivation (``plan_clusters``) or the pad mint (``geom.
-        # cluster_outlines``) is INVISIBLE to ``--from planar``, which
-        # re-uses the captured classification (lane ``spjcpads``, issues
-        # #3 / #4: the fix moved 0 pads under ``--from planar``).  This
-        # arm re-derives the clusters off the captured partition and
-        # re-runs the CLASSIFY stage under the current tree, printing the
-        # cluster-outline counters the sidecar publishes, then the planar
-        # map as ``--from planar`` does.  Seconds against a capture.
-        from auto_patch_v2.classify import classify as _classify
-        from auto_patch_v2.classify import load_rules as _load_rules
-        from auto_patch_v2.classify.evidence import CLUSTER_PADS as _CP
-        from auto_patch_v2.planar.cluster import WHY as _WHY
-        from auto_patch_v2.planar.cluster import clusters as _derive_clusters
-        _ct = time.perf_counter()
-        airport = _dc.replace(airport, clusters=_derive_clusters(airport, law))
-        print(f"[{icao}] clusters re-derived under the current tree: "
-              f"{len(airport.clusters)} ({time.perf_counter() - _ct:.0f} s) {dict(_WHY)}")
-        # the underside maps are PER CLUSTER (RULINGS 2026-11-25m): the
-        # captured ones were read off the capture tree's clusters, so a
-        # cluster-law arm re-reads them too (#2383), as ``pipeline/build``
-        from auto_patch_v2.airport import frame_entry as _fe1
-        from auto_patch_v2.airport import unit_underside as _under1
-        from auto_patch_v2.airport.obj8 import ResourceCache as _RC1
-        airport, (_us1, _st1) = _under1.attach_undersides(
-            airport, law, _RC1(law.tables.structures.basin.min_solid_thickness_m,
-                               _fe1.quantum(law)), cached=False)
-        print(_under1.log_line(icao, airport.undersides, _us1, _st1))
-        airport = _group_records(icao, airport, law, always=True)
+    # the pack half is the build's own stage, on any capture
+    from auto_patch_v2.pipeline.build import pack_stage
+    ps = pack_stage(icao, airport, law, inputs)
     return {"icao": icao, "airport": airport, "cl": cl, "pm": pm, "stage": stage,
-            "inputs": inputs, "overlay": _overlay, "law": law, "t0": t0,
-            "ocache": _ocache, "objs": _objs, "orep": _orep}
+            "inputs": inputs, "overlay": _overlay, "law": law, "t0": time.perf_counter(),
+            "ocache": ps["ocache"], "objs": ps["objects"], "orep": ps["report"]}
 
 
 def replay_problem(pkl: Path, resume: str, drop: list[str],

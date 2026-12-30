@@ -26,15 +26,11 @@ import os
 
 from ..geom.place_matrix import authored_ll
 
-__all__ = ["AgpFile", "read_agp", "placed_pieces", "draped_pieces",
-           "ground_point",
-           "lifted_text", "MOVABLE", "FIXED_ON_GROUND"]
+__all__ = ["AgpFile", "read_agp", "placed_pieces",            "ground_point",
+           "lifted_text", "MOVABLE"]
 
 #: the placement keyword a datum lift moves (its 4th field is the height)
 MOVABLE = "OBJ_DELTA"
-#: placements X-Plane lays ON the terrain whatever the datum: a lift
-#: leaves them where they are and is still the group's lift
-FIXED_ON_GROUND = frozenset({"OBJ_DRAPED", "TREE", "TREE_LINE"})
 #: every other AGP placement keyword a lift could not move by a height
 _OTHER = frozenset({"FAC", "FACADE", "OBJ_GRADED", "OBJ_SCRAPER", "AUTOGEN",
                     "AUTOGEN_STRING", "SPELLING"})
@@ -163,14 +159,6 @@ def placed_pieces(agp: AgpFile, lon: float, lat: float, heading_deg: float
     lat)`` heading ``heading_deg`` (an index past the ``OBJECT`` list
     places nothing)."""
     return _placed(agp, agp.deltas, lon, lat, heading_deg)
-
-
-def draped_pieces(agp: AgpFile, lon: float, lat: float, heading_deg: float
-                  ) -> tuple[_Piece, ...]:
-    """Every ``OBJ_DRAPED`` piece, as :func:`placed_pieces` (height 0: each
-    stands on the ground under its own point)."""
-    return _placed(agp, [(s, t, r, 0.0, i) for s, t, r, i in agp.draped],
-                   lon, lat, heading_deg)
 
 
 def ground_point(agp: AgpFile, lon: float, lat: float, heading_deg: float

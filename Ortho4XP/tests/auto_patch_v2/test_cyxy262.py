@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import pytest
 
-from auto_patch_v2.airport import dsf as _dsf
 from auto_patch_v2.airport import riders as _riders
 from auto_patch_v2.classify.roles import Classification
 from auto_patch_v2.constraints import pavement_cap
@@ -78,15 +77,6 @@ def test_a_corridor_cell_holding_a_startup_is_apron():
 
 
 # ── #263: the .agp hangar footprint ──────────────────────────────────────
-
-def test_the_agp_building_role_is_the_stock_hangar_prefix():
-    """v1 ``agp_reader.is_agp_building_def``'s scope, ported: a stock
-    hangar ``.agp`` is a building, a jetway ``.agp`` or an ``.obj`` is not."""
-    assert _dsf.agp_building_role("lib/airport/Common_Elements/Hangars/Med_Blue_Hangar.agp") == "hangar"
-    assert _dsf.agp_building_role("lib/airport/Common_Elements/Hangars/x.AGP") == "hangar"
-    assert _dsf.agp_building_role("objects/HECA_Jetway_No_glass.agp") is None
-    assert _dsf.agp_building_role("lib/airport/Common_Elements/Hangars/x.obj") is None
-
 
 def test_the_agp_footprint_is_the_tile_about_its_anchor(tmp_path):
     """CYXY's ``hangar_40x26_3_lb.agp`` idiom: TEXTURE_SCALE 2048x1024,

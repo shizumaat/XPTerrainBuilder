@@ -37,7 +37,7 @@ def _airport(parts, land=0.0):
     return types.SimpleNamespace(partition=types.SimpleNamespace(units=[unit]),
                                  frame=types.SimpleNamespace(
                                      entry=lambda: (lambda lon, lat: (lon, lat))),
-                                 dem=_Dem(land), retaining_walls=(), osm_ways=(),
+                                 dem=_Dem(land), osm_ways=(),
                                  flat_site=None)
 
 

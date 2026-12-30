@@ -50,8 +50,8 @@ from .reachability import SERVICE_LANE_KEY
 #: 12-02b (3): the kind (and the patch's ``class``) of an airside service lane
 SERVICE_LANE_KIND = "airside_service_road"
 
-__all__ = ["ARM_PAD_KEY", "STOREY_AIR_Z_KEY", "STOREY_BASE_KEY", "STOREY_LANDSIDE_KEY",
-           "STOREY_LEVEL_KEY", "STOREY_M_KEY", "STOREY_PLAN_KEY", "STOREY_UNIT_KEY",
+__all__ = ["ARM_PAD_KEY", "STOREY_AIR_Z_KEY", "STOREY_LANDSIDE_KEY",
+           "STOREY_M_KEY", "STOREY_PLAN_KEY", "STOREY_UNIT_KEY",
            "STOREY_Y_KEY", "STOREY_UNCONFIRMED_KEY", "StoreyBand", "UPPER_AIR_Z_KEY",
            "UPPER_FLOOR_KEY", "UPPER_UNIT_KEY", "UPPER_Y_KEY", "arm_storeys",
            "OwnGround", "ground_confirms", "knife_storeys", "storey_band", "storey_height"]
@@ -74,11 +74,6 @@ STOREY_UNIT_KEY = "airside_edge_storey_unit"
 #: (:func:`_air_ground`): a kerb vertex stands where its own ground confirms
 #: the storey the same way (``constraints/kerb_frontage``)
 STOREY_AIR_Z_KEY = "airside_edge_storey_air_z"
-#: evidence: the UPPER LEVEL past the unit's retaining wall (#2279;
-#: ``airport/level_wall``): the rings of the storeys' plan beyond it, one
-#: flat level a storey over the airside floor, and its authored base
-STOREY_LEVEL_KEY = "airside_edge_storey_level"
-STOREY_BASE_KEY = "airside_edge_storey_base"
 #: evidence: a storey rise the lot's ground does not confirm (reported)
 STOREY_UNCONFIRMED_KEY = "airside_edge_storey_unconfirmed_y"
 #: evidence: the upper pad a road's ARM climbs to (:func:`arm_storeys`)
@@ -111,24 +106,13 @@ class StoreyBand:
     #: the storeys' PLANS (:func:`_plan`), widened by the weld: a unit's
     #: landside reads its contact across them (#2279)
     plan: _t.Any = None
-    #: a storey's retaining wall (``airport/level_wall``; read only for the
-    #: storeys a landside lot meets), ``None`` unread
-    wall_of: "_t.Callable | None" = None
-
-    def walls(self, met) -> "list | None":
-        """The retaining wall of every storey ``met``, or ``None`` where one
-        of their packs draws none."""
-        got = [self.wall_of(s) for s in met] if self.wall_of is not None else [None]
-        return None if not got or any(w is None for w in got) else got
 
 
-def storey_band(airport, law: Law, cells, final, service=None) -> "StoreyBand | None":
+def storey_band(airport, law: Law, cells, final) -> "StoreyBand | None":
     """THE STOREY BAND (module docstring), or ``None`` where no unit
-    standing at airside pavement carries an upper storey.  ``service``: the
-    ``[service]`` rules the units' retaining walls are read with."""
+    standing at airside pavement carries an upper storey."""
     if airport is None:
         return None
-    from ..airport.level_wall import level_wall
     from ..airport.unit_storey import upper_storeys
     air = unary_union([Polygon(c.ring, c.holes) for c in cells
                        if c.role != "building" and c.side == "airside"]
@@ -141,9 +125,7 @@ def storey_band(airport, law: Law, cells, final, service=None) -> "StoreyBand | 
     return StoreyBand(unary_union([s.footprint for s in st]).buffer(weld), tuple(st),
                       weld, air, getattr(airport, "dem", None),
                       float(design(law).pad_frontage_m),
-                      unary_union([_plan(s) for s in st]).buffer(weld),
-                      None if service is None else
-                      lambda s: level_wall(s, airport, law, service))
+                      unary_union([_plan(s) for s in st]).buffer(weld))
 
 
 def _plan(s) -> _t.Any:
@@ -261,8 +243,7 @@ def knife_storeys(final: list[list], cuts: _t.Mapping[int, _t.Any], law: Law,
         plan = _floor(f[2], met, band, weld) if met else None
         if plan is not None:
             cut = cut.union(plan.buffer(knife, join_style="mitre", mitre_limit=2.0))
-            ev = dict(f[4], **_kerb_evidence(plan, met),
-                      **_level_evidence(met, band, f[4].get(STOREY_Y_KEY)))
+            ev = dict(f[4], **_kerb_evidence(plan, met))
             if (z_air := _air_ground(band, f[2], run)) is not None:
                 ev[STOREY_AIR_Z_KEY] = round(z_air, 2)
             f = final[i] = [*f[:4], ev, *f[5:]]
@@ -271,12 +252,11 @@ def knife_storeys(final: list[list], cuts: _t.Mapping[int, _t.Any], law: Law,
         if not parts:
             continue
         n += 1
-        parts = _at_level(parts, f[4], min_area_m2)
         final[i] = [f[0], f[1], parts[0], *f[3:]]
         pieces = [[f[0], p, f[4], f[5]] for p in parts[1:]]
         if plan is not None:
             kerb = (STOREY_LANDSIDE_KEY, STOREY_Y_KEY, STOREY_PLAN_KEY, STOREY_UNIT_KEY,
-                    STOREY_AIR_Z_KEY, STOREY_LEVEL_KEY, STOREY_BASE_KEY)
+                    STOREY_AIR_Z_KEY)
             ev = {k: v for k, v in f[4].items() if k not in kerb}
             # RULINGS 2026-12-02b (3): the lane along the retaining wall under
             # the storey is an airside SERVICE LANE at apron level -- the
@@ -316,14 +296,7 @@ def _floor(lot, met, band: StoreyBand, weld: float) -> _t.Any:
     the airside (a bay of the airside face).  A piece inside the plan that
     fronts no airside is the LANDSIDE's (MEASURED PHLI: the hull held the
     kerb drive along the terminal's landside face, 2.9 k m2 in two strips
-    67-72 m from any airside, at the floor a storey under its kerb).
-
-    THE RETAINING WALL (``airport/level_wall``; owner 2026-11-29T15:48Z):
-    where every unit met draws the wall between its two floors the airside
-    floor runs straight up to it and ends there -- the units' plan on the
-    wall's airside, whatever stands over it."""
-    if (walls := band.walls(met)) is not None:
-        return unary_union([w.floor for w in walls])
+    67-72 m from any airside, at the floor a storey under its kerb)."""
     r = max(float(band.reach_m), weld)
     body = unary_union([s.footprint.buffer(r).buffer(-r) for s in met])
     hull = unary_union([_plan(s) for s in met])
@@ -342,40 +315,6 @@ def _kerb_evidence(floor, met) -> dict:
     return {STOREY_PLAN_KEY: tuple(tuple((round(x, 2), round(y, 2)) for x, y in p.exterior.coords)
                                    for p in parts),
             STOREY_UNIT_KEY: tuple(int(s.unit) for s in met)}
-
-
-def _level_evidence(met, band: StoreyBand, rise) -> dict:
-    """THE UPPER LEVEL PAST THE WALL as evidence (owner 2026-11-29T15:48Z:
-    "Everything north-west of that wall is one level up"): the rings of the
-    units' plans beyond their retaining walls (to the centimetre) and the
-    level's authored base; ``{}`` without a wall."""
-    walls = band.walls(met)
-    if rise is None or walls is None:
-        return {}
-    past = unary_union([w.level for w in walls])
-    return {STOREY_LEVEL_KEY: tuple(tuple((round(x, 2), round(y, 2)) for x, y in p.exterior.coords)
-                                    for p in polygon_parts(past)),
-            STOREY_BASE_KEY: min(s.floor_y for s in met) + float(rise)}
-
-
-def _at_level(parts: list, ev: _t.Mapping, min_area_m2: float) -> list:
-    """The lot's ``parts`` split at the edge of the level past the wall
-    (:func:`_level_evidence`; as they are where it carries none), largest
-    first: the piece on the level is one flat level, the rest grades away
-    from it under the lot law.  A scrap under ``min_area_m2`` stays with
-    the piece it was cut from."""
-    rings = ev.get(STOREY_LEVEL_KEY)
-    if not rings:
-        return parts
-    level = unary_union([Polygon(r) for r in rings])
-    out = []
-    for p in parts:
-        far = [q for q in polygon_parts(p.difference(level)) if q.area >= min_area_m2]
-        on = polygon_parts(p.difference(unary_union(far)))
-        if any(q.area < min_area_m2 for q in on):
-            far, on = [], [p]
-        out += far + on
-    return sorted(out, key=lambda p: -p.area)
 
 
 def _arm(face, pad, others, floors, weld: float, opening: float):

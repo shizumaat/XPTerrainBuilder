@@ -42,7 +42,7 @@ to natural ground is then the one-triangle step from the strip's outer
 edge to the ground beyond the line — outside the line, never inside it.
 
 A RETAINING WALL (authored below its zero) marks no strip here: it is the
-step itself, seated at its low side's ground (``airport/wall_class``)."""
+step itself."""
 from __future__ import annotations
 
 import dataclasses as _dc
@@ -58,12 +58,12 @@ from shapely.strtree import STRtree
 from ..airport.dem import dem_z_many
 from ..airport.line_solidity import ON_TOP, kind_of
 from ..law import Law
-from ..law.tables import gap_standoff_m, pavement_roles, snap_margin_m
+from ..law.tables import gap_standoff_m, pavement_roles
 from ..model.planar import EDGE_STRIP_PREFIX
 from .evidence import polygon_parts
 from .rules import Rules
 
-__all__ = ["mint_edge_strips", "grow_feet_to_walls", "standing_keep_off", "STRIP_ROLE"]
+__all__ = ["mint_edge_strips", "standing_keep_off", "STRIP_ROLE"]
 
 STRIP_ROLE = "groundside_pavement"
 
@@ -269,54 +269,16 @@ def mint_edge_strips(airport, cells: list, law: Law, rules: Rules, add) -> dict[
                 n += 1
                 stats["edge_strips"] += 1
                 stats["edge_strip_m2"] += round(part.area, 1)
-    stats.update(_grow_hosts(cells, grow, rules, "edge"))
+    stats.update(_grow_hosts(cells, grow, rules))
     return stats
 
 
-def grow_feet_to_walls(airport, cells: list, law: Law, rules: Rules) -> dict[str, _t.Any]:
-    """FOOT GROWTH (#2054 round 2, spec R2): a groundside road-family cell
-    (a road, a lot) on a retaining wall's LOWER side, within ``[edge_lines]
-    host_reach_m`` of its lower face (``Airport.retaining_walls``, the step
-    slot's effective face), takes the ground to that face — as the §47 road
-    takes the ground to its wall — less the footprint (grown by the
-    identity snap's margin), the upper band and every other cell.  The wall
-    record is the witness; no DEM is read.  An airside cell never grows.
-    ``cells`` is changed in place; returns the counts."""
-    from ..law.tables import road_family_roles
-    walls = [w for w in (getattr(airport, "retaining_walls", ()) or ())
-             if getattr(w, "lower_face", None) is not None]
-    roles = set(road_family_roles(law))
-    cands = [(c, g) for c in cells if c.role in roles and c.side == "groundside"
-             for g in [Polygon(c.ring, c.holes)] if g.is_valid and not g.is_empty]
-    if not walls or not cands:
-        return _grow_hosts(cells, {}, rules, "wall_foot")
-    cfg = rules.edge_lines
-    tree = STRtree([g for _c, g in cands])
-    by_id = {c.id: k for k, c in enumerate(cells)}
-    margin = snap_margin_m(law)
-    grow: dict[int, list] = {}
-    for w in walls:
-        line = w.lower_face
-        st = [_Station(s, p, q, _host_ref(c), side, c.id)
-              for s, p, _n, q, c, side in _hosts_along(
-                  line, cands, tree, float(cfg.host_reach_m), float(cfg.station_m))
-              if side < 0]                  # the host stands OUTSIDE the lower face
-        keep = unary_union([w.poly.buffer(margin, join_style="mitre", mitre_limit=2.0)]
-                           + ([w.upper] if w.upper is not None else []))
-        for run in _runs(st, float(cfg.station_m), float(cfg.min_run_m)):
-            geom = _strip(run, line, 0.0).difference(keep)
-            k = by_id.get(run[0].cell, -1)
-            if k >= 0 and not geom.is_empty:
-                grow.setdefault(k, []).append((geom, {"wall_foot": w.resource}))
-    return _grow_hosts(cells, grow, rules, "wall_foot")
-
-
-def _grow_hosts(cells: list, grow: dict, rules: Rules, name: str) -> dict[str, float]:
+def _grow_hosts(cells: list, grow: dict, rules: Rules) -> dict[str, float]:
     """Each groundside host cell grown by its ground (``grow``: cell index
     -> ``[(geom, evidence)]``), less every OTHER cell standing: the part
     joined to the host replaces it, same role and ref, the first
-    extension's ``evidence`` merged into its own.  Counts under ``name``."""
-    out = {f"{name}_hosts_grown": 0, f"{name}_host_m2": 0.0}
+    extension's ``evidence`` merged into its own."""
+    out = {"edge_hosts_grown": 0, "edge_host_m2": 0.0}
     if not grow:
         return out
     polys = [Polygon(c.ring, c.holes).buffer(0.0) for c in cells]
@@ -335,8 +297,8 @@ def _grow_hosts(cells: list, grow: dict, rules: Rules, name: str) -> dict[str, f
         cells[k] = _dc.replace(c, ring=tuple(part.exterior.coords)[:-1],
                                holes=tuple(tuple(h.coords)[:-1] for h in part.interiors),
                                evidence=dict(c.evidence, **grow[k][0][1],
-                                             **{f"{name}_grown_m2":
+                                             **{"edge_grown_m2":
                                                 round(part.area - host.area, 1)}))
-        out[f"{name}_hosts_grown"] += 1
-        out[f"{name}_host_m2"] += round(part.area - host.area, 1)
+        out["edge_hosts_grown"] += 1
+        out["edge_host_m2"] += round(part.area - host.area, 1)
     return out

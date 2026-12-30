@@ -63,7 +63,7 @@ from shapely.strtree import STRtree
 
 from ..geom.capped_plane import capped_plane, plane_at
 from ..geom.parts import line_parts
-from ..geom.valid_area import valid_area
+from ..geom.valid_area import covered_area, valid_area
 from ..law import Law
 from ..law.tables import role_side, taxi_half_width_m
 from ..model.planar import BEYOND
@@ -314,8 +314,9 @@ def _out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: floa
     half = 0.5 * float(rules.service.road_width_m)
     weld = float(law.tables.emit.identity.weld_spacing_m)
     parked = [*[ln.buffer(half) for ln in bounds.aisles], *bounds.car_parks]
-    divided = unary_union([*[ln.buffer(half) for ln in bounds.roads], *parked,
-                           *bounds.buildings, *bounds.fences])
+    # (GEOS gives this union back with one outline nested in another: MEASURED LGAV, 6 m roads)
+    divided = covered_area(unary_union([*[ln.buffer(half) for ln in bounds.roads], *parked,
+                                        *bounds.buildings, *bounds.fences]))
     pavement = unary_union([*slabs, taxi]).buffer(weld)
     room = _Room(pavement.difference(divided), taxi, r, 0.0)
     sides = polygon_parts(pavement.difference(divided))

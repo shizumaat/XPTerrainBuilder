@@ -82,6 +82,8 @@ ON_LINE_M = 2.0 * HAIR_M
 SAME_M = 1e-3
 #: two levels nearer than this are one, where a plan's own heights are read beside a wall
 SAME_LEVEL_M = 1.0
+#: low ground meets nothing this much higher but at a wall or on a slope
+BARE_M = 1.5
 #: the survey is smeared at a wall over about this much
 SMEAR_M = 5.0
 #: the low and the high ground part this far before they would meet at a wall, and meet
@@ -108,6 +110,21 @@ AIRCRAFT = (*_KEEPS, "apron")
 #: a cell with no floor of its own that stands at the bottom of a cut
 _CUT_ROLES = ("tunnel_trench", "tunnel_ramp")
 _WALL_ROLE, _OPEN_ROLE = "retaining_wall", "graded_strip"
+
+
+class Touch(_t.NamedTuple):
+    """An edge of the map with low ground on one side and what stands over :data:`BARE_M` higher
+    on the other: no wall between, nor a slope, which would have its own height there."""
+
+    role: str                   #: of the high side
+    ref: str
+    low_ref: str
+    long: float
+    low: float
+    high: float
+    stated: bool                #: ``high`` is a level of the ground; else the survey's, past the
+                                #: walls' smear, as deep as :data:`REACH_M` into the face
+    at: tuple[float, float]
 
 
 class WallCutError(RuntimeError):
@@ -877,6 +894,14 @@ class CutReport:
     given: float = 0.0          #: m2 carried to a wall
     met: list = _dc.field(default_factory=list)     #: new contacts of aircraft pavement
     needles: list = _dc.field(default_factory=list)     #: triangles thinner than ``HAIR_M``
+    touch: list = _dc.field(default_factory=list)       #: low ground against high (:class:`Touch`)
+
+    def touching(self, aircraft: bool) -> tuple[float, list]:
+        """``(metres, the worst first)`` of :attr:`touch` at pavement for ``aircraft``, or at
+        any other but open ground, which takes a bank there."""
+        on = sorted((t for t in self.touch if (t.role in AIRCRAFT) == aircraft
+                     and t.role != _OPEN_ROLE), key=lambda t: t.low - t.high)
+        return sum(t.long for t in on), on
 
 
 class _Sides:
@@ -886,6 +911,30 @@ class _Sides:
     def __init__(self, faces, surfaces: _t.Iterable[Surface], walls: WallBodies, dem):
         self.faces, self.walls, self.dem = faces, walls, dem
         self.surfaces = {s.ref: s for s in surfaces}
+
+    @_ft.cached_property
+    def low_ground(self) -> set[str]:
+        """The levels (``ref``) that are LOW GROUND: what a wall over :data:`BARE_M` high stands on,
+        whatever parts it is in, and, where the level behind that wall is stated too, all its
+        complex has at the level before it."""
+        w, of = self.walls, list(self.surfaces.values())
+        tree, k = shapely.STRtree([s.polygon for s in of]), np.flatnonzero(w.high - w.low > BARE_M)
+        front, back = w.front[k] - APART_M * w.toward[k], w.back[k] + APART_M * w.toward[k]
+        stated = np.zeros(len(k), bool)
+        for i, j in zip(*tree.query(shapely.points(back), "dwithin", distance=APART_AT_M),
+                        strict=True):
+            stated[i] |= of[j].at(back[i:i + 1])[0] - w.low[k[i]] > BARE_M
+        shapes, levels = set(), collections.defaultdict(set)
+        for i, j in zip(*tree.query(shapely.points(front), "within"), strict=True):
+            if abs(of[j].at(front[i:i + 1])[0] - w.low[k[i]]) < SAME_LEVEL_M:
+                shapes.add(_shape_of(of[j].ref))
+                if stated[i]:
+                    levels[of[j].structure].add(round(float(w.low[k[i]]), 1))
+        for s in of:
+            z = s.faces[..., 2] + s.lift
+            if any(z.min() - RIM_M <= v <= z.max() + RIM_M for v in levels[s.structure]):
+                shapes.add(_shape_of(s.ref))
+        return {s.ref for s in of if _shape_of(s.ref) in shapes}
 
     def on(self, faces) -> "_Sides":
         """The same of other ``faces``."""
@@ -910,6 +959,11 @@ class _Sides:
         if abs(up - 0.5) < 0.25:
             return bool(behind[0] < 0.5 * self.walls.thick[k])
         return not up > 0.5
+
+
+def _shape_of(ref: str) -> str:
+    """The author's shape a level is a part of."""
+    return ".".join(ref.split(".")[:2])
 
 
 def _runs(walls: WallBodies, tree, polys, back: bool, reach) -> list[list[tuple]]:
@@ -1454,21 +1508,66 @@ def _thin(polys: _t.Iterable) -> tuple[np.ndarray, np.ndarray]:
     return thin[thin < HAIR_M], c[thin < HAIR_M]
 
 
-def _bare_steps(faces, sides: _Sides, walls: WallBodies) -> tuple[float, list]:
+def _edges_of(faces, sides: _Sides) -> tuple[np.ndarray, np.ndarray]:
+    """``(ends, the two faces)`` of the edges of the map with a stated level on a side."""
+    at: dict[tuple, list[int]] = collections.defaultdict(list)
+    for i, (p, _r) in enumerate(faces):
+        for ring in _rings(p):
+            c = list(map(tuple, np.asarray(ring.coords).tolist()))
+            for e in zip(c, c[1:], strict=False):
+                at[min(e), max(e)].append(i)
+    stated = [r.ref.split("#")[0] in sides.surfaces for _p, r in faces]
+    got = [(e, on[:2]) for e, on in at.items() if len(on) > 1 and any(stated[i] for i in on)]
+    return (np.array([e for e, _on in got]).reshape(-1, 2, 2),
+            np.array([on for _e, on in got], int).reshape(-1, 2))
+
+
+def _touching(faces, sides: _Sides, walls: WallBodies, ends, two) -> list[Touch]:
+    """Where low ground meets what is over :data:`BARE_M` higher (:class:`Touch`), of the edges of
+    :func:`_edges_of`: the first thing to be true of a map, before any height is solved for."""
+    name = [r.ref.split("#")[0] for _p, r in faces]
+    is_low = np.array([n in sides.low_ground for n in name] or [False])
+    some = is_low[two].any(1) & ~np.isin(two, [
+        i for i, (_p, r) in enumerate(faces) if r.role == _WALL_ROLE]).any(1)
+    ends, two = ends[some], two[some]
+    if not len(ends):
+        return []
+    mid, d = ends.mean(1), ends[:, 1] - ends[:, 0]
+    long = np.hypot(*d.T)
+    out = np.c_[-d[:, 1], d[:, 0]] / long[:, None]
+    polys, past = np.array([p for p, _r in faces], object), walls.past_smear(sides.dem.z_many)
+    z, stated = np.zeros(two.shape), np.array([n in sides.surfaces for n in name])[two]
+    for s in (0, 1):
+        for i in np.unique(two[stated[:, s], s]):
+            k = np.flatnonzero(two[:, s] == i)
+            z[k, s] = sides.surfaces[name[i]].at(mid[k])
+        k = np.flatnonzero(~stated[:, s])
+        p = polys[two[k, s]]
+        way = np.where(shapely.contains_xy(p, *(mid[k] + 0.02 * out[k]).T), 1.0, -1.0)
+        read = []
+        for off in (1.0, 2.0, 4.0, REACH_M):
+            q = mid[k] + (off * way)[:, None] * out[k]
+            read.append(np.where((off == 1.0) | shapely.contains_xy(p, *q.T), past(*q.T), -np.inf))
+        z[k, s] = np.max(read, axis=0)
+    row, lo = np.arange(len(two)), (z[:, 0] > z[:, 1]).astype(int)
+    bad = is_low[two[row, lo]] & (z[row, 1 - lo] - z[row, lo] > BARE_M)
+    return [Touch(faces[two[k, 1 - lo[k]]][1].role, faces[two[k, 1 - lo[k]]][1].ref,
+                  faces[two[k, lo[k]]][1].ref, float(long[k]), float(z[k, lo[k]]),
+                  float(z[k, 1 - lo[k]]), bool(stated[k, 1 - lo[k]]), tuple(mid[k].tolist()))
+            for k in np.flatnonzero(bad)]
+
+
+def _bare_steps(faces, sides: _Sides, walls: WallBodies, ends, two) -> tuple[float, list]:
     """``(metres, where in a gap of a wall)`` of the edges of the map with a level of the ground on
     either side, a step apart: no model stands there, so no wall is cut there and the ground steps
     as it is stated.  Between two ends of one wall its two sides may not meet (KMSO
     46.919961,-114.084870: 3 m of a ramp's floor 3.3 m up)."""
-    at: dict[tuple, list[float]] = collections.defaultdict(list)
-    for p, r in faces:
-        if s := sides.surfaces.get(r.ref.split("#")[0]):
-            for ring in _rings(p):
-                c = np.asarray(ring.coords)
-                ends = zip(map(tuple, c[:-1].tolist()), map(tuple, c[1:].tolist()), strict=True)
-                for e, z in zip(ends, s.at((c[:-1] + c[1:]) / 2.0).tolist(), strict=True):
-                    at[min(e), max(e)].append(z)
-    step = np.array([e for e, z in at.items() if len(z) > 1 and max(z) - min(z) > RIM_M]
-                    ).reshape(-1, 2, 2)
+    z = np.full(two.shape, np.nan)
+    for i in np.unique(two):
+        if s := sides.surfaces.get(faces[i][1].ref.split("#")[0]):
+            on = two == i
+            z[on] = s.at(ends.mean(1)[np.nonzero(on)[0]])
+    step = ends[np.ptp(z, axis=1) > RIM_M]
     mid, k = (walls.front + walls.back) / 2.0, np.flatnonzero(walls.ends)
     i, j = k[cKDTree(mid[k]).query_pairs(BLOCK_M, output_type="ndarray").reshape(-1, 2)].T
     d = mid[j] - mid[i]
@@ -1489,7 +1588,9 @@ def _judge(report: CutReport, faces, out, here, near, walls: WallBodies, sides: 
     """The figures of ``report`` off the finished cut."""
     report.shared = [p for p, _l, _h in _shared(here, sides, range(len(here)), walls.plan)]
     grounds = [p for p, r in here if r.role != _WALL_ROLE]
-    report.steps, report.open = _bare_steps(out, sides, walls)
+    edges = _edges_of(out, sides)
+    report.steps, report.open = _bare_steps(out, sides, walls, *edges)
+    report.touch = _touching(out, sides, walls, *edges)
     report.doubles = _doubles(p for p, _r in out) - _doubles(p for p, _r in faces)
     report.needles = _needles(grounds)
     report.folded = sum(not p.is_valid for p, _r in here) + int(
@@ -1529,6 +1630,10 @@ def faults(report: CutReport) -> list[str]:
         out.append(f"{len(report.needles)} triangle(s) of the ground under "
                    f"{1000.0 * HAIR_M:.0f} mm wide at a wall, the thinnest {1000.0 * h:.2f} mm "
                    f"at {at}")
+    long, touch = report.touching(aircraft=True)
+    if touch:
+        out.append(f"{long:.1f} m of aircraft pavement on low ground, no wall nor slope between, "
+                   f"the worst {touch[0]}")
     out += [f"{pavement} and {plan} meet at {at}, apart before the walls were cut"
             for pavement, plan, at in report.met]
     out += [f"{gone:.1f} m2 of {role} lost at a wall" for role, gone in report.lost.items()]

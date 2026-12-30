@@ -745,6 +745,12 @@ def _cut_at_walls(arr, walls, airport: Airport, law: Law):
           f"{len(report.off_face)} over 1 cm off a face, {report.ends} ends parted, "
           f"{report.given:.0f} m2 of ground carried to a wall, {report.steps:.0f} m of steps "
           "between two stated levels where no model stands, left as they are")
+    to_ll = airport.frame.transformers()[1]
+    for what, (long, at) in (("aircraft", report.touching(True)), ("other", report.touching(False))):
+        print(f"[{airport.icao}] low ground against {what} pavement and pads over "
+              f"{wall_bodies.BARE_M} m higher, no wall nor slope between: {long:.0f} m"
+              + "".join(f"\n    {t.high - t.low:.1f} m at {'%.6f, %.6f' % to_ll(*t.at)}: {t.low_ref} "
+                        f"under {t.role} {t.ref}" for t in at[:5]))
     if (wrong := wall_bodies.faults(report)):
         raise wall_bodies.WallCutError(f"{airport.icao}: " + "; ".join(wrong),
                                        (arr.faces, walls, faces, report))

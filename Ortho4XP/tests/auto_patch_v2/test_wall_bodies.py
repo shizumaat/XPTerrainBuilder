@@ -636,6 +636,63 @@ def test_low_ground_stands_back_from_pavement_that_comes_through_a_wall(before):
     assert shapely.union_all(list(of.values())).area == pytest.approx(60.0 * 80.0, abs=1e-3)
 
 
+def test_a_tread_between_two_steps_is_the_high_side_of_the_lower_one():
+    """OTHH -1438.4,-584.9: stands of seats, each tread 3 m.  Read at the wall next to where
+    it was looked at, the tread behind a step was low ground, the plan before the step
+    kept 8 cm behind it, and where those ended both sides had one point."""
+    mid, second = (LOW + HIGH) / 2.0, [tuple(p) for p in offset(STRAIGHT, 3.0)]
+    drawn = {"a": (shapely.box(-30, -40, 30, 0.58), LOW), "b": (shapely.box(-30, 0.58, 30, 3.5), mid),
+             "c": (shapely.box(-30, 3.5, 30, 40), HIGH)}
+    plans = [wb.Surface(f"object_floor:{n}", 0, q, np.array(
+        [[(-99, -99, z), (99, -99, z), (0, 99, z)]]), 0.0) for n, (q, z) in drawn.items()]
+    t = np.array(solid(STRAIGHT, 0.5, mid) + solid(second, 0.5, HIGH), float)
+    dem = Dem(shapely.box(-30, -40, 30, 0))
+    walls = wb.read((t, np.zeros(len(t), int)), plans, NOTHING, NOTHING, NOTHING, dem, {}, LAW,
+                    SIGHT)
+    walls = dataclasses.replace(walls, low=np.where(walls.front[:, 1] > 1.0, mid, LOW))
+    faces = [(s.polygon, region("object_pad", s.ref, s.polygon)) for s in plans]
+    out, report = wb.cut(faces, walls, plans, dem, region, SIGHT)
+    assert wb.faults(report) == []
+    of = {r.ref[-1]: p.intersection(shapely.box(-20, -40, 20, 40)).bounds for p, r in out
+          if r.role == "object_pad"}
+    assert of["a"][3] == pytest.approx(0.0, abs=0.01)
+    assert (of["b"][1], of["b"][3]) == pytest.approx((0.5, 3.0), abs=0.01)
+
+
+def test_the_needles_along_a_row_of_walls_all_go():
+    """OTHH 531.3,-1294.3: the ends of a stand's walls in one line, and each needle taken out
+    left one beside the next: three turns did not reach the last."""
+    free = [shapely.Polygon(q) for q in (
+        [(-5.3801, -1.7497), (-5.2878, -1.7128), (-4.1827, -4.7497)],
+        [(-3.0744, -0.7865), (-2.9821, -0.7497), (-1.8918, -3.7497)])]
+    ground = shapely.Polygon([
+        (-17.0, -5.4179), (12.75, 6.717), (12.75, -1.263), (8.6344, -1.4601), (-0.5073, -0.2132),
+        (-0.5987, -0.2497), (0.4878, -2.9719), (-5.9088, -5.5), (-6.4663, -5.5),
+        (-7.5787, -2.7128), (-7.671, -2.7497), (-6.5733, -5.5), (-9.1564, -5.5),
+        (-9.2634, -5.5), (-11.8468, -5.5), (-11.9535, -5.5)]).difference(shapely.union_all(free))
+    body = shapely.union_all([*free, shapely.box(-20, -10, 20, 10).difference(
+        shapely.Polygon(ground.exterior))])
+    assert wb._needles([ground])
+    net = wb._unpinched(shapely.union_all([ground.boundary, body.boundary], grid_size=1e-5), body,
+                        set(), shapely.LineString())
+    cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(net)))
+    assert not wb._needles(cells[~shapely.intersects(body, shapely.point_on_surface(cells))])
+
+
+def test_an_apron_s_edge_beside_a_floor_carried_to_it_is_no_part_of_it():
+    """OTHH -193.3,-558.9: the two met in one point and parted slowly; beyond the gap made at it
+    their corners were 4 cm apart, and became one."""
+    apron = shapely.Polygon([(-20, 9.2), (-0.57, 0.314), (20, -8.93), (20, 20), (-20, 20)])
+    carried = shapely.Polygon([(-20, 10.4), (-0.571, 0.314), (20, -10.4), (-20, -20)])
+    carried = carried.difference(apron)
+    faces = [(apron, region("apron", "pav", apron)),
+             (shapely.box(-20, -20, 0, -15), region("object_pad", "object_floor:a", None))]
+    new, sides = {0: apron, 1: carried}, types.SimpleNamespace(surfaces={"object_floor:a": None})
+    body = shapely.union_all(wb._kept_apart(new, faces, sides, {}))
+    of = {k: p for k, p in wb._noded(new, body, set(), shapely.LineString())}
+    assert of[0].distance(of[1]) > 0.1
+
+
 def test_two_corners_of_a_front_do_not_chase_each_other():
     """LPPT -9.12994,38.78602: two corners half a metre apart, each 8 mm off the line past the
     other: moved to it in turn they were never done.  Away from it is nearer, and enough."""

@@ -1009,11 +1009,14 @@ class _Sides:
         surface = self.surfaces[self.faces[i][1].ref.split("#")[0]]
         return float(self.dem.z_many(*at.T)[0] - surface.at(at)[0])
 
-    def low(self, i: int, xy) -> bool:
-        """Is the face ``i`` low ground at ``xy``, a point of it."""
+    def low(self, i: int, xy, of: int | None = None) -> bool:
+        """Is the face ``i`` low ground at ``xy``, a point of it: at the station ``of``, or at
+        the nearest one."""
         region, at = self.faces[i][1], np.array([xy], float)
         near, _d, behind = self.walls.nearest(at)
-        k = int(near[0])
+        k = int(near[0]) if of is None else of
+        if of is not None:
+            behind = [(at[0] - self.walls.front[k]) @ self.walls.toward[k]]
         surface = self.surfaces.get(region.ref.split("#")[0])
         if surface is None and region.role in _CUT_ROLES:
             return True
@@ -1063,7 +1066,9 @@ def _owners(walls: WallBodies, sides: _Sides, runs, back: bool, body: int
                 free = b        # (KPHX 33.436290,-111.991851: a pad of the low side, 3 cm over)
                 continue
             xy = face[k] + (a + min(4.0, 0.8 * (b - a))) * way[k]
-            if role != _WALL_ROLE and sides.low(i, xy) != back:
+            # (at this wall, not at the next: a tread between two steps is the high side of the
+            # one and the low side of the other, OTHH -1438.4,-584.9)
+            if role != _WALL_ROLE and sides.low(i, xy, k) != back:
                 # (aircraft pavement comes to the wall beside it, never past another one)
                 past = role in _FIXED or role in AIRCRAFT and a > PAST_M
                 own[k], free = -1 if past else i, max(free, a)
@@ -1154,20 +1159,20 @@ def _kept_apart(new: dict, faces: list[tuple], sides: _Sides, known: _t.Mapping[
     where they did not before (coordinator 2026-12-29).  MEASURED KMRY 36.591119,-121.857347:
     an apron carried past the end of a wall took the height of the yard below it, 4.1 m down,
     and 1105 points of aircraft pavement with it.  An apron gives way with what was carried
-    over it, then the plan does.  Two :data:`HAIR_M` apart they touch too: what is thinner
-    between them does not last (KBNA 36.12235,-86.66631: a taxiway's corner through the wall
-    to 1 cm of its front).  Returned: what they give, which is the wall's."""
+    over it, then the plan does.  What is under :data:`WELD_M` apart touches too: corners
+    that near become one (KBNA 36.12235,-86.66631: a taxiway's corner through the wall
+    to 1 cm of its front; OTHH: an apron's edge 4 cm past a floor's corner).  Returned: what they give, which is the wall's."""
     was = dict(new)
     for _turn in range(3):                      # (what gives way can bare another edge)
         met = _new_contacts(faces, [new.get(i, p) for i, (p, _r) in enumerate(faces)], sides,
-                            known, 2.0 * HAIR_M)
+                            known, WELD_M)
         for (a, k), g in met.items():
             gap = g.buffer(APART_M)
             if a in new:
                 new[a] = areal_part(faces[a][0].intersection(new[a]).union(
                     new[a].difference(gap)))
             if k in new and new.get(a, faces[a][0]).dwithin(
-                    new[k].intersection(gap), 3.0 * HAIR_M):
+                    new[k].intersection(gap), WELD_M + HAIR_M):
                 new[k] = areal_part(new[k].difference(gap))
         if not met:
             break
@@ -1289,7 +1294,7 @@ def _unpinched(net, body, held: set, kept):
     that is nearer (LPPT -9.12994,38.78602: two corners of a front, each moved to the
     line past the other, went on 8 mm every turn).  A point ``held`` does not move, and one on a
     ``kept`` edge by no more than the needle is thin."""
-    for _turn in range(3):
+    for _turn in range(ROUNDS):     # (along a row of walls each can bare the next: OTHH)
         cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(net)))
         cells = cells[~shapely.intersects(body, shapely.point_on_surface(cells))]
         thin, tris = _thin(cells)

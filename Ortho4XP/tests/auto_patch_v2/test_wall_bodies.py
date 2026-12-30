@@ -481,3 +481,25 @@ def test_a_wall_beside_a_ramp_is_one_where_the_two_levels_cross():
         shapely.Polygon(), Dem(ramp), {}, LAW, SIGHT)
     x = np.sort(walls.front[:, 0])
     assert walls.drawn.all() and np.diff(x).max() < 1.0 and x[0] < -28 and x[-1] > 28
+
+
+def test_low_apron_between_two_walls_is_no_apron():
+    """KMRY 36.591884,-121.856893: an apron drawn past two walls kept its kind 3.7 m down."""
+    second = solid([(-30, -4), (30, -4)], 0.4, HIGH + 1.0)
+    apron = ("apron", "stand", shapely.box(-30, -3.4, 30, 40))
+    _w, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.4, HIGH + 1.0) + second, [apron],
+                             edge=[(-30, -4), (30, -4)])
+    assert wb.faults(report) == []
+    stand = shapely.union_all([p for p, r in faces if r.role == "apron"])
+    assert stand.bounds[1] > -0.01 and stand.area > 2300.0
+
+
+def test_road_level_left_beside_an_apron_is_plain_ground():
+    """KPHX 33.436293,-111.997778: road level of ours, cut off by a pier's wall and with an
+    apron beside it, stood there as a pit of 20 m2."""
+    walls, faces, _report = case(
+        STRAIGHT, solid(STRAIGHT, 0.4, HIGH + 1.0),
+        [("apron", "stand", shapely.box(-30, 3, 30, 40))],
+        edge=[(-30, 0), (-4, 0), (-4, 28), (4, 28), (4, 0), (30, 0)], ours=True)
+    pit = shapely.union_all([p for p, r in faces if r.role == "object_pad"])
+    assert pit.intersection(shapely.box(-30, 0.5, 30, 40)).area < 0.1

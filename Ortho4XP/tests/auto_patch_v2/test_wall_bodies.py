@@ -833,6 +833,16 @@ def test_a_hair_of_low_ground_down_the_back_of_a_wall_goes_at_once():
     assert hair.difference(lose[1]).area < 1e-6
 
 
+def test_a_wall_runs_out_to_the_head_of_its_ramp():
+    """KMSO 46.920146,-114.085069: 0.6 m of it at the head, and as low a kerb alone is none."""
+    his = [level(shapely.box(-10, -40, 50, 0.1), LOW),
+           *(level(shapely.box(10 * k, 0.1, 10 * k + 10, 30), HIGH - k) for k in range(5))]
+    head = solid([(40, 0), (50, 0)], 0.2, LOW + 1.05, foot=LOW + 0.45)
+    ramp = [t for k in range(4) for t in solid([(10 * k, 0), (10 * k + 10, 0)], 0.2, HIGH - k)]
+    assert stand(ramp + head, his) == pytest.approx(50.0, abs=1.5)
+    assert stand(head, his) == 0.0
+
+
 def test_high_ground_that_ends_in_the_wall_is_held_by_it():
     """KPHX 33.434839,-111.998042: of the pad behind the wall along a street there is a strip 1.2 m
     wide, in the wall's own 2.2 m, and a floor at the street's level behind that."""

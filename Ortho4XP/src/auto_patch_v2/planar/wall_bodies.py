@@ -44,8 +44,9 @@ __all__ = ["AIRCRAFT", "CutReport", "Surface", "WallBodies", "WallCutError", "cu
 
 #: the columns of a face stand on one lattice of this step, so stacked courses meet
 STATION_M = 0.5
-#: a wall is no lower, nor a course of one (KPHX: a kerb with a fence on it), and two levels
-#: nearer than ``RIM_M`` are one
+#: a wall is no lower at its highest place (at the head of a ramp it runs out to nothing,
+#: KMSO 46.920146,-114.085069), nor a course of one (KPHX: a kerb with a fence on it), and two
+#: levels nearer than ``RIM_M`` are one
 TALL_M, COURSE_TALL_M, RIM_M = 1.2, 0.5, 0.5
 #: how far over the low ground a wall's foot may stand, wall and ground of two models
 FOOT_M = 1.0
@@ -763,7 +764,7 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
     for k in over[np.argsort(c.foot[over])]:
         if c.foot[k] <= top + COURSE_M:
             top = max(top, c.top[k])
-    if (top - foot < TALL_M or top < low + max(0.5 * (g.slope[q] - low), RIM_M)
+    if (top < low + max(0.5 * (g.slope[q] - low), RIM_M)
             or g.under[q] > back + THICK_M
             or g.past[q] > back + SMEAR_M and g.seen[q] < holds):
         return None
@@ -871,7 +872,10 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
     # the ground between them down: KPHX 33.431605,-112.037542)
     # (a building's front is one over most of its length: a pier of the storey on the wall
     # beside a ramp left 3 m open in it, KPHX 33.434602,-111.998121)
-    gone = levels.both_air(b) | _most(b, b.not_ours) | b.alone & (b.long() < ALONE_M)
+    tall = np.zeros(len(b))
+    np.maximum.at(tall, b.wall, b.top - b.foot)
+    gone = levels.both_air(b) | _most(b, b.not_ours) | b.alone & (b.long() < ALONE_M) | (
+        tall[b.wall] < TALL_M)
     b = _joined(b.take(np.flatnonzero(~gone)))
     b = _joined(b.take(np.flatnonzero(~_most(b, levels.behind_another(b)))))
     return _dc.replace(b, beyond=np.asarray(dem.z_many(

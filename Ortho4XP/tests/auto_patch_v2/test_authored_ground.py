@@ -278,8 +278,13 @@ def test_two_contacts_side_by_side_keep_their_own_corrections():
     plate = Shape("contact", 47, 5, ((0.0, 0.0), (4.0, 0.0)), (10.0, 10.0), meets="airside")
     pad = Shape("contact", 47, 6, ((4.2, 0.4), (9.0, 0.4)), (9.0, 9.0), meets="airside")
     ground = Ground("", "", "", (plate, pad), {}, corrected=(
-        (5, ((0.0, 0.0, -0.4), (4.0, 0.0, -0.4))), (6, ((4.2, 0.4, 0.2), (9.0, 0.4, 0.2)))))
+        (47, ((0.0, 0.0, -0.4), (4.0, 0.0, -0.4))), (47, ((4.2, 0.4, 0.2), (9.0, 0.4, 0.2)))))
     pm = PlanarMap("T", {}, {}, {}, {}, authored_ground=ground)
+    got = with_shift(pm, {47: 0.0}).authored_ground
+    assert [set(np.round(s.z, 3)) for s in got.shapes] == [{9.6}, {9.2}]
+    # the first solve's map numbers its contacts on its own (KMRY: one more before them)
+    moved = tuple(dataclasses.replace(s, n=s.n + 1) for s in ground.shapes)
+    pm = PlanarMap("T", {}, {}, {}, {}, authored_ground=dataclasses.replace(ground, shapes=moved))
     got = with_shift(pm, {47: 0.0}).authored_ground
     assert [set(np.round(s.z, 3)) for s in got.shapes] == [{9.6}, {9.2}]
 
@@ -296,7 +301,7 @@ def test_a_corrected_contact_and_his_floor_there_are_one_height(patch, tmp_path,
         line = next(s for s in pm.authored_ground.of("contact") if s.structure == 2)
         a, b = line.pts
         return dataclasses.replace(got, facts={**got.facts, "corrected": (
-            (line.n, ((*a, 0.0), (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5), (*b, 0.0))),)})
+            (line.structure, ((*a, 0.0), (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5), (*b, 0.0))),)})
     monkeypatch.setattr(own, "shifts", wrong)
     doc = document()
     doc["features"].append(_feature("contact", 2, [[20.00045, 10.000750405, 102.0],

@@ -458,7 +458,7 @@ def _partings(c: _Columns, levels: _Levels, storey: float, sight: float) -> dict
         if bare.any():
             z_far, on_it, off = _low_across(_Columns(*(q[bare] for q in c)), levels, toward[bare],
                                        sight)
-            down = (z_far < low[bare]) & (c.foot[bare] <= z_far + FOOT_M)
+            down = (z_far <= low[bare]) & (c.foot[bare] <= z_far + FOOT_M)
             k = np.flatnonzero(bare)[down]
             low[k], low_on[k], low_at[k] = z_far[down], on_it[down], 0.0
             low_from[k] = off[down]
@@ -476,13 +476,12 @@ def _partings(c: _Columns, levels: _Levels, storey: float, sight: float) -> dict
         high = np.where(high_on < 0, back_there, high)
         step = np.where(np.isfinite(low) & np.isfinite(high), high - low, -np.inf)
         # (it reaches into the higher ground: what stands on that holds none of it)
-        shy = (np.isin(low_on, pads) & (high_on < 0) | np.isin(high_on, pads) & (low_on < 0)
-               ) & _a_front(c.top, high, step, storey)
-        ok = ~shy & (step >= RIM_M) & (c.foot <= high - RIM_M) & np.isfinite(low_at) & np.isfinite(
+        ours = np.isin(low_on, pads) & (high_on < 0) | np.isin(high_on, pads) & (low_on < 0)
+        ok = ~(ours & _a_front(c.top, high, step, storey)) & (step >= RIM_M) & (c.foot <= high - RIM_M) & np.isfinite(low_at) & np.isfinite(
             high_at) & ((low_on < 0) | (low_on != high_on))
         cost = np.where(ok, low_at + high_at - 0.3 * np.minimum(step, 3.0), np.inf)
         got = dict(toward=toward, low=low, high=high, read=read_, low_at=low_at, high_at=high_at,
-                   low_from=low_from,
+                   low_from=low_from, ours=ours,
                    high_on=high_on, cost=cost)
         better = got["cost"] < best["cost"] if best else np.ones(len(cost), bool)
         best = {k: np.where(better[:, None] if v.ndim == 2 else better, v, best.get(k, v))
@@ -508,7 +507,8 @@ def _inside(way: np.ndarray, top: np.ndarray) -> np.ndarray:
     return within
 
 
-def _one_wall(c: _Columns, p: dict[str, np.ndarray], levels: _Levels) -> dict[str, np.ndarray]:
+def _one_wall(c: _Columns, p: dict[str, np.ndarray], levels: _Levels, storey: float
+              ) -> dict[str, np.ndarray]:
     """The columns that part two levels with the wall each is of: how far before and behind
     the column its front and back face stand, its top, and ``keep`` (another wall holds the
     step otherwise).  Where one of two walls close together has nothing drawn behind it, a
@@ -557,6 +557,9 @@ def _one_wall(c: _Columns, p: dict[str, np.ndarray], levels: _Levels) -> dict[st
         dug = (on >= 0) & (z < low[s] + RIM_M)
         s = s[~dug & (np.minimum(top[s], high[s]) - low[s] >= RIM_M)]
         high[s], keep[s] = np.minimum(high[s], top[s]), True
+    # (the front is as high as its highest face: MEASURED KBIL 45.803955,-108.542803, 1 m of
+    # it where a pad met the apron, whose contact there it cut up)
+    keep &= ~(p["ours"][k] & _a_front(top, high, high - low, storey))
     return dict(at=at, toward=toward, near=near, far=far, low=low, high=high, foot=c.foot[k],
                 top=top, group=c.group[k], keep=keep)
 
@@ -825,7 +828,8 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], b
     rows = []
     if len(c.at):
         # (every face counts for how a wall stands, only some for where one parts levels)
-        rows.append((_one_wall(c, _partings(c, levels, storey_m(law), sight), levels), True))
+        rows.append((_one_wall(c, _partings(c, levels, storey_m(law), sight), levels,
+                               storey_m(law)), True))
     if surfaces:
         rows.append((_bare_steps(levels, beside, streets, crossings, law), False))
     made = []

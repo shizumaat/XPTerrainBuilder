@@ -505,7 +505,7 @@ class Ground:
     ours: _t.Any = None
     #: the models that move with a structure (``airport/authored_links``)
     placed: tuple[Placed, ...] = ()
-    #: the contacts corrected, ``(its number, ((x, y, metres), ...))``: how far off
+    #: the contacts corrected, ``(its structure, ((x, y, metres), ...))``: how far off
     #: his height each lies along its line (``constraints/authored_ground.shifts``)
     corrected: tuple[tuple[int, tuple[tuple[float, float, float], ...]], ...] = ()
     #: those of them that are walls (``airport/wall_class.WallComponent``)

@@ -374,7 +374,7 @@ def _shift_record(got, law, airport, mod_cache_root: "str | None") -> tuple:
             text = json.dumps(
                 {"key": key, "shifts": {str(k): v for k, v in sorted(got.of.items())},
                  "thresholds": got.thresholds, "threshold_moves": got.moves,
-                 "corrected": got.facts["corrected"],
+                 "corrections": got.facts["corrected"],
                  "terrain_fit": {str(k): round(v, 3) for k, v in sorted(got.terrain.items())},
                  "converter": g.converter, "file": g.sha256}, indent=1)
             fh.write(text)
@@ -391,7 +391,7 @@ def _of_record(have: _t.Mapping[str, _t.Any]) -> tuple:
     return ({int(k): float(v) for k, v in have["shifts"].items()},
             {r: frozen(v) for r, v in have["thresholds"].items()},
             tuple((r, e, float(m)) for r, e, m in have["threshold_moves"]),
-            frozen(have["corrected"]))
+            frozen(have["corrections"]))
 
 
 def _unclocked(got):

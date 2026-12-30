@@ -59,6 +59,7 @@ from ..model.constraints import Linear, Source
 from ..model.planar import (PlanarMap, face_edge_ids as _edges,
                             face_vertex_set as _vertices, is_bank_ref, is_gap_ref,
                             is_sheet_ref, pad_block)
+from .structure_wall_step import wall_ends
 
 __all__ = ["GEN", "RULING", "MEETS_RULING", "BehindStep", "Contact",
            "standing_rings", "bound_row", "reach_m", "connected_pavement",
@@ -256,7 +257,9 @@ def _wall_tree(planar: PlanarMap, void: str | None, width: float) -> STRtree:
     his ground and what stands at another level), each less a quarter of
     ``width``, the least there is between two vertices: what starts on a strip's
     edge and leads away from it, or runs along it, does not cross it, nor does
-    what passes its end, where the levels meet.
+    what passes its end, where the levels meet.  Round the end face of a wall of the models
+    they do not: the pavement behind it keeps its height there (``structure_wall_step.
+    wall_ends``).
     MEASURED KDFW: a service road tied to a pad 7.7 m over it across the 1 m
     wall between them."""
     walls = (getattr(planar, "road_terrace", None) or {}).get("wall") or {}
@@ -267,7 +270,8 @@ def _wall_tree(planar: PlanarMap, void: str | None, width: float) -> STRtree:
                         [V[v].xy for v in planar.ring_vertices(f.ring)],
                         [[V[v].xy for v in planar.ring_vertices(h)] for h in f.holes])).buffer(
                             -0.25 * width, join_style="mitre")
-                      for f in planar.faces.values() if f.role == void)])
+                      for f in planar.faces.values() if f.role == void),
+                    *wall_ends(planar)])
 
 
 class _Rims:

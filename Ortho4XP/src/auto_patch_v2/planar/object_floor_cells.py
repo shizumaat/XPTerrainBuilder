@@ -231,7 +231,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     faces = _wall_faces(g)
     crossings = _crossings(airport, g, law)
     plans = _up_to_walls(airport, g, faces, plans, unary_union(
-        [crossings, decks, *(s.polygon for s in g.of("deck"))]), lies, notes, to_ll,
+        [_meeting(g), decks, *(s.polygon for s in g.of("deck"))]), crossings, lies, notes, to_ll,
         storey_m(law))
     plans, through = _roads_through(airport, plans, lies, law, band, notes, to_ll)
     own = unary_union([q for _s, _k, q in plans])
@@ -319,7 +319,8 @@ def _surfaces(g, plans, through, roads, lies) -> tuple[Surface, ...]:
     out = [Surface(f"{FLOOR_REF}ag{s.structure}.{s.n}" + (f".{k}" if k else ""), s.structure, q,
                    s.triangles(), lies.get(s.structure, 0.0),
                    s.n in g.added and s.n not in g.roads,
-                   s.kind == "pad" and s.n not in g.roads) for s, k, q in plans]
+                   s.kind == "pad" and s.n not in g.roads, ours=s.n in g.added)
+           for s, k, q in plans]
     for fl in roads:
         k = of.get(int(fl.id.rsplit(".", 1)[1]), 0)
         out.append(Surface(fl.id, k, fl.footprint, fl.faces, lies.get(k, 0.0) - fl.clearance_m,
@@ -335,19 +336,24 @@ def _wall_faces(g) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _crossings(airport, g, law):
-    """Where a mapped road on the ground runs, a bridge comes down, or he has two levels meet."""
+    """Where a mapped road on the ground runs, or two levels meet (:func:`_meeting`)."""
+    return unary_union([_meeting(g), *(
+        ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport.osm_ways, law))])
+
+
+def _meeting(g):
+    """Where a bridge comes down, or he has two levels meet."""
     return unary_union([
-        *(ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport.osm_ways, law)),
         *(e.line.buffer(2.0 * _SAME_M) for e in g.bridge_ends),
         *(c.line.buffer(2.0 * _SAME_M) for c in g.of("contact"))])
 
 
-def _up_to_walls(airport, g, faces, plans, spared, lies, notes: list[str], to_ll,
+def _up_to_walls(airport, g, faces, plans, spared, roads, lies, notes: list[str], to_ll,
                  storey: float) -> list[tuple]:
     """``plans`` without what is drawn on behind the wall that holds the step up from them
     (``wall_bodies.run_past``)."""
     past = run_past(faces, _surfaces(g, plans, (), (), lies), by_walls(airport).dem, lies,
-                    spared, storey)
+                    spared, roads, storey)
     out: list[tuple] = []
     for s, _k, q in plans:
         near = []

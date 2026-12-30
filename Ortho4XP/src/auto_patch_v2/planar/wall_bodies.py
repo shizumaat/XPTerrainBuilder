@@ -56,7 +56,7 @@ SHEET_FROM_M, SHEET_M = 0.05, 0.5
 #: how far past a wall a plan may be drawn at the other side's level, and still be cut at it
 PAST_M = 3.0
 #: how far behind a wall that spans a step low ground drawn on is looked for
-REACH_M = 16.0
+REACH_M = 24.0
 #: two levels nearer than this are one, where a plan's own heights are read beside a wall
 SAME_LEVEL_M = 1.0
 #: the survey is smeared at a wall over about this much
@@ -118,6 +118,7 @@ class Surface(_t.NamedTuple):
     pad: bool = False           #: a pad of ours at grade: the pavement comes to it ...
     meets: bool = False         #: ... as it does to one of his, at his height (12-21d)
     road: bool = False          #: a road runs on it
+    ours: bool = False          #: we drew it, at grade (``pad``) or at the level of the roads
 
     def at(self, xy) -> np.ndarray:
         z = self.faces[..., 2]
@@ -579,44 +580,65 @@ def _edges(levels: _Levels) -> _t.Iterator[tuple]:
 
 
 def run_past(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], dem,
-             lies: _t.Mapping[int, float], spared, storey: float) -> list[tuple[float, _t.Any]]:
+             lies: _t.Mapping[int, float], spared, roads, storey: float) -> list[tuple[float, _t.Any]]:
     """``[(level, ground)]``: where low ground is drawn on behind the wall that holds the step
     up from it.  One step has one wall, the one whose body spans it: its foot at the low
     ground or under it, its top near the high ground or over it.  Where the low ground ends
     and no wall spans the step, the next one down the step does that stands within twice its
     height, and its low ground ends there: a parapet or a building's front on the higher
     ground holds none of it (MEASURED KPHX 33.436113,-112.002757: a floor drawn 4.5 m on
-    under the street behind its wall, the street 5.9 m down).  Not in ``spared``."""
+    under the street behind its wall, the street 5.9 m down).  Not in ``spared``, and a floor of his not
+    where one of the ``roads`` runs on; ours, at the level of the roads, ends at a closed wall
+    whatever is mapped through it, up to three times its height behind it (MEASURED KPHX
+    33.436148,-111.999673: road level ran on 11 to 21 m behind Terminal 4's back wall, to the
+    apron 5.8 m up)."""
     levels, c = _Levels(surfaces, dem), _lifted(faces, lies)
     if not len(c.at):
         return []
     tree = cKDTree(c.at)
-    shapely.prepare(spared)
+    kept = shapely.union_all([spared, roads])
+    shapely.prepare([spared, kept])
     got: dict[float, list] = collections.defaultdict(list)
     for s, at, out, here in _edges(levels):
         z, on = levels.at(at + 0.3 * out)
         z = np.where(on < 0, levels.survey(at + SMEAR_M * out), z)
-        for k in np.flatnonzero((z - here >= RIM_M) & ~s.road
-                                & ~shapely.contains_xy(spared, at - out)):
+        below = s.ours and not s.pad
+        for k in np.flatnonzero((z - here >= RIM_M) & ~s.road & ~shapely.contains_xy(
+                spared if below else kept, at - out)):
             p, u, low, high = at[k], out[k], here[k], z[k]
-            js = np.asarray(tree.query_ball_point(p - 0.5 * REACH_M * u, 0.5 * REACH_M + ONE_WALL_M),
-                            dtype=int)
-            d = c.at[js] - p
-            off, turn = -(d @ u), c.normal[js] @ u
-            spans = ((np.abs(d @ np.array([-u[1], u[0]])) < 0.36) & (np.abs(turn) > 0.94)
+            js = np.asarray(tree.query_ball_point(p, REACH_M), dtype=int)
+            turn = c.normal[js] @ u
+            # (straight across the wall, whichever way ours runs: we drew it round what stands
+            # there, and its fronts are no walls to a pad at grade)
+            faced = np.abs(turn) > (0.3 if below else 0.94)
+            js, turn = js[faced], turn[faced]
+            across = c.normal[js] * np.sign(turn)[:, None]
+            d = p - c.at[js]
+            off = (d * across).sum(1)
+            spans = ((np.abs(d[:, 0] * across[:, 1] - d[:, 1] * across[:, 0]) < 0.36)
                      & (c.foot[js] <= low + FOOT_M) & (c.top[js] >= high - TOP_M)
                      & (off > -ONE_WALL_M))
             if s.pad and on[k] < 0:
                 spans &= ~_a_front(c.top[js], high, high - low, storey)
             if not spans.any():
                 continue
-            back = off[spans].min()
-            front = spans & (turn > 0) & (off <= back + THICK_M + 0.05)
+            if (off[spans & (np.abs(turn) > 0.94)] <= ONE_WALL_M).any():
+                continue
             # (a building's back is no wall's: nothing faces the low ground close behind it)
-            if back <= ONE_WALL_M or not front.any():
+            at_edge = off <= ONE_WALL_M
+            for b in np.flatnonzero(spans & ~at_edge)[
+                    np.argsort(off[spans & ~at_edge], kind="stable")]:
+                back, u = off[b], across[b]
+                front = (spans & (turn > 0) & (off >= back - 0.05) & (off <= back + THICK_M + 0.05)
+                         & (across @ u > 0.94))
+                if front.any() or not below:
+                    break
+            else:
+                continue
+            if not front.any():
                 continue
             j = np.flatnonzero(front)[off[front].argmin()]
-            if off[j] > 2.0 * (c.top[js[j]] - c.foot[js[j]]):
+            if off[j] > (3.2 if below else 2.0) * (c.top[js[j]] - c.foot[js[j]]):
                 continue
             z_in, _on = levels.at(p - np.linspace(0.3, back - 0.2, 8)[:, None] * u)
             if (np.abs(z_in - low) < SAME_LEVEL_M).all():

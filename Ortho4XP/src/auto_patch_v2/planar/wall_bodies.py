@@ -36,6 +36,7 @@ from scipy.spatial import cKDTree
 from ..geom.authored_ground import fields_of, on_triangles
 from ..geom.parts import areal_part
 from ..law.tables import role_side, storey_m
+from ..model.stage_one import deriving
 from ..model.structures import WALL_BODY_REF, WALL_GROUND_REF
 
 __all__ = ["AIRCRAFT", "CutReport", "Surface", "WallBodies", "WallCutError", "cut", "faults",
@@ -1358,7 +1359,9 @@ def _left_of(plan, keeps):
 def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], dem,
         region_of: _t.Callable) -> tuple[list[tuple], CutReport]:
     """The arrangement's ``faces`` (``(polygon, region)``) cut along ``walls`` (module doc),
-    a cut and never a move.  ``region_of(role, ref, polygon)`` makes a face's region."""
+    a cut and never a move.  ``region_of(role, ref, polygon)`` makes a face's region.
+    Stage 1's map carries no ground to a wall: there a taxiway stands in for its bridge, and
+    the author's road under it would meet it (KPHX 33.434721,-112.005047, 5.4 m apart)."""
     report = CutReport()
     polys = np.array([p for p, _r in faces], object)
     keeps = _union([p for p, r in faces if r.role in _KEEPS and p.dwithin(walls.plan, 1.0)])
@@ -1368,6 +1371,7 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     sides = _Sides(faces, surfaces, walls, dem)
     tree = shapely.STRtree([*polys, body])
     carried, bare = _carried(walls, sides, tree, np.array([*polys, body], object), len(faces))
+    carried = {} if deriving() else carried
     report.given = sum(g.area for g in carried.values())
     # every face loses the walls and what is carried over it, and has what it carries
     touched = shapely.union_all([body, *carried.values(), *bare])

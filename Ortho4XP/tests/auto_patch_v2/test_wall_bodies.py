@@ -11,6 +11,7 @@ from auto_patch_v2.airport.line_solidity import solid_bands
 from auto_patch_v2.geom.authored_ground import Shape
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import pavement_roles, road_family_roles
+from auto_patch_v2.model.stage_one import stage_one
 from auto_patch_v2.model.structures import WALL_BODY_REF, WALL_GROUND_REF
 from auto_patch_v2.planar import wall_bodies as wb
 from auto_patch_v2.planar.object_floor_cells import _to_the_walls
@@ -326,6 +327,21 @@ def test_low_ground_runs_on_to_the_wall_over_open_ground():
     _w, faces, report = case(line, solid(line, 0.3, HIGH + 1.0), [lot(line, 0.6)], edge=short)
     assert not wb.faults(report)
     assert reaches(faces, "object_floor", line) > 0.99
+
+
+def test_a_taxiway_in_place_of_its_bridge_never_meets_the_road_under_it():
+    """KPHX 33.434721,-112.005047: on stage 1's map the author's road, 5.4 m down, was carried to
+    a wall along the edge of the taxiway that stands in for the bridge over it."""
+    short = [tuple(p) for p in offset(STRAIGHT, -9.0)]
+    way = ("cross_connector", "deck", shapely.box(20, -8, 30, 40))
+    tris = solid(STRAIGHT, 0.3, HIGH + 1.0)
+    assert len(case(STRAIGHT, tris, [lot(STRAIGHT, 0.6), way], edge=short)[2].met) > 0
+    with stage_one():
+        _w, faces, report = case(STRAIGHT, tris, [lot(STRAIGHT, 0.6), way], edge=short)
+    assert wb.faults(report) == [] and report.given == 0.0
+    road, deck = (shapely.union_all([p for p, r in faces if r.ref.startswith(ref)])
+                  for ref in ("object_floor", "deck"))
+    assert road.distance(deck) > 0.5
 
 
 def test_pavement_that_keeps_all_of_it_loses_nothing():

@@ -731,8 +731,8 @@ def slab(line, at, to, z):
     return [(q[0], q[1], q[2]), (q[0], q[2], q[3])]
 
 
-def bodies(flats, over=0.0):
-    tris = solid(STRAIGHT, 0.5, HIGH)
+def bodies(flats, over=0.0, thick=0.5, top=HIGH, more=()):
+    tris = solid(STRAIGHT, thick, top) + list(more)
     pit = shapely.Polygon([*STRAIGHT, (30, -40), (-30, -40)])
 
     class Survey(Dem):
@@ -760,6 +760,14 @@ def test_where_the_model_draws_the_ground_behind_its_wall_ours_has_no_wall():
     slab(STRAIGHT, 0.5, 16.0, HIGH + 3.0)])      # a roof over it
 def test_a_coping_a_floor_below_and_a_roof_take_no_wall_away(flats):
     assert len(bodies(flats)) > 100
+
+
+def test_a_roof_and_a_walls_own_top_are_no_ground_behind_it():
+    """KPHX 33.436139,-112.000379: the terminal's roof 12 m over the ground took 100 m of its
+    wall away; 33.434772,-112.002148: a wall 2.2 m thick, its top 2 m over the ground."""
+    roof = solid(STRAIGHT, 0.5, HIGH + 12.0, foot=HIGH + 8.0)
+    assert len(bodies(slab(STRAIGHT, 0.5, 16.0, HIGH + 12.0), more=roof)) > 100
+    assert len(bodies(slab(STRAIGHT, 0.0, 2.2, HIGH + 2.0), thick=2.2, top=HIGH + 2.0)) > 100
 
 
 def test_a_floor_behind_less_than_half_of_a_wall_takes_none_of_it_away():

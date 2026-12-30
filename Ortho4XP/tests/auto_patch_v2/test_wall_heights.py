@@ -63,6 +63,16 @@ def test_open_ground_behind_is_level_to_the_wall_and_never_over_its_top():
         assert behind and np.allclose(behind, min(top, HIGH), atol=0.02)
 
 
+def test_a_wall_sets_no_height_before_it_nor_on_pavement_between_two():
+    """2026-12-30: each side keeps the author's or our pavement's, and reads its own survey."""
+    pins, ceilings, _pm = rows(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0))
+    assert pins and min(y for _x, y in (*pins, *ceilings)) > 0.1
+    tris = solid(STRAIGHT, 0.2, LOW + 2.5) + solid(offset(STRAIGHT, 2.2), 0.2, HIGH + 1.0)
+    pins, _c, _pm = rows(STRAIGHT, tris, [
+        ("groundside_pavement", "lot", shapely.box(-30, 0.2, 30, 2.2)), lot(STRAIGHT, 2.6)])
+    assert not [y for _x, y in pins if 0.1 < y < 2.3]
+
+
 def test_open_ground_behind_a_wall_covers_no_road_the_pack_draws(monkeypatch):
     """KPHX 33.434871,-112.002132: his road 1.4 m behind the wall, our ground 2.1 m over it."""
     road = HIGH - 2.0
@@ -161,17 +171,16 @@ def his(low, high, z):
                                  at=lambda xy: np.full(len(xy), z))
 
 
-@pytest.mark.parametrize("as_high, ramp", [(False, False), (True, False), (True, True)])
-def test_his_ground_between_two_walls_is_no_shelf(as_high, ramp):
-    """KPHX 33.434665,-112.003938: he drew 338.9 between them; 3B is for ground nobody drew;
-    there both walls are as high as each other.  Not so with a ramp of his between them (KPHX
-    33.436045,-112.007413: the strip behind the ramp fell 4 m)."""
+@pytest.mark.parametrize("as_high", [False, True])
+def test_ground_of_his_between_two_walls_takes_no_height_from_them(as_high):
+    """KPHX 33.434665,-112.003938: he drew 338.9 between them; 1B and 3B are for ground nobody
+    drew; there both walls are as high as each other."""
     tris = solid(STRAIGHT, 0.2, LOW + 2.5) + solid(offset(STRAIGHT, 2.2), 0.2, HIGH + 1.0)
-    ground = [his(0, 3, LOW + 0.4), *([his(0.5, 1.7, LOW + 3.0)] if ramp else [])]
-    pins, _c, _pm = rows(STRAIGHT, tris, [lot(STRAIGHT, 2.6)], as_high=as_high,
-                         ground=types.SimpleNamespace(stated=True, ground=lambda: ground))
-    shelf = [z for (_x, y), z in pins.items() if 0.1 < y < 2.3]
-    assert shelf and np.allclose(shelf, LOW + 0.4) != ramp
+    pins, ceilings, _pm = rows(STRAIGHT, tris, [lot(STRAIGHT, 2.6)], as_high=as_high,
+                               ground=types.SimpleNamespace(
+                                   stated=True, ground=lambda: [his(0, 3, LOW + 0.4)]))
+    between = [y for _x, y in pins if 0.1 < y < 2.3]
+    assert not between and any(0.1 < y < 2.3 for _x, y in ceilings)
 
 
 def test_pavement_past_a_walls_end_keeps_its_height_there():

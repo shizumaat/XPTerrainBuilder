@@ -48,8 +48,6 @@ STATION_M = 0.5
 TALL_M, COURSE_TALL_M, RIM_M = 1.2, 0.5, 0.5
 #: how far over the low ground a wall's foot may stand, wall and ground of two models
 FOOT_M = 1.0
-#: the ground this near a wall is ground beside it
-NEAR_M = 5.0
 #: how far from a wall the level beside it may end where none is drawn between (KPHX has a yard
 #: drawn 5.8 m short of its wall), and how far behind it the high ground may begin
 REACH_M, FAR_M = 8.0, 24.0
@@ -182,7 +180,9 @@ class WallBodies:
     before: np.ndarray          #: how far in front of it the high ground is drawn on
     past: np.ndarray            #: how far behind it the low ground is
     alone: np.ndarray           #: nothing is drawn on one of its sides
-    housed: np.ndarray          #: it goes on up as a storey over the ground behind (``roof``)
+    not_ours: np.ndarray        #: it goes on up as a storey over the ground behind (``roof``),
+                                #: or its model draws that ground itself: a wall that is so over
+                                #: most of its length is none
 
     def __len__(self) -> int:
         return len(self.front)
@@ -467,6 +467,7 @@ class _Grounds(_t.NamedTuple):
     roof: np.ndarray            #: a floor under a storey over the ground outside is a building's
                                 #: own, and its front no wall, where that rises above this
     his: np.ndarray             #: the author's low ground ends at the face
+    read: np.ndarray            #: the high ground is at the survey
 
 
 class _Levels:
@@ -480,9 +481,9 @@ class _Levels:
     * A level we inferred round a model's feet runs on under the wall as its foot (KPHX
       33.434554,-112.006729): the ground behind is looked for past it.
     * With nothing stated on either side the ground's own slope is no step.
-    * Where a model draws the ground itself (``treads``) at another height than the survey,
-      the survey states no level (owner RULINGS 2026-12-22: KMRY 36.582611,-121.831465, a
-      terraced hillside)."""
+    * Where a model draws the ground behind its wall itself (``treads``) and we have none
+      there, or ours at another height than it, the survey states no level (owner RULINGS
+      2026-12-22: KMRY 36.582611,-121.831465, a terraced hillside)."""
 
     def __init__(self, surfaces: _t.Sequence[Surface], ours: _t.Sequence[tuple], dem, law,
                  treads: "tuple[np.ndarray, np.ndarray] | None", lies: _t.Mapping[int, float]):
@@ -623,7 +624,6 @@ class _Levels:
         high[k] = self._to_face(at[k], way[k], over[k], high[k])
         slope, k = high.copy(), np.flatnonzero(both & surveyed[1])
         slope[k] = self._to_face(at[k], way[k], over[k], high[k])
-        self._drawn_by_a_model(high, at + TREAD_M * way, surveyed[1])
 
         ok = np.isfinite(low) & (begins < FAR_M) & (
             high - low >= np.where(alone, SAME_LEVEL_M, RIM_M))
@@ -636,16 +636,22 @@ class _Levels:
         his = (a >= 0) & (thing[a] < self.stated) & ~np.r_[self.inferred, True][thing[a]] & (
             np.abs(np.r_[x[:, 1], np.inf][a]) <= APART_AT_M)
         return _Grounds(ok, low, high, low + np.minimum(FOOT_M, 0.5 * (high - low)), slope,
-                        since, begins, strip, past, under, seen, alone, roof, his)
+                        since, begins, strip, past, under, seen, alone, roof, his,
+                        surveyed[1])
 
-    def _drawn_by_a_model(self, level: np.ndarray, xy: np.ndarray, on: np.ndarray) -> None:
-        """Takes the surveyed ``level`` away where a model draws the ground at another (its
-        treads are a metre apart along a face)."""
-        if self.treads is None:
-            return
-        d, k = self.treads[0].query(xy, distance_upper_bound=0.6)
-        k = np.where(np.isfinite(d), k, 0)
-        level[on & np.isfinite(d) & (np.abs(self.treads[1][k] - level) >= SAME_LEVEL_M)] = np.nan
+    def drawn_by_a_model(self, xy, low, level, top, bare) -> np.ndarray:
+        """Where behind walls that end at ``top`` a model draws the ground itself (its treads are
+        a metre apart along a face) and we have none there (``bare``), or ours is at the surveyed
+        ``level``, another height.  What it draws over the top is a storey or a roof (KPHX
+        33.436139,-112.000379: the terminal's, 5 m over), what at the ``low`` ground a floor
+        under the high (KPHX 33.436089,-112.003110)."""
+        out = np.zeros(len(xy), bool)
+        if self.treads is not None:
+            tree, z = self.treads
+            for i, js in enumerate(tree.query_ball_point(xy, 0.6)):
+                out[i] = any(low[i] + RIM_M < z[j] < top[i] + RIM_M and (
+                    bare[i] or abs(z[j] - level[i]) >= SAME_LEVEL_M) for j in js)
+        return out
 
     def both_air(self, b: WallBodies) -> np.ndarray:
         """The stations in the middle of aircraft pavement: with it on both sides (no strip of an
@@ -824,22 +830,27 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
                 thick, top, high, housed = got
                 rows.append((col, *way[q], g.low[q], high,
                              thick if thick >= SHEET_FROM_M else SHEET_M, top, g.since[q],
-                             g.past[q], g.alone[q], housed))
+                             g.past[q], g.alone[q], housed, g.begins[q] if g.read[q] else -1.0))
     if not rows:
         return None
     r = np.array(rows, float)
-    k, toward, (low, high, thick, top, since, past, alone, housed) = (
+    k, toward, (low, high, thick, top, since, past, alone, housed, begins) = (
         r[:, 0].astype(int), r[:, 1:3], r[:, 3:].T)
+    # (a tread lies TREAD_M behind its face; on a body as thick it is the wall's own top, KPHX
+    # 33.434772,-112.002148, and the ground is behind the back face)
+    off = TREAD_M + np.where(thick < TREAD_M, 0.0, thick)
+    drawn = (begins >= 0.0) & levels.drawn_by_a_model(
+        c.at[k] + off[:, None] * toward, low, high, top, (alone > 0) | (begins > off))
     front, none = c.at[k], np.zeros(len(k))
     b = _joined(WallBodies(
         front, front + thick[:, None] * toward, toward, low, high, c.foot[k], top, c.group[k],
         _lies_at(c.group[k], lies), np.zeros((0, 2), int), none.astype(int), none, since,
-        np.maximum(past - thick, 0.0), alone > 0, housed > 0))
+        np.maximum(past - thick, 0.0), alone > 0, (housed > 0) | drawn))
     # (with nothing drawn on one side a short face is no wall, its two end slopes would take
     # the ground between them down: KPHX 33.431605,-112.037542)
     # (a building's front is one over most of its length: a pier of the storey on the wall
     # beside a ramp left 3 m open in it, KPHX 33.434602,-111.998121)
-    gone = levels.both_air(b) | _most(b, b.housed) | b.alone & (
+    gone = levels.both_air(b) | _most(b, b.not_ours) | b.alone & (
         STATION_M * np.bincount(b.wall)[b.wall] < ALONE_M)
     b = _joined(b.take(np.flatnonzero(~gone)))
     b = _joined(b.take(np.flatnonzero(~_most(b, levels.behind_another(b)))))

@@ -1,10 +1,11 @@
 """THE GROUND ON EITHER SIDE OF A WALL (``planar/wall_bodies``: the map is cut along them,
 and the two sides share no point of one).
 
-Rows are for THE STRIP alone, from a wall's face to the first thing drawn on that side, at most
-:data:`NEAR_M` before it and twice the wall's height behind it: ground there lies between the
-low side and what bounds it.  Low ground is its own floor to the wall's front face.  Behind the
-back face, by owner 2026-12-29/30 ("1B, 2A, 3B, 4B"):
+A wall sets no height (owner 2026-12-30): each side keeps the author's, or our pavement's, and
+reads its own survey (``WallBodies.past_smear``).  Two things are said here, of the ground
+behind a wall alone: that it stands no higher than the wall's top, and what open ground, which
+neither gives a height, takes, at most twice the wall's height back.  By owner 2026-12-29/30
+("1B, 2A, 3B, 4B"):
 
 * 2A: pavement, a road or the author's ground behind a wall carries its own height to it, and
   comes down to the wall's top where it is higher: the top is a ceiling there.
@@ -12,8 +13,8 @@ back face, by owner 2026-12-29/30 ("1B, 2A, 3B, 4B"):
   as the survey is smeared, and with none at the survey read past its smear, twice the wall's
   height back; never over the top; from there it goes on to the survey.  Under a floor the
   wall's own model draws there it is half a metre down (:data:`_UNDER_M`).
-* 3B: ground between two walls close together is a shelf at the front one's top, where the
-  author drew none there; else it is his.
+* 3B: open ground between two walls close together, where the author drew none, is a shelf at
+  the front one's top.
 * 4B: before a wall's end open ground slopes down to the low side, twice as long as it drops
   and at most over a third of the wall.
   Where pavement, a road or his ground comes to the end it keeps its height
@@ -42,7 +43,6 @@ from ..model.structures import (
     WALL_BODY_REF,
     WALL_GROUND_REF,
 )
-from ..planar.wall_bodies import NEAR_M
 
 __all__ = ["edges_of", "kept_at_ends", "wall_rows"]
 
@@ -64,8 +64,6 @@ _SEEN_M = 0.5
 _SLACK_M = 0.005
 # Two walls whose tops differ by less are as high as each other
 _AS_HIGH_M = 0.3
-#: what a shelf may be of
-_SHELF_ROLES = frozenset({"groundside_pavement", "graded_strip", "retaining_wall"})
 
 
 def _faces(planar: PlanarMap, v: int) -> list:
@@ -136,14 +134,14 @@ def _shelves(walls) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _his_levels(ground, shift) -> _t.Callable[[_t.Any], float | None]:
-    """The height of the author's own ground at a point, the lowest (``pick``) of what he drew
-    there (``None``: nothing)."""
+    """The height of the author's own ground at a point, the lowest of what he drew there
+    (``None``: nothing)."""
     shapes = [] if ground is None else list(ground.ground())
     tree = shapely.STRtree([s.polygon for s in shapes])
 
-    def at(xy, pick=min) -> float | None:
+    def at(xy) -> float | None:
         on = tree.query(shapely.Point(xy), predicate="dwithin", distance=1e-3)
-        return pick((float(shapes[i].at(np.array([xy]))[0]) + shift.get(shapes[i].structure, 0.0)
+        return min((float(shapes[i].at(np.array([xy]))[0]) + shift.get(shapes[i].structure, 0.0)
                     for i in on), default=None)
     return at
 
@@ -154,8 +152,7 @@ def _shelf_levels(planar: PlanarMap, walls, moved, his_level) -> dict[int, float
     front = np.flatnonzero(np.isfinite(wide))
     if not len(front):
         return {}
-    ids = [v for v in planar.vertices if all(
-        f.role in _SHELF_ROLES and not _is_floor(f) for f in _faces(planar, v))]
+    ids = [v for v in planar.vertices if all(map(_open, _faces(planar, v)))]
     xy = np.array([planar.vertices[v].xy for v in ids]).reshape(-1, 2)
     d, near = cKDTree(walls.back[front]).query(xy, distance_upper_bound=_SHELF_M)
     at, _d, off_at = walls.nearest(xy)
@@ -171,17 +168,10 @@ def _shelf_levels(planar: PlanarMap, walls, moved, his_level) -> dict[int, float
             # (what stands on the wall's far face is behind both: KPHX 33.436034,-112.008052)
             if walls.wall[at[i]] == walls.wall[b] and off_at[i] > 0.5 * walls.thick[at[i]]:
                 continue
-            if his is None:
-                his = his_level(xy[i] + (0.5 * wide[k] - behind) * walls.toward[k])
-            top = float(min(walls.top[k] + moved[k], walls.high[b] + moved[b]))
-            if walls.high[b] < walls.top[k] + _AS_HIGH_M and (
-                    his is None or his > top - _AS_HIGH_M or max(
-                        his_level(walls.back[k] + s * wide[k] * walls.toward[k], max) or his
-                        for s in (0.25, 0.5, 0.75)) > his + _STEP_M):
-                # (one step's two walls: open ground, 1B; nor is it a shelf with a ramp of his
-                # on it: KPHX 33.436045,-112.007413, the strip behind the ramp fell 4 m)
-                continue
-            out[ids[i]] = top if his is None else his
+            # (one step's two walls: open ground, 1B)
+            if his is None and his_level(xy[i] + (0.5 * wide[k] - behind) * walls.toward[k]
+                                         ) is None and walls.high[b] > walls.top[k] + _AS_HIGH_M:
+                out[ids[i]] = float(min(walls.top[k] + moved[k], walls.high[b] + moved[b]))
     return out
 
 
@@ -297,8 +287,7 @@ def _floors_behind(walls, k: np.ndarray, xy: np.ndarray, moved: np.ndarray, grou
 
 
 def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
-    """The heights and ceilings behind the walls, and the low level where a wall alone has a
-    point of the map in front (module doc)."""
+    """The heights of open ground, and the ceilings, behind the walls (module doc)."""
     walls = planar.walls
     if walls is None:
         return []
@@ -307,7 +296,7 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
         f.role in air or _is_floor(f) for f in _faces(planar, v))], int)
     xy = np.array([planar.vertices[v].xy for v in ids]).reshape(-1, 2)
     k, _d, off = walls.nearest(xy)
-    near = (off > -NEAR_M) & (off - walls.thick[k] < walls.smear()[k] + _AT_M)
+    near = (off > 0.5 * walls.thick[k]) & (off - walls.thick[k] < walls.smear()[k] + _AT_M)
     ids, xy, k, off = ids[near].tolist(), xy[near], k[near], off[near]
     if not ids:
         return []
@@ -315,9 +304,11 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     moved = walls.moved(planar)
     his_level = _his_levels(airport.authored_ground, planar.authored_shift or {})
     behind = _Behind(planar, walls, law, his_level)
-    thick, high_side = walls.thick[k], off > 0.5 * walls.thick[k]
+    thick = walls.thick[k]
     top, low = walls.top[k] + moved[k], walls.low[k] + moved[k]
-    open_ = np.array([all(map(_open, _faces(planar, v))) for v in ids])
+    # (ground the author gives a height keeps it, whoever holds the point)
+    open_ = np.array([all(map(_open, _faces(planar, v))) and his_level(p) is None
+                      for v, p in zip(ids, xy, strict=True)])
     floor = _floors_behind(walls, k, xy, moved, airport.authored_ground)
     # 1B
     survey = np.minimum(walls.beyond[k], floor - _UNDER_M)
@@ -335,7 +326,7 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     # Nearer the wall it is the wall that is seen, not the ground)
     drawn = getattr(planar, "authored_ground", None)
     if drawn is not None and (roads := drawn.limits()):
-        seen = high_side & (off - thick > _SEEN_M)
+        seen = off - thick > _SEEN_M
         level[seen] = np.minimum(level[seen], undersides(roads, xy[seen], float(
             law.tables.emit.identity.min_distinct_spacing_m)) - STEP_M)
     shelf = _shelf_levels(planar, walls, moved, his_level)
@@ -343,23 +334,21 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     for i, v in enumerate(ids):
         if v in shelf:
             continue
-        if open_[i]:
-            z = float(low[i])
-            if high_side[i]:
-                to, z = behind.row(v, k[i], walls.smear()[k[i]], _dc.replace(
-                    src, ruling=BEHIND_WALL))
-                cap = float(min(top[i], floor[i]))
-                if low[i] + _STEP_M < z < cap:
-                    # (as high as what is drawn behind it, and down from there to the end)
-                    s = float(share[i])
-                    rows += [_dc.replace(to, terms=tuple(
-                        (u, c if u == v else s * c) for u, c in to.terms),
-                        lo=(1.0 - s) * foot[i] - _SLACK_M, hi=(1.0 - s) * foot[i] + _SLACK_M),
-                             Band(v, None, cap, src)]
-                    continue
-                z = float(min(foot[i], level[i]) + (level[i] - min(foot[i], level[i])) * share[i])
-            if np.isfinite(z):
-                rows.append(Pin(v, z, src))
-        elif high_side[i] and off[i] - thick[i] < _AT_M:        # 2A
-            rows.append(Band(v, None, float(top[i]), src))
+        if not open_[i]:
+            if off[i] - thick[i] < _AT_M:                       # 2A
+                rows.append(Band(v, None, float(top[i]), src))
+            continue
+        to, z = behind.row(v, k[i], walls.smear()[k[i]], _dc.replace(src, ruling=BEHIND_WALL))
+        cap = float(min(top[i], floor[i]))
+        if low[i] + _STEP_M < z < cap:
+            # (as high as what is drawn behind it, and down from there to the end)
+            s = float(share[i])
+            rows += [_dc.replace(to, terms=tuple(
+                (u, c if u == v else s * c) for u, c in to.terms),
+                lo=(1.0 - s) * foot[i] - _SLACK_M, hi=(1.0 - s) * foot[i] + _SLACK_M),
+                     Band(v, None, cap, src)]
+            continue
+        z = float(min(foot[i], level[i]) + (level[i] - min(foot[i], level[i])) * share[i])
+        if np.isfinite(z):
+            rows.append(Pin(v, z, src))
     return rows

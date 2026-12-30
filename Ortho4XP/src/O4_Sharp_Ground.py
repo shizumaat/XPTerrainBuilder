@@ -334,6 +334,18 @@ def look_cells(tile):
     return set(_read_index(tile).get("look_cells", ()))
 
 
+def imagery_area(tile):
+    """The sharp ground in tile-relative degrees, or ``None``: its photos are
+    as sharp as an airport's (``cover_zl``)."""
+    import shapely
+
+    index = _read_index(tile)
+    if not index.get("cells") or not _enabled(tile):
+        return None
+    return shapely.transform(shapely.from_wkt(index["area"]),
+                             lambda xy: xy - (tile.lon, tile.lat))
+
+
 def unanswered(tile):
     """A source of the tile's sharp ground did not answer the last build:
     the vector step runs again and :func:`ensure` asks again."""

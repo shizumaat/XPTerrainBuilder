@@ -289,3 +289,17 @@ def test_a_source_that_failed_is_asked_again(tile):
 def test_the_users_own_choice_of_elevation_stands(setting):
     assert not SHARP._enabled(types.SimpleNamespace(**setting))
     assert SHARP.sharp_layer(types.SimpleNamespace(**setting)) is None
+
+
+def test_the_imagery_area_is_the_index_s_own(monkeypatch):
+    """Tile-relative; none where no 1 m data is held or it is off."""
+    index = {"cells": ["a.tif"], "area": shapely.box(-109.5, 40.2, -109.4, 40.3).wkt}
+    tile = types.SimpleNamespace(lat=40, lon=-110)
+    monkeypatch.setattr(SHARP, "_read_index", lambda tile: index)
+    monkeypatch.setattr(SHARP, "_enabled", lambda tile: True)
+    assert SHARP.imagery_area(tile).bounds == pytest.approx((0.5, 0.2, 0.6, 0.3))
+    index["cells"] = []
+    assert SHARP.imagery_area(tile) is None
+    index["cells"] = ["a.tif"]
+    monkeypatch.setattr(SHARP, "_enabled", lambda tile: False)
+    assert SHARP.imagery_area(tile) is None

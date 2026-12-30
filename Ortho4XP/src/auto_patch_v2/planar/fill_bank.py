@@ -18,7 +18,7 @@ patch meets the mesh there.
 
 Each piece welds to the zone bands (their ring is the crest) and stands off
 every cell, road ribbon and structure keep-out by the zones' groundside
-stand-off, as a wall slope does (``planar/wall_slope``): a road's level is
+stand-off: a road's level is
 its own law, and the road is held on its terrace by the same sampler.  The
 water is never filled.  No airport is named (RULINGS 2026-10-05e)."""
 from __future__ import annotations

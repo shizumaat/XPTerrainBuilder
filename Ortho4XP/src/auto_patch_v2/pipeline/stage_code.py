@@ -2328,7 +2328,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.feet_graph geom.feet_mst geom.pad_evidence geom.triangulate geom.union_find
         model.airport model.ground_fit model.islands model.map_memo model.platform
         geom.slope_pad
-        geom.foot_planes model.wall_reach
+        geom.foot_planes
         constraints.face_index
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
@@ -2425,13 +2425,13 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         model.outline_pad geom.outline_pads geom.parts model.group_record model.planar
     """),
     "pad_fronting": _mods(_GENERATOR_CORE + """
-        geom.exact geom.parts model.wall_reach
+        geom.exact geom.parts
         constraints.apron constraints.cluster_pad constraints.geometry
         constraints.pad_fronting constraints.pad_relief constraints.pad_warning
         constraints.pads constraints.platform constraints.precedence geom.base_slab
         geom.cluster_outline geom.containment geom.pad_evidence geom.triangulate
         geom.union_find model.airport model.islands model.map_memo model.platform
-        geom.slope_pad model.wall_reach
+        geom.slope_pad
         constraints.route_work
         constraints.routes constraints.stretches constraints.taxi constraints.taxi_route_yield
         airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse

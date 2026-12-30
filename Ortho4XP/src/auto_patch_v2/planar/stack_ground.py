@@ -8,7 +8,7 @@ decks' ends.  Where the patch has no face there the core mesh draws the
 lidar, which is the real road, the real embankment or a bank metres off the
 walls' top.  So the stack's ground is graded ground: ``graded_strip``
 pieces under ``model/planar.STACK_GROUND_PREFIX`` (a zone region's family,
-no zone class — the form of ``planar/fill_bank`` and ``planar/wall_slope``),
+no zone class — the form of ``planar/fill_bank``),
 from ``airport/deck_stack.ground_footprint``:
 
 * ``<stack>:cap#k`` the walls' crest plates off the floor (held at the

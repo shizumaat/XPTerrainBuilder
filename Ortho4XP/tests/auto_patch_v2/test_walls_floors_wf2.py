@@ -8,7 +8,6 @@ F5  no lower level under the frame's concourse.
 W1  a wall terrace pairs a LOT vertex with the nearest pad on its own side:
     never a road vertex, never across a wall, never a strip / collar, never
     an upper pad.
-W2  a foot on a retaining wall's fill takes no ground row (``wall_fill``).
 W3  a retaining wall's footprint -- a deck block's cover too -- is no level.
 """
 from __future__ import annotations
@@ -118,51 +117,22 @@ def law():
     return Law.for_airport("ZZZZ")
 
 
-# ── W2: a foot on a wall's fill ─────────────────────────────────────────
-
-def test_a_foot_on_a_walls_fill_takes_no_ground_row(law):
-    """The cut twin's colonnade (``test_v2cutfeet``) on a face that is a
-    retaining wall's FILL (``model/wall_reach.WALL_FILL_MARK``): verdict
-    ``wall_fill``, no row -- the fill is held by the wall's own law."""
-    import dataclasses as dc
-
-    from auto_patch_v2.classify.roles import Classification
-    from auto_patch_v2.constraints import foot_rows as FR
-    from auto_patch_v2.model.wall_reach import WALL_FILL_MARK, WALL_SLOPE_REF_PREFIX
-    from auto_patch_v2.planar.build import build
-    from tests.auto_patch_v2.test_v2canopy6 import _FEET_X, _with_groups
-    from tests.auto_patch_v2.test_v2cutfeet import _cells, _colonnade
-    from tests.auto_patch_v2.test_v2grounddem import _LawfulDem
-    from tests.auto_patch_v2.test_v2smooth import _airport
-    airport, r = _airport(law, _LawfulDem(), ())
-    airport = _with_groups(airport, [_colonnade("onfill", airport, r, _FEET_X)])
-    pm, _st = build(airport, Classification(_cells(r, ramp_role="graded_strip"), (), {}, ()),
-                    law)
-    ref = f"{WALL_SLOPE_REF_PREFIX}w.obj{WALL_FILL_MARK}0"
-    for fid, f in list(pm.faces.items()):
-        if str(f.ref) == "rampA":
-            pm.faces[fid] = dc.replace(f, ref=ref)
-    rows, verdicts, counts = FR.foot_targets(pm, law, airport)
-    assert counts["wall_fill"] == 1 and counts["rows"] == 0, counts
-    assert [v.verdict for v in verdicts if v.gid == "onfill"] == ["wall_fill"]
-
-
 # ── a pad never fronts an apron across a retaining wall ─────────────────
 
-def test_a_pad_never_fronts_an_apron_across_a_walls_fill(law):
+def test_a_pad_never_fronts_an_apron_across_a_wall(law):
     """``constraints/pad_fronting``: the fronting twin's gap holds a
-    retaining wall's FILL face -- the wall is the step between two levels,
+    retaining wall's body -- the wall is the step between two levels,
     never bare ground (KATL ``building44`` took ``pav4``'s level 10.6 m over
     its own ground across ``katl126_wall``'s fill)."""
     import dataclasses as dc
 
     from auto_patch_v2.constraints import pad_fronting
-    from auto_patch_v2.model.wall_reach import WALL_FILL_MARK, WALL_SLOPE_REF_PREFIX
+    from auto_patch_v2.model.structures import WALL_BODY_REF
     from test_hecaroad_fronting import _built, _cells, _fid
     pm, _a = _built(law, _cells(blocker=True))
     lot = _fid(pm, "lotG")
-    pm.faces[lot] = dc.replace(pm.faces[lot], role="graded_strip",
-                               ref=f"{WALL_SLOPE_REF_PREFIX}w.obj{WALL_FILL_MARK}0")
+    pm.faces[lot] = dc.replace(pm.faces[lot], role="retaining_wall",
+                               ref=WALL_BODY_REF)
     assert pad_fronting.facing(pm, law) == {}
     pm2, _a = _built(law, _cells(blocker=True))
     lot2 = _fid(pm2, "lotG")

@@ -5,7 +5,15 @@ the planar map's own jogs goes when a ring is put on its line, how far a rim
 goes where a pavement's edge stands in its way, and the published parts of
 HIGH.  A vertex a pavement's, a road's or a pad's ring carries is never moved
 and never taken out; one is taken out only where every ring that carries it
-runs on without it."""
+runs on without it.
+
+A WELDED RIM YIELDS OUTWARD OFF ITS OWN FLOOR (OTHH dock basins, RULINGS 2026-12-01b:
+"where the wall is thinner than the DSF can hold, the inside wins").  Where a cut's wall is
+thinner than the DSF tells LOW from HIGH, the weld ends a floor vertex ON a segment of the
+rim, the mesher splits that segment there and the floor vertex is drawn at the rim's height
+(OTHH basin 7: patch -0.74 m, drawn 3.96 m).  The floor stays on its line; a vertex is
+inserted on the rim abreast of it, a DSF cell diagonal outward, at the segment's own
+height."""
 from __future__ import annotations
 
 import math
@@ -350,3 +358,48 @@ class RingJogs:
                     if 0.0 < u < low.length and low.distance(Point(q)) <= 4.0 * self.ring_floor:
                         out.append(q)
         return sorted(out, key=lambda q: low.project(Point(q)))
+
+    def _rim_off_floor(self) -> None:
+        for floor_ref, _wall_ref, fids, bids, _lines in self.welded:
+            floors = [k for k in self.seqs if k[0] != "break" and k[1] in set(fids)]
+            rims = [("break", b) for b in bids if ("break", b) in self.seqs]
+            on_rim = {i for k in rims for i in self.seqs[k]}
+            low = sorted({i for k in floors for i in self.seqs[k]} - on_rim)
+            if not floors or not rims or not low:
+                continue
+            plans = {k: Polygon([self.xy(i) for i in self.seqs[k]]).buffer(0.0)
+                     for k in floors if len(self.seqs[k]) > 2}
+            for key in rims:
+                for a, b in self.closed_edges(key):
+                    self._off_segment(floor_ref, a, b, low, plans)
+
+    def _off_segment(self, name: str, a: int, b: int, low: _t.Sequence[int],
+                     plans: _t.Mapping[_Key, Polygon]) -> None:
+        """The rim segment ``a``-``b`` bent a cell outward abreast of every
+        floor vertex of ``low`` standing on it (within a cell, off its ends)."""
+        line = LineString([self.xy(a), self.xy(b)])
+        size = line.length
+        if size <= 2.0 * self.s:
+            return
+        (ax, ay), (bx, by) = line.coords
+        n = (-(by - ay) / size, (bx - ax) / size)
+        at = []
+        for i in low:
+            p = Point(self.xy(i))
+            if line.distance(p) >= self.s:
+                continue
+            u = float(line.project(p))
+            if not self.s < u < size - self.s:
+                continue                # (beside a rim vertex: no segment of it)
+            own = [g for k, g in plans.items() if i in self.seqs[k]]
+            # (from the floor vertex: it stands up to a cell off the segment, and
+            # a cell back from the segment is then the floor vertex itself)
+            to = next((q for q in (Point(p.x + d * n[0], p.y + d * n[1])
+                                   for d in (self.s, -self.s))
+                       if all(g.distance(q) > 0.5 * self.s for g in own)), None)
+            if to is not None:
+                at.append((u, (to.x, to.y)))
+        if at:
+            before = self.rep.inserted
+            self._put(name, "rim", a, b, [p for _u, p in sorted(at)])
+            self.rep.off_floor += self.rep.inserted - before

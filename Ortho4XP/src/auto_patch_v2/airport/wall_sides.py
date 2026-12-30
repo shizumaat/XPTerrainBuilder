@@ -318,10 +318,9 @@ class _Side:
         self.z = np.where(np.isfinite(self.z), self.z, dem_z_many(dem, q[:, 0], q[:, 1]))
         return self
 
-    def stretch(self, r: np.ndarray, back: float = 0.0) -> tuple[LineString, tuple, Polygon]:
-        """The stations ``r`` as a wall of their own: the face there (``back`` m
-        out of the drawn one), its ``(s, z)`` profile, and the plan out to the
-        ground it is read from."""
+    def stretch(self, r: np.ndarray) -> tuple[LineString, tuple, Polygon]:
+        """The stations ``r`` as a wall of their own: the face there, its
+        ``(s, z)`` profile, and the plan out to the ground it is read from."""
         r = r[np.argsort(self.st[r])]
         a = 0.0 if self.st[r[0]] < 2.5 else float(self.st[r[0]])
         b = float(self.st[r[-1]])
@@ -329,9 +328,7 @@ class _Side:
         a = min(a, max(b - 1.0, 0.0))
         deep = np.maximum(np.where(np.isfinite(self.far), self.far, 0.0),
                           np.maximum(self.past, self.smear))[r]
-        # (a bend sharper than the shift leaves crumbs of the curve beside it)
-        face = max(shapely.get_parts(shapely.offset_curve(substring(self.face, a, b), -back)),
-                   key=lambda q: q.length)
+        face = substring(self.face, a, b)
         rim = self.at[r] + deep[:, None] * self.out[r]
         ends = [shapely.get_coordinates(face.interpolate(t))[0] + deep[i] * self.out[r[i]]
                 for t, i in ((0.0, 0), (face.length, -1))]
@@ -340,8 +337,7 @@ class _Side:
 
 
 def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, level: float,
-                    step: float, lap: bool = False
-                    ) -> tuple[tuple[WallSides, ...], list[tuple]]:
+                    lap: bool = False) -> tuple[tuple[WallSides, ...], list[tuple]]:
     """THE TWO SIDES OF A WALL BY THE GROUND THAT LIES THERE (owner 2026-12-23
     14:00Z, 14:07Z: which case a wall is; docs/SEATING-CONTRACT.md, Walls), for
     a pack that ships its ground: ``(the stretches of walls that hold ground,
@@ -359,9 +355,8 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
     with more of it under level ground than over it is ``undecided`` (its height
     says a wall, no ground beside it does), and none stands where one pavement runs
     through (``crossed``) on ground that is level there: two levels of one apron part at
-    the wall between them (owner 2026-12-27, KBIL 45.803721,-108.542116).  The step
-    from one level to the other is ``step`` wide and lies in the wall: one drawn thinner
-    has the rest of it behind (the ground is cut to its foot).  A pad of ours that runs on under the
+    the wall between them (owner 2026-12-27, KBIL 45.803721,-108.542116).  A pad of ours
+    that runs on under the
     wall is the ground of the side it runs further on, and so (``lap``)
     is a pavement that ends in the band of the other (:func:`overhang`); behind the wall the
     ground past it is read (KPHX Terminal 4: the road-level pad ran on 9 m
@@ -418,10 +413,8 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                              tuple(sides[0].at[r[len(r) // 2]]), top, hi, lo))
                 if not holds:
                     continue
-                back = max(0.0, step - float(np.median(shapely.distance(
-                    shapely.points(up.at), low.face))))
-                (uf, tops, high), (lf, foot, deep_) = up.stretch(r, back), low.stretch(r)
-                plan = piece if len(r) == len(st) and not back else Polygon(
+                (uf, tops, high), (lf, foot, deep_) = up.stretch(r), low.stretch(r)
+                plan = piece if len(r) == len(st) else Polygon(
                     [*uf.coords, *lf.coords]).buffer(0.0)
                 core = plan.buffer(-min(0.5, plan.area / (2.0 * plan.length)))
                 out.append(WallSides(plan, hi - lo, smear, high.difference(plan),
@@ -495,8 +488,8 @@ def _pages_of(page, plan) -> list:
             for k, g in enumerate(polygon_parts_with_area(plan)) if g.area > 1.0]
 
 
-def short_of_walls(walls: _t.Sequence, pavements: _t.Sequence, dem, level: float,
-                   step: float) -> tuple:
+def short_of_walls(walls: _t.Sequence, pavements: _t.Sequence, dem, level: float
+                   ) -> tuple:
     """``pavements`` without what is drawn of them over the top of a wall they stand at
     the foot of (:func:`overhang`): the wall is the step, and ground behind it cannot
     rise from pavement at its foot's level (MEASURED KBIL 45.801594,-108.521909: a
@@ -506,7 +499,7 @@ def short_of_walls(walls: _t.Sequence, pavements: _t.Sequence, dem, level: float
         return tuple(pavements)
     plans = [shapely.make_valid(Polygon(p.outer, p.holes)) for p in pavements]
     held, _rows = sides_on_ground(walls, [SideGround("airside", q) for q in plans], dem,
-                                  level, step, True)
+                                  level, True)
     near = shapely.STRtree([w.poly.buffer(w.smear) for w in held])
     out = []
     for p, q in zip(pavements, plans, strict=True):

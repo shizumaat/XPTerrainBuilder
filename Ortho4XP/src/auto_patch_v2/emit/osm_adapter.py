@@ -1111,8 +1111,18 @@ def _fold_culprits(ids: _t.Sequence[int], remap: _t.Mapping[int, int],
     return set(cand)
 
 
+def _on_walls(mxy: _t.Mapping[int, _t.Sequence[float]], walls) -> set[int]:
+    """The points ``mxy`` on the edge of a wall."""
+    import shapely
+    edge = walls.plan.boundary
+    shapely.prepare(edge)
+    ids = list(mxy)
+    on = shapely.dwithin(edge, shapely.points([mxy[i] for i in ids]), 0.02)
+    return {ids[k] for k in on.nonzero()[0].tolist()}
+
+
 def merge_sub_spacing(surface: GradedSurface, law: Law,
-                      report: "WeldReport | None" = None) -> GradedSurface:
+                      report: "WeldReport | None" = None, walls=None) -> GradedSurface:
     """§39 (iii) THE IDENTITY JOIN MERGES, IT NEVER WRITES, A SUB-SPACING
     SEGMENT (owner RULINGS 2026-09-13cg (iii)).
 
@@ -1158,6 +1168,9 @@ def merge_sub_spacing(surface: GradedSurface, law: Law,
     of KMCI's 1,104 merges.  A pair at the spacing to within the
     identity's own rounding (:func:`model.frame.identity_slack_m`) IS at
     the spacing, and stays.
+    A POINT ON A WALL STAYS WHERE IT IS (owner 2026-12-29T22:59Z: "we need NO rounding on
+    either side of the wall"): of a pair it is the survivor, and two such points -- the two
+    sides of a thin wall among them -- are never one (``walls``: ``PlanarMap.walls``).
     The fold check below keeps the mesh's linear frame: it asks whether a
     ring crosses itself in the ``.poly``, not how far apart two vertices
     are.
@@ -1200,6 +1213,7 @@ def merge_sub_spacing(surface: GradedSurface, law: Law,
 
     pxy = {i: xy(ll) for i, ll in vll.items()}
     mxy = _planar_xy(surface)
+    held = set() if walls is None else _on_walls(mxy, walls)
     members: dict[int, list[int]] = {}
     for _w, _o, ids, closed in seqs:
         n = len(ids)
@@ -1213,7 +1227,9 @@ def merge_sub_spacing(surface: GradedSurface, law: Law,
             pa, pb = mxy[a], mxy[b]
             if math.hypot(pa[0] - pb[0], pa[1] - pb[1]) >= spacing:
                 continue
-            keep, drop = (a, b) if key(a) <= key(b) else (b, a)
+            if a in held and b in held:
+                continue
+            keep, drop = (a, b) if (a not in held, key(a)) <= (b not in held, key(b)) else (b, a)
             # NO CHAIN MERGE (#951 round 7): the merge joins two vertices
             # closer than the spacing, never a chain of them.  MEASURED KLAX
             # taxiway F (33.93418, -118.39608): road corner -> a node 0.5 m

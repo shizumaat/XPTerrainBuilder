@@ -28,7 +28,8 @@ from . import (agp_plate, apron,
                seams, shell_datum, steep_apron, strips,
                channel,
                structures,
-               taxi, terrain_shaped, transverse, walled_plate, water, wing_cut, zones)
+               taxi, terrain_shaped, transverse, wall_heights, walled_plate, water,
+               wing_cut, zones)
 from .assembly import assemble, seam_exempt, water_exempt
 
 __all__ = ["GENERATORS", "generate", "run_generator", "post_passes", "stack", "seam_exempt",
@@ -183,6 +184,8 @@ GENERATORS: tuple[tuple[str, Generator], ...] = (
     # THE TRENCH OBJECT'S OWN FLOOR (#1903, owner 2026-11-06): every vertex
     # of its footprint face at the object's floor under it
     ("object_floor", object_floor.object_floor_pins),
+    # the ground on either side of a wall of the models (owner 2026-12-30)
+    ("wall_heights", wall_heights.wall_rows),
     # #2099 R2: the ground beside a grouped mouth's wings stands on their
     # feet, in the mouth's own seat (``constraints/wing_cut``)
     ("wing_cut", wing_cut.wing_cut_rows),

@@ -27,6 +27,7 @@ import typing as _t
 
 import numpy as np
 import shapely
+import shapely.ops
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
@@ -75,7 +76,11 @@ _WALL_ROLE, _OPEN_ROLE = "retaining_wall", "groundside_pavement"
 
 
 class WallCutError(RuntimeError):
-    """The map cut along the walls has a fault no solve can mend: the build stops."""
+    """The map cut along the walls has a fault no solve can mend: the build stops
+    (``args[1]``: the faces, the walls, the faces cut, the report)."""
+
+    def __str__(self) -> str:
+        return str(self.args[0])
 
 
 def _parts(g, least: float = 0.0) -> list:
@@ -103,6 +108,9 @@ class Surface(_t.NamedTuple):
     pad: bool = False           #: a pad of ours at grade: the pavement comes to it
 
     def at(self, xy) -> np.ndarray:
+        z = self.faces[..., 2]
+        if z.min() == z.max():
+            return np.full(len(xy), float(z.flat[0]) + self.lift)
         return on_triangles(self.faces, xy) + self.lift
 
 
@@ -288,6 +296,18 @@ class _Levels:
         return np.asarray(self.dem.z_many(*xy.reshape(-1, 2).T), float).reshape(xy.shape[:-1])
 
 
+def _parting(c: _Columns, levels: _Levels, sight: float) -> _Columns:
+    """The columns with more than one level round them, as far as low ground is looked for:
+    most faces are a building's front, the same ground on both sides."""
+    off = np.array([0.3, 1.0, PAST_M, SMEAR_M, 0.5 * sight, sight])
+    xy = c.at[:, None] + np.r_[-off, off][:, None] * c.normal[:, None]
+    z, _on = levels.at(xy)
+    survey = levels.survey(xy)
+    z = np.concatenate([np.where(np.isfinite(z), z, survey), survey], 1)
+    k = np.nanmax(z, 1) - np.nanmin(z, 1) >= RIM_M
+    return _Columns(*(q[k] for q in c))
+
+
 def _side_level(z, on, survey, on_far, high: bool):
     """``(level, where it begins, its plan)`` of one side of each column read as its
     ``high`` (else low) one: the author's plan is the ground there, unless it is the other
@@ -401,7 +421,7 @@ def _one_wall(c: _Columns, p: dict[str, np.ndarray], levels: _Levels) -> dict[st
         off, turn = d @ toward[q], c.normal[js] @ toward[q]
         beside = (np.abs(d @ along[q]) < 0.36) & (np.abs(turn) > 0.94)
         stands = beside & (c.foot[js] <= low[q] + FOOT_M)
-        mine = stands & (c.top[js] >= low[q] + STEP_M)
+        mine = stands & (c.top[js] >= low[q] + STEP_M) | (js == k[q])
         order = np.argsort(off[mine])
         at_off, way = off[mine][order], turn[mine][order] > 0.0
         me = int(np.abs(at_off).argmin())
@@ -562,6 +582,7 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], b
         c = _Columns(*(q[c.top - c.foot >= TALL_M] for q in c))
     rows = []
     if len(c.at):
+        # (every face counts for how a wall stands, only some for where one parts levels)
         rows.append((_one_wall(c, _partings(c, levels, storey_m(law), sight), levels), True))
     if surfaces:
         rows.append((_bare_steps(levels, beside, streets, crossings, law), False))
@@ -700,6 +721,23 @@ def _carried(walls: WallBodies, sides: _Sides, tree, polys, body: int, sight: fl
             elif back:
                 bare.append(g)
     return {i: _union(g) for i, g in give.items()}, bare
+
+
+def _slopes_cut(grounds: list, walls: WallBodies) -> list:
+    """The open ground behind the walls cut where the slope down to a wall's end begins,
+    twice the drop before it (4B): the map has its points there."""
+    along = np.c_[-walls.toward[:, 1], walls.toward[:, 0]]
+    drop = walls.high - walls.low
+    near = cKDTree(walls.front)
+    for k in np.flatnonzero(walls.ends & (drop > 0.3)):
+        mine = [j for j in near.query_ball_point(walls.front[k], 3.0)
+                if walls.wall[j] == walls.wall[k]]
+        way = np.sign(((walls.front[mine] - walls.front[k]) @ along[k]).mean()) or 1.0
+        at = walls.back[k] + way * 2.0 * drop[k] * along[k]
+        line = shapely.LineString([at - walls.toward[k], at + 20.0 * walls.toward[k]])
+        grounds = [p for g in grounds for p in (
+            _parts(shapely.ops.split(g, line), 0.05) if line.intersects(g) else [g])]
+    return grounds
 
 
 def _split(q, step: float = 1.0) -> list:
@@ -858,16 +896,15 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
         if i in carried:
             p = shapely.union_all([p, carried[i].difference(shapely.union_all([body, keeps]))])
         new[i] = areal_part(p)
-    grounds = [region_of(_OPEN_ROLE, f"{WALL_GROUND_REF}{n}", g) for n, g in enumerate(
-        q for b in bare for q in _parts(areal_part(b.difference(shapely.union_all(
-            [body, moved, *polys[near]]))).buffer(-0.4, join_style="mitre").buffer(
-                0.4, join_style="mitre"), 2.0))]
+    others = shapely.union_all([body, moved, *polys[near]])
+    grounds = _slopes_cut([q for b in bare for q in _parts(areal_part(b.difference(others)).buffer(
+        -0.4, join_style="mitre").buffer(0.4, join_style="mitre"), 2.0)], walls)
     wall = region_of(_WALL_ROLE, WALL_BODY_REF, body)
     first = len(faces)
-    regions = {**{i: faces[i][1] for i in near},
-               **{first + n: r for n, r in enumerate(grounds)}, -1: wall}
-    new.update({first + n: areal_part(r.polygon.difference(shapely.union_all(
-        [body, moved, *polys[near]]))) for n, r in enumerate(grounds)})
+    regions = {**{i: faces[i][1] for i in near}, -1: wall}
+    for n, g in enumerate(grounds, first):
+        new[n] = areal_part(g.difference(others))
+        regions[n] = region_of(_OPEN_ROLE, f"{WALL_GROUND_REF}{n - first}", new[n])
     rest = [f for i, f in enumerate(faces) if i not in new]
     ring = shapely.STRtree([p for p, _r in rest]).query(
         shapely.union_all(list(new.values())), predicate="dwithin", distance=1e-6)

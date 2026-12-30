@@ -44,7 +44,8 @@ from ..model.planar import (ROAD_ROLES, Breakline, Edge, EdgeKind, Face, PlanarM
 from ..model.wall_reach import is_wall_slope_ref
 from .edges import EdgeTable
 from .terrain_edge import EdgeReport
-from .overlay import Arrangement, build_arrangement
+from . import wall_bodies
+from .overlay import Arrangement, Region, build_arrangement
 from .shapes import ShapeStats, build_shapes
 from .weld import WeldStats
 from .basins import RUNWAY_FAMILY, BasinStats, build_basins, read_objects
@@ -87,7 +88,7 @@ from .overpass_deck import road_overpasses
 from .road_shadow import road_shadow
 from .road_wall_witness import road_witness
 from ..airport.network_pages import taxi_lines
-from ..airport.underside_grid import one_level, with_lead
+from ..airport.underside_grid import one_level, sight_m, with_lead
 from ..geom.fixed_overlay import canonical_union
 from ..airport.bridge_ground import BridgeGround, bridge_ground, bridge_runs
 from ..airport.dem import dem_z_at, on_survey
@@ -341,11 +342,13 @@ class _Cuts(_t.NamedTuple):
     rstats: _t.Any = None
     wstats: _t.Any = None
     chstats: _t.Any = None
+    #: the walls between the levels of the ground (``object_floor_cells.Walls``)
+    walls: _t.Any = None
 
 
 def _author_floors(airport: Airport, classification: Classification, law: Law, bridges
-                   ) -> tuple[Airport, Classification, list, tuple, list[str]]:
-    """``(airport, classification, floors, walled cuts, notes)`` of a pack that
+                   ) -> tuple[Airport, Classification, list, _t.Any, list[str]]:
+    """``(airport, classification, floors, walls, notes)`` of a pack that
     ships its ground (``airport/authored_ground``, owner 2026-12-20): the file's
     floors, pads and walls, none under his ``bridges``; its walls, and the banks his
     models draw, act on the full map alone, and so do the one level of the pads of ours
@@ -373,13 +376,13 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
             load_rules().cells.min_area_m2, snap_margin_m(law), pages=lots)
         lines, _cut = cut_lines_at_walls(classification.cut_lines, airport.retaining_walls)
         classification = _dc.replace(classification, cells=tuple(cells), cut_lines=tuple(lines))
-    classification, floors, walled = authored_ground_cells(airport, classification, law, notes,
-                                                           bridges)
+    classification, floors, walls = authored_ground_cells(airport, classification, law, notes,
+                                                          bridges)
     for n in notes:
         print(f"[{airport.icao}] authored ground: {n}")
     return (_dc.replace(airport, authored_ground=_dc.replace(
         airport.authored_ground, notes=tuple(notes),
-        retaining=airport.retaining_walls)), classification, floors, walled, notes)
+        retaining=airport.retaining_walls)), classification, floors, walls, notes)
 
 
 def _pack_cuts(airport: Airport, classification: Classification, law: Law, objects, cache,
@@ -433,11 +436,10 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
             break
         objects, classification = objects_tk, cl_tk
     # his own ground, where the pack ships it, and the bridges he drew
-    his_decks, his_walled, his_notes = (), (), []
+    his_decks, his_notes = (), []
     if getattr(airport, "authored_ground", None) is not None:
         his_decks, his_notes = author_decks(airport, law)
-        airport, cl_ag, floors, his_walled, _notes = _author_floors(airport, cl_ag, law,
-                                                                    his_decks)
+        airport, cl_ag, floors, walls, _notes = _author_floors(airport, cl_ag, law, his_decks)
         his_notes += _notes
     # #2156 / #2363: no ground under a pack's deck over water
     classification, _wd_notes = cut_water_decks(cl_ag, airport, law)
@@ -591,7 +593,6 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
     sstats.hard_decks.extend(feet_notes)
     # #2356 L4: the faces the pack draws along the cuts (``planar/walled_cuts``)
     walled, walled_notes = walled_cuts(airport, objects, cache, law, tunnels, floors, decks)
-    walled = (*his_walled, *walled)
     sstats.hard_decks.extend(walled_notes)
     # #2239 (spec cyyz-decks-r3 R1): the ring of a pack deck with a cut under
     # it is the deck's -- the airside pavement inside it is cut, ending on
@@ -739,7 +740,24 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
     return _Cuts(airport, classification, objects, tunnels, basins, floors, decks, held_back,
                  bridges, storeys, level_b, channels, overpasses, free, bridge_stacks,
                  walled, wcuts,
-                 survey_deck, sstats, bstats, tstats, dstats, rstats, wstats, chstats)
+                 survey_deck, sstats, bstats, tstats, dstats, rstats, wstats, chstats,
+                 walls)
+
+
+def _cut_at_walls(arr, walls, airport: Airport, law: Law):
+    """``arr`` with its faces cut along the ``walls`` (``planar/wall_bodies``); the build
+    stops where the cut has a fault no solve can mend."""
+    def region(role: str, ref: str, polygon) -> Region:
+        return Region(role, ref, polygon, None, None, role_side(law, role), "structure")
+    faces, report = wall_bodies.cut(arr.faces, walls.bodies, walls.surfaces, airport.dem, region,
+                                    sight_m(law))
+    print(f"[{airport.icao}] walls: {report.points} points on their edges, "
+          f"{len(report.off_face)} over 1 cm off a face, {report.ends} ends parted, "
+          f"{report.given:.0f} m2 of ground carried to a wall")
+    if (wrong := wall_bodies.faults(report)):
+        raise wall_bodies.WallCutError(f"{airport.icao}: " + "; ".join(wrong),
+                                       (arr.faces, walls, faces, report))
+    return _dc.replace(arr, faces=faces)
 
 
 def build(airport: Airport, classification: Classification, law: Law,
@@ -779,7 +797,7 @@ def build(airport: Airport, classification: Classification, law: Law,
                       rim_diagnostics)
     (airport, classification, objects, tunnels, basins, floors, decks, held_back,
      bridges, storeys, level_b, channels, overpasses, free, bridge_stacks, walled, wcuts,
-     survey_deck, sstats, bstats, tstats, dstats, rstats, wstats, chstats) = cuts
+     survey_deck, sstats, bstats, tstats, dstats, rstats, wstats, chstats, standing) = cuts
     laps.lap("stacks")
     _pulse.tick("building the planar arrangement")
     # spec one-seat-b2b C4 (RULINGS 2026-12-04a (0)): the seat's groups and
@@ -791,6 +809,9 @@ def build(airport: Airport, classification: Classification, law: Law,
                             shells=storeys, floors=floors,
                             decks=tuple(decks), seat=seat)
     laps.lap("arrangement")
+    if standing is not None:
+        arr = _cut_at_walls(arr, standing, airport, law)
+        laps.lap("walls")
     stats = BuildStats(grid_m=arr.grid_m, dropped_faces=arr.dropped_faces,
                        structures=sstats, basins=bstats, weld=arr.weld, tunnel_objects=tstats,
                        slivers_merged=arr.slivers_merged,
@@ -915,6 +936,7 @@ def build(airport: Airport, classification: Classification, law: Law,
                    water_decks=tuple(getattr(airport, "water_decks", ()) or ()),
                    wing_cuts=tuple(wcuts), walled_cuts=walled,
                    authored_ground=getattr(airport, "authored_ground", None),
+                   walls=None if standing is None else standing.bodies,
                    terrain_edges=tuple(tuple(ln.coords) for ln in arr.terrain_edges),
                    seam_band_rings=tuple(tuple(b.exterior.coords)
                                          for b in arr.seam_bands),

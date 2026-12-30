@@ -16,16 +16,32 @@ fails the airport on a folded ring.
 """
 from __future__ import annotations
 
+import dataclasses as dc
 import math
 import xml.etree.ElementTree as ET
 
 import pytest
-from shapely.geometry import Polygon
+import shapely
+from shapely.geometry import LineString, Polygon, box
 
 from auto_patch_v2.emit.osm_adapter import WeldReport, merge_sub_spacing, render_patch
-from auto_patch_v2.emit.ring_fold import FAMILY_RING_FOLD, folded, ring_folds, ring_is_simple
-from auto_patch_v2.emit.surface import GradedSurface, SurfaceFace, SurfaceVertex
+from auto_patch_v2.emit.ring_fold import (
+    FAMILY_RING_FOLD,
+    _without_crossings,
+    _without_lone_points,
+    folded,
+    ring_folds,
+    ring_is_simple,
+    written_at,
+)
+from auto_patch_v2.emit.surface import (
+    GradedSurface,
+    SurfaceBreakline,
+    SurfaceFace,
+    SurfaceVertex,
+)
 from auto_patch_v2.law import Law
+from auto_patch_v2.model.frame import Frame
 
 M_LAT = 111_320.0
 ORIGIN = (39.2996, -94.7229)
@@ -230,3 +246,103 @@ def test_a_projection_that_folds_nothing_still_lands():
     out, rep = _weld(pts)
     assert rep.weld_refused == 0 and rep.projected == 1
     assert ring_folds(out) == []
+
+
+# ── the last tidying (``ring_fold.tidied``) ──────────────────
+LAW, FRAME = Law.for_airport("XXXX"), Frame("XXXX", (45.41, 7.41), 11)
+TO_XY, TO_LL = FRAME.transformers()
+FLOOR, WALL = "object_floor:ag1.0", "object_floor_wall:ag1.0@0"
+
+
+def _drawing(faces, rims):
+    """``faces``: ``(role, ref, polygon, height)``; ``rims``: ``(ref, points, height)``."""
+    ids, verts = {}, []
+
+    def ring(pts, z):
+        out = []
+        for p in pts:
+            key = (round(p[0], 6), round(p[1], 6))
+            if key not in ids:
+                ids[key] = len(ids)
+                verts.append(SurfaceVertex(ids[key], TO_LL(*p), z))
+            out.append(ids[key])
+        return tuple(out)
+    fs = tuple(SurfaceFace(k, role, ref, ring(g.exterior.coords[:-1], z),
+                           tuple(ring(h.coords[:-1], z) for h in g.interiors), "groundside")
+               for k, (role, ref, g, z) in enumerate(faces))
+    bs = tuple(SurfaceBreakline(k, "structure_rim", ref, ring(pts, z))
+               for k, (ref, pts, z) in enumerate(rims))
+    return GradedSurface("XXXX", "icao", FRAME.origin, FRAME.crs, FRAME.identity_dp,
+                         tuple(verts), fs, bs, {})
+
+
+@pytest.mark.parametrize("role, up, moved", [
+    ("groundside_pavement", 5.0, True), ("groundside_pavement", -5.0, True),
+    ("groundside_pavement", 0.15, False), ("apron", 5.0, False)])
+def test_no_point_is_left_standing_alone(role, up, moved):
+    """KPHX 33.435737,-111.992609: one point of a bank 5.4 m over all it is drawn to, a
+    spike through a bridge's deck; aircraft pavement keeps its height."""
+    surf = _drawing([(role, "a", box(0, 0, 5, 5), 0.0), (role, "b", box(5, 0, 10, 5), 0.0),
+                     (role, "c", box(0, 5, 5, 10), 0.0), (role, "d", box(5, 5, 10, 10), 0.0)], [])
+    surf = dc.replace(surf, vertices=tuple(
+        dc.replace(v, z=up) if math.dist(TO_XY(v.ll[1], v.ll[0]), (5, 5)) < 0.1 else v
+        for v in surf.vertices))
+    got, said = _without_lone_points(surf, LAW)
+    assert max(abs(v.z) for v in got.vertices) == pytest.approx(0.0 if moved else abs(up))
+    assert len(said) == moved and (moved or got is surf)
+
+
+def _crossings(surf):
+    """The places where two lines of ``surf`` meet in plan more than 0.3 m apart in height."""
+    v = {q.id: (*TO_XY(q.ll[1], q.ll[0]), q.z) for q in surf.vertices}
+    edges = sorted({tuple(sorted(e)) for r in [
+        *(r for f in surf.faces for r in ((*f.ring, f.ring[0]), *((*h, h[0]) for h in f.holes))),
+        *(b.vertices for b in surf.breaklines)] for e in zip(r, r[1:], strict=False)})
+    lines, out = [LineString([v[a], v[b]]) for a, b in edges], []
+    for i, a in enumerate(lines):
+        for b in lines[:i]:
+            if a.dwithin(b, 1e-3):
+                p = (a.intersection(b) if a.intersects(b) else shapely.shortest_line(a, b)).centroid
+                za, zb = (g.coords[0][2] + (g.coords[1][2] - g.coords[0][2]) * g.project(p)
+                          / g.length for g in (a, b))
+                out += [p] if abs(za - zb) > 0.3 else []
+    return out
+
+
+@pytest.mark.parametrize("faces, rims, said", [
+    # a rim that stands in front of a level's own edge, and runs across it
+    ([("object_pad", FLOOR, box(0, 0, 20, 10), 0.0)], [(WALL, [(2, 5), (10, 12), (15, 12)], 4.0)],
+     "rim edges not drawn"),
+    # two rims across each other: the lower one stays
+    ([], [(WALL, [(0, 0), (10, 0), (20, 1)], 4.0), (WALL, [(5, -5), (5, 5), (6, 9)], 0.0)],
+     "rim edges not drawn"),
+    # a slope that ends on the edge of a pad of another level
+    ([("object_pad", FLOOR, box(0, 0, 20, 10), 4.0),
+      ("graded_strip", "fall_skirt:1", Polygon([(8, 0), (12, -4), (4, -4)]), 1.0)], [],
+     "points shared by two levels"),
+    # two levels across each other
+    ([("object_pad", FLOOR, box(0, 0, 20, 10), 4.0),
+      ("apron", "a", Polygon([(8, 0.02), (12, -4), (4, -4)]), 1.0)], [],
+     "points shared by two levels")])
+def test_no_two_lines_cross_a_step_apart(faces, rims, said):
+    """KPHX 33.436037,-112.010616: the mesh drew a cone 4.7 m high where two lines cross."""
+    surf = _drawing(faces, rims)
+    got, did = _without_crossings(surf, LAW)
+    assert _crossings(surf) and did[said] and not did["LINES STILL CROSS"]
+    assert not _crossings(got) and not ring_folds(got)
+    z = {v.id: v.z for v in surf.vertices}
+    paved = {i for f in surf.faces if f.role == "apron" for i in f.ring}
+    assert all(v.z == z[v.id] for v in got.vertices if v.id in paved)
+    assert _without_crossings(got, LAW)[0] is got
+
+
+def test_a_rim_that_runs_back_along_itself_is_written_open():
+    """KPHX 33.434830,-112.008853: a closed rim whose last edge lies a micron off its own
+    corners is a ring in metres and none as it is written; the mesh dropped all of it."""
+    back = [(0, 10), (0, 9), (1e-7, 5), (-3, 5), (-3, 0), (0, 0), (0, 10)]
+    surf = _drawing([], [(WALL, back, 4.0)])
+    ll = {v.id: v.ll for v in surf.vertices}
+    assert not ring_is_simple(written_at([ll[i] for i in surf.breaklines[0].vertices[:-1]], surf))
+    got, did = _without_crossings(surf, LAW)
+    assert did["rims opened"] == 1
+    assert all(b.vertices[0] != b.vertices[-1] for b in got.breaklines)

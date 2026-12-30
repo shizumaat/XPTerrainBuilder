@@ -41,6 +41,8 @@ from __future__ import annotations
 
 import math
 
+import shapely
+
 from ..geom import exact
 from ..law import Law
 from ..law.tables import is_rigid_role, is_value_role, role_side
@@ -88,6 +90,9 @@ def cross_shape_pairs(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
         grid.setdefault((int(math.floor(x / cell)), int(math.floor(y / cell))), []).append(v)
     rows: list[Row] = []
     seen: set[tuple[int, int]] = set()
+    # (the two sides of a wall are two levels: ``planar/wall_bodies``)
+    inside = None if planar.walls is None else planar.walls.plan.buffer(-0.01)
+    shapely.prepare(inside)
     for v, fa in faces_of.items():
         x, y = vw.xy[v]
         cx, cy = int(math.floor(x / cell)), int(math.floor(y / cell))
@@ -102,6 +107,9 @@ def cross_shape_pairs(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
                     seen.add(key)
                     d = exact.hypot(x - vw.xy[w][0], y - vw.xy[w][1])
                     if d > prox or d <= 0.0:
+                        continue
+                    if inside is not None and inside.intersects(
+                            shapely.LineString([vw.xy[v], vw.xy[w]])):
                         continue
                     cap = None
                     pair: tuple[int, int] | None = None

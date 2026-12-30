@@ -656,6 +656,8 @@ class PlanarMap:
     #: one shift: every authored height of this map then carries it
     authored_ground: _t.Any = None
     authored_shift: "_t.Mapping[int, float] | None" = None
+    #: the walls of the models the faces are cut along (``planar/wall_bodies.WallBodies``)
+    walls: _t.Any = None
     #: #2099 R2 THE WING CUTS (``planar/wing_cut``; ``model/wing_cut.WingCut``):
     #: the ground beside a grouped mouth's wings, held on their feet by
     #: ``constraints/wing_cut``

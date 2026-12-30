@@ -29,7 +29,7 @@ from ..airport.authored_ground import road_onward
 from ..airport.deck_signature import is_bridge_way
 from ..airport.dem import on_survey
 from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
-from ..airport.underside_grid import ON_LEVEL_M, sight_m
+from ..airport.underside_grid import ON_LEVEL_M
 from ..airport.wall_sides import SideGround, sides_on_ground
 from ..classify.rules import load_rules
 from ..classify.sources import taxi_routes
@@ -40,7 +40,7 @@ from ..geom.rotated_rect import rectangle_axes
 from ..geom.union_find import find_root
 from ..geom.valid_area import valid_area
 from ..law import Law
-from ..law.tables import family, groundside_ramp_max, is_rigid_role, role_side, storey_m
+from ..law.tables import groundside_ramp_max, is_rigid_role, role_side, storey_m
 from ..model.planar import ROAD_ROLES
 from ..model.wall_reach import wall_reach_m
 from .object_floor_cells import aircraft_pavement, lies_over
@@ -52,8 +52,6 @@ __all__ = ["at_objects"]
 _SAME_M = 0.1
 #: our pavement drawn on under the end of a bridge reaches no further than this (m)
 _LAP_M = 15.0
-#: the edge of a pad read on the grid of undersides is this near the wall it stands at (m)
-_WALL_M = 1.5
 
 
 def _on_one_level(plans: list, z: _t.Sequence[float], level: float) -> list[list[int]]:
@@ -103,8 +101,7 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
         SideGround("airside", p) for p in aircraft_pavement(airport, cells, law, own)[0]] + [
         SideGround("road", p, line=ln) for ln, p in roads if p.area > 0.0]
     dem = (airport if g.stated else on_survey(airport)).dem
-    walls, rows = sides_on_ground(g.stood, ground, dem, level, 0.5 * float(
-        law.tables.structures.tunnel.object.wall_face_max_thickness_m))
+    walls, rows = sides_on_ground(g.stood, ground, dem, level)
     to_ll = airport.frame.transformers()[1]
     total: dict[str, float] = {}
     for case, m, xy, top, hi, lo in rows:
@@ -152,33 +149,16 @@ def _banks_flat(g, airport, law: Law, level: float, notes: list[str]):
     return _dc.replace(g, shapes=tuple(out))
 
 
-def _under(w, line):
-    """The part of the wall ``w`` behind ``line``, a stretch of its lower face."""
-    wide = 2.0 * w.poly.area / w.lower_face.length
-    return line.buffer(wide, cap_style="flat").intersection(w.poly)
-
-
-def _low_at(w, z: float) -> bool:
-    """Whether the level ``z`` is nearer to that at the wall's foot than at its top."""
-    return abs(z - np.mean([t[1] for t in w.top_profile])) >= abs(
-        z - np.mean([t[1] for t in w.foot_profile]))
-
-
 def _pads_ended(g, notes: list[str], level: float, thick: float):
-    """``g`` with its pads of ours ended at the walls that hold ground: a pad
-    stays on the side of a wall whose level is the nearer to its own, the lower
-    one going on under the part of the wall it fronts to its upper face (the step is
-    in the wall, never in front of it), one of ours under it where the ground in front
-    is his.  What is left of a level of the complex (``Ground.levels``) behind the
-    wall it ends at is the upper side's (:func:`_behind_walls`).  And at a road the
-    pack draws lower than the pad (``Ground.limits``): the model stands over the road,
-    not on the ground there
+    """``g`` with its pads of ours ended at a road the pack draws lower than the pad
+    (``Ground.limits``): the model stands over the road, not on the ground there
     (MEASURED KPHX 33.434818,-112.001239: 1.9-2.4 m of ground on the road under
     a pier).  The end of a bridge of its structure more than ``level`` over it holds
     ground too, ``thick`` wide, behind it and between it and the next: what stands
     there is a foot of the bridge, no floor (MEASURED KPHX 33.436260,-111.991679: a
-    pad 1.5 m wide, 6 m down beside the road)."""
-    limits, walls, buried = g.limits(), g.retaining, 0.0
+    pad 1.5 m wide, 6 m down beside the road).  At a wall the map ends it
+    (``object_floor_cells``)."""
+    limits, buried = g.limits(), 0.0
     ends = {k: [e for e in g.bridge_ends if e.structure == k] for k in {
         e.structure for e in g.bridge_ends}}
     over = shapely.STRtree([q.polygon for q in limits])
@@ -188,19 +168,14 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
         if s.n not in g.added or not s.z:
             out.append(s)
             continue
-        z, here = np.mean(s.z), s.polygon.buffer(_SAME_M)
+        z = np.mean(s.z)
         off = [limits[i].polygon for i in over.query(s.polygon, predicate="intersects").tolist()
                if min(limits[i].z2) < z]
         buried += unary_union(off).intersection(s.polygon).area
-        low = [w for w in walls if _low_at(w, z)]
-        off += [shapely.union(w.poly, w.lower) for w in walls if not _low_at(w, z)]
-        # (a thin model on the face of a thicker wall: the wall behind it is no upper side)
-        under = unary_union([_under(w, w.lower_face.intersection(here)) for w in low])
-        off += [w.upper.difference(under) for w in low]
         over_it = [e for e in ends.get(s.structure, ()) if min(e.z) - z > level]
         off += [_below(e, *q) for e in over_it for q in ((thick,), (-_LAP_M, thick))]
         off.append(_between(over_it, thick))
-        cut = under.union(s.polygon).difference(unary_union(off))
+        cut = s.polygon.difference(unary_union(off))
         if foot := [e.line for e in over_it if e.meets == "road"
                     and e.line.dwithin(s.polygon, thick)]:
             # (nor is a corner of it no wider than a wall, left beside the deck: MEASURED
@@ -221,196 +196,11 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
             added.add(out[-1].n)
             for same in (roads, levels):
                 same.update({out[-1].n} if s.n in same else ())
-    out = _behind_walls(out, levels & added, walls, level)
-    for s, q, z in _under_his(out, added, walls, 0.5 * thick):
-        n += 1
-        out.append(Shape("pad", s.structure, n, q, z))
-        added.add(n)
-        roads.update({n} if g.on_road(s) else ())
     if buried:
         notes.append(f"authored_pad_over_road: {buried:.0f} m2 of our pads left to the lower "
                      f"road the pack draws under the model")
     return _dc.replace(g, shapes=tuple(out), added=frozenset(added), roads=frozenset(roads),
                        levels=frozenset(levels))
-
-
-def _under_his(shapes: list, added: _t.Collection[int], walls, step: float) -> list[tuple]:
-    """``(his shape, a plan, its heights)`` of the parts of the walls that his own low
-    ground fronts and nothing of ours (``added``) lies under, where the ``step`` up to
-    the upper side has room there: at his height along the wall's foot."""
-    taken, out = unary_union([s.polygon for s in shapes if s.n in added]), []
-    for s in shapes:
-        if not s.z or s.kind not in ("pad", "floor") or s.derived or s.n in added:
-            continue
-        here = s.polygon.buffer(_SAME_M)
-        for w in walls:
-            front = w.lower_face.intersection(here)
-            if not front.length or not _low_at(w, float(np.mean(
-                    s.at(shapely.get_coordinates(front))))):
-                continue
-            free = _under(w, front).difference(unary_union([taken, s.polygon]))
-            for q in hole_free_parts(free, _SAME_M):
-                if q.buffer(-0.5 * step).is_empty:
-                    continue
-                xy = shapely.get_coordinates(q.exterior)[:-1]
-                foot = shapely.line_interpolate_point(
-                    w.lower_face, shapely.line_locate_point(w.lower_face, shapely.points(xy)))
-                out.append((s, tuple(map(tuple, xy.tolist())),
-                            tuple(s.at(shapely.get_coordinates(foot)).tolist())))
-                taken = taken.union(q)
-    return out
-
-
-def _behind_walls(shapes: list, low: _t.Collection[int], walls, level: float) -> list:
-    """``shapes`` without the pieces of a level of the complex that are left behind the
-    walls it ends at: pads of ours on it (``low``), one against the other, that come to the
-    upper side of such a wall and to no lower side (MEASURED KPHX 33.436240,-111.997500: a
-    garage's slab runs on 10 m under the road behind its wall, and what of it was
-    left there drew the road between it and the apron 5.6 m down)."""
-    k = [i for i, s in enumerate(shapes) if s.n in low]
-    if not k or not walls:
-        return shapes
-    plans, z = [shapes[i].polygon for i in k], [float(np.mean(shapes[i].z)) for i in k]
-    behind, before = set(), set()
-    for side, of in ("upper", behind), ("lower", before):
-        bands = [getattr(w, side) for w in walls]
-        for i, j in shapely.STRtree(bands).query(plans, "dwithin", distance=NEAR_M).T.tolist():
-            if _low_at(walls[j], z[i]):
-                of.add(i)
-    lost = {k[i] for q in _on_one_level(plans, z, level)
-            if not behind.isdisjoint(q) and before.isdisjoint(q) for i in q}
-    return [s for i, s in enumerate(shapes) if i not in lost]
-
-
-def _road_walls(g, roads, lies, thick: float) -> tuple[np.ndarray, ...]:
-    """The upright faces of his models (``Ground.walls``) along the edge of ``roads``, no
-    further off it than a wall is ``thick``, a row a metre: ``(the place, half a metre
-    along, the way from the road to it, its foot, its top)``, at the heights they will
-    stand at (``lies``, :func:`lies_over`)."""
-    tris, of = g.walls
-    side = np.roll(tris[..., :2], -1, axis=1).astype(float) - tris[..., :2]
-    k = np.arange(len(tris)), np.linalg.norm(side, axis=2).argmax(axis=1)
-    a, d = tris[..., :2][k].astype(float), side[k]
-    edge = roads.boundary
-    shapely.prepare(edge)
-    on = np.flatnonzero((np.hypot(*d.T) > thick) & shapely.dwithin(
-        shapely.linestrings(np.stack([a, a + d], axis=1)), edge, thick))
-    n = np.ceil(np.hypot(*d[on].T)).astype(int)
-    r = np.repeat(np.arange(len(on)), n)
-    along = (np.arange(len(r)) - np.repeat(np.cumsum(n) - n, n) + 0.5) / n[r]
-    half = 0.5 * d[on][r] / n[r, None]
-    at = a[on][r] + along[:, None] * d[on][r]
-    road = shapely.get_coordinates(shapely.shortest_line(roads, shapely.points(at)))[::2]
-    away = np.column_stack([-half[:, 1], half[:, 0]]) / np.hypot(*half.T)[:, None]
-    away *= np.where(((at - road) * away).sum(axis=1) < 0.0, -1.0, 1.0)[:, None]
-    z = tris[on][..., 2] + np.array([lies.get(int(q), 0.0) for q in of[on]])[:, None]
-    near = np.hypot(*(at - road).T) < thick + _SAME_M
-    return tuple(q[near] for q in (at, half, away, z.min(axis=1)[r], z.max(axis=1)[r]))
-
-
-def _own_walls(g, level: float, storey: float):
-    """``g`` of a pack that states no heights with the walls of a model's own that its
-    ground a ``storey`` under its zero stands behind (``Ground.shut``): the simulator
-    drops the model with its zero on our ground, so what of it lies under that is in the
-    ground, and an upright face of it from there up to ``level`` over it or more holds
-    the ground beside.  (Less deep is a loading dock: its yard comes down to it.)
-    MEASURED KMSO 46.919811,-114.084779: a ramp and a yard between walls of the terminal's
-    own model, the apron drawn down over the wall to them, 60 m of it."""
-    zero = {p.group: p.z for p in g.placed}
-    low = [s for s in g.ground() if s.n in g.added
-           and min(s.z) < zero.get(s.structure, -np.inf) - storey]
-    if g.stated or g.walls is None or not low:
-        return g
-    tris, of = g.walls
-    side = np.roll(tris[..., :2], -1, axis=1).astype(float) - tris[..., :2]
-    k = np.arange(len(tris)), np.linalg.norm(side, axis=2).argmax(axis=1)
-    lines = shapely.linestrings(np.stack([tris[..., :2][k], tris[..., :2][k] + side[k]], axis=1))
-    tree, shut = shapely.STRtree(lines), []
-    for s in low:
-        i = tree.query(s.polygon.boundary, "dwithin", distance=_WALL_M)
-        i = i[of[i] == s.structure]
-        z = s.at(shapely.get_coordinates(shapely.line_interpolate_point(
-            lines[i], 0.5, normalized=True))) if len(i) else np.zeros(0)
-        shut += lines[i[(tris[i, :, 2].min(1) <= z + level)
-                        & (tris[i, :, 2].max(1) >= z + level)]].tolist()
-    return _dc.replace(g, shut=unary_union([*([] if g.shut is None else [g.shut]), *shut])
-                       ) if shut else g
-
-
-def _to_walls(g, airport, roads, held, law: Law, level: float, notes: list[str]):
-    """``g`` with his low ground run on, level across, to the wall that a road stands
-    behind: the step from the one to the other is in the wall, and no bank of ours climbs
-    to the road in front of it.  The wall is one of a larger model too
-    (:func:`_road_walls`), ``[outline_groups] wall_min_len_m`` long or more, and covers
-    the middle of the step.  The road is more than ``level`` over his ground somewhere along
-    it, and there as far as it is over it at all (his shift is a guess yet).  Between his
-    ground and the wall, no further apart than two pieces of one level
-    (``underside_grid.sight_m``), lies nothing but open ground, wide enough for a bank
-    (nearer, there is none).  From there on the wall is one a level of
-    the complex ends at (``Ground.shut``).
-    MEASURED KPHX 33.437308,-112.010893: his ramp, 12 m of bank, the terminal's wall, and
-    the service road 1.5 m over them."""
-    lies = lies_over(airport, g, law)
-    low = [s for s in g.ground() if s.z]
-    if g.walls is None or not low or roads.is_empty:
-        return g
-    ob, design = law.tables.structures.tunnel.object, law.tables.emit.design
-    thick, slope = float(ob.wall_face_max_thickness_m), float(design.bank_min_width_m)
-    least = float(law.tables.structures.outline_groups.wall_min_len_m)
-    at, half, away, foot, top = _road_walls(g, roads, lies, thick)
-    # (straight across from the wall: the first level there)
-    plans = np.array([s.polygon for s in low])
-    across = shapely.linestrings(np.stack([at, at + away * sight_m(law)], axis=1))
-    i, j = shapely.STRtree(plans).query(across, predicate="intersects")
-    far = shapely.distance(shapely.points(at[i]), shapely.intersection(across[i], plans[j]))
-    by = np.lexsort((far, i))
-    by = by[np.unique(i[by], return_index=True)[1]]
-    i, j, far = i[by], j[by], far[by]
-    end = at[i] + away[i] * far[:, None]
-    # (the survey slopes across a wall: read it past the slope too)
-    road = np.maximum(*(airport.dem.z_many(*(at[i] - away[i] * (thick + k)).T)
-                        for k in (0.0, slope)))
-    z = np.array([low[k].at(end[[n]])[0] + lies.get(low[k].structure, np.nan)
-                  for n, k in enumerate(j)])
-    mid = 0.5 * (road + z)
-    ok = (far > slope) & (road > z) & (foot[i] <= mid) & (top[i] >= mid) \
-        & np.array([low[k].n not in g.added for k in j], bool)
-    ok[ok] = ~shapely.intersects(held, shapely.linestrings(
-        np.stack([end - away[i] * _SAME_M, at[i]], axis=1)[ok]))
-    plan, shut, new = unary_union([held, *plans]), [], []
-    to_ll, last = airport.frame.transformers()[1], max(s.n for s in g.shapes)
-    for k in np.unique(j[ok]):
-        s, here = low[k], ok & (j == k)
-        c, d, u, up = at[i][here], half[i][here], away[i][here], (road - z)[here]
-        near, past = -u * (0.5 * thick), u * (far[here] + _SAME_M)[:, None]
-        gap = unary_union(shapely.polygons(np.stack([
-            c - d + near, c + d + near, c + d + past, c - d + past], axis=1)))
-        line = unary_union(shapely.linestrings(np.stack([c - d, c + d], axis=1)))
-        for p in hole_free_parts(gap.buffer(_SAME_M, join_style="mitre").difference(plan), 1.0):
-            rise, wall = up[shapely.dwithin(p, shapely.points(c), _SAME_M)], line.intersection(p)
-            if p.buffer(-0.5 * thick).is_empty or not p.dwithin(s.polygon, _SAME_M) \
-                    or rise.max(initial=0.0) <= level or wall.length < least:
-                continue
-            xy = shapely.get_coordinates(p.exterior.segmentize(_LAP_M))[:-1]
-            his = shapely.get_coordinates(shapely.shortest_line(s.polygon, shapely.points(xy)))[::2]
-            new.append((s, Shape("pad", s.structure, last + 1 + len(new), tuple(
-                map(tuple, xy.tolist())), tuple(s.at(his).tolist()),
-                meets="wall")))
-            # (and its edge along the road, which the wall's far face may stand off)
-            shut += [wall, p.boundary.intersection(roads.buffer(0.5 * thick))]
-            plan = plan.union(p)
-            la, lo = to_ll(*wall.representative_point().coords[0])
-            notes.append(f"authored_road_at_wall: {wall.length:.0f} m of road beside a wall "
-                         f"at {la:.6f},{lo:.6f}, up to {rise.max():.2f} m over {s.kind} "
-                         f"{s.n} of structure {s.structure}, which runs on to it over "
-                         f"{p.area:.0f} m2")
-    if not new:
-        return g
-    return _dc.replace(
-        g, shapes=(*g.shapes, *(q for _s, q in new)),
-        added=g.added | {q.n for _s, q in new}, roads=g.roads | {
-            q.n for s, q in new if g.on_road(s)},
-        shut=unary_union([*([] if g.shut is None else [g.shut]), *shut]))
 
 
 def _street_margins(g, airport, law: Law, notes: list[str]):
@@ -474,9 +264,6 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     aircraft = unary_union([p for r, p in polys if r not in ROAD_ROLES])
     g = _landings(_abutments(g, airport, aircraft, roads, law, notes),
                   airport, aircraft, roads, law, notes)
-    drive, g = family(law, "road_cross_section").roles, _own_walls(g, level, storey_m(law))
-    g = _to_walls(g, airport, unary_union([p for r, p in polys if r in drive]),
-                  unary_union([p for _r, p in polys]), law, level, notes)
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     # his ramps and roads run on over the apron: there the pavement is ours,
     # but at his standing objects (owner RULINGS 2026-12-21d) and in a cut of his,

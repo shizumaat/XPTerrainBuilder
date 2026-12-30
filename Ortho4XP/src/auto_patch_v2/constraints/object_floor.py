@@ -47,7 +47,6 @@ import typing as _t
 import numpy as np
 
 from ..geom.authored_ground import NEAR_M, STEP_M, on_triangles, undersides
-from ..geom.exact import hypot_array
 from ..geom.lowest_face import floor_z_at
 from ..geom.route_over_pad import RouteWitness
 from ..law import Law
@@ -60,7 +59,7 @@ from ..law.tables import (
 )
 from ..model.airport import Airport
 from ..model.constraints import Band, Pin, Row, Source
-from ..model.planar import PlanarMap, plateau_block_of, stood
+from ..model.planar import PlanarMap, plateau_block_of
 from ..model.platform import datum_vertices, stage_air_vertices
 from ..model.structures import (
     AUTHORED,
@@ -73,6 +72,7 @@ from ..model.structures import (
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
 from .unrouted_pavement import JUNCTION_ROLE, _face_poly
+from .wall_heights import kept_at_ends
 from .water_deck import anchors
 
 __all__ = ["GEN", "object_floor_pins"]
@@ -125,6 +125,7 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     # ground there, as it is in plan)
     order = [fid for fid in floors if fid in by_floor and floors[fid].kind != UNDER_ROAD]
     under, held = _kept_airside(planar, law, airport, floors, order, law_clearance)
+    under |= kept_at_ends(planar, law)
     over = _over_a_road(planar, law)
     rows += held
     STATS["object_floor_pins"]["author_pad_apron_pins"] = len(held)
@@ -163,8 +164,6 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
         for v, z in zip(ids, zs.tolist(), strict=True):
             if z == z:                      # nan: no face within reach
                 rows.append(Pin(v, float(z) - clearance, src))
-    walls = {v for wid, vs in rim_of.items() if floors[wid].kind == AUTHORED for v in vs}
-    rows += _walled_over(planar, law, walls - done, done, under, set(by_floor))
     keep = set(_KEEP_ROLES) | set(road_family_roles(law))
     pinned = {r.v for r in rows}
     own = {fid: w for w, fid in wall_of.items()}
@@ -344,95 +343,6 @@ def _authored_pins(planar: PlanarMap, ids: list[int], zs, done: set[int],
             continue
         done.add(v)
         rows.append(Pin(v, float(z), src))
-    return rows
-
-
-def _round_gaps(planar: PlanarMap, open_edges: list, wide: float) -> set[int]:
-    """The vertices of the ``open_edges`` round a gap in the map with no place further
-    than ``wide`` from the ground about it: no field, but the foot of the step between
-    two grounds of ours."""
-    import shapely
-    ends = shapely.linestrings([[planar.vertices[v].xy for v in (e.a, e.b)] for e in open_edges])
-    around = shapely.polygonize(ends)
-    gaps = [q for q in shapely.get_parts(around) if q.buffer(-wide).is_empty]
-    if not gaps:
-        return set()
-    # (a step off the edge's middle to the side no face is on)
-    xy = shapely.get_coordinates(ends).reshape(-1, 2, 2)
-    along = xy[:, 1] - xy[:, 0]
-    side = np.array([1.0 if e.left_face is None else -1.0 for e in open_edges])
-    off = np.c_[-along[:, 1], along[:, 0]] * (side * 1e-3 / hypot_array(*along.T))[:, None]
-    at = shapely.STRtree(gaps).query(shapely.points(xy.mean(1) + off), predicate="within")[0]
-    return {v for k in at.tolist() for v in (open_edges[k].a, open_edges[k].b)}
-
-
-def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], under: set[int],
-                 left: set[str]) -> list[Row]:
-    """The pins of the vertices only the ``walls`` carry inside a pack's
-    authored ground: a face no wider than the band along its higher neighbour
-    has no floor left of it, and every vertex inside the author's ground is at
-    the author's height (RULINGS 2026-12-20b) -- the lower where two faces meet,
-    however near each lies to a vertex the walls of two floors share (MEASURED KPHX
-    33.43496,-111.98760: a rim that went up and down 3.5 m from point to point).
-    So is his own edge where a wall alone stands on either side of it; with no
-    face of the map beyond, the edge of a floor still there (``left``, the floors
-    with a face) is the wall's top at the field; round a gap the map leaves between two
-    grounds it is its foot (:func:`_round_gaps`: MEASURED KPHX 33.434790,-111.994930, the
-    edge of a road at the survey's 342.7 beside its floor at 338.9, a slab of ground 4 m
-    wide in front of the wall).  The level is that of a floor whose wall it is, before one
-    that is nearer (MEASURED KPHX 33.436040,-112.003520: a column 5.3 m up).
-    MEASURED KPHX: three strips 0.6 m wide drawn 2.9-5.8 m over the file's."""
-    g = getattr(planar, "authored_ground", None)
-    if g is None or not walls:
-        return []
-    import shapely
-    snap = _snap_m(law)
-    ids = np.array(sorted(walls))
-    at = shapely.points([planar.vertices[int(v)].xy for v in ids])
-    # (his plan as kept: on the open pavement left to us none of his heights
-    # hold -- MEASURED KMRY: an apron corner pinned 5 m down on a ramp strip)
-    faces = [(s, g.own(s)) for s in g.ground() if s.z]
-    whole = shapely.union_all([p for _s, p in faces])
-    shapely.prepare(whole)
-    ok = shapely.contains(whole, at) & (shapely.distance(whole.boundary, at) > snap)
-    open_edges = [e for e in planar.edges.values() if e.left_face is None or e.right_face is None]
-    open_side = {v for e in open_edges for v in (e.a, e.b)} - _round_gaps(
-        planar, open_edges, float(law.tables.structures.building_pad.author_object_pad_m))
-    edge = ~ok & shapely.dwithin(whole, at, snap) & np.array([all(
-        planar.faces[f].role == "retaining_wall" for f in planar.vertices[int(v)].incident_faces)
-        for v in ids])
-    top = np.array([int(v) in open_side for v in ids]) & edge
-    # (a vertex a way's face carries is the way's, never the wall's top: MEASURED KDFW,
-    # roads climbing between two pads of his 4-6 m apart, their edges held at the upper)
-    ways = set(road_family_roles(law))
-    way = np.array([any(planar.faces[f].role in ways for f in planar.vertices[int(v)]
-                        .incident_faces) for v in ids])
-    ok, edge = ok & ~way, edge & ~way
-    ids, at, top = ids[ok | edge], at[ok | edge], top[ok | edge]
-    of = {int(v): {f.ref.split("#")[0] for i in planar.vertices[int(v)].incident_faces
-                   for f in [planar.faces[i]] if f.role == "retaining_wall"} for v in ids}
-    head = FLOOR_WALL_REF + AUTHORED_MARK
-    own = {v: {_shape_n(FLOOR_REF + r[len(FLOOR_WALL_REF):]) for r in refs if r.startswith(head)}
-           for v, refs in of.items()}
-    best: dict[int, tuple[float, float, bool]] = {}
-    tree = shapely.STRtree(at)
-    for s, plan in faces:
-        near = tree.query(plan, predicate="dwithin", distance=snap)
-        if f"{FLOOR_REF}{AUTHORED_MARK}{s.structure}.{s.n}" in left:
-            near = near[~top[near]]
-        if len(near):
-            zs = s.at(shapely.get_coordinates(at[near])) + stood(planar, 0.0, s.structure)
-            far = np.round(shapely.distance(plan, at[near]), 1)
-            for v, d, z in zip(ids[near].tolist(), far.tolist(), zs.tolist(), strict=True):
-                q = (0.0 if len(of[v]) > 1 or s.n in own[v] else d, z,
-                     s.n in g.added)
-                best[v] = min(q, best.get(v, q))
-    src = Source(GEN, AUTHORED_LEVEL, ("wall",))
-    rows: list[Row] = []
-    for ours in (False, True):
-        at_v = [v for v, q in best.items() if q[2] == ours]
-        rows += _authored_pins(planar, at_v, np.array([best[v][1] for v in at_v]), done,
-                               _dc.replace(src, ruling=PAD_RULING) if ours else src, under)
     return rows
 
 

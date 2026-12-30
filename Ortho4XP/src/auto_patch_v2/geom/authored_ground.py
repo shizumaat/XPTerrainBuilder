@@ -111,8 +111,7 @@ class Shape:
     point (``()``: a pad whose level is ours to pick), ``z2`` the second
     height per point (a wall's ``foot``, a portal's ``roof``, a deck's
     ``under``, a pad of ours' lowest: the feet of its one model's walls).
-    ``meets``: what lies at a contact or a bridge's end; of a pad, ``wall``: it runs on to
-    one for the road behind it (``planar/author_pads``)."""
+    ``meets``: what lies at a contact or a bridge's end."""
 
     kind: str
     structure: int

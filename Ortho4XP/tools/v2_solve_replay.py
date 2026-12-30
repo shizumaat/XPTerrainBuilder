@@ -1327,13 +1327,14 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     wrep = WeldReport()
     shore = shore_edges_of(airport.dem, surf_out)
     surf_out = weld_to_shore(surf_out, law, shore, wrep)
-    surf_out = merge_sub_spacing(surf_out, law, wrep)
+    surf_out = merge_sub_spacing(surf_out, law, wrep, walls=pm.walls)
     print("    " + wrep.line(icao))
     from auto_patch_v2.emit.wall_weld import wall_welded
     walled = wall_welded(surf_out, pm, airport, law, lambda ln: print("    " + ln))
-    surf_out = with_pad_kerbs(walled.surface, pm, airport, law, lambda ln: print("    " + ln))
+    from auto_patch_v2.emit.ring_fold import ring_folds, tidied
+    surf_out = with_pad_kerbs(tidied(walled.surface, pm, law, lambda ln: print("    " + ln)),
+                              pm, airport, law, lambda ln: print("    " + ln))
     # issue #1275: the emitted rings the mesh would drop, as the build reads them
-    from auto_patch_v2.emit.ring_fold import ring_folds
     _folds = ring_folds(surf_out)
     print(f"    [{icao}] emitted rings NOT simple: {len(_folds)}"
           + "".join(f"; {r['way_a']}" for r in _folds[:10]))

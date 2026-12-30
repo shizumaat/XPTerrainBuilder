@@ -718,6 +718,21 @@ class _Levels:
             past=np.where(over, none, g.past), under=np.where(over, none, g.under),
             alone=g.alone & ~held, roof=np.where(held, np.inf, g.roof), his=none > 0, read=none > 0)
 
+    def wrong_way(self, b: WallBodies) -> np.ndarray:
+        """The stations that read a body from the back: it holds one step, the greater of the two
+        where they differ, else the one the survey goes up (KPHX 33.434839,-111.998250: a street
+        and a floor at its level behind the wall, the pad between them inside it)."""
+        i, js = np.arange(len(b)), cKDTree(b.front).query_ball_point(b.back, STATION_M)
+        i, j = np.repeat(i, [len(q) for q in js]), np.concatenate([np.zeros(0, int), *js]).astype(int)
+        k = np.einsum("ij,ij->i", b.toward[i], b.toward[j]) < -0.9
+        i, j = i[k], j[k]
+        more = (b.high - b.low)[j] - (b.high - b.low)[i]
+        falls = self.survey(b.front[i], b.toward[i], -REACH_M) - self.survey(
+            b.front[j], b.toward[j], -REACH_M)
+        out = np.zeros(len(b), bool)
+        out[np.where(np.where(np.abs(more) >= RIM_M, more, falls) > 0.0, i, j)] = True
+        return out
+
     def both_air(self, b: WallBodies) -> np.ndarray:
         """The stations in the middle of aircraft pavement: with it on both sides (no strip of an
         apron a wall cut off, KBIL 45.804077,-108.535735: 1 m behind one) and through them (KBIL
@@ -922,13 +937,6 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
         front, front + thick[:, None] * toward, toward, low, high, c.foot[k], top, c.group[k],
         _lies_at(c.group[k], lies), np.zeros((0, 2), int), none.astype(int), none, since,
         np.maximum(past - thick, 0.0), alone > 0, housed > 0, drawn > 0))
-    # (the lowest row of a terrace is no wall the other way too, whatever lies under the ground the
-    # model draws behind it: KMRY 36.582130,-121.832776)
-    behind, there = cKDTree(b.back[b.drawn]), np.flatnonzero(~b.drawn)
-    off, j = behind.query(b.front[there], distance_upper_bound=STATION_M)
-    there, j = there[np.isfinite(off)], np.flatnonzero(b.drawn)[j[np.isfinite(off)]]
-    turned = there[np.einsum("ij,ij->i", b.toward[there], b.toward[j]) < 0.0]
-    b = _joined(b.take(np.setdiff1d(np.arange(len(b)), turned)))
     # (with nothing drawn on one side a short face is no wall, its two end slopes would take
     # the ground between them down: KPHX 33.431605,-112.037542)
     # (a building's front is one over most of its length: a pier of the storey on the wall
@@ -939,6 +947,7 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
         tall[b.wall] < TALL_M)
     b = _joined(b.take(np.flatnonzero(~gone)))
     b = _joined(b.take(np.flatnonzero(~_most(b, levels.behind_another(b)))))
+    b = _joined(b.take(np.flatnonzero(~levels.wrong_way(b))))
     return _dc.replace(b, beyond=np.asarray(dem.z_many(
         *(b.back + b.smear()[:, None] * b.toward).T), float)) if len(b) else None
 

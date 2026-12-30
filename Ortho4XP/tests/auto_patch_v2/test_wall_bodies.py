@@ -868,11 +868,13 @@ def test_a_wall_runs_out_to_the_head_of_its_ramp():
 
 def test_high_ground_that_ends_in_the_wall_is_held_by_it():
     """KPHX 33.434839,-111.998042: of the pad behind the wall along a street there is a strip 1.2 m
-    wide, in the wall's own 2.2 m, and a floor at the street's level behind that."""
+    wide, in the wall's own 2.2 m, and a floor at the street's level behind that.  It is one wall,
+    read from the side the survey is low on."""
     his = [level(shapely.box(-30, -40, 30, 0.5), LOW),
            level(shapely.box(-30, 0.5, 30, 1.7), HIGH)._replace(pad=True),
            level(shapely.box(-30, 1.7, 30, 60), LOW)]
-    assert stand(solid([(-30, 0), (30, 0)], 2.2, HIGH + 1.0), his) > 55.0
+    assert stand(solid([(-30, 0), (30, 0)], 2.2, HIGH + 1.0), his, dem=Slope(
+        LOW + 4.0, HIGH)) == pytest.approx(60.0, abs=3.0)
 
 
 def test_a_pier_of_the_storey_above_leaves_no_gap_in_a_wall():

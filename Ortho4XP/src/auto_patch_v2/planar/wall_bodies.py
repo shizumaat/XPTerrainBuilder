@@ -60,6 +60,8 @@ PAST_M = 3.0
 OPENING_M = 2.0
 #: what is narrower leads nowhere (m)
 WAY_IN_M = 2.0
+#: a plan less than this under the survey is no hollow (m)
+HOLLOW_M = 2.0
 #: what is drawn narrower than this beside a wall is not what stands there (m)
 SLIVER_M = 0.2
 #: two points this near are one, a point this near a line is on it, and no triangle of the
@@ -858,7 +860,11 @@ def _goes_on(b: WallBodies, c: _Columns) -> "WallBodies | None":
         same = b.toward[j] @ b.toward[k] > 0.0
         side = np.array([b.low[j], b.high[j]] if same else [b.high[j], b.low[j]])
         level = np.sort([b.low[k], b.high[k]] + share * (side - [b.low[k], b.high[k]]), axis=1)
+        # (on the wall's own faces: KPHX 33.436270,-111.996080, a fence went across a yard to
+        # the next one 2.5 m beside it)
+        on = 0.5 * max(b.thick[k], b.thick[j]) + 0.3
         stands = [any(abs((c.at[i] - p) @ way) < 0.36 and abs(c.normal[i] @ b.toward[k]) > 0.94
+                      and abs((c.at[i] - p) @ b.toward[k]) < on
                       and c.foot[i] <= z[0] + FOOT_M and c.top[i] >= z[1] - TOP_M
                       for i in faces.query_ball_point(p, 0.5 * THICK_M))
                   for p, z in zip(at, level, strict=True)]
@@ -956,6 +962,12 @@ class _Sides:
     def on(self, faces) -> "_Sides":
         """The same of other ``faces``."""
         return _Sides(faces, self.surfaces.values(), self.walls, self.dem)
+
+    def under(self, i: int) -> float:
+        """How far the plan of the face ``i`` lies under the survey."""
+        at = np.array(self.faces[i][0].representative_point().coords)
+        surface = self.surfaces[self.faces[i][1].ref.split("#")[0]]
+        return float(self.dem.z_many(*at.T)[0] - surface.at(at)[0])
 
     def low(self, i: int, xy) -> bool:
         """Is the face ``i`` low ground at ``xy``, a point of it."""
@@ -1436,8 +1448,13 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
         round_: dict[int, float] = collections.defaultdict(float)
         alone = -1 if all(slot[i] for i in mine) else None
         # (nor does it bring a plan of his to the pavement: KPHX 33.436337,-111.997792)
-        air = any((i in mine) != (j in mine) and every[j if i in mine else i][1].role in AIRCRAFT
-                  for i, j in met)
+        air = sum(size for (i, j), size in met.items() if (i in mine) != (j in mine)
+                  and every[j if i in mine else i][1].role in AIRCRAFT)
+        # (and what aircraft pavement leads to at its level is no hollow: KPHX
+        # 33.436310,-111.995744, a model's floor in an apron, 1.3 m under the survey, became
+        # the road beside it, and the apron rose 1 m)
+        if air > WAY_IN_M and all(plan[i] is None or sides.under(i) < HOLLOW_M for i in mine):
+            continue
         for (i, j), size in met.items():
             if (i in mine) != (j in mine):
                 k = j if i in mine else i

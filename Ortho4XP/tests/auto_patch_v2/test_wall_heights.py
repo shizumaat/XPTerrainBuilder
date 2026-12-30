@@ -77,11 +77,11 @@ def test_open_ground_slopes_down_before_the_walls_end():
 
 
 def test_pavement_behind_a_wall_comes_down_to_its_top():
-    """2A: no height, a ceiling half a metre over the top at the wall alone."""
+    """2A: no height, a ceiling at the top, at the wall alone."""
     pins, ceilings, _pm = rows(STRAIGHT, solid(STRAIGHT, 0.2, HIGH - 1.0), [lot(STRAIGHT)])
     assert not pins
     assert ceilings and all(abs(y - 0.2) < 0.01 for _x, y in ceilings)
-    assert np.allclose(list(ceilings.values()), HIGH - 0.5)
+    assert np.allclose(list(ceilings.values()), HIGH - 1.0)
 
 
 def test_an_apron_behind_a_wall_takes_no_height_from_it():

@@ -5,8 +5,7 @@ Low ground is its own floor to the wall's front face.  Behind the back face, by 
 2026-12-29/30 ("1B, 2A, 3B, 4B"):
 
 * 2A: pavement, a road or the author's ground behind a wall carries its own height to it, and
-  comes down to the wall's top where it is higher: the top is a ceiling there, half a metre
-  (``shell_rim_ground_m``) over it where there is ground of a height of its own.
+  comes down to the wall's top where it is higher: the top is a ceiling there.
 * 1B: open ground there is level with the pavement, road or author's ground behind it, as far
   as the survey is smeared, and with none at the survey read past its smear, twice the wall's
   height back; never over the top; from there it goes on to the survey.
@@ -289,19 +288,18 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
             law.tables.emit.identity.min_distinct_spacing_m)) - STEP_M)
     shelf = _shelf_levels(planar, walls, moved, his_level)
     rows: list[Row] = [Pin(v, z, src) for v, z in shelf.items()]
-    slack = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     for i, v in enumerate(ids):
         if v in shelf:
             continue
         if open_[i]:
             if high_side[i] and whole[i]:
                 to, z = behind.row(v, smear[i], src)
-                if low[i] + _STEP_M < z < top[i] + slack:
-                    rows += [to, Band(v, None, float(top[i]) + slack, src)]
+                if low[i] + _STEP_M < z < top[i]:
+                    rows += [to, Band(v, None, float(top[i]), src)]
                     continue
             z = level[i] if high_side[i] else low[i]
             if np.isfinite(z):
                 rows.append(Pin(v, float(z), src))
         elif high_side[i] and off[i] - thick[i] < _AT_M:        # 2A
-            rows.append(Band(v, None, float(top[i]) + slack, src))
+            rows.append(Band(v, None, float(top[i]), src))
     return rows

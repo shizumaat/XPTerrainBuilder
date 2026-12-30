@@ -46,6 +46,10 @@ SEA_LEVEL_M = 0.0
 #: alone is biased by one-sided support (0.5 m on a 0.3 m/cell plane).
 RELAX_SWEEPS = 20
 
+#: A land hole is filled this many times the reach from its rim: a difference
+#: from the ground underneath holds that far, and where it stopped inside a
+#: hole that ground stood up as a fin, 40 m high at Na Pali.
+HOLE_REACH = 4
 
 
 def _normalized_fill(values, valid, reach_cells):
@@ -86,9 +90,10 @@ def reconcile(values, valid, inside, sea, reach_cells, base):
     ``inside``: the layer's own footprint (its source rasters' boxes);
     ``sea``: the OSM sea (``None`` = unknown: every hole counts as land);
     ``base``: the surface the layer is laid on.
-    Land holes inside the footprint within ``reach_cells`` of valid data
-    take the base, moved to meet that data (module doc); sea cells inside the footprint
-    within twice the reach of valid-or-filled data take
+    Land holes inside the footprint within :data:`HOLE_REACH` times
+    ``reach_cells`` of valid data take the base, moved to meet that data
+    (module doc); sea cells inside the footprint within twice the reach of
+    valid-or-filled data take
     :data:`SEA_LEVEL_M`.  ``covered`` = valid | filled | sea-levelled.
     """
     valid = numpy.asarray(valid, dtype=bool)
@@ -97,7 +102,8 @@ def reconcile(values, valid, inside, sea, reach_cells, base):
     if sea is not None:
         sea = numpy.asarray(sea, dtype=bool)
         land_hole &= ~sea
-    out, filled = _normalized_fill(values - base, valid, reach_cells)
+    out, filled = _normalized_fill(values - base, valid,
+                                   HOLE_REACH * reach_cells)
     filled &= land_hole
     covered = valid | filled
     if sea is not None:

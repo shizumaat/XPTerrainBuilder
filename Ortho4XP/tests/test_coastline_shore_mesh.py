@@ -64,10 +64,11 @@ def test_a_hole_over_a_peak_keeps_the_peak():
     under it stands 15 m too low and has its shape."""
     (rows, cols) = numpy.mgrid[-30:31, -30:31]
     peak = (100.0 - 2.0 * numpy.hypot(rows, cols)).astype(numpy.float32)
-    valid = numpy.hypot(rows, cols) > 9
+    valid = numpy.hypot(rows, cols) > 20
+    # ... in the middle of a hole wider than one reach too
     out, covered = SHORE_FILL.reconcile(
         numpy.where(valid, peak, NODATA), valid, numpy.ones_like(valid),
-        None, 12, peak - 15.0)
+        None, 8, peak - 15.0)
     assert covered.all()
     assert numpy.abs(out - peak).max() < 0.01
 

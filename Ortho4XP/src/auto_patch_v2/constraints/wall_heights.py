@@ -119,13 +119,14 @@ def _shelves(walls) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _his_levels(ground, shift) -> _t.Callable[[_t.Any], float | None]:
-    """The height of the author's own ground at a point (``None``: he drew none)."""
+    """The height of the author's own ground at a point, the lowest (``pick``) of what he drew
+    there (``None``: nothing)."""
     shapes = [] if ground is None else list(ground.ground())
     tree = shapely.STRtree([s.polygon for s in shapes])
 
-    def at(xy) -> float | None:
+    def at(xy, pick=min) -> float | None:
         on = tree.query(shapely.Point(xy), predicate="dwithin", distance=1e-3)
-        return min((float(shapes[i].at(np.array([xy]))[0]) + shift.get(shapes[i].structure, 0.0)
+        return pick((float(shapes[i].at(np.array([xy]))[0]) + shift.get(shapes[i].structure, 0.0)
                     for i in on), default=None)
     return at
 
@@ -157,8 +158,12 @@ def _shelf_levels(planar: PlanarMap, walls, moved, his_level) -> dict[int, float
                 his = his_level(xy[i] + (0.5 * wide[k] - behind) * walls.toward[k])
             top = float(min(walls.top[k] + moved[k], walls.high[b] + moved[b]))
             if walls.high[b] < walls.top[k] + _AS_HIGH_M and (
-                    his is None or his > top - _AS_HIGH_M):
-                continue            # (one step's two walls: open ground, 1B)
+                    his is None or his > top - _AS_HIGH_M or max(
+                        his_level(walls.back[k] + s * wide[k] * walls.toward[k], max) or his
+                        for s in (0.25, 0.5, 0.75)) > his + _STEP_M):
+                # (one step's two walls: open ground, 1B; nor is it a shelf with a ramp of his
+                # on it: KPHX 33.436045,-112.007413, the strip behind the ramp fell 4 m)
+                continue
             out[ids[i]] = top if his is None else his
     return out
 

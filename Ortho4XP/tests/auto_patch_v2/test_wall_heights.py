@@ -98,18 +98,22 @@ def test_a_shelf_between_two_walls_is_at_the_front_ones_top():
     assert shelf and np.allclose(shelf, LOW + 2.5)
 
 
-@pytest.mark.parametrize("as_high", [False, True])
-def test_his_ground_between_two_walls_is_no_shelf(as_high):
+def his(low, high, z):
+    return types.SimpleNamespace(structure=0, polygon=shapely.box(-40, low, 40, high),
+                                 at=lambda xy: np.full(len(xy), z))
+
+
+@pytest.mark.parametrize("as_high, ramp", [(False, False), (True, False), (True, True)])
+def test_his_ground_between_two_walls_is_no_shelf(as_high, ramp):
     """KPHX 33.434665,-112.003938: he drew 338.9 between them; 3B is for ground nobody drew;
-    there both walls are as high as each other."""
+    there both walls are as high as each other.  Not so with a ramp of his between them (KPHX
+    33.436045,-112.007413: the strip behind the ramp fell 4 m)."""
     tris = solid(STRAIGHT, 0.2, LOW + 2.5) + solid(offset(STRAIGHT, 2.2), 0.2, HIGH + 1.0)
-    his = types.SimpleNamespace(structure=0, polygon=shapely.box(-40, 0, 40, 3),
-                                at=lambda xy: np.full(len(xy), LOW + 0.4))
-    pins, _c, _pm = rows(STRAIGHT, tris, [lot(STRAIGHT, 2.6)],
-                         ground=types.SimpleNamespace(stated=True, ground=lambda: [his]),
-                         as_high=as_high)
+    ground = [his(0, 3, LOW + 0.4), *([his(0.5, 1.7, LOW + 3.0)] if ramp else [])]
+    pins, _c, _pm = rows(STRAIGHT, tris, [lot(STRAIGHT, 2.6)], as_high=as_high,
+                         ground=types.SimpleNamespace(stated=True, ground=lambda: ground))
     shelf = [z for (_x, y), z in pins.items() if 0.1 < y < 2.3]
-    assert shelf and np.allclose(shelf, LOW + 0.4)
+    assert shelf and np.allclose(shelf, LOW + 0.4) != ramp
 
 
 def test_pavement_past_a_walls_end_keeps_its_height_there():

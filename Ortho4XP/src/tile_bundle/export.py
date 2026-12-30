@@ -119,7 +119,16 @@ def sources(tile, icao: str = "") -> list:
               "credit": "© OpenStreetMap contributors"},
              {"kind": "elevation", "provider": "base:" + base,
               "licence": "see the base elevation source", "credit": ""}]
-            + _provider_sources(insets))
+            + _provider_sources(insets) + _geology_source(tile))
+
+
+def _geology_source(tile) -> list:
+    """The geologic map, when the tile's cliffs asked it."""
+    import O4_Cliff_Geology as GEOLOGY
+    if not os.path.isfile(GEOLOGY.names_path(tile)):
+        return []
+    return [{"kind": "geology", "provider": "Macrostrat",
+             "licence": "CC-BY-4.0", "credit": GEOLOGY.CREDIT}]
 
 
 def _month(paths) -> str:

@@ -9,8 +9,11 @@ whose texture is unstretched on the face and fades into the photo:
   landclass's own, ``O4_Cliff_Library.region_cliff_textures``) in the colours
   of the photo (``O4_Cliff_Texture``): one terrain and one texture per picture
   and colour class, ``cliff_rock_<picture>_<class>``, blended on each face;
+* a cliff of lava rock or sandstone on the geologic map takes a picture of
+  columns or beds instead (``O4_Cliff_Geology``, owner 2026-12-30);
 * only near-vertical faces (:data:`SLOPES`), and never airport ground: the
-  photo keeps every slope it still shows (owner 2026-12-24);
+  photo keeps every slope it still shows (owner 2026-12-24); round them, bare
+  rock of a kind the map names is drawn from :data:`BARE_SLOPES` on;
 * a cliff whose photo shadow lies on smooth ground is drawn in the
   landclass's own textures by slope, carried across the shadow
   (``O4_Cliff_Shade``; LICJ, #2102); on ribbed ground the shadow stays;
@@ -39,6 +42,7 @@ from collections import Counter
 import numpy
 import O4_Cliff_Bands as BANDS
 import O4_Cliff_Faces as FACES
+import O4_Cliff_Geology as GEOLOGY
 import O4_Cliff_Library as LIBRARY
 import O4_Cliff_Photos as PHOTOS
 import O4_Cliff_Rocks as ROCKS
@@ -52,6 +56,7 @@ import O4_Tile_Staging as STAGING
 import O4_UI_Utils as UI
 import O4_Vector_Utils as VECT
 import O4_World_Pack as WP
+from scipy.spatial import cKDTree
 
 __all__ = ["BLEND_TEXTURE", "UV_RANGE", "add_cliff_band",
            "tile_arm", "emit_cliff_overlays", "patch_tris"]
@@ -63,6 +68,8 @@ SLOPES = (70.0, 78.0)
 MIN_AREA_M2 = 4000.0
 JOIN_M = 60.0
 REPEAT_M = 600.0
+#: The ramp on bare rock within :data:`JOIN_M` of a near-vertical face.
+BARE_SLOPES = (50.0, 62.0)
 #: The ramp of a landclass's own textures: where X-Plane's landclasses switch
 #: to their cliff texture (``AUTO_SLOPE_CLIFF .. 57 62``).
 LANDCLASS_SLOPES = (58.0, 68.0)
@@ -191,12 +198,15 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
             open_land = open_land & ~whole
         (shaded, shade) = _over_shadow(tile, xyz, nodes, tri_idx, open_land,
                                        dico_customzl)
+        colours = _node_colours(tile, nodes, dico_customzl)
+        (kinds, bare) = _bare_rock(tile, xyz, nodes, tri_idx,
+                                   open_land & ~shaded, colours)
         layout: FACES.CliffLayout = FACES.find_cliff_layout(
             xyz, tri_idx, open_land & ~shaded,
             FACES.CliffParams(max_regions=10 ** 9, slope_lo=SLOPES[0],
                               slope_hi=SLOPES[1], min_area_m2=MIN_AREA_M2,
                               join_m=JOIN_M),
-            on_rock=on_rock)
+            extra_alpha=bare, on_rock=on_rock)
     except Exception as error:      # nothing added yet: the tile as off
         UI.vprint(1, "-> Cliff faces: off for this tile (0 region(s)): "
                      "the face search failed (%s)." % (error,))
@@ -213,7 +223,7 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
             band_base)
     bTERT = b""
     if len(layout.tris):
-        bTERT += _emit_rock(tile, layout, mesh, nodes, dico_customzl,
+        bTERT += _emit_rock(tile, layout, mesh, nodes, colours, kinds,
                             terrains)
     if shaded.any():
         bTERT += _emit_landclass(tile, mesh, nodes, shaded, shade, terrains)
@@ -276,16 +286,76 @@ def _over_shadow(tile, xyz, nodes, tri_idx, land, dico_customzl):
     return shaded, extra
 
 
-def _emit_rock(tile, layout, mesh, nodes, dico_customzl, terrains):
-    """The steep faces of ``layout``, each cliff in the rock of its own
-    climate, coloured from the photo; nothing when no photo can be read."""
+def _node_colours(tile, nodes, dico_customzl):
+    """``colours(ids)``: the photo's colour at mesh nodes, each asked once."""
+    photo = PHOTOS.PhotoColours(PHOTOS.photo_lookup(dico_customzl,
+                                                    tile.mesh_zl),
+                                PHOTOS.photo_reader(tile))
+    known = numpy.full((len(nodes), 3), numpy.nan)
+    asked = numpy.zeros(len(nodes), dtype=bool)
+
+    def colours(ids):
+        new = ids[~asked[ids]]
+        if len(new):
+            known[new] = photo.at(nodes[new, :2])
+            asked[new] = True
+        return known[ids]
+    return colours
+
+
+def _bare_rock(tile, xyz, nodes, tri_idx, land, colours):
+    """``((n,) kind of rock, (n,) opacity or None)``: the bare rock of a kind
+    the geologic map names, round the near-vertical faces."""
+    kinds = numpy.full(len(nodes), GEOLOGY.OTHER)
+    steepest = FACES.node_steepest(tri_idx, FACES.triangle_slopes(
+        xyz, tri_idx)[0], land, len(nodes))
+    walls = numpy.flatnonzero(steepest > SLOPES[0])
+    if not len(walls):
+        return kinds, None
+    near = numpy.flatnonzero(steepest > BARE_SLOPES[0])
+    near = near[numpy.isfinite(cKDTree(xyz[walls]).query(
+        xyz[near], distance_upper_bound=JOIN_M)[0])]
+    kinds[near] = GEOLOGY.rock_kinds(tile, nodes[near, :2])
+    near = near[kinds[near] != GEOLOGY.OTHER]
+    opacity = numpy.zeros(len(nodes))
+    if len(near):
+        opacity[near] = TEXTURE.bare(colours(near)) * FACES.slope_ramp(
+            steepest[near], *BARE_SLOPES)
+    return kinds, opacity
+
+
+def _region_pictures(tile, layout, nodes, tri_idx, kinds):
+    """Per region what it is drawn in: the kind of rock most of it is, when
+    that has a picture, else X-Plane's picture (its DDS) or None."""
+    own = [t and t.dds for t in _region_textures(
+        tile, nodes[:, :2][tri_idx], layout.region_tris)]
+    for (r, tris) in enumerate(layout.region_tris):
+        kind = int(numpy.bincount(kinds[tri_idx[tris]].ravel()).argmax())
+        if kind in (GEOLOGY.COLUMNS, GEOLOGY.BEDS):
+            own[r] = kind
+    return own
+
+
+def _rock_picture(key):
+    """``(rgb, normal map, metres its width covers)`` of a region's picture
+    (:func:`_region_pictures`)."""
+    if isinstance(key, str):
+        rock = LIBRARY.picture(key)
+        return rock, TEXTURE.bumps(rock), REPEAT_M
+    wall = GEOLOGY.relief(key)
+    return (*TEXTURE.painted(wall, len(wall) / GEOLOGY.WALL_M),
+            GEOLOGY.WALL_M)
+
+
+def _emit_rock(tile, layout, mesh, nodes, colours, kinds, terrains):
+    """The steep faces of ``layout``, each cliff in the picture of its rock
+    or its climate, coloured from the photo; nothing when no photo can be
+    read."""
     (tri_idx, bTERT) = (mesh[1], b"")
     (dico_terrains, overlay_terrains, textured_tris) = terrains
     drawn = numpy.unique(tri_idx[layout.tris])
     try:
-        lab = TEXTURE.face_colours(PHOTOS.PhotoColours(
-            PHOTOS.photo_lookup(dico_customzl, tile.mesh_zl),
-            PHOTOS.photo_reader(tile)).at(nodes[drawn, :2]))
+        lab = TEXTURE.face_colours(colours(drawn))
         if lab is None:
             raise OSError("no photo of them")
     except OSError as error:
@@ -294,33 +364,40 @@ def _emit_rock(tile, layout, mesh, nodes, dico_customzl, terrains):
     centres = TEXTURE.colour_classes(lab)
     opacity = numpy.zeros((len(nodes), len(centres)))
     opacity[drawn] = TEXTURE.class_opacity(lab, centres)
-    pictures = [own and own.dds for own in _region_textures(
-        tile, nodes[:, :2][tri_idx], layout.region_tris)]
-    for (p, dds) in enumerate(sorted(set(filter(None, pictures)))):
-        rock = LIBRARY.picture(dds)
+    pictures = _region_pictures(tile, layout, nodes, tri_idx, kinds)
+    for (p, key) in enumerate(sorted(set(filter(None, pictures)), key=str)):
+        (rock, normals, width) = _rock_picture(key)
         relief = "cliff_rock_%d_NML.png" % p
-        _write_image(tile, relief, TEXTURE.bumps(rock))
-        repeat = (REPEAT_M, REPEAT_M * rock.shape[0] / rock.shape[1])
+        _write_image(tile, relief, normals)
+        repeat = (width, width * rock.shape[0] / rock.shape[1])
         for (k, centre) in enumerate(centres):
             name = "cliff_rock_%d_%d" % (p, k)
-            _write_texture(tile, name, TEXTURE.tinted(rock, centre))
+            _write_texture(tile, name, TEXTURE.tinted(
+                rock, TEXTURE.lava_colours(centre)
+                if key == GEOLOGY.COLUMNS else centre))
             terrain_idx = len(dico_terrains)
             dico_terrains[("cliff", name)] = terrain_idx
             overlay_terrains.add(terrain_idx)
             textured_tris[terrain_idx] = {}
             bTERT += bytes("terrain/" + _terrain_file(
                 tile, name, material=_relief_lines(relief)) + "\0", "ascii")
-            _emit_charts(layout, *mesh, [terrain_idx if own == dds else None
+            _emit_charts(layout, *mesh, [terrain_idx if own == key else None
                                          for own in pictures], textured_tris,
                          [repeat] * len(pictures),
                          alpha=layout.alpha * opacity[:, k])
     UI.vprint(1, "-> Cliff faces: %s, in %d colour(s) of the photo: %s."
               % (", ".join("%s on %d region(s)" % (
-                  os.path.basename(dds) if dds else "the photo", count)
-                  for (dds, count) in Counter(pictures).most_common()),
+                  _picture_name(key), count)
+                  for (key, count) in Counter(pictures).most_common()),
                  len(centres), ", ".join(
                   "Lab %.0f %.0f %.0f" % tuple(c) for c in centres)))
     return bTERT
+
+
+def _picture_name(key):
+    names = {None: "the photo", GEOLOGY.COLUMNS: "lava columns",
+             GEOLOGY.BEDS: "sandstone beds"}
+    return names.get(key) or os.path.basename(key)
 
 
 def _emit_landclass(tile, mesh, nodes, land, alpha, terrains, on_rock=None,

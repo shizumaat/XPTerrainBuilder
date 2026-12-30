@@ -30,6 +30,10 @@ STRONGEST = 14.0
 #: Below this L* a face is in shadow, whose cast is the sky's, not the rock's:
 #: from here to :data:`DARKEST` it fades to grey.
 SHADED = 32.0
+#: Greenness (Lab, minus a) from which a photo shows some and only plants.
+PLANT_GREEN = (1.0, 4.0)
+#: What :func:`lava_colours` draws the photo's colours towards.
+LAVA = (24.0, 0.5, 5.5)
 #: Two colours this far apart (Lab) share little of a face, and a class with
 #: less than the least share is not drawn there.
 BLEND_LAB = 6.0
@@ -151,6 +155,47 @@ def tinted(rock, centre):
         min(1.0, 0.35 + centre[0] / 60.0), 0.8, 0.8))
 
 
+def bare(rgb):
+    """(n,) how surely the photo colours ``rgb`` (NaN: none) are bare rock
+    and not plants: 0 where they are green, 1 where they are not."""
+    known = numpy.isfinite(rgb).all(axis=1)
+    out = numpy.zeros(len(rgb))
+    green = -_srgb_to_lab(numpy.clip(rgb[known], 0, 255))[:, 1]
+    out[known] = numpy.clip((PLANT_GREEN[1] - green)
+                            / (PLANT_GREEN[1] - PLANT_GREEN[0]), 0, 1)
+    return out
+
+
+def lava_colours(lab):
+    """The photo's colours ``lab`` as dark lava shows them on a wall: a
+    photo from above has it sunlit and dusty, or black in shadow."""
+    return numpy.asarray(lab) * (0.36, 0.45, 0.4) + LAVA
+
+
+def _normal_map(right, up):
+    """The (h, w, 3) uint8 tangent-space normal map of the two slopes."""
+    normal = numpy.dstack((-right, -up, numpy.ones_like(right)))
+    normal /= numpy.linalg.norm(normal, axis=2, keepdims=True)
+    return numpy.round((normal + 1.0) * 127.5).astype(numpy.uint8)
+
+
+def painted(wall, metre):
+    """``(picture, normal map)`` of a wall that stands out ``wall`` metres
+    at ``metre`` texels each: its clefts dark, its faces lit by the sim."""
+    from scipy.ndimage import gaussian_filter
+
+    def sunk(metres, depth):
+        return (gaussian_filter(wall, metres * metre, mode="wrap")
+                - wall) / depth
+    shade = (1 - 0.42 * numpy.clip(sunk(0.7, 0.55), -0.5, 1.3)
+             - 0.25 * numpy.clip(sunk(2.6, 1.1), -0.6, 1.2))
+    grey = numpy.clip(118 * numpy.clip(shade, 0.25, 1.4), 0, 255)
+    right = (numpy.roll(wall, -1, 1) - numpy.roll(wall, 1, 1)) * metre / 2
+    up = (numpy.roll(wall, 1, 0) - numpy.roll(wall, -1, 0)) * metre / 2
+    return (numpy.repeat(grey.astype(numpy.uint8)[..., None], 3, 2),
+            _normal_map(0.75 * right, 0.75 * up))
+
+
 def bumps(rock):
     """The picture ``rock`` as a tangent-space normal map, (h, w, 3) uint8,
     green up the face: its dark cracks lie deep.  It wraps as the picture."""
@@ -162,7 +207,4 @@ def bumps(rock):
     up = (numpy.roll(depth, 1, 0) - numpy.roll(depth, -1, 0)) / 2
     steep = (numpy.tan(numpy.radians(RELIEF_DEG))
              / max(1e-9, numpy.sqrt((right ** 2 + up ** 2).mean())))
-    normal = numpy.dstack((-right * steep, -up * steep,
-                           numpy.ones_like(depth)))
-    normal /= numpy.linalg.norm(normal, axis=2, keepdims=True)
-    return numpy.round((normal + 1.0) * 127.5).astype(numpy.uint8)
+    return _normal_map(right * steep, up * steep)

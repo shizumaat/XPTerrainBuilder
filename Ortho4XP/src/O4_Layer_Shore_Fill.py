@@ -21,9 +21,12 @@ feather.  Two measured defects followed:
 THE RULE (one shoreline = the tree's single SEA/LAND partition,
 ``O4_Vector_Map.sea_area_from_coastline``): inside the layer's own
 footprint, a nodata cell within ``reach`` of valid data is COVERED --
-on land it takes the normalized average of the valid cells around it
-(a smooth fill, widening until it finds data), in the sea it takes sea
-level (0 m, what the mesh draws there).  Only beyond ``reach``, and
+on land it takes the shape of the ground underneath (``base``), moved to
+meet the valid cells around it: their DIFFERENCE from the base is what is
+averaged (a smooth fill, widening until it finds data).  A smooth fill of
+the heights themselves drew a sheet through every peak a hole covers (Na
+Pali, 37 % of its steep ground has no 1 m return).  In the sea it takes
+sea level (0 m, what the mesh draws there).  Only beyond ``reach``, and
 outside the footprint, does the layer hand back to the base.  Pure numpy
 / scipy; GDAL only in :func:`raster_members`.
 """
@@ -77,13 +80,14 @@ def _normalized_fill(values, valid, reach_cells):
     return out, filled
 
 
-def reconcile(values, valid, inside, sea, reach_cells):
+def reconcile(values, valid, inside, sea, reach_cells, base):
     """``(values, covered)`` for one strip of a layer (all arrays alike).
 
     ``inside``: the layer's own footprint (its source rasters' boxes);
-    ``sea``: the OSM sea (``None`` = unknown: every hole counts as land).
+    ``sea``: the OSM sea (``None`` = unknown: every hole counts as land);
+    ``base``: the surface the layer is laid on.
     Land holes inside the footprint within ``reach_cells`` of valid data
-    are filled (:func:`_normalized_fill`); sea cells inside the footprint
+    take the base, moved to meet that data (module doc); sea cells inside the footprint
     within twice the reach of valid-or-filled data take
     :data:`SEA_LEVEL_M`.  ``covered`` = valid | filled | sea-levelled.
     """
@@ -93,10 +97,9 @@ def reconcile(values, valid, inside, sea, reach_cells):
     if sea is not None:
         sea = numpy.asarray(sea, dtype=bool)
         land_hole &= ~sea
-    out, filled = _normalized_fill(values, valid, reach_cells)
+    out, filled = _normalized_fill(values - base, valid, reach_cells)
     filled &= land_hole
     covered = valid | filled
-    out = numpy.where(covered, out, values).astype(numpy.float32)
     if sea is not None:
         sea_hole = inside & ~valid & sea
         if sea_hole.any() and covered.any():
@@ -106,10 +109,12 @@ def reconcile(values, valid, inside, sea, reach_cells):
             near = (ndimage.distance_transform_edt(~covered)
                     <= 2 * reach_cells)
             levelled = sea_hole & near
-            out[levelled] = SEA_LEVEL_M
+            out[levelled] = SEA_LEVEL_M - base[levelled]
             covered = covered | levelled
     relax_filled(out, filled, covered)
-    return out, covered
+    # a valid cell keeps its own height to the bit
+    out = numpy.where(covered & ~valid, out + base, values)
+    return out.astype(numpy.float32), covered
 
 
 def relax_filled(values, filled, covered, sweeps=RELAX_SWEEPS):

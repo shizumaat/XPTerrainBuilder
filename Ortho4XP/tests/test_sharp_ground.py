@@ -200,7 +200,7 @@ def test_every_steep_block_gets_its_10_m_data_under_the_sharp_ground(
     laid = []
     monkeypatch.setattr(
         LEVEL, "bake_overlay_layer_into_alt_dem",
-        lambda tile, raster, *, region, label, feather_m:
+        lambda tile, raster, *, region, label, feather_m, shore:
         laid.append((raster, region, feather_m)) or {"blended": True})
     tile.dem = types.SimpleNamespace(alt_dem=numpy.zeros((2, 2)))
     assert SHARP.bake(tile)

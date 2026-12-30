@@ -100,7 +100,8 @@ def test_a_far_decks_route_and_its_continuation_are_read(monkeypatch):
     monkeypatch.setattr(dc, "replace", lambda o, **kw: types.SimpleNamespace(
         **{**vars(o), **kw}))
     got, notes = DRT.attach_deck_routes(airport, [deck], "root", LAW, 0.05)
-    assert sorted(w.id for w in got.osm_ways) == [-2, -1] and notes
+    assert [w.id for w in got.osm_ways] == [
+        OSM.way_id(f"+40-100:{k}", "big_roads") for k in (-1, -2)] and notes
     assert got.osm_ways[0].points[0] == to_xy(viaduct[0][1], viaduct[0][0])
     # a deck whose reach lies inside the box reads nothing
     near = types.SimpleNamespace(id="dsf:obj2", resolved="x.obj", deck_top_z=1.0,

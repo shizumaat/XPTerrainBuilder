@@ -264,8 +264,6 @@ def test_each_riser_is_one_declared_wall_and_one_joint(riser):
 def test_the_low_side_keeps_its_ground_across_the_riser(riser):
     """The wall's step floor admits the DEM on the riser's outer line, the
     pair rows across it are released and its bending is cut."""
-    import inspect
-
     from auto_patch_v2.constraints.road_ramp import _wall_step_rows, wall_release
     from auto_patch_v2.model.constraints import ConstraintSet, Diff, Source
     from auto_patch_v2.pipeline import late_stage
@@ -285,7 +283,7 @@ def test_the_low_side_keeps_its_ground_across_the_riser(riser):
     cut = wall_cut_edges(pm, [(up, lo, at[(0, 18 + W)]), (up, at[(0, 18)], at[(0, 0)])])
     assert (min(up, lo), max(up, lo)) in cut
     assert (min(up, at[(0, 18)]), max(up, at[(0, 18)])) not in cut
-    assert "wall_release(pm, law, cs)" in inspect.getsource(late_stage.late_solve)
+    assert "wall_release" in late_stage.late_solve.__code__.co_names      # (the late solve asks it)
 
 
 def test_the_riser_takes_no_bank_and_no_landing_row(riser):

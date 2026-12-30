@@ -20,12 +20,12 @@ import numpy as np
 import scipy.sparse as sp
 
 from ..geom import face_triangles
+from ..geom.union_find import find_root
 from ..law import Law
 from ..law.reference_code import ref_status
-from ..law.tables import zone_edge_offset_m
+from ..law.tables import standing_levels, zone_edge_offset_m
 from ..model.constraints import ConstraintSet, Row
 from ..model.planar import NO_SHAPE, PlanarMap
-from ..geom.union_find import find_root
 
 __all__ = ["_Reduction", "_reduce", "_face_triangles", "_cotangent_laplacian",
            "_Rows", "_Side", "_law_sides", "_violation", "_zone_weights",
@@ -38,20 +38,12 @@ __all__ = ["_Reduction", "_reduce", "_face_triangles", "_cotangent_laplacian",
 
 class _Reduction:
     """Vertex -> column, or a fixed value.  A ``Flat`` group is ONE column
-    (the group is one rigid value, 09-01c); a ``Pin`` fixes it.
-
-    ``dem_fixed`` is now always EMPTY: 09-09b (3) deleted the terrain
-    beyond the zone's outer ring as a fixed value.  The field and the
-    ``fixed_dem`` argument stay so the BANK filter in ``solve/design``
-    keeps one code path (a row footed on fixed terrain is still dropped —
-    there is simply no such vertex left)."""
+    (the group is one rigid value, 09-01c); a level fixes it."""
 
     def __init__(self, n: int) -> None:
         self.parent = list(range(n))
-        self.fixed: dict[int, float] = {}
-        #: the vertices fixed because they lie BEYOND the zone's outer ring —
-        #: they ARE the terrain (08t answer 3), not a law's own value
-        self.dem_fixed: set[int] = set()
+        #: ``vertex -> (tier, level)`` (``law.tables.standing_levels``)
+        self.fixed: dict[int, tuple[int, float]] = {}
         self.col = np.full(n, -1, dtype=np.int64)
         self.value = np.zeros(n)
         self.n_cols = 0
@@ -69,10 +61,10 @@ class _Reduction:
             self.parent[rb] = ra
 
     def finish(self) -> None:
-        """Roots first: a root carrying a fixed value fixes its class."""
+        """Roots first: the highest-ranked level in a class fixes the class."""
         n = len(self.parent)
         root_fixed: dict[int, float] = {}
-        for v, z in self.fixed.items():
+        for v, (_tier, z) in sorted(self.fixed.items(), key=lambda t: t[1][0]):
             root_fixed.setdefault(self.find(v), z)
         root_col: dict[int, int] = {}
         for v in range(n):
@@ -87,28 +79,25 @@ class _Reduction:
             self.col[v] = c
 
 
-def _reduce(pm: PlanarMap, cs: ConstraintSet, fixed_dem: _t.Mapping[int, float],
+def _reduce(pm: PlanarMap, cs: ConstraintSet, law: Law,
             fixed: _t.Mapping[int, float] | None = None) -> _Reduction:
     """The reduction.  ``fixed`` is §20b's STAGE SUBSTITUTION: a vertex whose
-    value another stage has already decided, fixed exactly as a ``Pin`` is —
-    its column eliminated — but NOT entered in ``dem_fixed``, because it is
-    not the terrain beyond the zone ring and the BANK filter in
-    ``solve/design`` must not drop the rows footed on it (those rows are the
-    one-way coupling the staged solve exists to make exact).  A ``Pin``
-    outranks it: a pin's value is the law's own."""
+    value another stage has already decided, fixed exactly as a ``Pin`` is:
+    its column is eliminated and the rows footed on it stay (the one-way
+    coupling the staged solve exists to make exact).  Where levels meet
+    ``law.tables.standing_levels`` says which stands: an earlier stage's is the
+    ``lock`` of docs/SEATING-CONTRACT.md's order."""
     red = _Reduction(len(pm.vertices))
+    held = {int(v): float(z) for v, z in (fixed or {}).items()}
     for f in cs.flats:
-        g = f.group
+        # THE LOCK OUTRANKS A FLAT (docs/SEATING-CONTRACT.md, order 4): members
+        # an earlier stage left at another level than the group's first keep
+        # it; one class would give them all the first one's
+        at = next((held[v] for v in f.group if v in held), None)
+        g = [v for v in f.group if abs(held.get(v, at or 0.0) - (at or 0.0)) <= 1e-3]
         for v in g[1:]:
             red.union(g[0], v)
-    for v, z in fixed_dem.items():
-        red.fixed[v] = float(z)
-        red.dem_fixed.add(v)
-    for p in cs.pins:                       # a pin outranks a DEM fixing
-        red.fixed[p.v] = float(p.z)
-        red.dem_fixed.discard(p.v)
-    for v, z in (fixed or {}).items():      # §20b: the other stage's value
-        red.fixed.setdefault(int(v), float(z))
+    red.fixed = standing_levels(law, (*cs.pins, *cs.bands), held, lambda v: pm.vertices[v].dem_z)
     red.finish()
     return red
 

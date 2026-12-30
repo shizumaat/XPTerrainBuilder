@@ -37,11 +37,16 @@ __all__ = ["road_beyond_routes"]
 
 
 def road_beyond_routes(face: Polygon, territory, rules: Rules,
-                       holds_stand: _t.Callable[[Polygon], bool]
+                       holds_stand: _t.Callable[[Polygon], bool], arms_only: bool = False
                        ) -> tuple[Polygon | None, list[tuple[Polygon, float]]]:
     """``(junction_rest, [(road_part, mean_width_m), ...])`` for a neck
     piece ``face`` whose taxi routes' territory is ``territory`` (module
-    docstring); ``(None, [])`` when no remainder part is a road."""
+    docstring); ``(None, [])`` when no remainder part is a road.
+    ``arms_only`` (a corridor's own page, whose shoulders and fillets lie past
+    the territory too): only a part that is an arm of it, no wider than
+    ``apron.arm_road_max_width_m``, ``apron.neck_length_m`` long or more, and
+    met end-on (``lot.mouth_width_factor``) -- MEASURED KDFW 32.891828,
+    -97.067254: 3 km of 5 m perimeter road, in no map, on a taxiway's page."""
     if territory is None or territory.is_empty:
         return None, []
     grid = rules.cells.snap_grid_m
@@ -51,7 +56,11 @@ def road_beyond_routes(face: Polygon, territory, rules: Rules,
         if part.area < rules.cells.min_area_m2 or holds_stand(part):
             continue
         w = narrow_road(part, rules)
-        if w is not None:
+        if w is not None and not (arms_only and (
+                w > rules.apron.arm_road_max_width_m
+                or 0.5 * part.length < rules.apron.neck_length_m
+                or part.boundary.intersection(territory.buffer(2.0 * grid)).length
+                > rules.lot.mouth_width_factor * max(w, rules.service.road_width_m))):
             roads.append((part, w))
     if not roads:
         return None, []

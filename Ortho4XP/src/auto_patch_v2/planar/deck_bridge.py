@@ -1071,10 +1071,10 @@ def walled_span_cuts(decks: _t.Sequence[DeckBridge], inset: float
     (``deck_generated.carried_off``'s knife) and no taxi or road centreline
     (``structure_service.decked_exclusion``).  A generated deck's own cut is
     its ring (spec 2123 A3)."""
-    from ..model.structures import is_generated
+    from ..model.structures import is_carved
     out = []
     for db in decks:
-        got = None if is_generated(db) else _walled_trench(db, inset)
+        got = None if is_carved(db) else _walled_trench(db, inset)
         if got is not None:
             # the span's rim inside its ring, and the trench past its ends (W7b)
             r, n = db.walls[0], db.walls[1]

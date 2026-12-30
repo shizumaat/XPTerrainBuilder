@@ -35,10 +35,11 @@ import typing as _t
 import unicodedata as _ud
 import weakref
 
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 from ..model.airport import Airport
+from .dem import on_survey
 from .sunk_frame import sunk_wall
 from .wall_sheets import airside_union, hung_wall, low_side_y, obj_top_y, paved_faces, sheets_of
 
@@ -181,6 +182,7 @@ def wall_class_components(airport: Airport, cfg) -> list[WallComponent]:
 def _derive(airport: Airport, cfg) -> list[WallComponent]:
     """:func:`wall_class_components`' reading (its docstring)."""
     part = airport.partition
+    survey = on_survey(airport)
     to_xy = airport.frame.entry()
     out: list[WallComponent] = []
     paved: list = []            # the apt.dat airside union, read once on demand
@@ -196,8 +198,14 @@ def _derive(airport: Airport, cfg) -> list[WallComponent]:
                 continue
             seat = None
             for p in m.parts:
-                if not p.rings or getattr(p, "line", False) or \
-                        p.height_m < float(cfg.retaining_wall_min_height_m):
+                # #1139 / RULINGS 2026-11-09a (14): an object that IS one wall
+                # (its only part) may retain only what stands under its zero,
+                # or only what stands over the ground on its low side
+                one = len(m.parts) == 1
+                depth = _depth_under_zero(p) if one else None
+                low = p.height_m < float(cfg.retaining_wall_min_height_m)
+                if not p.rings or getattr(p, "line", False) or low and (
+                        (depth or 0.0) < float(cfg.line_retaining_buried_min_m)):
                     continue
                 polys = []
                 for rg in p.rings:
@@ -221,23 +229,25 @@ def _derive(airport: Airport, cfg) -> list[WallComponent]:
                     continue
                 by = getattr(p, "base_y", None)
                 top_y = None if by is None else float(by) + float(p.height_m)
+                # a wall drawn under its zero is read on the survey; the shares
+                # any other part is held to are the grid's (on a survey each
+                # facade trim over a terminal's lower floor retains it: KMCI)
+                drawn_down = depth is not None and _stands_on_ground(p) and _buried_solid(m, cfg)
+                ground = survey if drawn_down else airport
                 if seat is None:
-                    seat = _seat_z(airport, u, m, to_xy)
-                # #1139 / RULINGS 2026-11-09a (14): an object that IS one wall
-                # (its only part) may retain only what stands under its zero,
-                # or only what stands over the ground on its low side
-                one = len(m.parts) == 1
-                depth = _depth_under_zero(p) if one else None
-                retained = _retains_its_height(
-                    airport, whole, wide, float(p.height_m), cfg, depth,
+                    seat = _seat_z(ground, u, m, to_xy)
+                held = _buried_step(
+                    ground, whole, wide, float(p.height_m), depth, top_y, seat,
+                    to_xy(*(_origin(u, m) or (0.0, 0.0))[::-1]), cfg) if drawn_down else None
+                buried = held is not None
+                if low and not buried:
+                    continue
+                if held is not None:
+                    seat = held[1]
+                retained = held[0] if held is not None else _retains_its_height(
+                    ground, whole, wide, float(p.height_m), cfg, depth,
                     seat + top_y if one and _hangs_from_zero(top_y, seat, cfg) else None,
                 ) if _stands_on_ground(p) else 0.0
-                buried = False
-                if not retained and one and depth is not None and \
-                        _stands_on_ground(p) and _buried_solid(m, cfg):
-                    retained = _buried_step(airport, whole, wide, float(p.height_m),
-                                            depth, cfg)
-                    buried = retained > 0.0
                 if fence and not retained:
                     continue                # a fence retaining nothing is no wall
                 retains = retained > 0.0
@@ -419,29 +429,49 @@ def _buried_solid(member, cfg) -> bool:
     return _BURIED[path]
 
 
-def _buried_step(airport: Airport, whole, wide: float, height: float,
-                 depth: float, cfg) -> float:
+def _buried_step(airport: Airport, whole, wide: float, height: float, depth: float,
+                 top_y: float, zero: float | None, origin, cfg) -> tuple[float, float] | None:
     """THE BURIED WITNESS (#2054; owner 2026-11-13 15:33Z: "the wall marks
     where the drop is, and should be seated so its bottom is at the lowest
-    point"): a thin one-part wall the author drew below its zero
-    (:func:`_buried_solid`) retains the STEP the ground takes across it
-    (:func:`_step_across`, the witness's own reading) when that is at least
-    ``retaining_wall_min_height_m`` and within its buried face
-    (``retaining_wall_step_max_fraction`` of ``depth``) -- the low side's
-    ground stands on its buried face, not at its foot.  MEASURED KLAX
-    ``Fence_Terminal_1.obj`` (8.00 m solid, 4.20 m under its zero): the
-    ground steps 2.84 m across it (90th percentile at the 8 m ring), under
-    the 0.75 x 4.20 m the depth witness needs.  0.0 where it retains none."""
+    point"; RULINGS 2026-12-23b: a wall with different ground on its two sides
+    retains): ``(the step it retains, its zero)`` of a thin one-part wall the
+    author drew below its zero (:func:`_buried_solid`), read before the others:
+    that zero is the upper ground, what stands over it a parapet.
+
+    It retains where THE GROUND AGREES WITH THE MODEL: the two sides (the
+    medians of :func:`_across_pairs`) stand more than
+    ``retaining_wall_level_m`` apart, the low one that far under its zero and
+    on its buried face (``retaining_wall_step_max_fraction`` of ``depth``),
+    the high one at the zero (within the same, or up to the wall's top).
+    ``zero`` as it sits; an ``origin`` (frame xy) within the ring stands in
+    the wall's own step, and its zero is then the high side's ground (its
+    seat, ``airport/retaining_seat``).  A garden wall or a barrier on level
+    ground retains none: ``None``.
+
+    MEASURED KLAX ``Fence_Terminal_1.obj`` (4.20 m under its zero): 2.84 m;
+    KBIL, 57 walls 2.0-4.7 m tall, 1.5-3.8 m under their zero: 0.6-3.7 m."""
+    import numpy as np
+
+    from .dem import dem_z_many
     ring_m = getattr(cfg, "retaining_wall_step_ring_m", None)
     hi = getattr(cfg, "retaining_wall_step_max_fraction", None)
     dem = getattr(airport, "dem", None)
     if ring_m is None or hi is None or dem is None or wide > float(cfg.retaining_wall_max_width_m):
-        return 0.0
-    step = _step_across(dem, whole, wide, max(float(ring_m), height))
-    if step is None or not float(cfg.retaining_wall_min_height_m) <= step <= float(hi) * depth:
-        return 0.0
-    return float(step)
-
+        return None
+    ring, level = max(float(ring_m), height), float(cfg.retaining_wall_level_m)
+    near, _wall, far = _across_pairs(whole, wide, ring)
+    z = np.array([dem_z_many(dem, p[:, 0], p[:, 1]) for p in (near, far)])
+    z = np.sort(z[:, np.isfinite(z).all(axis=0)], axis=0)
+    if z.shape[1] < 4:
+        return None
+    low, high = np.median(z, axis=1)
+    step = float(np.percentile(z[1] - z[0], ACROSS_PERCENTILE))
+    if zero is None or whole.distance(Point(origin)) <= ring:
+        zero = float(high)
+    if min(high, zero) - low <= level or step > float(hi) * depth or \
+            not zero - level <= high <= zero + max(top_y, 0.0) + level:
+        return None
+    return step, zero
 
 def _sheet_wall(airport: Airport, unit, member, part, pieces: tuple, cfg, to_xy,
                 paved: list) -> tuple | None:
@@ -715,6 +745,7 @@ def retaining_sides(airport: Airport, wall: WallComponent, cfg, step_m: float):
     from .dem import dem_z_many
     if getattr(wall, "low_side_source", "") == "sheets":
         return _sheet_sides(wall)
+    airport = on_survey(airport)
     whole = unary_union(wall.pieces)
     ring = max(float(cfg.retaining_wall_step_ring_m), float(wall.height_m))
     dem = getattr(airport, "dem", None)

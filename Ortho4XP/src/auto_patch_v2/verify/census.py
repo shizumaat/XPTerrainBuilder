@@ -35,6 +35,7 @@ from .cutback import groundside_cutback
 from .deck_flush import deck_end_flush
 from .pack_bridge import pack_bridge_under_deck
 from .deck_pinch import deck_floor_pinch
+from .way_step import way_step
 from .eat import eat_ceiling
 from .jetway import jetway_strip
 from .frontage import frontage_near_miss
@@ -108,6 +109,8 @@ READERS: dict[str, _t.Callable[[Patch], list[Row]]] = {
     # #2239 / #2241: a trench floor vertex pinched to a deck's pavement
     # (``verify/deck_pinch.py``)
     "deck_floor_pinch": deck_floor_pinch,
+    # SEATING-CONTRACT C9: a step along a mapped road or rail
+    "way_step": way_step,
     # RULINGS 2026-09-13m (lane ``v2zerocrater``; issue #186): the
     # SHIP-SIDE net — a vertex far below the patch's own 5th-percentile
     # ground band is a sentinel, not geometry.  Patch-intrinsic: no
@@ -174,6 +177,8 @@ NOT_IMPLEMENTED: dict[str, str] = {
     "author_pad_level":
         "prices the sidecar's ``authored_ground`` pads, read at load; the "
         "design surface carries no record of how a pad's level was found",
+    "airside_touch_point": "check_grade_lib/families/author_pad_level "
+        "prices the sidecar's ``authored_ground.unmet``, solved in the replay",
     "author_pad_off_survey":
         "the same sidecar ``authored_ground`` pads (a report)",
     # flat-pad spec v2 §5a (RULINGS 2026-09-30be/30bf)

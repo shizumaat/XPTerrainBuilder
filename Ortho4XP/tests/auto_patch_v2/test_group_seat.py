@@ -174,6 +174,10 @@ def test_a_door_line_a_storey_over_every_floor_is_aloft():
     assert not gs._aloft(6.746, [SimpleNamespace(yk=0.0), SimpleNamespace(yk=6.75)],
                          SimpleNamespace(root_y=0.0), 3.0)
     assert not gs._aloft(2.7, [], rec, 3.0)
+    # the group's own wall carries the ground up to the door (LDSP g61)
+    ldsp = SimpleNamespace(gid=61, root_y=-2.037)
+    assert gs._aloft(3.0, [], ldsp, 3.0)
+    assert not gs._aloft(3.0, [], ldsp, 3.0, frozenset({61}))
     # walls down to the apron under a raised floor are its door (KPHX g40133)
     assert not gs._aloft(0.015, [], SimpleNamespace(root_y=4.403), 3.0)
 

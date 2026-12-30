@@ -23,7 +23,7 @@ def test_extended_stack_is_the_whole_assembly():
     n_v = 400
     red = _Reduction(n_v)
     for v in rng.choice(n_v, size=60, replace=False):
-        red.fixed[int(v)] = float(rng.normal(100.0, 5.0))
+        red.fixed[int(v)] = (0, float(rng.normal(100.0, 5.0)))
     red.finish()
     one = _sides(rng, n_v, 3000)
     eq = _sides(rng, n_v, 40)

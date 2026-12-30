@@ -46,6 +46,7 @@ import json
 import os
 import pickle as _pickle
 import time
+import types as _types
 import typing as _t
 
 from ..airport import dem_record as _dem
@@ -56,7 +57,7 @@ from ..law import witness as _law
 from . import stage_code as _code
 from . import xplat as _xplat
 
-__all__ = ["FrontCache", "stage_folder", "classify_side_state",
+__all__ = ["FrontCache", "LoadRecords", "stage_folder", "classify_side_state",
            "install_classify_side_state"]
 
 #: The extra code a stage's key carries beyond its own closure.
@@ -526,3 +527,35 @@ class FrontCache:
                 self.report["evicted"] = len(gone)
         self._pending = []
         return self.report
+
+
+class LoadRecords:
+    """THE RECORDS OF WHAT THE LOAD STAGE DERIVES (``airport/load``'s ``kept``),
+    before there is an airport to open the build's :class:`FrontCache` on: each
+    through one of its own, the same key, witnesses and store.  ``report``: their
+    states, for the build's own (:meth:`into`)."""
+
+    def __init__(self, icao: str, law: _t.Any, *, enabled: bool, mod_cache_root: str | None,
+                 bypass: str | None = None, write: bool = True) -> None:
+        self._icao, self._law = icao, law
+        self._how = {"enabled": enabled, "mod_cache_root": mod_cache_root, "bypass": bypass,
+                     "write": write}
+        self.stages: dict[str, dict] = {}
+
+    def __call__(self, stage: str, pack: _t.Any, dem: _t.Any,
+                 inputs: _t.Callable[[], _t.Mapping[str, str]],
+                 fn: _t.Callable[[_t.Any, _t.Any], _t.Any]) -> _t.Any:
+        """``fn(law, dem)`` of the pack ``pack`` (its folder), served or recorded;
+        ``inputs()`` the digests of what else it is a function of."""
+        fc = FrontCache(self._icao, _types.SimpleNamespace(
+            icao=self._icao, pack=pack, dem=dem, partition=None), self._law, **self._how)
+        try:
+            fc.window(True)
+            return fc.run(stage, inputs() if fc.active else {},
+                          lambda law: fn(law, fc.dem_rec if fc.active else dem), as_served=True)
+        finally:
+            self.stages.update(fc.finish()["stages"])
+
+    def into(self, fc: FrontCache) -> None:
+        """Their states beside those of the build's own records."""
+        fc.report["stages"].update(self.stages)

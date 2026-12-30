@@ -52,7 +52,7 @@ from O4_Airport_Modes import DEFAULT_MODE as _MODE_VALUED_KEYS
 from O4_Airport_Modes import inset_admits, normalize_mode, resolved_inset_mode
 
 from ..model.frame import Frame
-from .dem import hgt_name, resolve_dem_files
+from .dem import InsetSurvey, hgt_name, resolve_dem_files
 
 __all__ = ["ColdDemFrame", "ProductionDem", "baked_cell", "load_production_dem",
            "frame_state", "TileWater", "cold_frame_code",
@@ -833,12 +833,23 @@ class ProductionDem:
         out = np.zeros(lat.shape, dtype=bool)
         for key in sorted(set(zip(np.floor(lat).astype(int).tolist(),
                                   np.floor(lon).astype(int).tolist(), strict=True))):
-            for w, s, e, n in self._fine_boxes(key, float(max_pixel_m)):
+            for w, s, e, n, _path in self._fine_boxes(key, float(max_pixel_m)):
                 out |= (lon >= w) & (lon <= e) & (lat >= s) & (lat <= n)
         return out
 
+    def survey(self, max_pixel_m: float) -> "InsetSurvey | None":
+        """The surveys of a source pixel of ``max_pixel_m`` or finer read at
+        their own posting (:class:`~.dem.InsetSurvey`) over the tiles this
+        build composed; ``None``: this airport has none."""
+        px, whence = self.source_pixel_m()
+        if whence != "inset" or px is None or px > max_pixel_m:
+            return None
+        boxes = [b for key in sorted(k for k, t in self._tiles.items() if t is not None)
+                 for b in self._fine_boxes(key, float(max_pixel_m))]
+        return InsetSurvey(boxes, self._inv) if boxes else None
+
     def _fine_boxes(self, key: tuple[int, int], max_pixel_m: float) -> list:
-        """The ``(w, s, e, n)`` boxes of tile ``key``'s baked insets with a
+        """The ``(w, s, e, n, file)`` boxes of tile ``key``'s baked insets with a
         source pixel of ``max_pixel_m`` or finer (memoised per tile)."""
         memo = self.__dict__.setdefault("_fine_box_memo", {})
         if (key, max_pixel_m) in memo:
@@ -857,7 +868,7 @@ class ProductionDem:
                     meta = json.load(handle)
                 box = (meta.get("delivered_bounding_box_wgs84")
                        or meta.get("bounding_box_wgs84"))
-                boxes.append(tuple(float(v) for v in box[:4]))
+                boxes.append((*(float(v) for v in box[:4]), path))
             except (OSError, ValueError, TypeError, IndexError, AttributeError):
                 continue
         memo[(key, max_pixel_m)] = boxes

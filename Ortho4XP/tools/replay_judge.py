@@ -41,7 +41,7 @@ import typing as _t
 from pathlib import Path
 
 __all__ = ["VALID", "NEEDS_FULL", "StageOneDone", "stopping", "without_clocks", "judge_cache",
-           "seat_table", "seat_lines", "compare_seats", "known_heights",
+           "seat_table", "seat_lines", "compare_seats",
            "airside_surface", "with_heights", "compare_surface", "airside_census",
            "census_diff", "validity_lines", "load_full", "judge_read", "said", "prelude_key",
            "code_witness", "write_capture_code", "resume_of", "prelude_load", "prelude_save"]
@@ -190,18 +190,6 @@ def compare_seats(table: _t.Sequence[dict], plan: _t.Sequence[_t.Mapping[str, _t
     return rep
 
 
-def known_heights(levels: _t.Mapping[int, float],
-                  report: _t.Mapping[str, _t.Any]) -> dict[int, float]:
-    """Every height decided before stage 2: stage 1's levels, less the
-    vertices the rewrite hands to stage 2 (``stage2_free``), plus the ones
-    it fixes (``stage2_fixed``: a walled apron's rise, a generated deck's
-    no-bridge airside) -- exactly ``solve/design``'s stage-2 constants."""
-    free = {int(v) for v in report.get("stage2_free") or ()}
-    out = {int(v): float(z) for v, z in levels.items() if int(v) not in free}
-    out.update({int(v): float(z) for v, z in (report.get("stage2_fixed") or {}).items()})
-    return out
-
-
 def airside_surface(surface: _t.Any, known: _t.Container[int]) -> _t.Any:
     """``surface`` cut to its AIRSIDE faces whose every vertex is ``known``
     (and the breaklines over known vertices alone): the part of the
@@ -315,6 +303,7 @@ def judge_read(icao: str, pm: _t.Any, law: _t.Any, airport: _t.Any, done: StageO
     import time
 
     from auto_patch_v2.pipeline.publication import publication
+    from auto_patch_v2.solve.design_stage import stage_two_levels
     out: dict[str, _t.Any] = {"icao": icao}
     if cache is not None:
         rep = cache.finish()
@@ -326,7 +315,7 @@ def judge_read(icao: str, pm: _t.Any, law: _t.Any, airport: _t.Any, done: StageO
     for ln in seat_lines(icao, seats):
         say(ln)
     t = time.perf_counter()
-    known = known_heights(done.levels, done.report)
+    known = stage_two_levels(done.levels, done.report, law)
     surf, z = _surface(pm, law, airport, known)
     air = airside_surface(surf, known)
     # the publication's z-free keys: those that read solved heights (crown

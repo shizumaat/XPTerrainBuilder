@@ -11,11 +11,15 @@ its code on it (#1901).  ``dsf_write`` re-exports both names.
 from __future__ import annotations
 
 import math
+import re
 import typing as _t
 
 from ..model.placement import CONVERTIBLE_KINDS, KIND_ON_GROUND
 
-__all__ = ["placement_rows", "duplicate_rows"]
+__all__ = ["ON_TERRAIN", "placement_rows", "duplicate_rows"]
+
+#: the converter's copy of a moving model with its path on X-Plane's terrain
+ON_TERRAIN = re.compile(r"_rt_[0-9a-f]{10}(?=\.obj$)")
 
 
 def placement_rows(lines: _t.Sequence[str]) -> list[tuple[int, int, list[str]]]:

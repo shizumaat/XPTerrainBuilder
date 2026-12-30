@@ -175,6 +175,7 @@ from ..airport import frame_entry as _fe
 from ..airport import obj8
 from ..classify import load_rules
 from ..classify.roles import Cell, Classification
+from ..geom import cut_lines as _cut_lines
 from ..law import Law
 from ..law.tables import role_side
 from ..model.airport import Airport
@@ -186,7 +187,6 @@ from . import basin_datum as _basin_datum
 from . import basin_floor_width as _floor_width
 from . import basin_level as _basin_level
 from . import basin_rim as _basin_rim
-from . import cut_lines as _cut_lines
 from .basin_geometry import (_floors, _floors_inside, _outer, _ramp_axis, _region_floor,
                              _renode, _rim, _snap_ring, shell_thickness_m)
 from .cell_knife import knife_cells

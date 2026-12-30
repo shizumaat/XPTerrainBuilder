@@ -9,7 +9,12 @@ THE FENCES (:func:`fence_lines`): every pack LINE facade
 wire fence, a low barrier or a solid wall standing on its zero
 (``line_solidity.ON_TOP``) — the scenery pack's fences only, never OSM
 (owner RULINGS 2026-11-13y (1): "Just use fences in the scenery pack, not
-OSM").
+OSM") -- and every RETAINING WALL of the pack (:func:`_walls`),
+along its upper face: "pavement on either side should be treated as different
+shapes and potentially different classes" (RULINGS 2026-10-20ax), and an
+aircraft crosses it no more than a fence.  MEASURED KBIL ``dsf:pol69``: the
+terminal's car yard, 1.4-1.9 m over the apron at ``KBIL_Wall_D1..7``'s foot,
+became apron through the wall and was held at the apron's level.
 
 A barrier INSIDE ONE PAGE the pack drew airside is no division (13y (1):
 "aprons may have concrete or other types of barriers, and I guess do
@@ -46,7 +51,9 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import split, unary_union
 from shapely.strtree import STRtree
 
+from ..airport.dem import on_survey
 from ..airport.line_solidity import ON_TOP, kind_of
+from ..airport.wall_sides import sides_on_ground
 from ..geom.valid_area import valid_area
 from ..law import Law
 from ..law.tables import role_side
@@ -59,7 +66,8 @@ __all__ = ["fence_lines", "fence_band", "born_airside_pages",
 
 
 def fence_lines(airport, rules: Rules) -> list[tuple[str, LineString]]:
-    """``(id, line)`` of every fence of ``airport`` (module doc), in the frame."""
+    """``(id, line)`` of every fence and retaining wall of ``airport`` (module doc),
+    in the frame."""
     out: list[tuple[str, LineString]] = []
     for el in tuple(getattr(airport, "edge_lines", ()) or ()):
         if getattr(el, "unit", None) is not None:
@@ -68,7 +76,21 @@ def fence_lines(airport, rules: Rules) -> list[tuple[str, LineString]]:
             continue
         pts = list(el.points) + ([el.points[0]] if el.closed else [])
         out.append((el.id, LineString(pts)))
+    out += [(w.resource, w.upper_face) for w in _walls(airport, rules) if w.upper_face is not None]
     return [(i, ln) for i, ln in out if ln.length > 0.0]
+
+
+def _walls(airport, rules: Rules) -> tuple:
+    """The walls of ``airport`` that hold ground: ``Airport.retaining_walls``, and where
+    the ground is read off the models, whose walls ``planar`` first reads against the map
+    of the cells (``Ground.stated``), those the survey alone says so of."""
+    ground = getattr(airport, "authored_ground", None)
+    walls = getattr(airport, "retaining_walls", ()) or ()
+    if walls or getattr(ground, "stated", True) or not ground.stood \
+            or getattr(airport, "dem", None) is None:
+        return tuple(walls)
+    return sides_on_ground(ground.stood, (), on_survey(airport).dem,
+                           float(rules.service.retaining_wall_level_m), 0.0)[0]
 
 
 def _unit(ax: float, ay: float, bx: float, by: float) -> tuple[float, float] | None:

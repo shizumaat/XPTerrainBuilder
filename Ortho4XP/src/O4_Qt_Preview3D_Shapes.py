@@ -194,11 +194,27 @@ class _Boxes:
         return None
 
 
-def assemble(doc: PE.PatchDoc, frame: LocalFrame | None = None) -> list[PreviewShape]:
-    """Every surface of the document with its holes, in way order."""
+def _meeting(doc: PE.PatchDoc, near: PE.Way) -> list[PE.Way]:
+    """The ways whose lat/lon box meets ``near``'s."""
+    def box(way):
+        at = [doc.nodes[r][1:3] for r in way.refs if r in doc.nodes]
+        lats, lons = zip(*at, strict=True) if at else ((), ())
+        return (min(lats), min(lons), max(lats), max(lons)) if at else None
+    mine = box(near)
+    return [] if mine is None else [
+        w for w in doc.ways if (b := box(w)) is not None
+        and b[0] <= mine[2] and b[2] >= mine[0] and b[1] <= mine[3] and b[3] >= mine[1]]
+
+
+def assemble(doc: PE.PatchDoc, frame: LocalFrame | None = None,
+             near: PE.Way | None = None) -> list[PreviewShape]:
+    """Every surface of the document with its holes, in way order; with
+    ``near``, only those whose box meets that way's.  Its own holes are
+    then whole: whatever holds a ring inside it meets its box."""
     frame = frame or LocalFrame.of(doc)
-    surfaces = _rings(doc, frame, [w for w in doc.ways if is_surface(w)])
-    gaps = _rings(doc, frame, [w for w in doc.ways if is_gap_ring(w)])
+    ways = doc.ways if near is None else _meeting(doc, near)
+    surfaces = _rings(doc, frame, [w for w in ways if is_surface(w)])
+    gaps = _rings(doc, frame, [w for w in ways if is_gap_ring(w)])
     boxes = _Boxes([r for _w, r in surfaces])
     holes: list[list[tuple[int, ...]]] = [[] for _ in surfaces]
     gap_rings: list[list[_Ring]] = [[] for _ in surfaces]

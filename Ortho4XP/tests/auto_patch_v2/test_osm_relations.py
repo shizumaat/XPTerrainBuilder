@@ -187,3 +187,19 @@ def test_the_law_default_is_yes_only():
     from auto_patch_v2.law import Law
     assert Law.for_airport("LEMD").tables.structures.tunnel.admitted_values \
         == ("yes",)
+
+
+# ── one number, one way ──────────────────────────────────────────────────
+
+def test_a_ways_number_is_its_own_among_the_feeds_of_all_the_tiles():
+    """KPHX: every file counts its ways from -1 on, so one number stood for a road
+    of each tile and of each feed."""
+    ids = ("+33-113:-371", "+33-112:-371", "+33-113:-370", "+33-113:-2#0", "+33-112:-2#0",
+           "-05+007:-371")
+    got = [O.way_id(w, f) for w in ids for f in O.FEEDS]
+    assert len(set(got)) == len(got)
+    assert got == [O.way_id(w, f) for w in ids for f in O.FEEDS]
+    assert str(O.way_id("+33-113:-371", "big_roads")).startswith("-371")
+    # OpenStreetMap's own number, and a file read without a tile, stay as they are
+    assert O.way_id("+33-113:4711", "big_roads") == 4711
+    assert O.way_id("-9", "big_roads") == -9

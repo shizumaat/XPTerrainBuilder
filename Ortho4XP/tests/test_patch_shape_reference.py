@@ -23,7 +23,8 @@ def test_every_fixture_case_formats_exactly(case):
     i = case["input"]
     text = REFERENCE.shape_reference_text(
         i["tile"], i["icao"], i["patch_file"], i["engine_version"], i["way_id"], i["tags"],
-        i["closed"], i["area_m2"], [tuple(v) for v in i["vertices"]])
+        i["closed"], i["area_m2"], [tuple(v) for v in i["vertices"]],
+        i.get("holes", 0))
     assert text == case["expected"]
 
 

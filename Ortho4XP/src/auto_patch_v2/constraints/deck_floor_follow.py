@@ -11,14 +11,17 @@ each generated deck of the full map reads that answer ONCE:
   stage-1 levels along the ring's four edges (``geom/coons_patch``), exact
   on each edge, so both ends are flush by construction at any slope;
 * every full-map AIRSIDE vertex on or inside the ring the coordinate join
-  left without a stage-1 level is FIXED at that patch (``stage2_fixed``),
-  and every vertex the join fixed there that the full map does not carry
-  as airside (the deck's ground, the bank's crest under the ring's sides)
-  is stage 2's to solve (``stage2_free``): the carve never moves airside;
+  left without a stage-1 level is FIXED at stage 1's surface there, else at
+  that patch (``stage2_fixed``), and every vertex the join fixed there that
+  the full map does not carry as airside (the deck's ground, the bank's crest
+  under the ring's sides) is stage 2's to solve (``stage2_free``): the carve never moves airside;
 * its FLOOR pins (``constraints/edge_floor.DECK_FLOOR``) drop to the
   deeper of the planar floor (the lidar road) and the deck's underside
   less the road's clearance: ``patch low - floor_min_m`` (the slab plus
   ``structure_approach.design_clearance_m``), never higher (19s (2)).
+
+Its crest and its cut are ``Pin``s: a vertex a higher level stands at (the
+author's, a threshold's) keeps that (``law.tables.standing_levels``).
 
 The patches go to the object stage (``pipeline/generated_publication``)
 through the design report (``reach_seed["generated_tops"]``).  A pack
@@ -29,14 +32,23 @@ airport.
 from __future__ import annotations
 
 import dataclasses as _dc
+import math
 import typing as _t
 
 from ..geom.coons_patch import CoonsPatch, edge_profiles
 from ..geom.deck_frame import deck_frame as _deck_frame
 from ..geom.exact import hypot
+from ..model.constraints import Pin, Source
+from ..model.planar import stood
+from ..model.structures import AUTHORED_LEVEL
+from ..model.structures import BRIDGE_GEN as GEN
 from .edge_floor import DECK_FLOOR
 
 __all__ = ["floor_follow_rewrite"]
+
+#: the heads of a bridge's own levels (``[design] level_ranks``)
+CREST_RULING = "deck.crest = the deck's end (RULINGS 2026-11-19s)"
+CUT_RULING = "deck.cut (RULINGS 2026-11-19s)"
 
 #: the cut's own floor and ramp roles (``emit/graded.FLOOR_ROLES``'s
 #: tunnel members; ``constraints/edge_deck._FLOOR_ROLES`` reads the ramp)
@@ -56,9 +68,6 @@ class _StageTwo:
     fixed: dict = _dc.field(default_factory=dict)
     free: frozenset = frozenset()
     tops: dict = _dc.field(default_factory=dict)
-    #: the stage-2 problem without the cut and the airside to hold at its
-    #: answer (``solve/stage_shadow``)
-    shadow: dict = _dc.field(default_factory=dict)
 
     def stage_two(self, rep: _t.Mapping) -> dict:
         """The keys the caller's rewrite report takes: this report, and the
@@ -72,9 +81,6 @@ class _StageTwo:
             out["stage2_free"] = frozenset(rep.get("stage2_free") or ()) | self.free
         if self.tops:
             out["generated_tops"] = dict(self.tops)
-        if self.shadow:
-            out["stage2_shadow"] = {**self.shadow, "free": frozenset(
-                rep.get("stage2_free") or ()) | frozenset(self.shadow.get("free") or ())}
         return out
 
 
@@ -99,6 +105,13 @@ def _patch(db, stage1, pm, levels) -> "tuple[CoonsPatch | None, int]":
     fr = _deck_frame(db)
     if fr is None:
         return None, 0
+    if db.datum:
+        # an author's: his ends, moved with the structure they are of
+        z, who = db.datum
+        a, b = (stood(pm, z, who) + top
+                for top in (db.top_a, db.top_b))
+        ends = ((0.0, a), (1.0, b))
+        return CoonsPatch(*fr, ((0.0, a), (1.0, a)), ((0.0, b), (1.0, b)), ends, ends), 0
     ring = deck_polygon(db)
     solved = getattr(stage1, "solved", None) if stage1 is not None else None
     smp = _samples(stage1.pm, solved, ring) if solved else []
@@ -109,7 +122,7 @@ def _patch(db, stage1, pm, levels) -> "tuple[CoonsPatch | None, int]":
         # o4gen_6494eed8 at the class width x 2: five samples over its 76 m
         # end, the top 0.9 m under the pavement past it); the full map's
         # airside the coordinate join missed takes the same surface
-        # (:func:`_zone_pins`)
+        # (``solve/design``, the lock)
         smp += _edge_tin(stage1, ring, fr)
     got = edge_profiles(*fr, smp, tol=_ON_RING_M) if smp else None
     if got is None:
@@ -145,24 +158,23 @@ def _edge_points(o, u, w, step: float) -> list[tuple[float, float]]:
 
 
 def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, law=None,
-                         roads: _t.Sequence[_t.Mapping] = ()) -> tuple[_t.Any, _StageTwo]:
+                         roads: _t.Sequence[_t.Mapping] = (), dem=None
+                         ) -> tuple[_t.Any, _StageTwo]:
     """``(cs with the generated decks' floor pins moved, _StageTwo)``
     (module doc).  ``levels``: stage 1's levels on the full map's ids;
     ``stage1``: the stage-1 problem (``pipeline/stage_one_map.StageOne``,
     duck-typed: ``.pm`` and ``.solved``), ``law`` for the airside set;
     ``roads``: the generated road bridges (``Airport.road_bridges``), whose
-    decks over a deck's cut land at its ends (``deck_carve``)."""
+    decks over a deck's cut land at its ends (``deck_carve``); ``dem``: the survey."""
     from shapely.geometry import Point
     from shapely.prepared import prep
 
     from ..geom.walled_trench import deck_polygon
-    from ..model.structures import is_generated
+    from ..model.structures import is_carved
     rep: dict = {"decks": 0, "pins": 0, "max_drop_m": 0.0, "fixed": 0, "freed": 0,
                  "floor": {}, "top_low": {}, "ring_off": {}, "samples": {}}
-    decks = [d for d in getattr(pm, "decks", ()) or () if is_generated(d)]
-    from ..model.deck_withheld import withheld
-    held = list(withheld())          # the no-bridge arm's (``deck_airside``)
-    if not decks and not held:
+    decks = [d for d in getattr(pm, "decks", ()) or () if is_carved(d)]
+    if not decks:
         return cs, _StageTwo(rep)
     from ..model.platform import stage_air_vertices
     air = stage_air_vertices(pm, law) if law is not None else set()
@@ -171,7 +183,14 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
     low = set(_CUT_ROLES) | (set(family(law, "road_cross_section").roles)
                              if law is not None else set())
     fixed: dict[int, float] = {}
-    free: set[int] = set()
+    missed: list[int] = []
+    # stage 1 ran without the bridges: ground beside one it carried as the pavement
+    # over it, and the full map does not, is under it (MEASURED KPHX: a road held at
+    # taxiway R's level 5 m over its ground)
+    over = {stage1.pm.vertices[v].xy for v in stage_air_vertices(stage1.pm, law)} \
+        if stage1 is not None and law is not None else set()
+    free = {v for v in levels if v not in air and pm.vertices[v].xy in over}
+    crest: dict[int, float] = {}
     tops: dict[str, dict] = {}
     patches: dict[str, CoonsPatch] = {}
     target: dict[str, float] = {}
@@ -183,7 +202,7 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
         tops[d.object_id] = {"o": list(patch.o), "u": list(patch.u), "w": list(patch.w),
                              **patch.as_record()}
         patches[d.object_id] = patch
-        target[d.object_id] = patch.low() - float(d.floor_min_m)
+        target[d.object_id] = patch.low() - float(d.floor_min_m or d.depth_m)
         rep["top_low"][d.object_id] = round(patch.low(), 3)
         rep["samples"][d.object_id] = [len(patch.a), len(patch.b), len(patch.s0), len(patch.s1)]
         near = prep(deck_polygon(d).buffer(_ON_RING_M))
@@ -192,106 +211,80 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
             if not near.contains(Point(vx.xy)):
                 continue
             roles = {pm.faces[f].role for f in vx.incident_faces}
-            if low & roles:
-                continue                # a road's or the cut's own vertex: stage 2's
             s_, _t = patch.st(*vx.xy)
             on_end = min(abs(s_), abs(s_ - 1.0)) * lu <= _ON_RING_M
+            if low & roles and not (d.datum and on_end):
+                continue                # a road's or the cut's own vertex: stage 2's
             if v in air and v in levels:
                 # the join's own level against the patch: the deck's flushness
                 off = abs(float(levels[v]) - patch.z(*vx.xy))
                 rep["ring_off"][d.object_id] = round(max(off, rep["ring_off"].get(
                     d.object_id, 0.0)), 3)
-            if (v in air and v not in levels) or (on_end and v not in air):
-                # the airside the join missed, and the abutment's crest under
-                # each end: the deck's level (flush by construction)
+            if v not in air:
+                if on_end:              # the abutment's crest under each end
+                    crest[v] = round(patch.z(*vx.xy), 6)
+                if on_end or v in levels:
+                    free.add(v)
+            elif v not in levels:       # the airside the join missed: flush
                 fixed[v] = round(patch.z(*vx.xy), 6)
-            elif v in levels and v not in air:
-                free.add(v)
-    _zone_pins(pm, (*decks, *held), stage1, law, air, levels, low, fixed)
+                missed.append(v)
+    if missed and getattr(stage1, "solved", None):
+        # ... on stage 1's own surface where it has one (``solve/design``, the
+        # lock): a deck takes the airside's level, it never sets one (MEASURED
+        # KDFW: a taxiway's edge beside an author's deck, 1 m up to its top)
+        from ..geom.triangulate import stage_surface
+        on = stage_surface(stage1, [pm.vertices[v].xy for v in missed])
+        fixed.update((v, float(h)) for v, h in zip(missed, on, strict=True) if h == h)
     # owner 2026-11-19T23:07Z: the cut is the deck's -- its floor, banks,
     # abutment embankments and ramps back to the terrain, levelled from the
     # top just read (``constraints/deck_carve``); never an airside vertex
-    from .deck_carve import carve_levels
-    cut, rep["carve"] = carve_levels(pm, decks, patches, air, levels, fixed, law, roads) \
-        if law is not None else ({}, {})
-    # the same problem without the cut: its answer holds the stage-2 airside
-    shadow = {"pins": cs.pins, "flats": cs.flats, "fixed": dict(fixed),
-              "free": frozenset(free), "hold": _stage_two_airside(pm, law)} if cut else {}
-    fixed.update(cut)
-    free.difference_update(cut)
-    rep["fixed"], rep["freed"] = len(fixed), len(free)
+    #
+    # A bridge's levels are LEVELS, stated with their source: which of them stand is
+    # the order's to say (``law.tables.standing_levels``)
+    cut, pins, crests = {}, [], []
+    if law is not None:
+        from ..law.tables import snap_margin_m, standing_levels
+        from .deck_carve import carve_levels, in_slab
+        at, tier = standing_levels(law, cs.pins), law.tables.emit.design.level_tiers.index("cut")
+        cut, rep["carve"] = carve_levels(
+            pm, decks, patches, air, levels, {**fixed, **crest}, law, roads,
+            {v for v, (k, _z) in at.items() if k < tier} - air, dem)
+        crests = [Pin(v, z, Source(GEN, CREST_RULING, ())) for v, z in crest.items()]
+        pins = [Pin(v, z, Source(GEN, CUT_RULING, ())) for v, z in cut.items() if v not in crest]
+    ground = getattr(pm, "authored_ground", None)
+    if ground is not None and cut:
+        # ... and his ground under a face that is not his states his level too,
+        # but on the road under a bridge what is up in the bridge
+        his, xy = Source(GEN, AUTHORED_LEVEL, ()), [pm.vertices[v].xy for v in cut]
+        lies = [math.nan if h is None else stood(pm, *h)
+                for h in ground.standing(xy, snap_margin_m(law))]
+        pins += [Pin(v, round(z, 4), his) for v, z, up in zip(
+            cut, lies, in_slab(pm, decks, patches, law)(xy, lies), strict=True) if z == z and not (
+                up and low & {pm.faces[f].role for f in pm.vertices[v].incident_faces})]
+    pins = [*crests, *pins]
+    free.update(cut)
+    rep["fixed"], rep["freed"], rep["levels"] = len(fixed), len(free), len(pins)
     cs2 = _floor_pins(pm, cs, target, rep)
+    if pins:
+        cs2 = _dc.replace(cs2, pins=(*cs2.pins, *pins))
     if cut:
-        # a pin outranks a stage-2 constant (``solve/rows._reduce``): the
-        # pins of a cut the deck took over (its tunnels' floors and mouths)
-        # leave with it
-        kept = tuple(p for p in cs2.pins if p.v not in cut)
+        # the depth a bore asked under its cap leaves with the cut the deck took
+        # over: it would hang the cap from the deck's floor instead (one floor
+        # per road: the deck's)
+        bores = {tn.id for tn in getattr(pm, "structures", ()) or ()
+                 if (rep["carve"].get(getattr(tn, "deck_bridge", "")) or {}).get("floor")
+                 is not None}
+        linears = tuple(r for r in cs2.linears if not (
+            r.source.ruling == DECK_FLOOR and r.source.inputs and r.source.inputs[0] in bores))
         # ... and so does a flat group's (a floor held level with vertices
         # the deck did not take: its pin would reach them through the group)
         flats = tuple(f2 for f2 in (_dc.replace(f, group=tuple(v for v in f.group
                                                                if v not in cut))
                                     for f in cs2.flats) if len(f2.group) >= 2)
-        rep["carve"]["_vertices"]["pins_dropped"] = len(cs2.pins) - len(kept)
         rep["carve"]["_vertices"]["flats_left"] = sum(
             1 for f in cs2.flats if set(f.group) & set(cut))
-        cs2 = _dc.replace(cs2, pins=kept, flats=flats)
-    return cs2, _StageTwo(rep, fixed, frozenset(free), tops, shadow)
-
-
-def _stage_two_airside(pm, law) -> frozenset:
-    """The AIRSIDE-CLASS vertices: every vertex of a face whose role is
-    stage 1's (``law.tables.airside_stage_roles``), a road's weld to the
-    pavement among them.  Those stage 2 solves -- a plateau's or a lower
-    level's pavement, a vertex the full map minted, a stage-1 level a
-    rewrite hands stage 2 (``stage2_free``) -- are held
-    (``solve/stage_shadow``); the rest are stage-2 constants already, the
-    cut's own among them."""
-    from ..law.tables import airside_stage_roles
-    roles = set(airside_stage_roles(law))
-    out: set[int] = set()
-    for f in pm.faces.values():
-        if f.role in roles:
-            for ring in (f.ring, *f.holes):
-                out.update(pm.ring_vertices(ring))
-    return frozenset(out)
-
-
-def _zone_pins(pm, decks, stage1, law, air, levels, low, fixed: dict) -> None:
-    """Every full-map AIRSIDE vertex the coordinate join left without a
-    stage-1 level within a deck's ZONE -- its ring and the pavement its
-    cut opens (``approach``), grown by the road's ramp at its grade cap
-    (``floor_min_m / [tunnel] ramp_max_grade``: as far as the carve can
-    reach) -- takes stage 1's surface there (:func:`_tin`), unless the deck
-    already fixed it: the carve's rows never move airside (19s (1); the
-    no-bridge arm pins the same vertices, ``deck_airside.no_bridge_arm``).
-    Never a road's or the cut's own vertex (``low``)."""
-    from shapely.geometry import Point, Polygon
-    from shapely.ops import unary_union
-    from shapely.prepared import prep
-
-    from ..geom.walled_trench import deck_polygon
-    cap = float(law.tables.structures.tunnel.ramp_max_grade) if law is not None else 0.0
-    parts = []
-    for d in decks:
-        reach = float(d.floor_min_m) / cap if cap > 0.0 else 0.0
-        polys = [deck_polygon(d)] + [Polygon(q) for q in getattr(d, "approach", ()) or ()
-                                     if len(q) >= 3]
-        parts.append(unary_union([p if p.is_valid else p.buffer(0.0) for p in polys])
-                     .buffer(reach))
-    if not parts:
-        return
-    zone = prep(unary_union(parts))
-    tin = _tin(stage1, zone)
-    if tin is None:
-        return
-    for v, vx in pm.vertices.items():
-        if v not in air or v in levels or v in fixed or not zone.contains(Point(vx.xy)):
-            continue
-        if low & {pm.faces[f].role for f in vx.incident_faces}:
-            continue
-        z = tin(vx.xy)
-        if z is not None:
-            fixed[v] = round(z, 6)
+        cs2 = _dc.replace(cs2, flats=flats, linears=linears)
+    return cs2, _StageTwo(rep, fixed, frozenset(free), tops)
 
 
 def _tin(stage1, opened) -> "_t.Callable | None":

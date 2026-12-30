@@ -63,3 +63,19 @@ def test_the_cli_reports_a_missing_arm(tmp_path, capsys):
     rc = srd.main(["--base", str(tmp_path / "base"), "--branch",
                    str(tmp_path / "br"), "--icao", "OTHH"])
     assert rc == 1 and "MISSING" in capsys.readouterr().out
+
+
+def test_two_captures_of_one_ground_and_another_map_differ():
+    """KPHX 2026-12-25: the loaded ground was the same to the bit and the map cut
+    from it was not."""
+    import numpy as np
+    ground, faces = {"pads": np.arange(4.0)}, {1: (0.0, 1.0), 2: (1.0, 2.0)}
+    base = srd.map_parts({"loaded ground": ground, "faces": faces, "decks": ()})
+    same = srd.map_parts({"loaded ground": dict(ground), "faces": dict(faces), "decks": ()})
+    v = srd.compare_captures(base, same)
+    assert v["identical"] and set(v["keys"]) == {"loaded ground", "faces"}
+    moved = srd.map_parts({"loaded ground": ground, "faces": {**faces, 2: (1.0, 2.001)},
+                           "decks": ()})
+    v = srd.compare_captures(base, moved)
+    assert not v["identical"] and v["keys"]["loaded ground"]["identical"]
+    assert v["keys"]["faces"] == {"base": 2, "branch": 2, "identical": False}

@@ -142,6 +142,11 @@ def _group_key(body: dict, idx: int, mem: dict, gid: dict) -> str:
                                     for q in byc.get(int(c), ()))
         if votes and votes.most_common(1)[0][0] >= 0:
             return f"g{votes.most_common(1)[0][0]}"
+    # no group holds most of it (panes no plan part names): the group the writer
+    # names (``group_write``: "G4 <why> g<gid> at <z>") -- a unit is many groups
+    tag = str(body.get("anchor_reason") or "").split()
+    if len(tag) > 2 and tag[0] == "G4" and re.fullmatch(r"g\d+", tag[2]):
+        return tag[2]
     return uid
 
 

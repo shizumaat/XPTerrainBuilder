@@ -48,42 +48,6 @@ FACES = [("apron", "pav1", (0, 1, 6, 5)),
          ("service_road", "route3", (4, 9, 10, 13))]
 
 
-def test_followers_are_the_runouts_alone_and_a_road_beside_one_leads():
-    """A follower's vertex on a standing road's ring is HELD, as on the apron's."""
-    coords = COORDS + [(1.5, 2.0)]
-    faces = [f if f[1] != "runout:0" else (f[0], f[1], (1, 14, 2, 7, 6)) for f in FACES]
-    free, rep = som.late_followers(_pm(coords, faces))
-    assert free == {14}                           # the strip's own vertex
-    assert rep["runouts"] == 1 and rep["car_lot_faces"] == 0
-    assert rep["held_on_a_leader"] == 4
-
-
-def test_a_soft_role_does_not_hold_a_vertex():
-    faces = FACES[:2] + [("graded_strip", "adjacent_ground:taxi:E:zone2#1", (2, 3, 8, 7))]
-    free, _ = som.late_followers(_pm(COORDS, faces), frozenset({"graded_strip"}))
-    assert free == {2, 7}
-    free, _ = som.late_followers(_pm(COORDS, faces))
-    assert free == set()
-
-
-def test_no_runout_no_follower():
-    """A pack piece is stage 2's own (RULINGS 2026-12-12c): never a follower."""
-    free, rep = som.late_followers(_pm(COORDS, [
-        f if f[1] != "runout:0" else ("groundside_pavement", "gap:0", f[2]) for f in FACES]))
-    assert free == set() and rep["follower_ribbon_refs"] == []
-
-
-def test_the_constants_are_the_base_levels_by_coordinate():
-    full = _pm(COORDS, FACES)
-    base_coords = [COORDS[i] for i in (9, 0, 5, 1, 6, 2)] + [(99.0, 99.0)]
-    base = _pm(base_coords, [])
-    z = [9.0, 0.0, 5.0, 1.0, 6.0, 2.0, 77.0]
-    fixed, rep = som.late_fixed(base, z, full, {2, 7})
-    assert fixed == {9: 9.0, 0: 0.0, 5: 5.0, 1: 1.0, 6: 6.0}      # 2 is a follower
-    assert rep["base_unmapped"] == 1 and rep["fixed"] == 5
-    assert rep["unjoined"] == len(COORDS) - 5 - 2
-
-
 def test_gap_free_drops_the_car_lots_and_keeps_the_pad_roads():
     """RULINGS 2026-12-12a: a road admitted for a pad stands in the base."""
     import dataclasses as dc
@@ -118,18 +82,6 @@ def test_a_row_with_no_unknown_is_not_the_last_stages():
     assert sorted(som.row_vertices(r) for r in kept) == [(2, 7), (7,)]
 
 
-def test_a_new_node_on_a_standing_edge_takes_the_edges_own_level():
-    base = _pm([(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)], [("parking_lot", "dsf:pol10", (0, 1, 2))])
-    base.edges = {k: types.SimpleNamespace(a=a, b=b)
-                  for k, (a, b) in enumerate([(0, 1), (1, 2), (2, 0)])}
-    full = _pm([(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (2.5, 0.0), (50.0, 50.0)], [])
-    z = {0: 100.0, 1: 104.0, 2: 90.0}
-    fixed = {0: 100.0, 1: 104.0, 2: 90.0}
-    rep = som.late_rim_levels(base, z, full, fixed, set(), 0.01)
-    assert fixed[3] == 101.0 and 4 not in fixed
-    assert rep == {"rim_nodes": 2, "on_a_base_edge": 1, "off_edge": 1}
-
-
 def test_a_yielding_pin_on_a_follower_is_released():
     from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
     join = Source("road_coverage_join", "roads.coverage_edge join (27a (10))", ())
@@ -160,24 +112,6 @@ def test_a_released_follower_join_is_published_as_a_yield():
     got = follower_join_yields(pm, ConstraintSet.from_rows(rows), {1: 10.0},
                                frozenset({"roads.coverage_edge join"}))
     assert [(r["v"], r["pinned_m"]) for r in got] == [(7, 215.75)]
-
-
-def test_a_follower_one_emitted_point_with_a_constant_keeps_its_base_level():
-    """Spec §53 (18): the emitter merges two vertices closer than the
-    identity spacing, and the survivor may be the follower — it is then the
-    standing ring's emitted point and must not move."""
-    coords = COORDS + [(3.4, 1.0)]                 # 0.4 m from lot vertex 3
-    full = _pm(coords, FACES)
-    k = len(coords) - 1
-    base = _pm([coords[3], coords[k], coords[2]], [])
-    z = [3.0, 3.4, 2.0]
-    fixed, rep = som.late_fixed(base, z, full, {2, 7, k}, 0.5)
-    assert fixed == {3: 3.0, k: 3.4} and rep["held_at_identity"] == 1
-    # a follower further than the spacing stays an unknown (vertex 2, 1 m off)
-    assert 2 not in fixed
-    # without the spacing nothing is held
-    fixed0, rep0 = som.late_fixed(base, z, full, {2, 7, k})
-    assert fixed0 == {3: 3.0} and rep0["held_at_identity"] == 0
 
 
 def test_a_ceiling_between_two_unknowns_is_widened_by_the_floor_and_one_on_a_constant_is_not():

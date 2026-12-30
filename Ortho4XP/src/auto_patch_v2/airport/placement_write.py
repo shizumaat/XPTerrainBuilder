@@ -52,6 +52,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import json
 import os
+import re
 import typing as _t
 
 from ..model.placement import (CUT_MARK, PLAN_FILENAME, PlacementPlan,
@@ -733,6 +734,9 @@ def seat_riders(dump: _t.Any, jetway_strips: _t.Sequence, pads: _t.Sequence,
 #: definition and cannot import this module.
 
 
+_DIGEST_NAME = re.compile(r"__b\d+_[0-9a-f]{8}\.obj$")
+
+
 def write_files(pack_root: str, files: _t.Sequence, *,
                 allow_live_install: bool = False) -> tuple[str, ...]:
     """Write the cut OBJ8s into the pack under their new names.
@@ -754,7 +758,9 @@ def write_files(pack_root: str, files: _t.Sequence, *,
         if os.path.isfile(path):
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 head = fh.read(4096)
-            if CUT_MARK not in head:
+            # (1.0.643 to 1.0.647 wrote the bent paths of moving models without the
+            # mark; their name ends in the digest of the very change this file makes)
+            if CUT_MARK not in head and not _DIGEST_NAME.search(rel):
                 raise ValueError(
                     f"REFUSING to overwrite an authored object with a cut body: "
                     f"{rel!r} (the split names are new names only, §4.5)")
@@ -918,7 +924,8 @@ def apply_routed(plan: PlacementPlan, files: _t.Sequence, tool: str, *,
                  omit: _t.Sequence = (), plan_key: str = "",
                  seats: _t.Mapping | None = None,
                  gen_recipe: _t.Mapping | None = None,
-                 guest_ground: "_t.Callable[[_route.Tile], str] | None" = None
+                 guest_ground: "_t.Callable[[_route.Tile], str] | None" = None,
+                 ground: "_t.Callable | None" = None
                  ) -> PlacementWriteResult:
     """THE PLACEMENT WRITE, in the one lawful order (module doc, steps
     0-5), over this tile's DSF and every neighbour DSF of the pack that
@@ -931,6 +938,7 @@ def apply_routed(plan: PlacementPlan, files: _t.Sequence, tool: str, *,
     ``guest_ground(tile)``: the ground mark the guest bodies standing on
     ``tile`` were seated on (#2129, ``tile_route.neighbour_ground``), kept
     in their record row.
+    ``ground``: opens this tile's mesh (``write_pack(ground=)``).
 
     Under the pack's write lock (``pack_lock``, B3), and ALL OR NOTHING:
 
@@ -966,7 +974,7 @@ def apply_routed(plan: PlacementPlan, files: _t.Sequence, tool: str, *,
                           work_dir=work_dir, refresh_dump=refresh_dump,
                           engine_version=engine_version,
                           law_digest=law_digest, plan_key=plan_key,
-                          gen_recipe=gen_recipe)
+                          gen_recipe=gen_recipe, ground=ground)
 
 
 def _writable(plan: PlacementPlan, files: _t.Sequence
@@ -1022,7 +1030,8 @@ def _write_all(writes: _t.Sequence[_Write], tool: str, *, patch_dir: str,
                allow_live_install: bool, work_dir: str | None,
                refresh_dump: _t.Callable[[str], str | None] | None,
                engine_version: str, law_digest: str,
-               plan_key: str, gen_recipe: _t.Mapping | None = None
+               plan_key: str, gen_recipe: _t.Mapping | None = None,
+               ground: "_t.Callable | None" = None
                ) -> PlacementWriteResult:
     """:func:`apply_routed`'s writes: ``writes[0]`` is this tile's DSF,
     the rest its guests in neighbour DSFs (none for :func:`apply_plan`)."""
@@ -1060,7 +1069,8 @@ def _write_all(writes: _t.Sequence[_Write], tool: str, *, patch_dir: str,
                                law_digest=law_digest,
                                body_files=_bodies_of(w, written), omit=w.omit,
                                seats=w.seats, mend=False,
-                               gen_recipe=gen_recipe if w is own else None)
+                               gen_recipe=gen_recipe if w is own else None,
+                               ground=ground if w is own else None)
                 for w in writes]
     dsf = dsfs[0]
     plan = own.plan

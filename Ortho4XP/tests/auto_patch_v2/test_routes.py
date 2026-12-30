@@ -486,7 +486,11 @@ def test_apron_beside_the_taxiway_attaches_by_the_hop_never_its_perimeter(arc, l
     lane_ids = [u for u in route_path(g, _vid(pm, 0.0, 22.5), end)[2] if not g.is_foot(u)]
     lane = [pm.vertices[u].xy for u in lane_ids]
     snap = law.tables.emit.identity.min_distinct_spacing_m
-    for v in apron - {end}:
+    # (inside the curve the straight line from the apron's corner to the lane runs
+    # over the grass, 1 m beside the apron's edge: no hop)
+    corner = _vid(pm, 250.0, 500.0)
+    assert route_path(g, corner, end) is None and corner not in band
+    for v in apron - {end, corner}:
         dd, bb, pth = route_path(g, v, end)
         # the hop (06p (2)): the perpendicular distance at the apron cap to
         # the FOOT on the lane, then the lane itself from the foot to the
@@ -519,6 +523,23 @@ def test_apron_beside_the_taxiway_attaches_by_the_hop_never_its_perimeter(arc, l
     assert {r.v for r in rows} == set(band) and all(r.lo <= r.hi for r in rows)
     pairs = no_step.no_step_edges(pm, law, airport)
     assert pairs and all(0 < dd <= law.tables.emit.no_step.window_m + 1e-9 for *_x, dd in pairs)
+
+
+def test_a_hop_that_leaves_the_pavement_is_none(between, law):
+    """KDFW, 32.88445,-97.04178: one pavement holds a taxiway and, across the
+    grass, the road 4.4 m under it that passes below the taxiway's bridge; the
+    hop from the one to the other's line held them within 1 m."""
+    airport, _pm = between
+    legs = ((-350.0, 190.0), (350.0, 190.0), (350.0, 400.0), (310.0, 400.0), (310.0, 230.0),
+            (-310.0, 230.0), (-310.0, 400.0), (-350.0, 400.0))
+    cells = (Cell(0, "runway", "09/27", _rect(-600, -22.5, 600, 22.5), (), 3, "D",
+                  "airside", "runway", {}),
+             Cell(1, "apron", "U", legs, (), None, None, "airside", "apron", {}))
+    cuts = (CutLine("taxi_centerline", "leg", ((-330.0, 190.0), (-330.0, 400.0))),)
+    pm, _stats = build(airport, Classification(cells, cuts, {}, ()), law)
+    g = build_routes(pm, law, airport)
+    far, base = _vid(pm, 310.0, 400.0), _vid(pm, 350.0, 190.0)
+    assert far not in g.nodes and base in g.nodes and g.stats["off_pavement"] > 0
 
 
 def test_apron_crossed_by_no_centreline_has_no_perimeter_route(between, law):

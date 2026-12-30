@@ -38,16 +38,17 @@ from ..law import Law
 from ..law.reference_code import runway_status
 from ..law.tables import (authority_rank, chord_cap_m, input_quantum_m, is_rigid_role,
                           role_side, snap_margin_m)
+from ..airport.road_ways import low_roads
 from ..airport.wall_sides import band_setbacks
 from ..model.airport import Airport
 from ..model.registries import Registries
-from ..model.wall_reach import is_wall_fill_ref
+from ..model.wall_reach import is_wall_slope_ref
 from .chords import abeam_stations, densify, densify_within, ring_lines, stations
 from .lidar_road import survey_road_trenches
 from .mouth_strip import mouth_strips
 from .end_barriers import end_barriers
 from .road_yield import road_carriageways, rsa_carriageways
-from .seam_carry import carries, centre_lines, graticule_xy
+from .seam_carry import carries, centre_lines, graticule_xy, held_ways, joined_ways
 from .terrain_edge import EdgeReport, road_edges
 from .upper_level import off_floor, past_wall
 from .pad_cut import (_drop_rim_midpoints, _renode_counts, _SHARED_TIE_DP,
@@ -70,7 +71,7 @@ from .ground_chords import near_any, road_ground_densifier
 from ..model.planar import (RUNWAY_ZONE_PREFIX, ROAD_ROLES, is_agp_ground_ref,
                             is_collar_ref, is_pit_bank_ref,
                             is_stack_apron_ref, is_stack_ground_ref)
-from ..model.structures import authored_floor_of
+from ..model.structures import on_pack_ground
 from ..airport.old_dem_fill import fill_model_of
 
 __all__ = ["Region", "SourceLine", "Arrangement", "build_arrangement", "seam_bands",
@@ -316,6 +317,59 @@ def _yards_with_a_level(cells: tuple, reg: Registries, counts: dict) -> tuple:
     return tuple(c for c in cells if str(c.ref) not in gone)
 
 
+def ring_reader(airport, law, cells: _t.Sequence, standing: _t.Sequence[Region],
+                back: tuple = (None, 0.0),
+                ) -> "_t.Callable[[_t.Sequence[Region]], list[LineString]]":
+    """THE RINGS THE ARRANGEMENT READS: ``regions -> their closed rings`` as
+    lines, a vertex wherever a rule of the ring asks one.  ``cells`` are the
+    cells the regions come from, ``standing`` the regions a road may leave
+    (the airside, the pads), ``back`` a hung tunnel mouth's back and its step
+    (RULINGS 2026-11-30h)."""
+    back_zone, back_step = back
+    # #1971 v2 §3.4: a road's ribbon carries a vertex every sample step
+    # where it comes off a deck stack's end (``planar/stack_ground``)
+    end_zone, end_step = deck_end_road_zone(airport, law)
+    # #2070: a road's ring chord follows its ground (``planar/ground_chords``),
+    # never on the designed ramp it leaves an airside contact on; a
+    # structure's deck or ramp states its own level, never the ground's
+    from ..law.tables import contact_roles
+    _contact = contact_roles(law)
+    ground = road_ground_densifier(airport, law, [
+        r.polygon for r in standing if r.role in _contact])
+    stated = {c.ref for c in cells if c.kind == "structure"
+              or (c.evidence or {}).get("pavement_deck")}
+    # #1918 R3/R4-1: a PAD ROAD's kerb vertex gains its OPPOSITE — a station
+    # at its foot on the facing chord (``chords.abeam_stations``), never on
+    # or by a contact or rigid rim; the stage-1, base and gap maps hold none
+    pad_refs = {c.ref for c in cells if is_pad_road_cell(c)}
+    _keep_off = near_any([r.polygon for r in standing
+                          if r.role in _contact or is_rigid_role(law, r.role)],
+                         float(snap_margin_m(law))) if pad_refs else None
+    _abeam = (float(law.tables.emit.road_contact.pair_lateral_m),
+              float(law.tables.emit.identity.min_distinct_spacing_m))
+
+    def read(rs) -> list[LineString]:
+        out: list[LineString] = []
+        for r in rs:
+            cap = chord_cap_m(law, r.role)
+            for ring in ring_lines(tuple(r.polygon.exterior.coords)[:-1],
+                                   [tuple(h.coords)[:-1] for h in r.polygon.interiors],
+                                   cap):
+                if ground is not None and r.role in ROAD_ROLES and r.ref not in stated:
+                    ring = ground(ring)
+                if end_zone is not None and r.role in ROAD_ROLES:
+                    ring = densify_within(ring, end_zone, end_step)
+                if back_zone is not None and (r.role in ROAD_ROLES or r.source == "zone"):
+                    ring = densify_within(ring, back_zone, back_step)
+                if r.ref in pad_refs and r.role in ROAD_ROLES and r.ref not in stated:
+                    ring = abeam_stations(ring, *_abeam, face=r.polygon,
+                                          keep_off=_keep_off)
+                if len(ring) >= 2:
+                    out.append(LineString(ring))
+        return out
+    return read
+
+
 def build_arrangement(airport: Airport, classification: Classification,
                       law: Law, grid_m: float | None = None, *,
                       level_b: float | None = None,
@@ -401,7 +455,9 @@ def build_arrangement(airport: Airport, classification: Classification,
                               [r.polygon for r in regions if r.source != "zone"]
                               + [Polygon(c.ring, c.holes) for c in ribbon_cells]
                               + [Polygon(k) for k in classification.keepouts
-                                 if len(k) >= 3],
+                                 # (a pack's own ground: cells, its rings hold no holes)
+                                 if len(k) >= 3
+                                 and getattr(airport, "authored_ground", None) is None],
                               law.tables.zones.adjacent_ground.groundside_cutback_m
                               + snap_margin_m(law), 2.0 * input_quantum_m(law),
                               weld=air_cells):
@@ -487,11 +543,13 @@ def build_arrangement(airport: Airport, classification: Classification,
         for ref, g in pit_bank_pieces(
                 floors, airport, [r.polygon for r in regions if r.source == "zone"],
                 [r.polygon for r in regions if r.source != "zone"]
-                + [Polygon(c.ring, c.holes) for c in ribbon_cells]
-                + [Polygon(k) for k in classification.keepouts if len(k) >= 3],
+                + [Polygon(c.ring, c.holes) for c in ribbon_cells],
                 law.tables.zones.adjacent_ground.groundside_cutback_m + snap_margin_m(law),
                 2.0 * input_quantum_m(law), float(law.tables.emit.design.edge_grid_m),
                 law, airside=air_cells,
+                claims=[Polygon(k) for k in classification.keepouts if len(k) >= 3],
+                streets=[ln.buffer(half, cap_style="flat")
+                         for ln, half in low_roads(airport.osm_ways, law)],
                 ribbons=[Polygon(c.ring, c.holes) for c in ribbon_cells],
                 notes=_pb_notes):
             regions.append(Region("graded_strip", ref, g, None, None,
@@ -550,7 +608,8 @@ def build_arrangement(airport: Airport, classification: Classification,
         from .reach_after_pads import unreachable_after_pads
         base_regions, _reach = unreachable_after_pads(base_regions, pad_regions,
                                                       law, airport, level_b=level_b,
-                                                      cells=cells)
+                                                      cells=cells,
+                                                      unborne=classification.unborne_pads)
         _pad_clip.update(_reach)
         # RULINGS 2026-09-28a (6) / 28b (#11): a pad welds to the apron it
         # FRONTS; a touching apron at another level is split off as a
@@ -622,48 +681,8 @@ def build_arrangement(airport: Airport, classification: Classification,
         base_regions, pad_regions = foot_kerbs(base_regions, pad_regions, airport, law,
                                                float(grid), reg, _pad_clip)
 
-    # #1971 v2 §3.4: a road's ribbon carries a vertex every sample step
-    # where it comes off a deck stack's end (``planar/stack_ground``)
-    end_zone, end_step = deck_end_road_zone(airport, law)
-    # RULINGS 2026-11-30h: and beside a hung tunnel mouth's back (``back_zone``)
-    # #2070: a road's ring chord follows its ground (``planar/ground_chords``),
-    # never on the designed ramp it leaves an airside contact on; a
-    # structure's deck or ramp states its own level, never the ground's
-    from ..law.tables import contact_roles
-    _contact = contact_roles(law)
-    ground = road_ground_densifier(airport, law, [
-        r.polygon for r in (*base_regions, *pad_regions) if r.role in _contact])
-    stated = {c.ref for c in classification.cells if c.kind == "structure"
-              or (c.evidence or {}).get("pavement_deck")}
-    # #1918 R3/R4-1: a PAD ROAD's kerb vertex gains its OPPOSITE — a station
-    # at its foot on the facing chord (``chords.abeam_stations``), never on
-    # or by a contact or rigid rim; the stage-1, base and gap maps hold none
-    pad_refs = {c.ref for c in classification.cells if is_pad_road_cell(c)}
-    _keep_off = near_any([r.polygon for r in (*base_regions, *pad_regions)
-                          if r.role in _contact or is_rigid_role(law, r.role)],
-                         float(snap_margin_m(law))) if pad_refs else None
-    _abeam = (float(law.tables.emit.road_contact.pair_lateral_m),
-              float(law.tables.emit.identity.min_distinct_spacing_m))
-
-    def _ring_lines_of(rs) -> list[LineString]:
-        out: list[LineString] = []
-        for r in rs:
-            cap = chord_cap_m(law, r.role)
-            for ring in ring_lines(tuple(r.polygon.exterior.coords)[:-1],
-                                   [tuple(h.coords)[:-1] for h in r.polygon.interiors],
-                                   cap):
-                if ground is not None and r.role in ROAD_ROLES and r.ref not in stated:
-                    ring = ground(ring)
-                if end_zone is not None and r.role in ROAD_ROLES:
-                    ring = densify_within(ring, end_zone, end_step)
-                if back_zone is not None and (r.role in ROAD_ROLES or r.source == "zone"):
-                    ring = densify_within(ring, back_zone, back_step)
-                if r.ref in pad_refs and r.role in ROAD_ROLES and r.ref not in stated:
-                    ring = abeam_stations(ring, *_abeam, face=r.polygon,
-                                          keep_off=_keep_off)
-                if len(ring) >= 2:
-                    out.append(LineString(ring))
-        return out
+    _ring_lines_of = ring_reader(airport, law, classification.cells,
+                                 (*base_regions, *pad_regions), (back_zone, back_step))
 
     # #770: the ZONES are not in pass A — pass A0 is the airside alone
     # (``planar/zone_pass``); the zones join its result below
@@ -684,11 +703,18 @@ def build_arrangement(airport: Airport, classification: Classification,
     lines.extend(LineString(b.exterior.coords) for b in bands)
     # owner RULINGS 2026-12-11: a structure cut or airside pavement (#1645)
     # crossing a band is split AT the graticule line, so its faces carried
-    # through the band end on it in each tile's piece (``planar/seam_carry``)
+    # through the band end on it in each tile's piece (``planar/seam_carry``);
+    # so is a road or a lot a structure holds on both sides, or that joins
+    # what is carried
+    from ..law.tables import LOT_ROLES
     _carried = carries(law, reg.held)
+    seam_ways = held_ways(
+        airport, bands, [r.polygon for r in regions if r.role in LOT_ROLES], law).union(
+        joined_ways(bands, [*regions, *ribbon_cells], _carried, law))
     _centre = centre_lines(airport, bands, [
         g for g in [r.polygon for r in regions if _carried(r)]
         + [Polygon(c.ring, c.holes) for c in ribbon_cells if _carried(c)]
+        + shapely.get_parts(seam_ways).tolist()
         if g.is_valid and not g.is_empty], law)
     lines.extend(_centre)
     # #2065 A3 rule 6: a graded bridge end's corridor CUTS the faces it
@@ -780,7 +806,7 @@ def build_arrangement(airport: Airport, classification: Classification,
             ribbon_cells, noded, noded, [], regions, bands, law, keeps,
             float(grid), _ring_lines_of, _pad_clip, reg, air_nodes=air_nodes,
             cut=covered_cut_taken(airport, law, pad_regions, reg),
-            walls=getattr(airport, "wall_shade", None), tile_line=tile_line)
+            walls=getattr(airport, "wall_shade", None), tile_line=tile_line, seam_ways=seam_ways)
         if frozen is not None:
             _pad_clip.update({f"ribbon_{k}": v for k, v in _renode_counts(
                 nodes_b, _node_coords(noded),
@@ -795,7 +821,7 @@ def build_arrangement(airport: Airport, classification: Classification,
         base_order[0] if frozen is not None else None,
         base_order[1] if frozen is not None else None, reg=reg,
         air_nodes=air_nodes, walls=getattr(airport, "wall_shade", None),
-        tile_line=tile_line)
+        tile_line=tile_line, seam_ways=seam_ways)
     if frozen is not None:
         # 30aa rule 10 / 30z (1) AT THE DERIVATION SITE: the airside's own
         # vertex set (aircraft pavement + pads) with the ribbons against the
@@ -991,7 +1017,9 @@ def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
     terrace.sliver_area_factor)²``) whose ring shares a boundary run with a
     face of the SAME region (same role, same ref — one cell the noding cut
     twice) is a classification artefact, never a cell of its own: it is
-    unioned into that neighbour (the largest sharing one).  HECA pav131
+    unioned into that neighbour (the one it shares most with; of two alike the
+    larger, then the more westerly: MEASURED KPHX 33.436081,-112.003537, 2.5 m with
+    each, the first the tree gave won, and a cut 2 km off moved the road 0.47 m).  HECA pav131
     face 269 (3 nodes, 9.8 m², 47 m along face 215's edge) became a
     terrace joint of 6.2 m at the owner's site.  Returns the faces and
     the number merged.
@@ -1034,8 +1062,11 @@ def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
     for i, (poly, region) in enumerate(faces):
         if keep[i] is None or (poly.area >= area_max and not _hairline(poly)):
             continue
+        # a sliver that took slivers before its own turn hands them on: read as
+        # first cut, their ground left the map (KPHX 667 m2)
+        poly = keep[i][0]
         best = None
-        best_len = 0.0
+        best_len = (0.0,)
         for j in tree.query(poly, predicate="intersects"):
             j = int(j)
             if j == i or keep[j] is None:
@@ -1047,9 +1078,10 @@ def merge_slivers(faces: list[tuple[Polygon, Region]], area_max: float,
             shared = run.length
             if tile_line is not None and shared > 0.0 and tile_line.contains(run):
                 continue
-            if shared > best_len:
-                best, best_len = j, shared
-        if best is None or best_len <= 0.0:
+            if shared > 0.0 and (by := (round(shared, 6), round(pj.area, 6), *(
+                    -v for v in pj.bounds))) > best_len:
+                best, best_len = j, by
+        if best is None:
             continue
         pj, rj = keep[best]
         u = pj.union(poly)
@@ -1130,12 +1162,13 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
     keep: list[tuple[Polygon, Region] | None] = list(faces)
     hosts = set(host_roles)
     refused = set(refuse_roles)
-    # a wall's fill is held at the wall's top, narrow by construction (#1600);
+    # a wall's slope and fill are held at the wall's top or foot, narrow by
+    # construction (#1600; the bands of a 2 m wall are 3 m wide, KBIL);
     # so is a deck end's apron beside the road it carries off the deck (#1971
     # v2 §3.2: dissolved into the bank, the bank's triangles reached a D3
     # station from a toe vertex 13 m out, 0.63 m under the plate)
     order = sorted((i for i, (_p, r) in enumerate(faces)
-                    if r.source == "zone" and not is_wall_fill_ref(r.ref)
+                    if r.source == "zone" and not is_wall_slope_ref(r.ref)
                     and not is_stack_apron_ref(r.ref)),
                    key=lambda i: faces[i][0].area)
 
@@ -1173,7 +1206,7 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
             if j == i or keep[j] is None:
                 continue
             pj, rj = keep[j]
-            if rj.role in refused or authored_floor_of(rj.ref or "") is not None or \
+            if rj.role in refused or on_pack_ground(rj.ref or "") or \
                     (thawed and rj.role in hosts) or \
                     ((stepped or runway_zone) and rj.side == "groundside"):
                 continue

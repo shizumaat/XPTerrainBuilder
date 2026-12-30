@@ -41,7 +41,7 @@ def _comp(oid="w", retains=True, retained=2.84, kept=0.0):
                          retained, 3.8, 35.0, (0.0, 0.0), m, kept, "dem" if retains else "")
 
 
-CFG = types.SimpleNamespace(retaining_wall_clear_step_m=2.0)
+CFG = types.SimpleNamespace(retaining_wall_clear_step_m=2.0, retaining_wall_level_m=0.5)
 
 
 def _break(low, up):
@@ -77,7 +77,7 @@ def test_a_wall_between_apron_and_road_is_seated_by_its_footing_on_the_road():
 
 @pytest.mark.parametrize("comp,taken", [
     (_comp(retains=False, retained=0.0), ()),       # retains nothing
-    (_comp(retained=1.5), ()),                     # under the clear step: one level
+    (_comp(retained=0.4), ()),                     # level ground
     (_comp(kept=None), ()),                        # its face reaches no stated height
     (_comp(), ("w",)),                             # another rule seats it
 ])

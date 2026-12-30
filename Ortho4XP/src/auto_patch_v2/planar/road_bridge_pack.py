@@ -32,14 +32,13 @@ reads only the airport's own pack.
 
 Nothing here names an airport.  Build-time impact: the pack placements
 whose plan box reaches a span (their geometry already cached by the pack
-read) and one pass over the pack DSF dump's segment rows, once per build
+read) and one read of the pack DSF's road network, once per build
 with a road-bridge candidate.
 """
 from __future__ import annotations
 
 import math
 import os
-import re
 import typing as _t
 
 import shapely
@@ -50,49 +49,30 @@ from .deck_pack_cover import pack_decks_near, pack_refusal
 
 __all__ = ["PackRoads", "pack_provides"]
 
-_TILE = re.compile(r"([+-]\d{2})([+-]\d{3})\.dsf", re.IGNORECASE)
-
 
 class PackRoads:
-    """The pack's own road segments in frame xy, read ONCE from the cached
-    dump of each pack DSF when first asked (``mod_cache_root`` ``None`` or
-    no dump: none)."""
+    """The pack's own road segments in frame xy, read ONCE from each pristine
+    pack DSF when first asked."""
 
-    def __init__(self, airport, mod_cache_root: "str | None"):
+    def __init__(self, airport):
         self._airport = airport
-        self._root = mod_cache_root
         self._segs: "list | None" = None
-
-    def _dumps(self) -> list[str]:
-        from ..airport.object_pack import pristine_dump
-        pack = getattr(self._airport, "pack", None)
-        out = []
-        for dsf in getattr(pack, "dsf_paths", ()) or ():
-            m = _TILE.search(os.path.basename(str(dsf)))
-            if not m or not self._root:
-                continue
-            root = os.path.dirname(os.path.dirname(os.path.dirname(str(dsf))))
-            try:
-                d = pristine_dump(self._root, root, int(m.group(1)), int(m.group(2)))
-            except OSError:
-                d = None
-            if d:
-                out.append(d)
-        return out
 
     def segments(self) -> list[tuple[str, int, int, LineString]]:
         """``(net, subtype, level, line)`` of every pack segment; ``level``
         the higher of its two end junctions'."""
         if self._segs is not None:
             return self._segs
+        from ..airport.backup_state import pristine_dsf_path
         from ..airport.dsf_segments import read_segments
         to_xy, _ll = self._airport.frame.transformers()
         self._segs = []
-        for d in self._dumps():
-            segs, _excl = read_segments(d, (-180.0, -90.0, 180.0, 90.0))
+        for dsf in getattr(getattr(self._airport, "pack", None), "dsf_paths", ()) or ():
+            try:
+                segs = read_segments(pristine_dsf_path(str(dsf)), (-180.0, -90.0, 180.0, 90.0))
+            except (OSError, ValueError):        # an unreadable DSF draws nothing
+                continue
             for net, sub, pts in segs:
-                if len(pts) < 2:
-                    continue
                 lv = int(max(pts[0][2] or 0.0, pts[-1][2] or 0.0))
                 self._segs.append((os.path.basename(net), int(sub), lv,
                                    LineString([to_xy(lo, la) for lo, la, _z in pts])))

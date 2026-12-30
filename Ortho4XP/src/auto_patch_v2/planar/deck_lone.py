@@ -26,7 +26,7 @@ import typing as _t
 from shapely.geometry import LineString
 from shapely.ops import unary_union
 
-from ..model.structures import is_generated
+from ..model.structures import is_carved
 from .deck_bridge import deck_polygon, deck_side
 
 __all__ = ["lone_decks", "lone_floor"]
@@ -43,7 +43,7 @@ def lone_decks(groups, deck_of, edge_of) -> set[int]:
         if g.corridor is not None or any(edge_of.get(id(m)) is not None for m in g.members):
             continue
         d = next((deck_of[id(m)] for m in g.members if deck_of.get(id(m)) is not None), None)
-        if d is not None and not is_generated(d):
+        if d is not None and not is_carved(d):
             sides.setdefault(id(d), set()).add(deck_side(d, g.members[0].inward))
     return {k for k, v in sides.items() if len(v) == 1}
 

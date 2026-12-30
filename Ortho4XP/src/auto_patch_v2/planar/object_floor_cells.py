@@ -30,7 +30,9 @@ pavement like every structure (the knife), never the runway family.
 """
 from __future__ import annotations
 
+import collections
 import dataclasses as _dc
+import itertools
 import typing as _t
 
 import numpy as np
@@ -65,7 +67,7 @@ from .cell_knife import knife_cells
 from .deck_carve import end_walls
 from .floor_decks import floor_decks
 from .structure_approach import approach
-from .wall_bodies import Surface, WallBodies, read, stated_faces
+from .wall_bodies import SAME_LEVEL_M, Surface, WallBodies, read, run_past, stated_faces
 
 __all__ = ["add_object_floor_cells", "aircraft_pavement", "authored_ground_cells",
            "decks_frame_off", "floor_mouths", "lies_over", "not_floors",
@@ -218,6 +220,10 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
                          f"({s.polygon.area:.1f} m2)")
         plans += [(s, k, q) for k, q in enumerate(parts)]
         of[i] = parts
+    faces = _wall_faces(g)
+    crossings = _crossings(airport, g, law)
+    plans = _up_to_walls(airport, g, faces, plans, unary_union(
+        [crossings, decks, *(s.polygon for s in g.of("deck"))]), lies, notes, to_ll)
     plans, through = _roads_through(airport, plans, lies, law, band, notes, to_ll)
     own = unary_union([q for _s, _k, q in plans])
     # (nothing of ours is under his bridges, and the pavement on a deck he states is its)
@@ -226,7 +232,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     below = _under_roads(airport, g, unary_union([own, decks]), (cells, polys, runway), law, band,
                          notes, to_ll)
     surfaces = _surfaces(g, plans, through, below[0], lies)
-    walls = _walls(airport, g, surfaces, [(p, c.role) for p, c in zip(polys, cells, strict=True)
+    walls = _walls(airport, faces, crossings, surfaces, [(p, c.role) for p, c in zip(polys, cells, strict=True)
                                           if not is_rigid_role(law, c.role)], his, lies, law,
                    notes, to_ll)
     shared = unary_union([s.line.buffer(_SAME_M, cap_style="flat") for s in g.of("contact")])
@@ -312,7 +318,44 @@ def _surfaces(g, plans, through, roads, lies) -> tuple[Surface, ...]:
     return (*out, *through)
 
 
-def _walls(airport, g, surfaces, cells, his, lies, law, notes: list[str], to_ll
+def _wall_faces(g) -> tuple[np.ndarray, np.ndarray]:
+    """The upright faces of the models and those the author states, the structure of each."""
+    stated, models = stated_faces(g.of("wall")), g.walls
+    return stated if models is None else tuple(
+        np.concatenate(q) for q in zip(models, stated, strict=True))
+
+
+def _crossings(airport, g, law):
+    """Where a mapped road on the ground runs, a bridge comes down, or he has two levels meet."""
+    return unary_union([
+        *(ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport.osm_ways, law)),
+        *(e.line.buffer(2.0 * _SAME_M) for e in g.bridge_ends),
+        *(c.line.buffer(2.0 * _SAME_M) for c in g.of("contact"))])
+
+
+def _up_to_walls(airport, g, faces, plans, spared, lies, notes: list[str], to_ll) -> list[tuple]:
+    """``plans`` without what is drawn on behind the wall that holds the step up from them
+    (``wall_bodies.run_past``)."""
+    past = run_past(faces, _surfaces(g, plans, (), (), lies), airport.dem, lies, spared)
+    out: list[tuple] = []
+    for s, _k, q in plans:
+        near = []
+        for low, r in past:
+            r = areal_part(r.intersection(q))
+            if not r.is_empty and abs(float(s.at(shapely.get_coordinates(
+                    r.representative_point()))[0]) + lies.get(s.structure, 0.0) - low) < SAME_LEVEL_M:
+                near.append(r)
+        rest = [q] if not near else _parts(areal_part(q.difference(unary_union(near))))
+        out += [(s, r) for r in rest]
+        if near:
+            off = unary_union(near)
+            notes.append(f"low_ground_past_wall: {off.area:.0f} m2 of {_named(s)} at "
+                         f"{_ll(to_ll, off)} ends at the wall before it")
+    count: dict[int, _t.Iterator] = collections.defaultdict(itertools.count)
+    return [(s, next(count[s.n]), q) for s, q in out]
+
+
+def _walls(airport, faces, crossings, surfaces, cells, his, lies, law, notes: list[str], to_ll
            ) -> "Walls | None":
     """The walls that part the ``surfaces`` from each other and from our ``cells``
     (``(polygon, role)``); those no model stands at are named one by one."""
@@ -320,13 +363,6 @@ def _walls(airport, g, surfaces, cells, his, lies, law, notes: list[str], to_ll
     beside = unary_union([p for p, role in cells if role == "groundside_pavement"
                           or role in ROAD_ROLES or role_side(law, role) == "airside"]
                          ).difference(his)
-    crossings = unary_union([
-        *(ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport.osm_ways, law)),
-        *(e.line.buffer(2.0 * _SAME_M) for e in g.bridge_ends),
-        *(c.line.buffer(2.0 * _SAME_M) for c in g.of("contact"))])
-    stated, models = stated_faces(g.of("wall")), g.walls
-    faces = stated if models is None else tuple(
-        np.concatenate(q) for q in zip(models, stated, strict=True))
     bodies = read(faces, surfaces, beside, street, crossings, airport.dem, lies, law,
                   sight_m(law))
     if bodies is None:

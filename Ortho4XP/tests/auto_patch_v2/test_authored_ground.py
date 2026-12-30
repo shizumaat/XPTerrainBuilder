@@ -695,21 +695,8 @@ def test_pavement_meets_the_author_s_ground_at_his_edge_with_no_rim(patch, tmp_p
     assert all(float(w.z[v]) == pytest.approx(95.0 + s, abs=0.02) for v in met)
     rim = shapely.union_all([p.polygon for p in pads]).buffer(2.5)
     assert not [f for f in w.pm.faces.values() if f.role == "retaining_wall"
-                and (f.ref or "").startswith("object_floor_wall:ag1.")
+                and (f.ref or "").startswith("wall_body")
                 and rim.intersects(shapely.Point(w.pm.vertices[w.pm.ring_vertices(f.ring)[0]].xy))]
-
-
-@pytest.mark.parametrize("low", ["left", "right"])
-def test_the_low_side_of_a_closed_wall_is_a_strip(low):
-    """A wall right round a pad: its low side is a band along it, not the
-    whole pad (the pad would share its edge with the pavement above)."""
-    from auto_patch_v2.geom.authored_ground import Shape
-    ring = ((0.0, 0.0), (0.0, 50.0), (50.0, 50.0), (50.0, 0.0), (0.0, 0.0))    # clockwise
-    strip = Shape("wall", 1, 0, ring, (1.0,) * 5, (0.0,) * 5, low).low_strip(1.0)
-    inside = low == "right"
-    assert strip.area == pytest.approx(50.0**2 - 48.0**2 if inside else 52.0**2 - 50.0**2)
-    assert strip.intersects(shapely.box(10, 10, 40, 40)) is False
-    assert strip.within(shapely.box(0, 0, 50, 50)) is inside
 
 
 def test_two_pads_with_a_wall_between_keep_their_heights_at_its_ends(
@@ -1123,7 +1110,8 @@ def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank
             assert w.line.length == pytest.approx(60.0, abs=0.5)
             assert np.array(w.z) == pytest.approx(FIELD + 5.0 - 0.14, abs=0.02)
             assert np.array(w.z2) == pytest.approx(w.z, abs=0.02)
-            assert w.low_strip(1.0).centroid.y == pytest.approx(9.45, abs=0.1)
+            (x0, _y), (x1, _y) = w.line.coords[0], w.line.coords[-1]
+            assert w.low == ("right" if x1 > x0 else "left")
         # (what the complex stands at is found without it)
         figures = ground_fit_figures(law)
         assert ground_fit(got, survey, **figures) == ground_fit(g, survey, **figures)
@@ -1907,7 +1895,8 @@ def test_his_blend_is_a_bank_unless_a_wall_model_holds_the_drop(tmp_path):
     (w,) = AG.walled(drawn, None, dem, law).of("wall")
     assert w.line.length == pytest.approx(160.0) and set(w.z) == {10.0} and set(w.z2) == {5.0}
     pit = drawn.drawn()[14][0].polygon
-    assert pit.buffer(0.01).covers(w.low_strip(1.0))
+    side = w.line.buffer(1.0 if w.low == "left" else -1.0, single_sided=True, join_style="mitre")
+    assert pit.buffer(0.01).covers(side)
     soft = dataclasses.replace(drawn, shapes=tuple(
         dataclasses.replace(s, blend_m=5.0) for s in drawn.shapes if s.n == 4))
     assert not AG.walled(soft, None, dem, law).of("wall")

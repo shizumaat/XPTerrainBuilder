@@ -207,18 +207,6 @@ class Shape:
         xy, tree = self._mesh
         return on_triangles(np.dstack([xy, self._zc2 if second else self._zc]), q, tree)
 
-    def low_strip(self, width: float):
-        """The plan ``width`` wide along a wall on its low side (a closed
-        wall's: inside or outside its ring -- a one-sided offset of a closed
-        line is the ring filled)."""
-        if len(self.pts) > 3 and self.pts[0] == self.pts[-1]:
-            room = Polygon(self.pts)
-            both = self.line.buffer(width, join_style="mitre")
-            return both.intersection(room) if (self.low == "left") == room.exterior.is_ccw \
-                else both.difference(room)
-        return self.line.buffer(width if self.low == "left" else -width, single_sided=True,
-                                join_style="mitre")
-
     def into_ground(self, dem, room: float = STEP_M, second: bool = True):
         """The part of the plan whose underside (its top: not ``second``) is less than
         ``room`` over the ground ``dem``: linear on triangles between points :data:`_RIM_STEP_M`

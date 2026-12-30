@@ -38,7 +38,7 @@ from ..law.tables import storey_m
 from ..model.structures import WALL_BODY_REF, WALL_GROUND_REF
 
 __all__ = ["CutReport", "Surface", "WallBodies", "WallCutError", "cut", "faults", "read",
-           "stated_faces"]
+           "run_past", "stated_faces"]
 
 #: the columns of a face stand on one lattice of this step, so stacked courses meet
 STATION_M = 0.5
@@ -54,6 +54,8 @@ ONE_WALL_M, THICK_M = 1.0, 2.6
 SHEET_FROM_M, SHEET_M = 0.05, 0.5
 #: how far past a wall a plan may be drawn at the other side's level, and still be cut at it
 PAST_M = 3.0
+#: how far behind a wall that spans a step low ground drawn on is looked for
+REACH_M = 16.0
 #: two levels nearer than this are one, where a plan's own heights are read beside a wall
 SAME_LEVEL_M = 1.0
 #: the survey is smeared at a wall over about this much
@@ -286,6 +288,17 @@ def _columns(tris: np.ndarray, group: np.ndarray) -> _Columns:
     return _Columns(at[one], n[one], low, high, group[one])
 
 
+def _lifted(faces: tuple[np.ndarray, np.ndarray], lies: _t.Mapping[int, float]) -> _Columns:
+    """The columns of the upright ``faces`` as high as each structure ``lies``."""
+    c = _columns(np.asarray(faces[0], float), np.asarray(faces[1], int))
+    if not len(c.at):
+        return c
+    of, at = np.unique(c.group, return_inverse=True)
+    lift = np.array([lies.get(int(g), 0.0) for g in of])[at.ravel()]
+    c = c._replace(foot=c.foot + lift, top=c.top + lift)
+    return _Columns(*(q[c.top - c.foot >= TALL_M] for q in c))
+
+
 class _Levels:
     """The ground before any wall: the author's plan where one lies, else the survey."""
 
@@ -484,6 +497,69 @@ def _faced(w: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     return front, front + wide[:, None] * w["toward"]
 
 
+def _edges(levels: _Levels) -> _t.Iterator[tuple]:
+    """``(surface, points, the way out of it there, its height)`` along each ring of the
+    surfaces, half a metre apart."""
+    for s in levels.surfaces:
+        for ring in _rings(shapely.geometry.polygon.orient(s.polygon)):
+            c = np.asarray(shapely.segmentize(ring, STATION_M).coords)
+            d = np.diff(c, axis=0)
+            size = np.hypot(*d.T)
+            m = size > 0.05
+            if m.any():
+                at, out = (c[:-1] + d / 2.0)[m], (np.c_[d[:, 1], -d[:, 0]] / size[:, None])[m]
+                yield s, at, out, s.at(at - 0.02 * out)
+
+
+def run_past(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], dem,
+             lies: _t.Mapping[int, float], spared) -> list[tuple[float, _t.Any]]:
+    """``[(level, ground)]``: where low ground is drawn on behind the wall that holds the step
+    up from it.  One step has one wall, the one whose body spans it: its foot at the low
+    ground or under it, its top near the high ground or over it.  Where the low ground ends
+    and no wall spans the step, the next one down the step does that stands within twice its
+    height, and its low ground ends there: a parapet or a building's front on the higher
+    ground holds none of it (MEASURED KPHX 33.436113,-112.002757: a floor drawn 4.5 m on
+    under the street behind its wall, the street 5.9 m down).  Not in ``spared``."""
+    levels, c = _Levels(surfaces, dem), _lifted(faces, lies)
+    if not len(c.at):
+        return []
+    tree = cKDTree(c.at)
+    shapely.prepare(spared)
+    got: dict[float, list] = collections.defaultdict(list)
+    for s, at, out, here in _edges(levels):
+        z, on = levels.at(at + 0.3 * out)
+        z = np.where(on < 0, levels.survey(at + SMEAR_M * out), z)
+        for k in np.flatnonzero((z - here >= STEP_M) & ~s.road
+                                & ~shapely.contains_xy(spared, at - out)):
+            p, u, low, high = at[k], out[k], here[k], z[k]
+            js = np.asarray(tree.query_ball_point(p - 0.5 * REACH_M * u, 0.5 * REACH_M + ONE_WALL_M),
+                            dtype=int)
+            d = c.at[js] - p
+            off, turn = -(d @ u), c.normal[js] @ u
+            spans = ((np.abs(d @ np.array([-u[1], u[0]])) < 0.36) & (np.abs(turn) > 0.94)
+                     & (c.foot[js] <= low + FOOT_M) & (c.top[js] >= high - TOP_M)
+                     & (off > -ONE_WALL_M))
+            if not spans.any():
+                continue
+            back = off[spans].min()
+            front = spans & (turn > 0) & (off <= back + THICK_M + 0.05)
+            # (a building's back is no wall's: nothing faces the low ground close behind it)
+            if back <= ONE_WALL_M or not front.any():
+                continue
+            j = np.flatnonzero(front)[off[front].argmin()]
+            if off[j] > 2.0 * (c.top[js[j]] - c.foot[js[j]]):
+                continue
+            z_in, _on = levels.at(p - np.linspace(0.3, back - 0.2, 8)[:, None] * u)
+            if (np.abs(z_in - low) < SAME_LEVEL_M).all():
+                side = 0.3 * np.array([-u[1], u[0]])
+                a, b = p + 0.1 * u, p - (off[j] - 0.1) * u
+                got[round(float(low), 1)].append(shapely.Polygon(
+                    [a - side, a + side, b + side, b - side]))
+    # (whole between its stations: a pier or a door interrupts a wall for a stretch)
+    return [(low, _union(q).buffer(ONE_WALL_M, join_style="mitre").buffer(
+        -ONE_WALL_M, join_style="mitre")) for low, q in got.items()]
+
+
 def _bare_steps(levels: _Levels, beside, streets, crossings, law) -> dict[str, np.ndarray]:
     """The places along the surfaces where two levels meet, half a metre apart, a model or
     none: one against the next, ``shell_rim_ground_m`` apart, or against our pavement and
@@ -501,40 +577,31 @@ def _bare_steps(levels: _Levels, beside, streets, crossings, law) -> dict[str, n
     lifts = np.array([s.lift for s in levels.surfaces])
     driven = np.array([s.road for s in levels.surfaces])
     got: dict[str, list] = collections.defaultdict(list)
-    for s in levels.surfaces:
-        for ring in _rings(shapely.geometry.polygon.orient(s.polygon)):
-            c = np.asarray(shapely.segmentize(ring, STATION_M).coords)
-            d = np.diff(c, axis=0)
-            size = np.hypot(*d.T)
-            m = size > 0.05
-            at, out = (c[:-1] + d / 2.0)[m], (np.c_[d[:, 1], -d[:, 0]] / size[:, None])[m]
-            if not len(at):
-                continue
-            here = s.at(at - 0.02 * out)
-            z, on = levels.at(at[:, None] + np.array([0.05, 0.3])[:, None] * out[:, None])
-            first = np.where(on[:, 0] >= 0, 0, 1)
-            row = np.arange(len(at))
-            z, on = z[row, first], on[row, first]
-            ours = (on < 0) & shapely.contains_xy(beside, at + 0.3 * out)
-            z = np.where(ours, levels.survey(at + past * out), z)
-            rise = z - here
-            drawn = rise - np.where(on >= 0, lifts[on] - s.lift, 0.0)
-            step = np.where(ours, np.abs(rise) >= storey,
-                            (np.abs(rise) >= least) & (np.abs(drawn) >= least))
-            if s.pad or s.meets:
-                step &= ~ours | (rise < 0.0) & shapely.dwithin(streets, shapely.points(at), past)
-            if s.road:              # (a road goes on in a road)
-                step &= ~ours | ~shapely.contains_xy(streets, at + 0.3 * out)
-            k = step & np.isfinite(rise) & ~shapely.contains_xy(crossings, at)
-            up = (rise > 0.0)[k]
-            road = np.where(up, s.road, np.where(on[k] >= 0, driven[on[k]],
-                                                 shapely.contains_xy(streets, (at + 0.3 * out)[k])))
-            got["near"].append(np.where(road, 0.0, -SHEET_M))
-            got["toward"].append(np.where(up[:, None], out[k], -out[k]))
-            got["at"].append(at[k])
-            got["low"].append(np.minimum(z, here)[k])
-            got["high"].append(np.maximum(z, here)[k])
-            got["group"].append(np.full(int(k.sum()), s.structure))
+    for s, at, out, here in _edges(levels):
+        z, on = levels.at(at[:, None] + np.array([0.05, 0.3])[:, None] * out[:, None])
+        first = np.where(on[:, 0] >= 0, 0, 1)
+        row = np.arange(len(at))
+        z, on = z[row, first], on[row, first]
+        ours = (on < 0) & shapely.contains_xy(beside, at + 0.3 * out)
+        z = np.where(ours, levels.survey(at + past * out), z)
+        rise = z - here
+        drawn = rise - np.where(on >= 0, lifts[on] - s.lift, 0.0)
+        step = np.where(ours, np.abs(rise) >= storey,
+                        (np.abs(rise) >= least) & (np.abs(drawn) >= least))
+        if s.pad or s.meets:
+            step &= ~ours | (rise < 0.0) & shapely.dwithin(streets, shapely.points(at), past)
+        if s.road:              # (a road goes on in a road)
+            step &= ~ours | ~shapely.contains_xy(streets, at + 0.3 * out)
+        k = step & np.isfinite(rise) & ~shapely.contains_xy(crossings, at)
+        up = (rise > 0.0)[k]
+        road = np.where(up, s.road, np.where(on[k] >= 0, driven[on[k]],
+                                             shapely.contains_xy(streets, (at + 0.3 * out)[k])))
+        got["near"].append(np.where(road, 0.0, -SHEET_M))
+        got["toward"].append(np.where(up[:, None], out[k], -out[k]))
+        got["at"].append(at[k])
+        got["low"].append(np.minimum(z, here)[k])
+        got["high"].append(np.maximum(z, here)[k])
+        got["group"].append(np.full(int(k.sum()), s.structure))
     if not got:
         return {}
     out = {k: np.concatenate(v) for k, v in got.items()}
@@ -601,13 +668,7 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], b
     each) that part two levels of the ground ``surfaces``, and the steps between two levels
     no model stands at (module doc).  ``beside``: our pavement and roads, ``streets`` the
     roads alone; ``sight``: how far low ground runs on to a wall over open ground."""
-    levels = _Levels(surfaces, dem)
-    c = _columns(np.asarray(faces[0], float), np.asarray(faces[1], int))
-    if len(c.at):
-        of, at = np.unique(c.group, return_inverse=True)
-        lift = np.array([lies.get(int(g), 0.0) for g in of])[at.ravel()]
-        c = c._replace(foot=c.foot + lift, top=c.top + lift)
-        c = _Columns(*(q[c.top - c.foot >= TALL_M] for q in c))
+    levels, c = _Levels(surfaces, dem), _lifted(faces, lies)
     rows = []
     if len(c.at):
         # (every face counts for how a wall stands, only some for where one parts levels)

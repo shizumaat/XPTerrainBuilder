@@ -72,7 +72,11 @@ def case(line, tris, behind=(), edge=None, pit_to=-40.0):
     t = np.array(tris, float)
     dem = Dem(pit)
     ours = shapely.union_all([q for *_r, q in behind])
-    walls = wb.read((t, np.zeros(len(t), int)), [ground], ours, shapely.Polygon(),
+    models = t, np.zeros(len(t), int)
+    for _level, past in wb.run_past(models, [ground], dem, {}, shapely.Polygon()):
+        low = low.difference(past)
+        ground = ground._replace(polygon=low)
+    walls = wb.read(models, [ground], ours, shapely.Polygon(),
                     shapely.Polygon(), dem, {}, LAW, SIGHT)
     assert walls is not None
     faces = [(low, region("object_pad", "object_floor:ag0.0", low))]
@@ -125,6 +129,40 @@ def test_ground_drawn_past_the_wall_is_cut_at_it():
     assert not wb.faults(report)
     assert reaches(faces, "object_floor", line) > 0.99
     assert reaches(faces, "lot", offset(line, 0.2)) > 0.99
+
+
+def drawn_past(by, *more, behind=()):
+    """The low ground drawn ``by`` past the wall: the low ground cut, the bodies, the faces."""
+    walls, out, report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH + 1.0) + [t for m in more
+                              for t in m], behind or [lot(STRAIGHT, by)], edge=[tuple(p) for p in offset(STRAIGHT, by)])
+    return shapely.union_all([p for p, r in out if r.role == "object_pad"]), walls, out, report
+
+
+@pytest.mark.parametrize("by", [4.5, 9.0])
+@pytest.mark.parametrize("more", ["none", "parapet", "building"])
+def test_one_step_has_one_wall_the_one_that_spans_it(by, more):
+    """Low ground drawn on behind the wall ends at the wall: a parapet or a building's front
+    that stands on the higher ground where it ends holds none of the step (KPHX
+    33.436113,-112.002757: the street behind the wall lay 5.9 m down)."""
+    past = {"none": [], "parapet": upright(offset(STRAIGHT, by), HIGH - 0.2, HIGH + 1.1, True),
+            "building": upright(offset(STRAIGHT, by), HIGH - 0.1, HIGH + 9.0, True)}[more]
+    low, walls, out, report = drawn_past(by, past)
+    assert not wb.faults(report)
+    x0, _y, x1, top = low.bounds
+    assert top == pytest.approx(0.0, abs=0.01)
+    assert np.allclose(walls.front[:, 1], 0.0, atol=1e-6) and walls.drawn.all()
+    street = shapely.union_all([p for p, r in out if r.role == "groundside_pavement"])
+    assert street.bounds[1] == pytest.approx(0.6, abs=0.01)
+
+
+def test_low_ground_behind_a_building_in_the_yard_stays_low():
+    """A building's back is no wall: the yard behind it is the yard."""
+    house = upright([(-20, -7), (20, -7)], LOW - 0.5, HIGH + 6.0, False) + upright(
+        [(-20, -30), (20, -30)], LOW - 0.5, HIGH + 6.0, True)
+    walls, out, report = case(STRAIGHT, house, [lot(STRAIGHT)])
+    assert not walls.drawn.any()
+    low = shapely.union_all([p for p, r in out if r.role == "object_pad"])
+    assert low.contains(shapely.box(-15, -6, 15, -1))
 
 
 def test_two_faces_under_a_metre_apart_are_one_wall():

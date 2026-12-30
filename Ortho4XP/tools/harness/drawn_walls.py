@@ -30,10 +30,7 @@ On its own over an area, on a tile or on a replay's patch::
 A step needs ground to stand on: the wall's own thickness, ``LEAST_M`` of a thinner one.
 The gap is what is left without that; one under ``SPARE_M`` is no fault and reported
 beside the others (``tight``).  With those it is the reading of before 2026-12-29.
-Before any solve (:func:`map_rows`): is the strip the map leaves between two levels of a
-pack's ground at the wall?  Of a capture or a ``--solved-out`` file, 1 min::
-
-    venv/bin/python tools/harness/drawn_walls.py --map CAP.pkl [--json OUT]
+Before any solve the map says it itself (``planar/wall_bodies.faults``: its build stops).
 
 A rim with no pack face is the class's own bank, not this law: no row.  A
 site with no row adds no layer to the report.  ``read_walls`` / ``measure``
@@ -62,7 +59,7 @@ from drawn_site import PAVEMENT_BAR_M
 
 __all__ = ["cell_diagonal_m", "section", "profile", "read_walls", "measure",
            "patch_rims", "site_rows", "step_at",
-           "step_runs", "gap_rows", "strip_rows", "map_rows",
+           "step_runs", "gap_rows",
            "wall_layer", "layer_for_gate", "moved", "layer_lines"]
 
 #: a cut every this far along a rim (spec section 7, L1)
@@ -83,11 +80,8 @@ OVER_M = 0.03
 MIN_STEP_M, STEEP, GAP_M, AHEAD_M, THICK_M = 1.5, 1.3, 0.4, 12.0, 3.5
 #: the least width a step can be drawn in (``emit.identity.min_distinct_spacing_m``): the
 #: ground behind a thinner wall starts that far from its front; a gap over that is one
-#: from ``SPARE_M``; and how exactly a line of the map has to meet a face
-LEAST_M, SPARE_M, MEET_M = 0.5, 0.25, 0.1
-#: how far off its edge the survey is read for the level of a face of ours, and what one
-#: side of a strip has to lie under the other to be the low one
-SURVEY_M, LOWER_M = 3.0, 0.5
+#: from ``SPARE_M``
+LEAST_M, SPARE_M = 0.5, 0.25
 #: faces this close along a section are one wall; it holds a step it stands over this
 #: share of; one far taller than the step holds it only this near its edge
 STACK_M, HELD, TALL_AHEAD_M = 0.5, 0.7, 3.0
@@ -525,120 +519,6 @@ def gap_rows(ground, solids, owner, frame, radius_m, high=None):
                 high(*q[5:]) for q in at if q[2] == "gap")) if high else {}}
 
 
-# -- the map, before any solve ----------------------------------------------
-
-def strip_rows(strip, own, beside, near):
-    """``(e, n, kind, size, high)`` per metre of the low edge of the ``strip`` left open for
-    a step: ``at`` a wall's faces within ``MEET_M``; ``behind``, the upper level ends
-    ``size`` behind the wall (:data:`LEAST_M` of a thin one is the step's own); ``front``,
-    the lower one ``size`` in front of it; ``none``, no wall there; and ``high``, what lies
-    beyond.  ``beside(p, out)`` is ``(level, what, ref)`` of the face at a point, a face of
-    ours read off the survey further ``out``.  The low side is the plan ``own`` the strip is
-    named after, but where the other lies ``LOWER_M`` under it that one is: a wall with no
-    plan below it is its upper one's.  ``near(p, r)`` the solids about a point and whose
-    they are."""
-    out = []
-    for ln in shapely.get_parts(shapely.boundary(strip)):
-        for t in np.arange(0.5, ln.length, 1.0):
-            p, q = (shapely.get_coordinates(ln.interpolate(t + k))[0] for k in (-0.05, 0.05))
-            n = np.array([p[1] - q[1], q[0] - p[0]]) / max(math.dist(p, q), 1e-9)
-            p = 0.5 * (p + q)
-            if not strip.contains(shapely.Point(p + 0.05 * n)):
-                n = -n
-            here = beside(p - 0.05 * n, -n)
-            if here is None:
-                continue
-            across = [g for g in shapely.get_parts(strip.intersection(shapely.LineString(
-                [p, p + THICK_M * n]))) if g.dwithin(shapely.Point(p), 0.03)]
-            wide, z = max((g.length for g in across), default=0.0), here[0]
-            over = beside(p + (wide + 0.05) * n, n)
-            if (over is not None and over[0] < z - LOWER_M) if here[2] == own else (
-                    over is None or over[0] - LOWER_M <= z):
-                continue
-            up = over[0] if over and over[1] == "plan" and over[0] > z + LOWER_M else (
-                z + MIN_STEP_M)
-            solids, whose = near(p, THICK_M + 1.0)
-            off = min((_off_wall(_wall_places(
-                [f for f in _faces(section(solids[whose == k], p, n)) if abs(f[0]) <= THICK_M],
-                z, up, wide), wide) for k in np.unique(whose)), default=(math.inf,))
-            kind = "none" if off[0] == math.inf else "at" if off[0] <= MEET_M else (
-                "behind" if off[1] >= off[2] else "front")
-            out.append((*p, kind, 0.0 if kind == "none" else off[0], over[1] if over else "open"))
-    return out
-
-
-def _off_wall(walls, wide):
-    """``(the larger, how far past the back, how far in front)`` of the ends of a strip
-    ``wide`` across the best of one object's ``walls``, or of two of them as one body."""
-    both = [(wide - b[1] - max(0.0, LEAST_M - b[1] + a[0]), a[0])
-            for i, a in enumerate(walls) for b in walls[i:] if b[1] - a[0] <= THICK_M]
-    return min(((max(q), *q) for q in both), default=(math.inf,))
-
-
-def map_rows(planar, dem):
-    """:func:`strip_rows` of every strip of the map ``planar`` beside a level of the pack's
-    ground, at the author's heights and those of the survey ``dem``; the walls are
-    ``Ground.walls``."""
-    from auto_patch_v2.model.structures import OBJECT_FLOOR_WALL_REF, authored_floor_of
-    ground, strips, plans, refs = planar.authored_ground, [], [], []
-    shapes = {s.n: s for s in ground.shapes}
-    for f in planar.faces.values():
-        ref = f.ref.split("#")[0]
-        ring, *holes = ([planar.vertices[v].xy for v in planar.ring_vertices(q)]
-                        for q in (f.ring, *f.holes))
-        plan = shapely.make_valid(shapely.Polygon(ring, holes))
-        if ref.startswith(OBJECT_FLOOR_WALL_REF) and authored_floor_of(ref):
-            strips.append((plan, authored_floor_of(ref)))
-        else:
-            plans.append(plan)
-            refs.append(ref)
-    tris, whose = np.asarray(ground.walls[0], float), np.asarray(ground.walls[1])
-    tree = _tree(tris)
-    faces = shapely.STRtree(plans)
-
-    def near(p, r):
-        i = tree.query(shapely.box(*(p - r), *(p + r)))
-        return tris[i], whose[i]
-
-    def beside(p, out):
-        at = faces.query(shapely.Point(p), predicate="intersects")
-        if not len(at):
-            return None
-        ref = refs[int(at[0])]
-        if authored_floor_of(ref):
-            return float(shapes[int(ref.split(".")[1])].at(p[None])[0]), "plan", ref
-        return float(dem.z_many(*(p + SURVEY_M * out)[:, None])[0]), "cell", ref
-    return [q for plan, own in strips for part in shapely.get_parts(plan)
-            if part.geom_type == "Polygon" for q in strip_rows(part, own, beside, near)]
-
-
-def map_layer(path):
-    """The metres of strip of the map kept in ``path`` by what they stand at, and the runs
-    that miss their wall, longest first."""
-    import pickle
-    with open(path, "rb") as fh:
-        kept = pickle.load(fh)
-    to_ll = kept["airport"].frame.transformers()[1]
-    frame = argparse.Namespace(leave=np.vectorize(to_ll, otypes=[float, float]))
-    rows = map_rows(kept["pm"], kept["airport"].dem)
-    return {"strip_m": len(rows), **{k: {"m": sum(q[2] == k for q in rows), "by_high": dict(
-        collections.Counter(q[4] for q in rows if q[2] == k)), "runs": step_runs(
-        [(*q[:2], q[3], 0.0) for q in rows if q[2] == k], frame)}
-        for k in ("at", "behind", "front", "none")}}
-
-
-def map_lines(layer, top):
-    """The printed lines of :func:`map_layer`."""
-    out = [f"strips between two levels: {layer['strip_m']} m; at a wall's faces "
-           f"{layer['at']['m']}, the upper level behind the wall {layer['behind']['m']}, the "
-           f"lower one in front of it {layer['front']['m']}, no wall {layer['none']['m']}"]
-    for k in ("behind", "front", "none"):
-        out.append(f"  {k}, the high side: {_by_high(layer[k]['by_high'])}")
-        out += [f"  {k} @{w['lat']:.6f},{w['lon']:.6f} {w['m']} m, {w['gap_m']:.2f} m off "
-                f"(max {w['gap_max_m']:.2f})" for w in layer[k]["runs"][:top]]
-    return out
-
-
 def _by_high(metres):
     """Metres by what the upper ground is (:func:`gap_rows`), in words."""
     return ", ".join(f"{word} {metres.get(k, 0)}" for k, word in (
@@ -813,17 +693,12 @@ def main(argv=None):
     import O4_File_Names as FNAMES
     ap = argparse.ArgumentParser(description="the wall-face layer alone (module doc)")
     ap.add_argument("ground", nargs="?", help="a tile's DSF or an emitted patch")
-    ap.add_argument("--map", metavar="CAP.pkl", help="the strips of a capture's map instead")
     ap.add_argument("--pack", help="the pack as written (its --pack-copy)")
     ap.add_argument("--site", action="append", metavar="NAME=LAT,LON,R")
     ap.add_argument("--xplane-root", default="", help="for library objects")
     ap.add_argument("--json", metavar="OUT")
     ap.add_argument("--top", type=int, default=40)
     a = ap.parse_args(argv)
-    if a.map:
-        layer = map_layer(a.map)
-        print("\n".join(map_lines(layer, a.top)))
-        return _kept(a.json, layer) or int(layer["behind"]["m"] + layer["front"]["m"] > 0)
     if not (a.ground and a.pack and a.site):
         ap.error("a tile or a patch needs --pack and --site")
     res, layers = ds.Resources(a.xplane_root, FNAMES.airport_mod_cache_root(), {}), []

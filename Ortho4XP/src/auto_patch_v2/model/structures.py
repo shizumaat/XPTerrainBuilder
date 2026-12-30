@@ -227,12 +227,8 @@ def with_structures_moved(rows: _t.Iterable, by: _t.Mapping[int, float]) -> tupl
 
 
 def authored_floor_of(ref: str) -> "str | None":
-    """The floor ref of the authored face ``ref`` (a floor's own or its
-    void's) belongs to; ``None`` for any other."""
-    for head in (OBJECT_FLOOR_REF, OBJECT_FLOOR_WALL_REF):
-        if ref.startswith(head + AUTHORED_MARK):
-            return OBJECT_FLOOR_REF + ref[len(head):].split("#")[0]
-    return None
+    """The floor the authored face ``ref`` is of; ``None`` for any other."""
+    return ref.split("#")[0] if ref.startswith(OBJECT_FLOOR_REF + AUTHORED_MARK) else None
 
 
 def on_pack_ground(ref: str) -> bool:

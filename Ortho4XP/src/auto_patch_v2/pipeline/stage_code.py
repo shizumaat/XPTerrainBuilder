@@ -2193,6 +2193,7 @@ GENERATOR_MODULES: dict[str, str] = {
     "rim_level": "structures",
     "basins": "structures",
     "object_floor": "object_floor",
+    "wall_heights": "wall_heights",
     "wing_cut": "wing_cut",
     "deck_stack": "deck_stack",
     "agp_plate": "agp_plate",
@@ -2235,6 +2236,9 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.object_floor geom.containment geom.lowest_face model.airport model.islands
         model.map_memo
         model.platform
+    """),
+    "wall_heights": _mods(_GENERATOR_CORE + """
+        constraints.wall_heights model.airport
     """),
     "wing_cut": _mods(_GENERATOR_CORE + """
         constraints.wing_cut constraints.edge_floor constraints.geometry geom.exact geom.containment
@@ -4907,3 +4911,11 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
             "airport.dsf_additions airport.pack_climate airport.pack_trees "
             "airport.pack_trees_map")}))
+
+# the walls of the models (2026-12-29): the map is cut along them (``planar/wall_bodies``)
+# and the ground on either side takes its height from them (``constraints/wall_heights``)
+for _stages, _names in (("planar solve late_cut late_solve", "planar.wall_bodies"), (
+        "shapes constraints.object_floor constraints.assembly solve late_cut late_solve",
+        "constraints.wall_heights")):
+    for _stage in _stages.split():
+        CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))

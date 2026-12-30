@@ -118,28 +118,6 @@ def test_the_upper_ground_reaches_the_back_of_the_wall(why, low, high, gap, tigh
     assert all(g["drop_m"] == pytest.approx(DEEP) and g["m"] > 30 for g in gaps)
 
 
-@pytest.mark.parametrize("why, faces, low, high, want", [
-    ("both ends at the wall", (0.0, 0.35), 0.0, 0.5, ("at", 0.0)),
-    ("a thick one", (0.0, 1.2), 0.0, 1.2, ("at", 0.0)),
-    ("the low ground a little inside it", (0.0, 1.2), 0.3, 1.2, ("at", 0.0)),
-    ("the strip in front of it", (0.0, 0.35), -1.0, 0.35, ("front", 1.0)),
-    ("the high ground short of it", (0.0, 0.35), 0.0, 1.5, ("behind", 1.0)),
-    ("no wall", (), 0.0, 1.0, ("none", 0.0))])
-def test_the_strip_of_the_map_stands_at_the_wall(why, faces, low, high, want):
-    solids = np.concatenate([np.zeros((0, 3, 3)), *(
-        _sheet([(x, -0.5), (x + 1e-4, DEEP)]) for x in faces)])
-    for flip in (False, True):                  # (the strip is named after either side)
-        def beside(p, _out, flip=flip):
-            return (0.0, "plan", "high" if flip else "low") if p[0] < low else (
-                4.0, "cell", "low" if flip else "high")
-        rows = DW.strip_rows(shapely.box(low, -10.0, high, 10.0), "low", beside,
-                             lambda p, r: (solids, np.zeros(len(solids))))
-        rows = [q for q in rows if abs(q[1]) < 9.6]
-        assert 19 <= len(rows) <= 20 and {q[4] for q in rows} == {"cell"}
-        assert {q[2] for q in rows} == {want[0]}
-        assert all(q[3] == pytest.approx(want[1], abs=0.02) for q in rows)
-
-
 def test_a_patch_s_step_is_the_ground_left_open_between_two_faces():
     """A patch draws no face in a step: it read none of them and passed (KPHX, 2026-12-29)."""
     from types import SimpleNamespace as N

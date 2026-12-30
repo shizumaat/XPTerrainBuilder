@@ -728,7 +728,11 @@ class _Levels:
         held = np.isfinite(behind)
         k = np.flatnonzero(held)                # (a flat roof is no ground: none is that high there)
         off = [self.survey(at[k], way[k], f * REACH_M) for f in (0.5, 0.75, 1.0, 2.0)]
-        held[k] = np.minimum(np.max(off[:3], axis=0), off[3]) >= (low + behind)[k] / 2.0
+        # (nor a track's bed, KPHX 33.435321,-111.992996: over a step the survey rises)
+        fore = np.min([self.survey(at[k], way[k], -f * REACH_M) for f in (0.5, 0.75, 1.0)], axis=0)
+        rear = np.minimum(np.max(off[:3], axis=0), off[3])
+        middle, half = (low + behind)[k] / 2.0, (behind - low)[k] / 2.0
+        held[k] = (rear >= middle) & ((fore <= middle) | (rear - fore >= half))
         high = np.where(held, behind, g.high)
         none, over = np.zeros(len(at)), held | np.isfinite(before)    # (what is under it is buried)
         return g._replace(

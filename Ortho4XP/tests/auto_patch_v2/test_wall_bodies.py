@@ -636,6 +636,50 @@ def test_low_ground_stands_back_from_pavement_that_comes_through_a_wall(before):
     assert shapely.union_all(list(of.values())).area == pytest.approx(60.0 * 80.0, abs=1e-3)
 
 
+def test_two_corners_of_a_front_do_not_chase_each_other():
+    """LPPT -9.12994,38.78602: two corners half a metre apart, each 8 mm off the line past the
+    other: moved to it in turn they were never done.  Away from it is nearer, and enough."""
+    wall = [(-0.64, -3.998), (-0.236, 0.502), (0.147, 1.002), (0.225, 1.502), (3.292, 21.002),
+            (-1.359, -3.42)]
+    yard = shapely.Polygon([(-20.162, 25.002), (3.838, 22.002), (-4.162, -30.998),
+                            (-60.0, -22.698)], [wall])
+    got = [p for k, p in wb._noded({0: yard}, shapely.Polygon(wall), set(),
+                                   shapely.LineString(), True) if k == 0]
+    assert not wb._needles(got)
+    at = shapely.points(shapely.get_coordinates(got))
+    assert all(shapely.distance(at, shapely.Point(p)).min() < 0.005 for p in wall)
+
+
+@pytest.mark.parametrize("corner", [-6.0, -3.96, 5.0])
+@pytest.mark.parametrize("left", [0.0, 0.002, 0.004, 0.008])
+def test_the_sides_stay_apart_where_pavement_leaves_a_hair_of_a_wall(corner, left):
+    """KMEM -89.97013,35.05224: of a wall 0.5 m thick a taxiway left 1 cm, less and less: where
+    it ended the yard before it and the taxiway behind it had one point."""
+    edge = [(x, left + 0.0043 * (x - corner)) for x in (-30.0, corner, 30.0)]
+    taxiway = ("junction", "taxi", shapely.Polygon([(-30, 50), *edge, (30, 50)]))
+    _w, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH + 1.0), [taxiway], pit_to=-60.0)
+    assert wb.faults(report) == [] and report.ends == 0
+    before = shapely.box(6, -60, 28, 50)    # (further west the taxiway covers all of the wall)
+    of = {role: shapely.union_all([p for p, r in faces if r.role == role]).intersection(before)
+          for role in ("object_pad", "junction")}
+    assert of["object_pad"].distance(of["junction"]) > 0.15
+    assert taxiway[2].intersection(before).difference(of["junction"]).area < 1e-3
+
+
+def test_a_corner_of_pavement_that_stays_is_no_other_point_beside_it():
+    """KTUL -95.88481,36.21423: ground carried to a junction had a point 2.1 cm from the
+    junction's own corner; the corner went to it, and with it 2 cm of an edge of 41 m."""
+    way = shapely.Polygon([(0, 0), (37.5, -17), (37.5, -40), (-2.2222, -40)])
+    carried = shapely.Polygon([(-0.955, 0.0), (-0.01447, -0.02104), (-0.00119, -0.02133),
+                               (-2.2222, -40), (-3.177, -40)])
+    apron = shapely.Polygon([(-0.955, 0.0), (-0.01447, -0.02104), (-0.00119, -0.02133), (0, 0),
+                             (37.5, -17), (37.5, 10), (-0.955, 10)])
+    wall = shapely.Polygon([(-0.955, 10), (-0.955, 0), (-3.177, -40), (-3.777, -40),
+                            (-1.555, 0), (-1.555, 10)])
+    got = wb._noded({0: way.union(carried), 1: apron}, wall, set(), way.boundary)
+    assert way.difference(shapely.union_all([p for k, p in got if k == 0])).area < 0.01
+
+
 def test_a_wall_goes_on_along_a_hollow_behind_it():
     """KPHX 33.436165,-111.997593: our yard's level drawn on behind the terminal's back wall for
     14 m, low on both sides, and the wall was left out there."""

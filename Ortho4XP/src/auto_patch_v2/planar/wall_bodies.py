@@ -693,8 +693,11 @@ class _Levels:
         # (nor on a hump of the survey no wider than the track or the deck that made it)
         ok &= ~surveyed[1] | (self.survey(at, way, np.full(n, 2.0 * REACH_M)) >= (low + high) / 2.0)
         # (nor on a strip no wider than a track between two of the author's low grounds that the
-        # survey does not rise to)
-        m = there & ~up & (j < self.stated) & (starts > begins[i]) & (starts < begins[i] + REACH_M)
+        # survey does not rise to; a pad of ours before the second is high ground: KPHX
+        # 33.436310,-111.997809, the end of a pit)
+        his = _first(i, n, starts, up & ~self.low[j])
+        m = there & ~up & (j < self.stated) & (starts > begins[i]) & (
+            starts < np.minimum(begins[i] + REACH_M, np.r_[starts, np.inf][his][i]))
         ok &= ~surveyed[1] | (rise >= (high - low) / 2.0) | (np.bincount(i[m], minlength=n) == 0)
         # (his low ground and our survey are each a metre off: less than two apart is no step where
         # the survey has none, KPHX 33.434597,-111.997938)
@@ -788,20 +791,23 @@ class _Levels:
         return out
 
 
-    def behind_another(self, b: WallBodies) -> np.ndarray:
-        """The stations whose low ground is a level we inferred, past another wall that has high
-        ground there: the level is that wall's foot (KPHX 33.436257,-111.998056: a pit 1.3 m wide
-        and 45 m long between the terminal and a ramp)."""
-        mine, out = shapely.STRtree(self.polys[self.inferred & self.low]), np.zeros(len(b), bool)
+    def behind_another(self, b: WallBodies) -> tuple[np.ndarray, np.ndarray]:
+        """ONE STEP IS HELD ONCE.  The stations whose low ground is a level we inferred, past
+        another wall that has high ground there: the level is that wall's foot (KPHX
+        33.436257,-111.998056: a pit 1.3 m wide and 45 m long between the terminal and a ramp).
+        And the stations of those other walls: where the wall behind stands all the same, the
+        ground between is its low ground (KPHX 33.434888,-112.002159: the parapet of a trough)."""
+        tree, out = shapely.STRtree(self.polys[self.inferred & self.low]), np.zeros(len(b), bool)
         at = shapely.points(b.front - (b.before + APART_M)[:, None] * b.toward)
-        out[mine.query(at, predicate="within")[0]] = True
+        out[tree.query(at, predicate="within")[0]] = True
         k = np.flatnonzero(b.past > APART_AT_M)      # (nearer, it ends at the wall)
         ends = b.back[k] + b.past[k, None] * b.toward[k]
         behind = shapely.linestrings(np.stack([b.back[k], ends], 1))
         i, j = shapely.STRtree(behind).query(at, predicate="dwithin", distance=APART_M)
-        out[np.setdiff1d(np.arange(len(b)), i[(b.wall[i] != b.wall[k[j]]) & (
-            b.high[k[j]] - b.low[i] >= RIM_M)])] = False
-        return out
+        both = (b.wall[i] != b.wall[k[j]]) & (b.high[k[j]] - b.low[i] >= RIM_M) & out[i]
+        mine, before = np.zeros((2, len(b)), bool)
+        mine[i[both]], before[k[j[both]]] = True, True
+        return mine, before
 
 
 def _first(line: np.ndarray, n: int, key: np.ndarray, ok: np.ndarray) -> np.ndarray:
@@ -1005,7 +1011,8 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
     gone = levels.both_air(b) | _most(b, b.not_ours) | _most(b, b.faint == SLOPE) | (
         step[b.wall] < RIM_M) | (tall[b.wall] < TALL_M) | b.alone & (b.long() < ALONE_M)
     b = _joined(b.take(np.flatnonzero(~gone)))
-    b = _joined(b.take(np.flatnonzero(~_most(b, levels.behind_another(b)))))
+    b = _joined(b.take(np.flatnonzero(~_most(b, levels.behind_another(b)[0]))))
+    b = _joined(b.take(np.flatnonzero(~_most(b, levels.behind_another(b)[1]))))
     b = _joined(b.take(np.flatnonzero(~levels.wrong_way(b))))
     return _dc.replace(b, beyond=np.asarray(dem.z_many(
         *(b.back + b.smear()[:, None] * b.toward).T), float)) if len(b) else None

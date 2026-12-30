@@ -7,7 +7,7 @@ import pytest
 import shapely
 from auto_patch_v2.constraints import wall_heights as wh
 from auto_patch_v2.model.constraints import Band, Linear, Pin
-from test_wall_bodies import HIGH, LAW, LOW, STRAIGHT, Dem, case, lot, offset, solid
+from test_wall_bodies import HIGH, LAW, LOW, STRAIGHT, case, lot, offset, solid
 
 
 def planar(walls, faces, dem_z=HIGH):
@@ -34,9 +34,7 @@ def rows(line, *args, ground=None, **kw):
     """``{point: its height}, {point: its ceiling}, the map``."""
     walls, faces, _report = case(line, *args, **kw)
     pm = planar(walls, faces)
-    pit = shapely.Polygon([*line, (line[-1][0], -40.0), (line[0][0], -40.0)])
-    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(
-        dem=Dem(pit), authored_ground=ground))
+    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=ground))
     at = {v: x.xy for v, x in pm.vertices.items()}
     return ({at[r.v]: r.z for r in got if isinstance(r, Pin)},
             {at[r.v]: r.hi for r in got if isinstance(r, Band)}, pm)
@@ -57,8 +55,7 @@ def test_open_ground_behind_a_wall_covers_no_road_the_pack_draws(monkeypatch):
     walls, faces, _report = case(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0))
     pm = planar(walls, faces)
     pm.authored_ground = types.SimpleNamespace(limits=lambda: ("a road",))
-    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(dem=Dem(shapely.Polygon(
-        [*STRAIGHT, (30.0, -40.0), (-30.0, -40.0)])), authored_ground=None))
+    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=None))
     at = {pm.vertices[r.v].xy: r.z for r in got if isinstance(r, Pin)}
     far = [z for (_x, y), z in at.items() if y > 0.8]
     assert far and max(far) < road
@@ -138,7 +135,7 @@ def test_the_road_behind_a_wall_carries_its_level_to_it(role):
         *(("graded_strip", f"zone{x}", shapely.box(x, 0, x + 6, 6)) for x in range(-30, 30, 6))])
     pm = planar(walls, faces, HIGH + 0.4)
     got = wh.wall_rows(pm, LAW, types.SimpleNamespace(
-        dem=Dem(shapely.box(-30, -40, 30, 0)), authored_ground=None))
+        authored_ground=None))
     tied = {r.follows[0] if isinstance(r.follows, tuple) else r.follows: r for r in got
             if isinstance(r, Linear)}
     at = [v for v, x in pm.vertices.items() if abs(x.xy[0]) < 15.0 and 0.1 < x.xy[1] < 0.3]

@@ -532,6 +532,20 @@ def _his_ramps(planar: PlanarMap, level, air, cap: float
                 for e in zip(t, (*t[1:], t[0]), strict=True) if vs.issuperset(e)}
 
 
+def _walled(planar: PlanarMap, xy) -> _t.Any:
+    """Which stations of a way have a wall between them and the next: it stands across the
+    way, and the ground at its two sides is two levels (owner 2026-12-29.  MEASURED KPHX
+    33.435835,-112.024327: a mapped track drew a lot 4.5 m down to the rail behind a wall)."""
+    import numpy as np
+    import shapely
+    out = np.zeros(len(xy), bool)
+    if planar.walls is not None and len(xy) > 1:
+        tree = shapely.STRtree([w.core for w in planar.walls.footprints()])
+        out[tree.query(shapely.linestrings(np.stack([xy[:-1], xy[1:]], 1)),
+                       predicate="intersects")[0]] = True
+    return out
+
+
 def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: ConstraintSet,
              fixed: _t.Mapping[int, float]) -> tuple[ConstraintSet, list[dict]]:
     """NO STEP ALONG A ROAD OR A TRACK (docs/SEATING-CONTRACT.md, C9; owner
@@ -556,7 +570,8 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     other, a road 0.06 m too steep over their edge; more, and they stay relative to
     each other): where levels that stay leave no grade between them the mapped line is
     not on both, and takes no row there, nor on a model's deck
-    (``geom/ramp_grade.on_a_deck``: another floor, no ground of the way).
+    (``geom/ramp_grade.on_a_deck``: another floor, no ground of the way), nor across a wall
+    (:func:`_walled`).
     Returns the records ``{kind, way,
     off_m, over_m, at, holders, vertices}``, one per stretch, the worst first;
     ``vertices`` 0 = nothing gives way, no row."""
@@ -582,7 +597,7 @@ def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: Constrai
     rows, give, freed, out = [], set(), {}, []
     for (kind, w, xy, on, may), t, u in zip(ways, np.split(tri, ends[:-1]), np.split(wt, ends[:-1]),
                                        strict=True):
-        on = on & (t[:, 0] >= 0)
+        on = on & (t[:, 0] >= 0) & ~_walled(planar, xy)
         d = exact.hypot_array(*np.diff(xy, axis=0).T)
         h, r, on_his = _holds(t, u, on, held, rank, ref.keys() - rank.keys())
         deck = on_a_deck(xy, h, caps["road"], storey_m(law), may)

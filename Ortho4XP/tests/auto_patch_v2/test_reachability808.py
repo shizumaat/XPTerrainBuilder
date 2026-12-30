@@ -15,7 +15,7 @@ from auto_patch_v2.classify.reachability import Bounds, unreachable_aprons
 from auto_patch_v2.classify.rules import load_rules
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import role_side
-from shapely.geometry import LineString, Point, box
+from shapely.geometry import LineString, MultiPolygon, Point, box
 
 TAXI = box(0.0, 0.0, 400.0, 25.0)                 # a letter-F taxiway
 APRON = box(0.0, 25.0, 400.0, 125.0)
@@ -117,6 +117,29 @@ def test_an_old_hold_bay_is_apron_out_to_the_road_that_bounds_it(law, extra, z, 
     # the road that bounds the apron is named the road, the lot past it is not
     assert (role(230.0) == "service_road") is (side == "airside")
     assert role(270.0) != "service_road"
+
+
+def test_the_union_of_the_roads_with_one_outline_in_another_is_what_it_covers(law, monkeypatch):
+    """LGAV: GEOS gave the union of 2,994 roads, car parks and buildings back with a scrap of
+    a road nested in the road, and the airport stopped on it."""
+    import shapely
+    from auto_patch_v2.classify import reachability
+    union, nested = reachability.unary_union, []
+
+    def geos(shapes):
+        got = union(shapes)
+        if got.geom_type == "Polygon" and got.bounds[1] > 200.0 and not nested:
+            nested.append(MultiPolygon([got, got.buffer(-1.0)]))
+            return nested[0]
+        return got
+    monkeypatch.setattr(reachability, "unary_union", geos)
+    final = _final(("page", box(0.0, 125.0, 400.0, 300.0)))
+    unreachable_aprons(final, [], law, load_rules(), ground=box(0.0, 0.0, 400.0, 125.0),
+                       bounds=Bounds([LineString([(-10.0, 230.0), (410.0, 230.0)])]))
+    assert "Nested shells" in shapely.is_valid_reason(nested[0])
+    role = {y: next(f[0] for f in final if f[2].contains(Point(200.0, y))) for y in (180, 230, 270)}
+    assert role[180] == "apron" and role[230] == "service_road" and role[270] not in (
+        "apron", "service_road")
 
 
 def test_a_building_and_a_road_with_apron_all_round_stand_on_the_apron(law):

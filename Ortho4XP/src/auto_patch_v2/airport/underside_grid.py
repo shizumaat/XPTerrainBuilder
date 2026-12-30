@@ -302,7 +302,7 @@ def floor_pads(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], feet: n
                 z = on_triangles(h, xy)
                 z = z - deep * under * np.clip(-z / _SAME_M, 0.0, 1.0)
                 out.append(Shape("floor", _NONE, 0, tuple(map(tuple, xy.tolist())),
-                                 tuple(z.round(3).tolist()), meets="wall"))
+                                 tuple(z.round(3).tolist())))
             continue
         h = h - deep * under
         down = np.c_[feet[:, :2], np.clip(feet[:, 2] - h, -_TERRACE_M, 0.0)]
@@ -1512,8 +1512,6 @@ def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np
     beside = np.unique(holes[ndimage.binary_dilation(whole, iterations=2)
                              & ndimage.binary_opening(holes > 0, np.ones((3, 3)))])
     whole |= np.isin(holes, np.setdiff1d(beside, np.r_[0, np.unique(holes[shut])]))
-    # (as far as the wall itself: its thickness holds the step)
-    whole |= thick & ~shut & ndimage.binary_dilation(whole)
     return tuple(_plan(m & ndimage.binary_dilation(whole), lo) for m in (whole | wall, thick))
 
 

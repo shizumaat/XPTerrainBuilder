@@ -1,18 +1,21 @@
 """THE GROUND ON EITHER SIDE OF A WALL (``planar/wall_bodies``: the map is cut along them,
 and the two sides share no point of one).
 
-Low ground is its own floor to the wall's front face; a strip nobody drew between it and a
-road or pavement as high as the ground behind has that one's level.  Behind the back face, by owner
-2026-12-29/30 ("1B, 2A, 3B, 4B"):
+Rows are for THE STRIP alone, from a wall's face to the first thing drawn on that side, at most
+:data:`NEAR_M` before it and twice the wall's height behind it: ground there lies between the
+low side and what bounds it.  Low ground is its own floor to the wall's front face.  Behind the
+back face, by owner 2026-12-29/30 ("1B, 2A, 3B, 4B"):
 
 * 2A: pavement, a road or the author's ground behind a wall carries its own height to it, and
   comes down to the wall's top where it is higher: the top is a ceiling there.
 * 1B: open ground there is level with the pavement, road or author's ground behind it, as far
   as the survey is smeared, and with none at the survey read past its smear, twice the wall's
-  height back; never over the top; from there it goes on to the survey.
+  height back; never over the top; from there it goes on to the survey.  Under a floor the
+  wall's own model draws there it is half a metre down (:data:`_UNDER_M`).
 * 3B: ground between two walls close together is a shelf at the front one's top, where the
   author drew none there; else it is his.
-* 4B: before a wall's end open ground slopes down to the low side, twice as long as it drops.
+* 4B: before a wall's end open ground slopes down to the low side, twice as long as it drops
+  and at most over a third of the wall.
   Where pavement, a road or his ground comes to the end it keeps its height
   (:func:`kept_at_ends`, :func:`_to_end`), and
   the low ground climbs to it past the end.
@@ -20,6 +23,7 @@ road or pavement as high as the ground behind has that one's level.  Behind the 
 Aircraft pavement takes no height from a wall."""
 from __future__ import annotations
 
+import dataclasses as _dc
 import typing as _t
 
 import numpy as np
@@ -32,6 +36,7 @@ from ..model.airport import Airport
 from ..model.constraints import Band, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
 from ..model.structures import AUTHORED_LEVEL, OBJECT_FLOOR_REF, WALL_BODY_REF, WALL_GROUND_REF
+from ..planar.wall_bodies import NEAR_M
 
 __all__ = ["edges_of", "kept_at_ends", "wall_rows"]
 
@@ -44,8 +49,9 @@ _AT_M = 0.2
 _SHELF_M = 9.0
 #: ground this much over the low side is the high side's
 _STEP_M = 0.7
-#: how far before a wall a road or pavement gives the strip between them its level
-_BEFORE_M = 3.0
+#: how far our ground stays under a floor a model draws behind its wall (owner 2026-12-29),
+#: and how far off a point one is over it
+_UNDER_M, _TREAD_M = 0.5, 0.7
 #: ground this far behind a wall is seen: a road the pack draws there is not covered
 _SEEN_M = 0.5
 # Two walls whose tops differ by less are as high as each other
@@ -177,14 +183,16 @@ def _open(face) -> bool:
 
 def _to_end(walls, k: np.ndarray, drop: np.ndarray, kept: np.ndarray) -> np.ndarray:
     """Of the slope down to a wall's end (4B) the share that is left at the stations ``k``:
-    1 where the ground stands whole, 0 at the end; none at the ends ``kept``."""
+    1 where the ground stands whole, 0 at the end; none at the ends ``kept``; at most over
+    a third of the wall (KPHX 33.431605,-112.037542: on 6 m the two slopes met, a pit)."""
     out = np.ones(len(k))
     stops = np.flatnonzero(walls.ends & ~kept)
     for w in np.unique(walls.wall[k]):
         mine, ends = walls.wall[k] == w, stops[walls.wall[stops] == w]
         if len(ends):
             far = cKDTree(walls.front[ends]).query(walls.front[k[mine]])[0]
-            out[mine] = np.clip(far / np.maximum(2.0 * drop[mine], 0.6), 0.0, 1.0)
+            out[mine] = np.clip(far / np.maximum(
+                np.minimum(2.0 * drop[mine], walls.slopes[k[mine]]), 0.6), 0.0, 1.0)
     return out
 
 
@@ -230,8 +238,6 @@ class _Behind:
         paved = {*pavement_roles(law), *road_family_roles(law)}
         self.ends, self.edges = edges_of(planar, self.xy, lambda f: not _open(f) and (
             f.role in paved or _is_floor(f)))
-        self.streets = edges_of(planar, self.xy, lambda f: not (
-            _open(f) or _is_floor(f)) and f.role in paved)
         self.across = shapely.STRtree([w.core for w in walls.footprints()])
         self.z = {}
         for v in {v for e in self.ends for v in e}:
@@ -239,12 +245,15 @@ class _Behind:
             z = planar.vertices[v].dem_z if his is None else his
             self.z[v] = np.nan if z is None else z
 
-    def row(self, v: int, reach: float, src, of=None) -> tuple[Linear | None, float]:
-        """The row of the point ``v`` to what of it (``of``: its ``streets``) it sees that near
-        without looking through a wall, and about how high that is."""
-        got = _carry(v, self.xy[v], self.across, *(of or (self.ends, self.edges)), reach, src)
-        return got, np.nan if got is None else sum(
-            -c * self.z[u] for u, c in got.terms if u != v)
+    def row(self, v: int, k: int, reach: float, src) -> tuple[Linear | None, float]:
+        """The row of the point ``v`` to what of it it sees that near behind the wall at the
+        station ``k`` without looking through one, and about how high that is."""
+        got = _carry(v, self.xy[v], self.across, self.ends, self.edges, reach, src)
+        to = [(u, -c) for u, c in got.terms if u != v] if got is not None else []
+        if not to or (sum(c * np.array(self.xy[u]) for u, c in to)
+                      - self.walls.back[k]) @ self.walls.toward[k] < -0.1:
+            return None, np.nan
+        return got, sum(c * self.z[u] for u, c in to)
 
     def at_ends(self, low: np.ndarray) -> np.ndarray:
         """The walls' ends it comes to on the high side (``low``: each station's low level)."""
@@ -262,6 +271,23 @@ class _Behind:
         return out
 
 
+def _floors_behind(walls, k: np.ndarray, xy: np.ndarray, moved: np.ndarray, ground
+                   ) -> np.ndarray:
+    """The lowest floor the model of the wall at the stations ``k`` draws over each point
+    behind it (``Ground.treads``; inf: none)."""
+    out = np.full(len(xy), np.inf)
+    treads = getattr(ground, "treads", None)
+    if treads is None or not len(treads[0]):
+        return out
+    p, who = treads
+    for i, js in enumerate(cKDTree(p[:, :2]).query_ball_point(xy, _TREAD_M)):
+        js = [j for j in js if who[j] == walls.group[k[i]]
+              and (p[j, :2] - walls.back[k[i]]) @ walls.toward[k[i]] > 0.1]
+        if js:
+            out[i] = p[js, 2].min() + walls.lies[k[i]] + moved[k[i]]
+    return out
+
+
 def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     """The heights and ceilings behind the walls, and the low level where a wall alone has a
     point of the map in front (module doc)."""
@@ -269,36 +295,32 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     if walls is None:
         return []
     air = {r for r in pavement_roles(law) if role_side(law, r) == "airside"}
-    ids = [v for v in _carried(planar) if not any(
-        f.role in air or _is_floor(f) for f in _faces(planar, v))]
+    ids = np.array([v for v in _carried(planar) if not any(
+        f.role in air or _is_floor(f) for f in _faces(planar, v))], int)
+    xy = np.array([planar.vertices[v].xy for v in ids]).reshape(-1, 2)
+    k, _d, off = walls.nearest(xy)
+    near = (off > -NEAR_M) & (off - walls.thick[k] < walls.smear()[k] + _AT_M)
+    ids, xy, k, off = ids[near].tolist(), xy[near], k[near], off[near]
     if not ids:
         return []
     src = Source(GEN, AUTHORED_LEVEL, ("wall body",))
     moved = walls.moved(planar)
-    xy = np.array([planar.vertices[v].xy for v in ids])
-    k, _d, off = walls.nearest(xy)
     his_level = _his_levels(airport.authored_ground, planar.authored_shift or {})
     behind = _Behind(planar, walls, law, his_level)
     thick, high_side = walls.thick[k], off > 0.5 * walls.thick[k]
     top, low = walls.top[k] + moved[k], walls.low[k] + moved[k]
-    high = walls.high[k] + moved[k]
-    # (a road straight before the wall, across nothing but the strip)
-    ray = shapely.linestrings(np.stack([xy, xy - _BEFORE_M * walls.toward[k]], 1))
-    before = np.bincount(behind.streets[1].query(ray, predicate="intersects")[0],
-                         minlength=len(ids)) > 0
     open_ = np.array([all(map(_open, _faces(planar, v))) for v in ids])
-    # 1B, 4B
-    smear, survey = walls.smear()[k], walls.beyond[k]
-    back = np.clip((off - thick) / smear, 0.0, 1.0)
+    floor = _floors_behind(walls, k, xy, moved, airport.authored_ground)
+    # 1B
+    survey = np.minimum(walls.beyond[k], floor - _UNDER_M)
+    back = np.clip((off - thick) / walls.smear()[k], 0.0, 1.0)
     level = np.minimum(top, survey)
-    # (down to what lies in front there: MEASURED KMRY 36.587006,-121.851073, the head of a
+    # 4B (down to what lies in front there: MEASURED KMRY 36.587006,-121.851073, the head of a
     # stair at a wall 6 m high, and a ditch behind the wall down to the stair's foot)
     drawn_there = {i: his_level(walls.front[i] - 0.3 * walls.toward[i]) for i in np.unique(k)}
     foot = np.fmax(low, [np.nan if (z := drawn_there[i]) is None else z for i in k])
-    foot = np.where(foot < level, foot, np.minimum(low, level))
-    share = _to_end(walls, k, level - foot, behind.at_ends(walls.low + moved))
-    level, whole = foot + (level - foot) * share, share > 0.99
-    level = level * (1.0 - back) + survey * back
+    share = _to_end(walls, k, np.maximum(level - foot, 0.0), behind.at_ends(walls.low + moved))
+    level = np.maximum(level * (1.0 - back) + survey * back, foot)
     # (KPHX 33.434871,-112.002132: a road he draws 1.4 m behind a wall, 2.1 m under our ground.
     # Nearer the wall it is the wall that is seen, not the ground)
     drawn = getattr(planar, "authored_ground", None)
@@ -312,21 +334,20 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
         if v in shelf:
             continue
         if open_[i]:
-            if high_side[i] and whole[i]:
-                to, z = behind.row(v, smear[i], src)
-                if low[i] + _STEP_M < z < top[i]:
-                    rows += [to, Band(v, None, float(top[i]), src)]
+            z = float(low[i])
+            if high_side[i]:
+                to, z = behind.row(v, k[i], walls.smear()[k[i]], src)
+                cap = float(min(top[i], floor[i]))
+                if low[i] + _STEP_M < z < cap:
+                    # (as high as what is drawn behind it, and down from there to the end)
+                    s = float(share[i])
+                    rows += [_dc.replace(to, terms=tuple(
+                        (u, c if u == v else s * c) for u, c in to.terms),
+                        lo=(1.0 - s) * foot[i], hi=(1.0 - s) * foot[i]), Band(v, None, cap, src)]
                     continue
-            elif not high_side[i] and before[i] and his_level(xy[i]) is None:
-                # (KPHX 33.434594,-112.006700: the level of a yard beyond the road, 18 m off,
-                # was a notch 2.7 m deep between the road and a ramp's parapet)
-                to, z = behind.row(v, _BEFORE_M, src, behind.streets)
-                if z > high[i] - _AS_HIGH_M:
-                    rows.append(to)
-                    continue
-            z = level[i] if high_side[i] else low[i]
+                z = float(min(foot[i], level[i]) + (level[i] - min(foot[i], level[i])) * share[i])
             if np.isfinite(z):
-                rows.append(Pin(v, float(z), src))
+                rows.append(Pin(v, z, src))
         elif high_side[i] and off[i] - thick[i] < _AT_M:        # 2A
             rows.append(Band(v, None, float(top[i]), src))
     return rows

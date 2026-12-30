@@ -324,6 +324,12 @@ class WallBodies:
             out[i] = not (np.abs(self.toward[on] @ self.toward[i]) < 0.7).any()
         return out
 
+    @_ft.cached_property
+    def slopes(self) -> np.ndarray:
+        """How far before a wall's end the high ground may start down, at most (4B): a third
+        of the wall, so that what is between the two slopes of a short one stands whole."""
+        return STATION_M * np.bincount(self.wall)[self.wall] / 3.0
+
     def smear(self) -> np.ndarray:
         """How far behind each station the survey is ground again: twice the wall's height."""
         return 2.0 * np.clip(self.top - self.low, 1.5, 8.0)
@@ -1161,7 +1167,7 @@ def _kept_apart(new: dict, faces: list[tuple], sides: _Sides, known: _t.Mapping[
 
 def _slopes_cut(grounds: list, walls: WallBodies) -> list:
     """The open ground behind the walls cut where the slope down to a wall's end begins,
-    twice the drop before it (4B): the map has its points there."""
+    twice the drop before it or a third of the wall (4B): the map has its points there."""
     along = np.c_[-walls.toward[:, 1], walls.toward[:, 0]]
     drop = walls.high - walls.low
     near = cKDTree(walls.front)
@@ -1169,7 +1175,7 @@ def _slopes_cut(grounds: list, walls: WallBodies) -> list:
         mine = [j for j in near.query_ball_point(walls.front[k], 3.0)
                 if walls.wall[j] == walls.wall[k]]
         way = np.sign(((walls.front[mine] - walls.front[k]) @ along[k]).mean()) or 1.0
-        at = walls.back[k] + way * 2.0 * drop[k] * along[k]
+        at = walls.back[k] + way * min(2.0 * drop[k], walls.slopes[k]) * along[k]
         line = shapely.LineString([at - walls.toward[k], at + 20.0 * walls.toward[k]])
         grounds = [p for g in grounds for p in (
             _parts(shapely.ops.split(g, line), 0.05) if line.intersects(g) else [g])]

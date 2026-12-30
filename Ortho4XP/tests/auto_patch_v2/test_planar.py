@@ -12,8 +12,10 @@ import importlib
 import json
 import time
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import pytest
+import shapely
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
@@ -24,7 +26,7 @@ from auto_patch_v2.law.tables import chord_cap_m
 from auto_patch_v2.model.planar import (Edge, EdgeKind, Face, PlanarError,
                                         PlanarMap, Vertex, validate)
 from auto_patch_v2.planar import PlanarIndex, build, face_polygon, to_geojson
-from auto_patch_v2.planar.build import _t_vertices
+from auto_patch_v2.planar.build import _in_one_walk, _t_vertices
 from auto_patch_v2.planar.chords import densify, stations
 
 from test_airport_load import FIX, fixture_inputs
@@ -265,3 +267,15 @@ def test_cli_wall(tmp_path, timing_runs):
         assert rep["wall_s"]["total"] <= wall + 1e-6
         return wall
     assert median_wall(one, timing_runs) < 5.0
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_line_past_a_triangle_is_one_walk_however_its_edges_are_stored(turned):
+    """KPHX 33.433235,-111.992288: the two chords and the third edge at a bend all lie on a
+    taxiway's line; its walk ended a point short, apart from the line after it."""
+    xy = [(0.0, 0.0), (10.0, 0.0), (10.4, 0.4), (10.5, 0.1), (20.0, 5.0)]
+    ends = [(0, 1), (1, 2), (1, 3), (3, 2), (2, 4)]
+    edges = [NS(a=b, b=a) if turned else NS(a=a, b=b) for a, b in ends]
+    line = shapely.LineString([xy[0], xy[1], xy[2], xy[4]])
+    assert _in_one_walk([0, 1, 2, 3, 4], edges, xy, line) == (0, 1, 4)
+    assert _in_one_walk([0, 1, 4], edges, xy, line) == (0, 1, 4)

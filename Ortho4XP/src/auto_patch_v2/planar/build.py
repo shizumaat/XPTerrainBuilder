@@ -21,6 +21,8 @@ import typing as _t
 
 import numpy as np
 import shapely
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import dijkstra
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.strtree import STRtree
@@ -1181,9 +1183,39 @@ def _breaklines(arr: Arrangement, edge_list: list[Edge], vxy: list[XY]
         for ch in chains:
             for eid in ch:
                 kinds[eid] = _LINE_KIND.get(src.kind, EdgeKind.BREAKLINE)
-            out.append(Breakline(len(out), src.kind, src.ref, tuple(ch),
-                                 src.code_letter))
+            out.append(Breakline(len(out), src.kind, src.ref,
+                                 _in_one_walk(ch, edge_list, vxy, line), src.code_letter))
     return out, kinds, dropped, split
+
+
+def _in_one_walk(chain: list[int], edges: _t.Sequence[Edge], vxy: _t.Sequence[XY],
+                 line: LineString) -> tuple[int, ...]:
+    """``chain`` where its edges follow each other, each point once; else the shortest way
+    over them from the point nearest the line's start to the one nearest its end.  At a bend
+    the two chords beside a third edge lie on the line too, and which way they were walked
+    hung on how an edge was stored (MEASURED KPHX 33.433235,-111.992288: a taxiway's line
+    ended one point short, apart from the next one, and its target fell by 0.7 m)."""
+    pairs = [(edges[e].a, edges[e].b) for e in chain]
+    at: dict[int, list[int]] = {}
+    for a, b in pairs:
+        at.setdefault(a, []).append(b)
+        at.setdefault(b, []).append(a)
+    if len(chain) < 3 or line.is_closed or all(len(n) < 3 for n in at.values()):
+        return tuple(chain)
+    ids = list(at)
+    k = {v: i for i, v in enumerate(ids)}
+    i, j = np.array([(k[a], k[b]) for a, b in pairs]).T
+    long = np.hypot(*(np.array([vxy[a] for a, _b in pairs]) - [vxy[b] for _a, b in pairs]).T)
+    along = shapely.line_locate_point(line, shapely.points([vxy[v] for v in ids]))
+    start, end = int(np.argmin(along)), int(np.argmax(along))
+    _d, back = dijkstra(csr_matrix((long, (i, j)), (len(ids),) * 2), directed=False,
+                        indices=start, return_predecessors=True)
+    way = [end]
+    while back[way[-1]] >= 0:
+        way.append(int(back[way[-1]]))
+    of = {frozenset((k[a], k[b])): e for (a, b), e in zip(pairs, chain, strict=True)}
+    return tuple(of[frozenset(p)] for p in zip(way[::-1], way[-2::-1], strict=False)
+                 ) or tuple(chain)
 
 
 def _seam_vertices(arr: Arrangement, vxy: list[XY], law: Law) -> frozenset[int]:

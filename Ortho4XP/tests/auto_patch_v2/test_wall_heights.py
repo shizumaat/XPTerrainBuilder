@@ -6,6 +6,7 @@ import types
 import numpy as np
 import pytest
 import shapely
+from auto_patch_v2.constraints import object_floor, water_deck
 from auto_patch_v2.constraints import wall_heights as wh
 from auto_patch_v2.model.constraints import Band, Linear, Pin
 from auto_patch_v2.planar import wall_bodies as wb
@@ -246,3 +247,37 @@ def test_open_ground_at_an_end_slopes_no_lower_than_what_he_drew_before_it():
     behind = [min(z for (_x, y), z in rows(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0), ground=g)[
         0].items() if 0.1 < y < 0.3) for g in (None, his)]
     assert behind[0] < head - 1.0 and behind[1] >= head - 0.01
+
+
+def test_his_pads_edge_at_a_walls_foot_holds_no_pavement_over_it():
+    """KPHX 33.434706,-112.004325: a taxiway's edge 5.7 m down, in a hole of its own."""
+    walls, faces, _report = case(STRAIGHT, solid(STRAIGHT, 0.2, HIGH),
+                                 [lot(STRAIGHT, 0.4, role="cross_connector")])
+    for z, held in ((LOW, 0), (HIGH, 1)):
+        pm = planar(walls, faces)
+        line = types.SimpleNamespace(pts=((-20.0, 0.0), (20.0, 0.0)), z=(z, z), structure=0,
+                                     n=0, meets="airside")
+        pm.authored_ground = types.SimpleNamespace(of=lambda _kind, line=line: (line,))
+        pm.authored_shift, pm.water_decks, pm.breaklines = {0: 0.0}, (), {}
+        assert len(water_deck.anchors(pm, LAW, {})) == held
+
+
+@pytest.mark.parametrize("goes_on", [False, True])
+def test_a_road_he_draws_up_to_a_wall_is_no_ceiling_behind_it(monkeypatch, goes_on):
+    """KPHX 33.434832,-112.007519: the road behind the wall, and a junction with it, 0.6 m
+    down.  One that goes on behind the wall is over the ground there."""
+    walls, faces, _report = case(STRAIGHT, solid(STRAIGHT, 0.2, HIGH), [lot(STRAIGHT)])
+    pm = planar(walls, faces)
+    pm.authored_ground = types.SimpleNamespace(limits=lambda: ("a road",))
+    monkeypatch.setattr(object_floor, "undersides", lambda _limits, xy, _near: np.where(
+        goes_on | (np.asarray(xy)[:, 1] < 0.3), LOW + 1.0, np.inf))
+    at_wall = [r for r in object_floor._road_ceilings(pm, LAW, set())
+               if 0.1 < pm.vertices[r.v].xy[1] < 0.3]
+    assert bool(at_wall) == goes_on
+
+
+def test_the_survey_at_a_wall_is_no_ground_of_what_stands_above_it():
+    walls, _faces, _report = case(STRAIGHT, solid(STRAIGHT, 0.2, HIGH))
+    at = {(0.0, 0.4): HIGH, (0.0, 4.0): LOW, (0.0, 5.0): HIGH, (0.0, 30.0): LOW, (0.0, -5.0): LOW}
+    assert walls.blind_survey(list(at), np.array(list(at.values()))).tolist() == [
+        True, True, False, False, False]

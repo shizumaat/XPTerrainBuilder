@@ -194,8 +194,15 @@ def _road_ceilings(planar: PlanarMap, law: Law, pinned: set[int]) -> list[Row]:
     # (... and what only a wall stands on, which no row holds up)
     ids = [v for v, x in planar.vertices.items() if v not in keep and any(
         planar.faces[f].role != "retaining_wall" for f in x.incident_faces)]
-    low = undersides(limits, [planar.vertices[v].xy for v in ids], float(
-        law.tables.emit.identity.min_distinct_spacing_m))
+    near = float(law.tables.emit.identity.min_distinct_spacing_m)
+    xy = np.array([planar.vertices[v].xy for v in ids], float).reshape(-1, 2)
+    low = undersides(limits, xy, near)
+    if planar.walls is not None:
+        # (KPHX 33.434832,-112.007519: a road he draws up to the front of a wall held the
+        # road behind it down, and a junction with it; one that goes on behind it counts)
+        half = planar.walls.half_way(planar, xy)
+        on = xy + 2.0 * near * planar.walls.toward[planar.walls.nearest(xy)[0]]
+        low[(low < half) & ~(undersides(limits, on, 0.0) < half)] = np.inf
     src = Source(GEN, CEILING_RULING, ())
     return [Band(v, None, z - STEP_M, src) for v, z in zip(ids, low.tolist(), strict=True)
             if z < np.inf]

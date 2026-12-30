@@ -610,6 +610,33 @@ def test_a_wall_s_corner_a_few_centimetres_long_is_one_point():
     assert "under 10 mm wide at a wall" in wb.faults(report)[0]
 
 
+def test_ground_between_two_tips_a_hair_apart_is_none():
+    """CYYZ 43.69088,-79.62384: the ground ran on 2 cm wide between the tips of two holes, and
+    each turn moved the needle beside them to the next."""
+    holes = ([(-0.99, 1.0), (-1.051, 1.0), (-0.004, 0.014)],
+             [(1.51, 0.0), (0.011, 0.0), (4.51, -4.239), (4.51, -3.0)])
+    ground = {0: shapely.Polygon([(-19, 11.5), (-19, 20.5), (-17, 21.5), (14, -12.4)], holes),
+              1: shapely.Polygon(holes[0]), 2: shapely.Polygon(holes[1])}
+    got = wb._noded(ground, shapely.box(-20, -40, 20, -39), set(), shapely.LineString(), True)
+    assert not wb._needles([p for k, p in got if k >= 0])
+    assert sum(p.area for k, p in got if k >= 0) == pytest.approx(
+        sum(p.area for p in ground.values()), abs=0.05)
+
+
+@pytest.mark.parametrize("before", [0.012, 0.02, 0.05, 0.2])
+def test_low_ground_stands_back_from_pavement_that_comes_through_a_wall(before):
+    """KBNA 36.12235,-86.66631: a taxiway's corner stands in a wall, 1 cm from its front; the
+    wall was no wall there and the yard touched the taxiway.  No hole is left between."""
+    taxiway = ("secondary_parallel", "taxi", shapely.Polygon([
+        (-30, 40), (-30, 0.6), (-6, 0.6), (0, before), (6, 0.6), (30, 0.6), (30, 40)]))
+    _w, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH + 1.0), [taxiway])
+    assert wb.faults(report) == []
+    of = {role: shapely.union_all([p for p, r in faces if r.role == role])
+          for role in ("object_pad", "secondary_parallel", "retaining_wall")}
+    assert of["object_pad"].distance(of["secondary_parallel"]) > min(before, 0.04) - 1e-3
+    assert shapely.union_all(list(of.values())).area == pytest.approx(60.0 * 80.0, abs=1e-3)
+
+
 def test_a_wall_goes_on_along_a_hollow_behind_it():
     """KPHX 33.436165,-111.997593: our yard's level drawn on behind the terminal's back wall for
     14 m, low on both sides, and the wall was left out there."""

@@ -48,6 +48,7 @@ from ..law import Law
 from ..law.tables import apron_roles
 from ..model.airport import Airport
 from ..model.planar import PlanarMap
+from ..model.structures import WALL_GROUND_REF
 
 if _t.TYPE_CHECKING:                                    # pragma: no cover
     from .taxi_trend import _Chain
@@ -509,9 +510,11 @@ def stage_one_contacts(pm: PlanarMap, law: Law,
     that STAGE 1 levelled, at that level — the apron's own answer, which a
     pad's frontage hold or the apron's caps may set far from its ground
     (KCLT v2445: 1.35 m under its DEM), so the taxi trend can start its
-    descent early enough to meet it within the cap."""
+    descent early enough to meet it within the cap.  Ground beside a wall is no
+    apron: where it meets a taxiway the level is the taxiway's own."""
     roles = apron_roles(law)
     return {int(v): float(z) for v, z in levels.items()
             if v in pm.vertices
             and any(pm.faces[f].role in roles
+                    and not pm.faces[f].ref.startswith(WALL_GROUND_REF)
                     for f in pm.vertices[v].incident_faces)}

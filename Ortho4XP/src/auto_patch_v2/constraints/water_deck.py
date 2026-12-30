@@ -33,6 +33,8 @@ __all__ = ["anchors"]
 
 #: a vertex stands on the landfall within this (m): the arrangement's grid
 _ON_LINE_M = 0.6
+#: aircraft pavement this far past a wall's front lies over it
+_OVER_WALL_M = 0.2
 _RUNWAY = ("runway", "runway_crossing")
 
 
@@ -77,8 +79,16 @@ def anchors(pm: PlanarMap, law: Law, ridge: _t.Mapping[str, _t.Iterable[int]],
         if authored:                    # the runway keeps its own profile
             got = {k: v for k, v in got.items() if not k}
         for ref, vs in sorted(got.items()):
-            vs = sorted(vs)
-            tops = tuple(round(_top(line, pm.vertices[v].xy), 3) for v in vs)
+            top_of = {v: round(_top(line, pm.vertices[v].xy), 3) for v in sorted(vs)}
+            if authored and pm.walls is not None:
+                # (KPHX 33.434706,-112.004325: his pad at the foot of a wall meets the
+                # pavement in his file; the taxiway's edge above it stood 5.7 m down)
+                half = pm.walls.half_way(pm, [pm.vertices[v].xy for v in top_of], _OVER_WALL_M)
+                top_of = {v: z for (v, z), h in zip(top_of.items(), half, strict=True)
+                          if not z < h}
+            if not top_of:
+                continue
+            vs, tops = list(top_of), tuple(top_of.values())
             own = set(ridge.get(ref, ()))
             i = next((j for j, v in enumerate(vs) if v in own), 0)
             out.append(DeckAnchor(

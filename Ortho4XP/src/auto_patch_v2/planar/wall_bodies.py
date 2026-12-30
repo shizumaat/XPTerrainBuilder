@@ -110,7 +110,7 @@ _FIXED = _KEEPS[:5]
 AIRCRAFT = (*_KEEPS, "apron")
 #: a cell with no floor of its own that stands at the bottom of a cut
 _CUT_ROLES = ("tunnel_trench", "tunnel_ramp")
-_WALL_ROLE, _OPEN_ROLE = "retaining_wall", "groundside_pavement"
+_WALL_ROLE, _OPEN_ROLE = "retaining_wall", "graded_strip"
 
 
 class WallCutError(RuntimeError):
@@ -1029,6 +1029,7 @@ class CutReport:
     shared: list = _dc.field(default_factory=list)      #: of them on a low and a high face
     #: points of two plans at two levels in a gap of a wall (:func:`_gaps`)
     open: list = _dc.field(default_factory=list)
+    pockets: list = _dc.field(default_factory=list)     #: :func:`_pockets` that are left
     folded: int = 0
     lost: dict = _dc.field(default_factory=dict)        #: m2 a pavement that keeps all lost
     off_face: list = _dc.field(default_factory=list)    #: points over 1 cm off a wall's face
@@ -1485,6 +1486,39 @@ def _shared(faces, sides: _Sides, near: _t.Iterable[int], body) -> list[tuple]:
     return out
 
 
+def _pockets(faces, sides: _Sides) -> dict[int, int]:
+    """``{pocket: the floor it opens to (-1: walls all round it)}``: a mapped road or ground
+    of ours under :data:`THICK_M` wide that walls closed in on a floor of the author's at
+    another level.  A road ends at the wall: what is left of it before the wall is the floor
+    there (KMRY 36.586735,-121.850245: the end of a road, 5 m down into a terminal's pit)."""
+    met: dict[int, dict[int, float]] = {
+        i: {} for i, (p, r) in enumerate(faces) if r.role != _WALL_ROLE and r.role not in AIRCRAFT
+        and r.ref.split("#")[0] not in sides.surfaces and p.buffer(-0.5 * THICK_M).is_empty}
+    if not met:
+        return {}
+    polys = [p for p, _r in faces]
+    mine = [*met]
+    for a, j in shapely.STRtree(polys).query([polys[i] for i in mine], "touches").T.tolist():
+        if (size := polys[mine[a]].intersection(polys[j]).length) > SAME_M:
+            met[mine[a]][j] = size
+    out = {}
+    for i, by in met.items():
+        wall = sum(size for j, size in by.items() if faces[j][1].role == _WALL_ROLE)
+        floor = {j: size for j, size in by.items() if (s := sides.surfaces.get(
+            faces[j][1].ref.split("#")[0])) and faces[j][1].role not in AIRCRAFT}
+        if not wall or wall + sum(floor.values()) < polys[i].length - SLIVER_M:
+            continue
+        if not floor:
+            out[i] = -1
+            continue
+        j = max(floor, key=floor.get)
+        at = np.array(polys[i].intersection(polys[j]).representative_point().coords)
+        if abs(float(sides.dem.z_many(*at.T)[0] - sides.surfaces[
+                faces[j][1].ref.split("#")[0]].at(at)[0])) > SAME_LEVEL_M:
+            out[i] = j
+    return out
+
+
 def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plain: int
              ) -> dict[int, int]:
     """``{piece: the key of what it becomes}``: low ground that walls, ramps or high ground cut
@@ -1696,6 +1730,9 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
         # (of two plans that would take each other's pieces one does: they swapped for ever)
         trade = {(got[n][0], k) for n, k in off.items()}
         off = {n: k for n, k in off.items() if (k, got[n][0]) not in trade or k < got[n][0]}
+        if not last:
+            off |= {n: -1 if k < 0 else got[k][0] for n, k in _pockets(
+                [(p, regions[k]) for k, p in got], sides).items() if n not in off}
         if off:
             report.cut_off += sum(got[n][1].area for n in off)
             got = [(off.get(n, k), p) for n, (k, p) in enumerate(got)]
@@ -1765,6 +1802,7 @@ def _judge(report: CutReport, faces, out, here, near, walls: WallBodies, sides: 
     report.open = [q for (q, z), half in zip(at.items(), middle, strict=True) if
                    min(z) < half < max(z) and max(z) - min(z) > RIM_M
                    and shapely.dwithin(between, shapely.Point(q), SHEET_M).any()]
+    report.pockets = [here[i][0].representative_point().coords[0] for i in _pockets(here, sides)]
     report.doubles = _doubles(p for p, _r in out) - _doubles(p for p, _r in faces)
     report.needles = _needles(grounds)
     report.folded = sum(not p.is_valid for p, _r in here) + int(
@@ -1795,6 +1833,9 @@ def faults(report: CutReport) -> list[str]:
     if report.open:
         out.append(f"{len(report.open)} point(s) at two levels in a gap of a wall, first at "
                    f"{report.open[0]}")
+    if report.pockets:
+        out.append(f"{len(report.pockets)} end(s) of a road left before a wall at the level "
+                   f"behind it, first at {report.pockets[0]}")
     if report.doubles > 0:
         out.append(f"{report.doubles} point(s) of the map doubled at a wall")
     if report.folded:

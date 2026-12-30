@@ -9,6 +9,7 @@ import shapely
 from auto_patch_v2.constraints import object_floor, water_deck
 from auto_patch_v2.constraints import wall_heights as wh
 from auto_patch_v2.model.constraints import Band, Linear, Pin
+from auto_patch_v2.solve.design_roles import one_way_rulings, ruling_head
 from test_wall_bodies import (
     HIGH,
     LAW,
@@ -109,7 +110,7 @@ def test_ground_beside_an_apron_is_no_higher_than_it_for_a_walls_top():
     walls.beyond[:] = HIGH + 3.0
     got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=None))
     z = {v: HIGH for v in pm.vertices}
-    out = {r.follows: (r.hi - sum(c * z[u] for u, c in r.terms if u != r.follows))
+    out = {r.follows: ((r.lo + r.hi) / 2.0 - sum(c * z[u] for u, c in r.terms if u != r.follows))
            for r in got if isinstance(r, Linear)}
     behind = {v for v, x in pm.vertices.items() if 0.1 < x.xy[1] < 0.3}
     assert len(behind & set(out)) > 3 and max(out.values()) <= HIGH + 1e-6
@@ -241,6 +242,25 @@ def test_only_the_groundsides_ground_stands_at_what_it_reads_at_a_wall():
     back = held("groundside_pavement")
     assert back and all(y > 0.4 for _x, y in back)
     assert not any(y > 0.4 for _x, y in held("apron"))
+
+
+def test_the_ground_by_a_road_behind_a_wall_follows_it_and_never_leads_it():
+    """KMRY 36.582183,-121.833109: a road 5 m behind a wall came down 3.4 m with the ground
+    that slopes to the wall's end.  That ground follows the road, one way, and slopes at the
+    wall alone."""
+    walls, faces, _r = case(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0), [
+        ("service_road", "road", shapely.box(-40, 6.1, 40, 12.0)),
+        *(("graded_strip", f"zone{x}", shapely.box(x, 0, x + 6, 6)) for x in range(-30, 30, 6))])
+    pm = planar(walls, faces)
+    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=None))
+    ties = [r for r in got if isinstance(r, Linear)]
+    assert ties
+    for r in ties:
+        assert ruling_head(r) in one_way_rulings(LAW) and r.lo < r.hi
+    by_road = {v for v, x in pm.vertices.items() if abs(x.xy[1] - 6.0) < 0.01}
+    assert all(sum(c for u, c in r.terms if u != r.follows) == pytest.approx(-1.0)
+               for r in ties if r.follows in by_road)
+    assert not any(r.v in by_road for r in got if isinstance(r, Pin))
 
 
 def test_open_ground_at_an_end_slopes_no_lower_than_what_he_drew_before_it():

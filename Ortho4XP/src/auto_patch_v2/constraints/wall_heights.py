@@ -35,7 +35,13 @@ from ..law.tables import pavement_roles, road_family_roles, role_side
 from ..model.airport import Airport
 from ..model.constraints import Band, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
-from ..model.structures import AUTHORED_LEVEL, OBJECT_FLOOR_REF, WALL_BODY_REF, WALL_GROUND_REF
+from ..model.structures import (
+    AUTHORED_LEVEL,
+    BEHIND_WALL,
+    OBJECT_FLOOR_REF,
+    WALL_BODY_REF,
+    WALL_GROUND_REF,
+)
 from ..planar.wall_bodies import NEAR_M
 
 __all__ = ["edges_of", "kept_at_ends", "wall_rows"]
@@ -54,6 +60,8 @@ _STEP_M = 0.7
 _UNDER_M, _TREAD_M = 0.5, 0.7
 #: ground this far behind a wall is seen: a road the pack draws there is not covered
 _SEEN_M = 0.5
+#: either side of the level open ground follows (an equality is priced both ways)
+_SLACK_M = 0.005
 # Two walls whose tops differ by less are as high as each other
 _AS_HIGH_M = 0.3
 #: what a shelf may be of
@@ -98,7 +106,7 @@ def kept_at_ends(planar: PlanarMap, law) -> set[int]:
         k = int(walls.nearest(xy[i])[0][0])
         middle = (walls.front[k] + walls.back[k]) / 2.0
         for f in faces:
-            if f.role in paved and not _is_floor(f) and not f.ref.startswith(WALL_GROUND_REF):
+            if f.role in paved and not _is_floor(f):
                 here = shapely.make_valid(shapely.Polygon([
                     planar.vertices[v].xy for v in planar.ring_vertices(f.ring)])).intersection(
                         shapely.Point(xy[i]).buffer(1.5))
@@ -178,7 +186,7 @@ def _shelf_levels(planar: PlanarMap, walls, moved, his_level) -> dict[int, float
 
 
 def _open(face) -> bool:
-    return face.role in ("retaining_wall", "graded_strip") or face.ref.startswith(WALL_GROUND_REF)
+    return face.role in ("retaining_wall", "graded_strip")
 
 
 def _to_end(walls, k: np.ndarray, drop: np.ndarray, kept: np.ndarray) -> np.ndarray:
@@ -215,7 +223,7 @@ def _carry(v: int, xy: tuple[float, float], walls, ends: _t.Sequence[tuple], edg
     the ``walls`` (their footprints' tree) -- the point of ``edges`` (a tree of
     ground's edges, their vertices in ``ends``) nearest to ``v`` that a straight
     line reaches without crossing a wall.  A row on that ground's own vertices,
-    so it moves with them; ``None`` with none within ``reach``."""
+    so it moves with them and never moves them; ``None`` with none within ``reach``."""
     p = shapely.points(xy)
     near = edges.query(p, predicate="dwithin", distance=reach)
     lines = edges.geometries[near]
@@ -225,8 +233,8 @@ def _carry(v: int, xy: tuple[float, float], walls, ends: _t.Sequence[tuple], edg
             continue
         a, b = ends[near[i]]
         t = float(shapely.line_locate_point(lines[i], shapely.get_point(to, 1), normalized=True))
-        return Linear(((v, 1.0), *((u, c) for u, c in ((a, t - 1.0), (b, -t)) if c)), 0.0, 0.0,
-                      source, follows=v)
+        return Linear(((v, 1.0), *((u, c) for u, c in ((a, t - 1.0), (b, -t)) if c)),
+                      -_SLACK_M, _SLACK_M, source, follows=v)
     return None
 
 
@@ -319,7 +327,9 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     # stair at a wall 6 m high, and a ditch behind the wall down to the stair's foot)
     drawn_there = {i: his_level(walls.front[i] - 0.3 * walls.toward[i]) for i in np.unique(k)}
     foot = np.fmax(low, [np.nan if (z := drawn_there[i]) is None else z for i in k])
-    share = _to_end(walls, k, np.maximum(level - foot, 0.0), behind.at_ends(walls.low + moved))
+    # (as far back as the wall is seen: a road behind its end keeps the ground beside it)
+    share = np.maximum(back, _to_end(walls, k, np.maximum(level - foot, 0.0),
+                                     behind.at_ends(walls.low + moved)))
     level = np.maximum(level * (1.0 - back) + survey * back, foot)
     # (KPHX 33.434871,-112.002132: a road he draws 1.4 m behind a wall, 2.1 m under our ground.
     # Nearer the wall it is the wall that is seen, not the ground)
@@ -336,14 +346,16 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
         if open_[i]:
             z = float(low[i])
             if high_side[i]:
-                to, z = behind.row(v, k[i], walls.smear()[k[i]], src)
+                to, z = behind.row(v, k[i], walls.smear()[k[i]], _dc.replace(
+                    src, ruling=BEHIND_WALL))
                 cap = float(min(top[i], floor[i]))
                 if low[i] + _STEP_M < z < cap:
                     # (as high as what is drawn behind it, and down from there to the end)
                     s = float(share[i])
                     rows += [_dc.replace(to, terms=tuple(
                         (u, c if u == v else s * c) for u, c in to.terms),
-                        lo=(1.0 - s) * foot[i], hi=(1.0 - s) * foot[i]), Band(v, None, cap, src)]
+                        lo=(1.0 - s) * foot[i] - _SLACK_M, hi=(1.0 - s) * foot[i] + _SLACK_M),
+                             Band(v, None, cap, src)]
                     continue
                 z = float(min(foot[i], level[i]) + (level[i] - min(foot[i], level[i])) * share[i])
             if np.isfinite(z):

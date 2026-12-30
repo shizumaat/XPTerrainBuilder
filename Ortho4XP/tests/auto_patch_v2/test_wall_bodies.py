@@ -10,6 +10,7 @@ from auto_patch_v2.airport.authored_ground import _treads
 from auto_patch_v2.airport.line_solidity import solid_bands
 from auto_patch_v2.geom.authored_ground import Shape
 from auto_patch_v2.law import Law
+from auto_patch_v2.law.tables import pavement_roles, road_family_roles
 from auto_patch_v2.model.structures import WALL_BODY_REF, WALL_GROUND_REF
 from auto_patch_v2.planar import wall_bodies as wb
 
@@ -847,6 +848,36 @@ def test_pavement_comes_to_a_level_pad_of_ours_whatever_stands_there(role, tilt,
                 [floor._replace(faces=faces)], [(shapely.box(-30, 0, 30, 40), role)],
                 dem=Slope(LOW + 1.9, LOW + 3.8))
     assert (got > 20.0) == wall
+
+
+@pytest.mark.parametrize("wide,to", [(0.9, 0), (6.0, None)])
+def test_the_end_of_a_road_before_a_wall_is_the_floor_there(wide, to):
+    """KMRY 36.586735,-121.850245: 2.4 m of a road, 0.9 m wide between a pit's wall and its
+    floor, and 5 m over it: the road's end was folded down into the pit."""
+    end = shapely.box(-wide, -9, 0, 0)
+    pit = shapely.box(-30, -40, 30, 0).difference(end)
+    faces = [(pit, region("object_pad", "object_floor:ag0.0", pit)),
+             (end, region("service_road", "road", end)),
+             (shapely.box(-30, 0, 0, 0.3), region("retaining_wall", WALL_BODY_REF, None)),
+             (shapely.box(0, 0, 30, 0.3), region("retaining_wall", WALL_BODY_REF, None))]
+    s = level(pit, LOW)._replace(ref="object_floor:ag0.0")
+    walls = types.SimpleNamespace()
+    dem = types.SimpleNamespace(z_many=lambda x, _y: np.full(len(x), HIGH))
+    got = wb._pockets(faces, wb._Sides(faces, [s], walls, dem))
+    assert got == ({} if to is None else {1: to})
+    # (at the floor's own level it is the road's to keep)
+    dem = types.SimpleNamespace(z_many=lambda x, _y: np.full(len(x), LOW))
+    assert not wb._pockets(faces, wb._Sides(faces, [s], walls, dem))
+    report = wb.CutReport(pockets=[(0.0, 0.0)])
+    assert any("end(s) of a road" in f for f in wb.faults(report))
+
+
+def test_the_open_ground_beside_a_wall_is_no_pavement():
+    """KMRY 36.582183,-121.833109: read as pavement it was one with the road beside it, which
+    came 3.4 m down to the foot of the wall."""
+    _walls, faces, _report = case(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0))
+    roles = {r.role for _p, r in faces if r.ref.startswith(WALL_GROUND_REF)}
+    assert roles and not roles & {*pavement_roles(LAW), *road_family_roles(LAW)}
 
 
 @pytest.mark.parametrize("gap, wall", [(0.0, False), (0.5, True)])

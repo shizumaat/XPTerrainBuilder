@@ -237,8 +237,8 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
                          notes, to_ll)
     surfaces = _surfaces(g, plans, through, below[0], lies)
     walls = _walls(airport, faces, crossings, surfaces, [(p, c.role) for p, c in zip(polys, cells, strict=True)
-                                          if not is_rigid_role(law, c.role)], his, lies, law,
-                   notes, to_ll)
+                                          if not is_rigid_role(law, c.role)], his, decks, lies,
+                   law, notes, to_ll)
     shared = unary_union([s.line.buffer(_SAME_M, cap_style="flat") for s in g.of("contact")])
     ways = [(p if deriving() else p.difference(decks), c)
             for p, c in zip(polys, cells, strict=True)
@@ -343,15 +343,16 @@ def _meeting(g):
         *(c.line.buffer(2.0 * _SAME_M) for c in g.of("contact"))])
 
 
-def _walls(airport, faces, crossings, surfaces, cells, his, lies, law, notes: list[str], to_ll
-           ) -> "Walls | None":
+def _walls(airport, faces, crossings, surfaces, cells, his, decks, lies, law, notes: list[str],
+           to_ll) -> "Walls | None":
     """The walls that part the ``surfaces`` from each other and from our ``cells``
     (``(polygon, role)``); those no model stands at are named one by one."""
     drawn = unary_union([s.polygon for s in surfaces])
     ours = [(q, role) for p, role in cells for q in (
         polygon_parts_with_area(p.difference(his), _LEAST_M2) if p.intersects(his) else (p,))]
     bodies = read(faces, surfaces, ours, crossings, by_walls(airport).dem, lies, law, unary_union(
-        [p.intersection(drawn) for p, role in cells if role_side(law, role) == "airside"]),
+        [p.intersection(drawn) for p, role in cells if role_side(law, role) == "airside"]
+        ).difference(decks),        # (KPHX 33.434689,-112.006151: his road under a taxiway's bridge)
         airport.authored_ground.treads, unary_union([his, *(p for p, _role in cells), *(
             s.polygon for s in airport.authored_ground.limits())]))
     if bodies is None:

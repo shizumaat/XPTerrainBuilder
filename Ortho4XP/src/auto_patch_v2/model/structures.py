@@ -34,7 +34,7 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
            "OBJECT_FLOOR_WALL_REF", "WALL_BODY_REF", "WALL_GROUND_REF", "slopes_as_stated", "AUTHORED_MARK",
            "AUTHORED", "UNDER_ROAD",
-           "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BRIDGE_GEN", "MODELS_CONTACT",
+           "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BEHIND_WALL", "BRIDGE_GEN", "MODELS_CONTACT",
            "authored_floor_of", "on_pack_ground"]
 
 #: §45 (8) EMISSION: the channel's floor faces carry ``tunnel_trench``
@@ -189,6 +189,9 @@ WALL_GROUND_REF = "wall_ground:"
 #: (``constraints/deck_floor_follow``), and the ruling of a level of the author's
 BRIDGE_GEN = "deck_floor_follow"
 AUTHORED_LEVEL = "authored_ground.level (RULINGS 2026-12-20b)"
+#: of the open ground behind a wall, which follows what is drawn behind it and never leads it
+#: (``[design] one_way_rulings``)
+BEHIND_WALL = "authored_ground.open ground behind a wall (owner 2026-12-29 1B)"
 #: ... and what follows either on a face of a pack's authored ground
 #: (``airport/authored_ground``): the structure's number comes next.
 AUTHORED_MARK = "ag"

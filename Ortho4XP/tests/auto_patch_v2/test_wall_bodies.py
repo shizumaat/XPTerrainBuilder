@@ -10,7 +10,6 @@ from auto_patch_v2.airport.authored_ground import _treads
 from auto_patch_v2.airport.line_solidity import solid_bands
 from auto_patch_v2.geom.authored_ground import Shape
 from auto_patch_v2.law import Law
-from auto_patch_v2.law.tables import storey_m
 from auto_patch_v2.model.structures import WALL_BODY_REF, WALL_GROUND_REF
 from auto_patch_v2.planar import wall_bodies as wb
 
@@ -68,7 +67,7 @@ NOTHING = shapely.Polygon()
 
 
 def case(line, tris, behind=(), edge=None, pit_to=-40.0, pad_=False,
-         ours=False, road=NOTHING):
+         ours=False):
     """``(bodies, faces cut, report)`` of a pit dug along ``line`` (its ground drawn to
     ``edge``), ``behind``: ``(role, ref, polygon)`` of what of ours lies round it."""
     line = [tuple(map(float, p)) for p in line]
@@ -80,13 +79,8 @@ def case(line, tris, behind=(), edge=None, pit_to=-40.0, pad_=False,
                         ours=ours)
     t = np.array(tris, float)
     dem = Dem(pit)
-    paved = shapely.union_all([q for *_r, q in behind])
-    models = t, np.zeros(len(t), int)
-    for _level, past in wb.run_past(models, [ground], dem, {}, NOTHING, road, storey_m(LAW)):
-        low = low.difference(past)
-        ground = ground._replace(polygon=low)
-    walls = wb.read(models, [ground], paved, shapely.Polygon(),
-                    shapely.Polygon(), dem, {}, LAW, SIGHT)
+    walls = wb.read((t, np.zeros(len(t), int)), [ground], [
+        (q.difference(low), role) for role, _ref, q in behind], NOTHING, dem, {}, LAW)
     if walls is None:
         return None, [], wb.CutReport()
     faces = [(low, region("object_pad", "object_floor:ag0.0", low))]
@@ -197,9 +191,9 @@ def two_walls(gap, out_to, ours):
         [[(-99, -99, HIGH), (99, -99, HIGH), (0, 99, HIGH)]]), 0.0, road=True)
     dem = Dem(pit)
     t = np.array(tris, float)
-    walls = wb.read((t, np.zeros(len(t), int)), [ground, high], shapely.Polygon(),
-                    shapely.Polygon(), shapely.Polygon(), dem, {}, LAW, SIGHT)
     lot_ = shapely.box(-30, gap + out_to, 30, 40)
+    walls = wb.read((t, np.zeros(len(t), int)), [ground, high], [(lot_, "groundside_pavement")],
+                    NOTHING, dem, {}, LAW)
     faces = [(pit, region("object_pad", ref, pit)),
              (strip, region("object_pad", ref + "#1", strip)),
              (ramp, region("service_road", "object_floor:ag0.1", ramp)),
@@ -324,8 +318,8 @@ def test_a_ramp_between_two_walls_of_a_yard_keeps_its_own_ground(floor):
                     + upright(offset(left, -0.3), LOW, HIGH + 0.3, True), float)
     lots = [shapely.box(-30, 6, 30, 40), shapely.box(-30, -40, 30, 0)]
     dem = Dem(line)
-    walls = wb.read((tris, np.zeros(len(tris), int)), [ramp], shapely.union_all(lots),
-                    shapely.Polygon(), shapely.Polygon(), dem, {}, LAW, SIGHT)
+    walls = wb.read((tris, np.zeros(len(tris), int)), [ramp], [
+        (q, "groundside_pavement") for q in lots], NOTHING, dem, {}, LAW)
     faces = [(line, region("object_pad", ramp.ref, line)),
              *((q, region("groundside_pavement", "lot", q)) for q in lots)]
     out, report = wb.cut(faces, walls, [ramp], dem, region, SIGHT)
@@ -481,34 +475,6 @@ def test_an_apron_never_comes_past_a_wall_to_the_low_ground():
     assert stand.distance(shapely.union_all([p for p, r in faces if r.role == "object_pad"])) > 0.25
 
 
-@pytest.mark.parametrize("step, cut", [(1.2, False), (5.0, True)])
-def test_a_plan_beside_aircraft_pavement_keeps_its_contact_to_a_storey(monkeypatch, step, cut):
-    """KMRY 36.588797,-121.840810: a wall 3 m inside a pad along a taxiway cut a notch in it."""
-    monkeypatch.setitem(globals(), "HIGH", LOW + step)
-    t = np.array(solid(STRAIGHT, 0.4, LOW + step), float)
-    floor = shapely.box(-30, -40, 30, 3)
-    shape = Shape("pad", 0, 0, tuple(floor.exterior.coords)[:-1], (LOW,) * 4, cls="level pad")
-    got = wb.run_past((t, np.zeros(len(t), int)),
-                      [wb.Surface("a", 0, floor, shape.triangles(), 0.0)],
-                      Dem(shapely.box(-30, -40, 30, 0)), {}, NOTHING, NOTHING, storey_m(LAW),
-                      shapely.box(-30, 3, 30, 40))
-    assert (sum(q.area for _z, q in got) > 100.0) == cut
-
-
-@pytest.mark.parametrize("over, cut", [(0.0, True), (1.0, True), (4.0, False)])
-def test_a_houses_front_holds_no_step_under_a_storey(monkeypatch, over, cut):
-    """KMRY 36.582693,-121.838779, KBIL 45.803733,-108.536065: the lower rooms of a house were
-    filled to the ground at its door.  A parapet of a metre is a wall's."""
-    monkeypatch.setitem(globals(), "HIGH", LOW + 1.2)
-    t = np.array(solid(STRAIGHT, 0.4, LOW + 1.2 + over), float)
-    floor = shapely.box(-30, -40, 30, 3)
-    shape = Shape("pad", 0, 0, tuple(floor.exterior.coords)[:-1], (LOW,) * 4, cls="level pad")
-    got = wb.run_past((t, np.zeros(len(t), int)),
-                      [wb.Surface("a", 0, floor, shape.triangles(), 0.0)],
-                      Dem(shapely.box(-30, -40, 30, 0)), {}, NOTHING, NOTHING, storey_m(LAW))
-    assert (sum(q.area for _z, q in got) > 100.0) == cut
-
-
 def test_the_build_stops_on_a_point_on_both_sides():
     report = wb.CutReport(shared=[(1.0, 2.0)], folded=1, lost={"stub": 3.0},
                            met=[("stand", "yard", (1.0, 2.0))])
@@ -526,8 +492,7 @@ def test_a_wall_beside_a_ramp_is_one_where_the_two_levels_cross():
     yard = shapely.box(-30, 0, 30, 40)
     walls = wb.read((tris, np.zeros(len(tris), int)), [
         wb.Surface("ramp", 0, ramp, shape.triangles(), 0.0),
-        wb.Surface("yard", 0, yard, lot_z.triangles(), 0.0)], shapely.Polygon(), shapely.Polygon(),
-        shapely.Polygon(), Dem(ramp), {}, LAW, SIGHT)
+        wb.Surface("yard", 0, yard, lot_z.triangles(), 0.0)], [], NOTHING, Dem(ramp), {}, LAW)
     x = np.sort(walls.front[:, 0])
     assert walls.drawn.all() and np.diff(x).max() < 1.0 and x[0] < -28 and x[-1] > 28
 
@@ -700,40 +665,8 @@ def _walls_of(faces):
     return wb.read(faces, [wb.Surface(
         "a", 0, shapely.box(-30, -40, 30, 0), Shape("pad", 0, 0, (
             (-30.0, -40.0), (30.0, -40.0), (30.0, 0.0), (-30.0, 0.0)), (LOW,) * 4,
-            cls="level pad").triangles(), 0.0)], shapely.Polygon(), shapely.Polygon(),
-        shapely.Polygon(), Dem(shapely.box(-30, -40, 30, 0)), {}, LAW, SIGHT)
-
-
-def test_a_wall_goes_on_along_its_own_faces_alone():
-    """KPHX 33.436270,-111.996080: a fence went on across a yard to the one 2.5 m beside it."""
-    near, far = solid([(-30, 0), (0, 0)], 0.1, HIGH), solid([(4, 0.4), (30, 0.4)], 0.1, HIGH)
-    beside = solid([(-3, 1.3), (7, 1.3)], 0.1, HIGH)
-    for tris, on in ((near + far + beside, False),
-                     (solid([(-30, 0), (30, 0)], 0.1, HIGH), True)):
-        faces = (np.array(tris), np.zeros(len(tris), int))
-        b = _walls_of(faces)
-        x = (b.front[:, 0] + b.back[:, 0]) / 2.0
-        ends = b.take(np.flatnonzero((x < 0.1) | (x > 3.9)))
-        more = wb._goes_on(ends, wb._lifted(faces, {}))
-        assert (more is not None) == on
-
-
-def test_a_stretch_whose_levels_cross_is_one_wall_not_two():
-    """KMRY 36.586845,-121.850490: both ends of a wall went on along it, each its own way
-    round, and the ground behind came in between the two at the level of the yard."""
-    tris = solid(STRAIGHT, 0.4, HIGH + 1.0)
-    got = _walls_of((np.array(tris), np.zeros(len(tris), int)))
-    x = got.front[:, 0]
-    ends = got.take(np.flatnonzero((x < -5) | (x > 5)))
-    turned = np.where(ends.front[:, 0] > 5)[0]
-    toward = ends.toward.copy()
-    toward[turned] *= -1.0
-    front, back = ends.front.copy(), ends.back.copy()
-    front[turned], back[turned] = ends.back[turned], ends.front[turned]
-    ends = dataclasses.replace(ends, toward=toward, front=front, back=back)
-    more = wb._goes_on(ends, wb._lifted((np.array(tris), np.zeros(len(tris), int)), {}))
-    between = more.front[np.abs(more.front[:, 0]) < 4.5]
-    assert len(between) and len(np.unique(np.round(between[:, 0], 2))) == len(between)
+            cls="level pad").triangles(), 0.0)], [], NOTHING,
+        Dem(shapely.box(-30, -40, 30, 0)), {}, LAW)
 
 
 def test_piers_on_the_higher_ground_are_no_wall_of_it():
@@ -771,8 +704,9 @@ def bodies(flats, paved=NOTHING):
     low = Shape("pad", 0, 0, ring, (LOW,) * len(ring), cls="level pad")
     p = _treads(np.array(tris, float), np.array(flats, float))
     return wb.read((np.array(tris, float), np.zeros(len(tris), int)),
-                   [wb.Surface("object_floor:ag0.0", 0, pit, low.triangles(), 0.0)], paved,
-                   NOTHING, NOTHING, Dem(pit), {}, LAW, SIGHT, (p, np.zeros(len(p), int)), paved)
+                   [wb.Surface("object_floor:ag0.0", 0, pit, low.triangles(), 0.0)],
+                   [(paved, "groundside_pavement")] if paved.area else [], NOTHING, Dem(pit), {},
+                   LAW, NOTHING, (p, np.zeros(len(p), int)), paved)
 
 
 def test_where_the_model_draws_the_ground_behind_its_wall_ours_has_no_wall():

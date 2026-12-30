@@ -30,9 +30,7 @@ pavement like every structure (the knife), never the runway family.
 """
 from __future__ import annotations
 
-import collections
 import dataclasses as _dc
-import itertools
 import typing as _t
 
 import numpy as np
@@ -51,7 +49,6 @@ from ..airport.object_floor import (
 )
 from ..airport.road_ways import low_roads
 from ..airport.runway_strip import strip_band
-from ..airport.underside_grid import sight_m
 from ..classify.roles import Cell
 from ..classify.rules import load_rules
 from ..geom.authored_ground import NEAR_M, PAD_ROLE, ROLE_OF, STEP_M, ground_fit, on_triangles
@@ -61,7 +58,6 @@ from ..geom.plane_groups import plane_fit_m, plane_groups
 from ..geom.valid_area import valid_area
 from ..geom.vector import unit_vector
 from ..law.tables import ground_fit_figures, is_rigid_role, road_terrain_cap, role_side, storey_m
-from ..model.planar import ROAD_ROLES
 from ..model.stage_one import deriving
 from ..model.structures import AUTHORED, UNDER_ROAD
 from .cell_knife import knife_cells
@@ -69,12 +65,9 @@ from .deck_carve import end_walls
 from .floor_decks import floor_decks
 from .structure_approach import approach
 from .wall_bodies import (
-    AIRCRAFT,
-    SAME_LEVEL_M,
     Surface,
     WallBodies,
     read,
-    run_past,
     stated_faces,
 )
 
@@ -92,6 +85,10 @@ _ON_LINE_M = 1e-6
 _SAME_M = 0.1
 #: a tile of :func:`_near` has no more corners than this
 _TILE_CORNERS = 1000
+
+
+#: what is left of a cell of ours beside his ground, no smaller, is drawn there (m2)
+_LEAST_M2 = 0.05
 
 
 def _parts(geom) -> list:
@@ -231,10 +228,6 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
         of[i] = parts
     faces = _wall_faces(g)
     crossings = _crossings(airport, g, law)
-    plans = _up_to_walls(airport, g, faces, plans, unary_union(
-        [_meeting(g), decks, *(s.polygon for s in g.of("deck"))]), crossings, lies, notes, to_ll,
-        storey_m(law), unary_union([p for p, c in zip(polys, cells, strict=True)
-                                    if c.role in AIRCRAFT]))
     plans, through = _roads_through(airport, plans, lies, law, band, notes, to_ll)
     own = unary_union([q for _s, _k, q in plans])
     # (nothing of ours is under his bridges, and the pavement on a deck he states is its)
@@ -350,42 +343,17 @@ def _meeting(g):
         *(c.line.buffer(2.0 * _SAME_M) for c in g.of("contact"))])
 
 
-def _up_to_walls(airport, g, faces, plans, spared, roads, lies, notes: list[str], to_ll,
-                 storey: float, air) -> list[tuple]:
-    """``plans`` without what is drawn on behind the wall that holds the step up from them
-    (``wall_bodies.run_past``)."""
-    past = run_past(faces, _surfaces(g, plans, (), (), lies), by_walls(airport).dem, lies,
-                    spared, roads, storey, air)
-    out: list[tuple] = []
-    for s, _k, q in plans:
-        near = []
-        for low, r in past:
-            r = areal_part(r.intersection(q))
-            if not r.is_empty and abs(float(s.at(shapely.get_coordinates(
-                    r.representative_point()))[0]) + lies.get(s.structure, 0.0) - low) < SAME_LEVEL_M:
-                near.append(r)
-        rest = _parts(areal_part(q.difference(unary_union(near)))) if near else [q]
-        out += [(s, r) for r in rest]
-        if near:
-            off = unary_union(near)
-            notes.append(f"low_ground_past_wall: {off.area:.0f} m2 of {_named(s)} at "
-                         f"{_ll(to_ll, off)} ends at the wall before it")
-    count: dict[int, _t.Iterator] = collections.defaultdict(itertools.count)
-    return [(s, next(count[s.n]), q) for s, q in out]
-
-
 def _walls(airport, faces, crossings, surfaces, cells, his, lies, law, notes: list[str], to_ll
            ) -> "Walls | None":
     """The walls that part the ``surfaces`` from each other and from our ``cells``
     (``(polygon, role)``); those no model stands at are named one by one."""
-    street = unary_union([p for p, role in cells if role in ROAD_ROLES]).difference(his)
-    beside = unary_union([p for p, role in cells if role == "groundside_pavement"
-                          or role in ROAD_ROLES or role_side(law, role) == "airside"]
-                         ).difference(his)
-    bodies = read(faces, surfaces, beside, street, crossings, by_walls(airport).dem, lies, law,
-                  sight_m(law), airport.authored_ground.treads, unary_union(
-                      [his, *(p for p, _role in cells),
-                       *(s.polygon for s in airport.authored_ground.limits())]))
+    drawn = unary_union([s.polygon for s in surfaces])
+    ours = [(q, role) for p, role in cells for q in (
+        polygon_parts_with_area(p.difference(his), _LEAST_M2) if p.intersects(his) else (p,))]
+    bodies = read(faces, surfaces, ours, crossings, by_walls(airport).dem, lies, law, unary_union(
+        [p.intersection(drawn) for p, role in cells if role_side(law, role) == "airside"]),
+        airport.authored_ground.treads, unary_union([his, *(p for p, _role in cells), *(
+            s.polygon for s in airport.authored_ground.limits())]))
     if bodies is None:
         return None
     long = bodies.lengths()

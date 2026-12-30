@@ -53,6 +53,8 @@ FOOT_M, TOP_M = 1.2, 0.6
 ONE_WALL_M, THICK_M = 1.0, 2.6
 #: under this thick a wall is one sheet, and its back is set this far behind its front
 SHEET_FROM_M, SHEET_M = 0.05, 0.5
+#: what stands alone, no longer than this and about as wide, is a post: ground lies round it
+POST_M = 3.0
 #: how far past a wall a plan may be drawn at the other side's level, and still be cut at it
 PAST_M = 3.0
 #: half the width of a pier or a door that interrupts a wall for a stretch (KPHX
@@ -419,6 +421,26 @@ class _Levels:
 
     def survey(self, xy: np.ndarray) -> np.ndarray:
         return np.asarray(self.dem.z_many(*xy.reshape(-1, 2).T), float).reshape(xy.shape[:-1])
+
+
+def _posts(c: _Columns) -> np.ndarray:
+    """Per column, is it of a post (:data:`POST_M`): faces of one height that go round it.
+    MEASURED KPHX 33.434367,-111.989082: the round posts of an elevated track read as walls
+    1.5 m long; a road and a pad were carried 9 m out to them, the pad came down with the road,
+    the apron with the pad, and a connector 300 m off lay 0.33 m under the survey."""
+    i, j = cKDTree(np.c_[c.at, c.foot, c.top]).query_pairs(
+        2.0 * STATION_M, output_type="ndarray").reshape(-1, 2).T
+    n, of = connected_components(coo_matrix((np.ones(len(i)), (i, j)), shape=(len(c.at),) * 2),
+                                 directed=False)
+    # (as wide each way: its smallest width against its largest over eight ways)
+    way = np.arange(8) * np.pi / 8.0
+    wide = np.empty((n, 8))
+    for k, d in enumerate(np.c_[np.cos(way), np.sin(way)]):
+        s, lo, hi = c.at @ d, np.full(n, np.inf), np.full(n, -np.inf)
+        np.minimum.at(lo, of, s)
+        np.maximum.at(hi, of, s)
+        wide[:, k] = hi - lo
+    return ((wide.max(1) <= POST_M) & (wide.min(1) >= 0.5 * wide.max(1)))[of]
 
 
 def _parting(c: _Columns, levels: _Levels, sight: float) -> _Columns:
@@ -907,8 +929,9 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], b
     rows = []
     if len(c.at):
         # (every face counts for how a wall stands, only some for where one parts levels)
-        rows.append((_one_wall(c, _partings(c, levels, storey_m(law), sight), levels,
-                               storey_m(law)), True))
+        p = _partings(c, levels, storey_m(law), sight)
+        p["ok"] &= ~_posts(c)
+        rows.append((_one_wall(c, p, levels, storey_m(law)), True))
     if surfaces:
         rows.append((_bare_steps(levels, beside, streets, crossings, law), False))
     made = []

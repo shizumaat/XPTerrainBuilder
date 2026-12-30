@@ -229,7 +229,7 @@ def test_walls_along_the_cut(patch, tmp_path):
                 if not ends.covers(p) and not deck.covers(p) and g[v][2] > 98.0:
                     tops.append((min(ln.distance(p) for ln in walls), g[v][2]))
     assert len(tops) >= 4
-    assert max(t[0] for t in tops) <= 0.1
+    assert max(t[0] for t in tops) <= 0.5       # (in the wall, that is as thick)
     assert all(t[1] == pytest.approx(FIELD, abs=0.05) for t in tops), tops
     assert _zs(w, _faces(w, "object_floor:ag1.0")) == [pytest.approx(FLOOR, abs=0.001)]
     assert [n for n in w.res.report["authored_ground"]["notes"]
@@ -2738,7 +2738,7 @@ def _cut_under_a_bridge(world, *shapes, bridges=None):
     bridges = author_decks(ap, law)[0] if bridges is None else bridges
     lot = Cell(0, "groundside_pavement", "lot", _box(-60, -60, 100, 120), (), None, None,
                "groundside", "pavement", {})
-    got, floors, _walls = authored_ground_cells(ap, Classification((lot,), (), {}, ()), law, [],
+    got, floors = authored_ground_cells(ap, Classification((lot,), (), {}, ()), law, [],
                                                 bridges)
     return bridges, [(c.ref, c.role, shapely.Polygon(c.ring, c.holes)) for c in got.cells], {
         f.id: f for f in floors}
@@ -3540,3 +3540,23 @@ def test_the_knife_of_his_ground_is_the_ground_he_drew(world, far):
     left = sum(shapely.Polygon(c.ring, c.holes).area for c in got if c.ref.startswith("lot"))
     plan = shapely.union_all([shapely.Polygon(q) for q in his])
     assert left == pytest.approx(1050.0 ** 2 - plan.area, abs=0.5)
+
+
+def test_the_walls_kept_are_the_upright_faces_where_a_level_ends():
+    """``airport/authored_ground.with_walls``: a face inside a level is no step's."""
+    from auto_patch_v2.law import Law
+    def upright(a, b, low, high):
+        p, q, r, s = (*a, low), (*b, low), (*b, high), (*a, high)
+        return [(p, q, r), (p, r, s)]
+    tris = np.array([*upright((0, 0.5), (40, 0.5), -1.0, 9.0), *upright((0, 9), (40, 9), -1, 9),
+                     *upright((0, 0.7), (40, 0.7), 0.0, 0.1), ((0, 0, 3), (9, 0, 3), (9, 1, 3))])
+    placed = SimpleNamespace(dsf="a.dsf", rows=(4,), z=2.0, group=7)
+    models = SimpleNamespace(read=lambda of: list(of), faces=lambda dsf, row, zero: (
+        tris.reshape(-1, 3) + [0, 0, zero], np.arange(len(tris) * 3).reshape(-1, 3)))
+    ground = AG.Ground("", "", "", (), {}, placed=(placed,))
+    square = SimpleNamespace(polygon=shapely.box(0, -20, 40, 0))
+    object.__setattr__(ground, "ground", lambda: (square,))
+    got, said = AG.with_walls(ground, models, Law.for_airport("XXXX"))
+    walls, who = got.walls
+    assert len(walls) == 2 and set(who) == {7} and "2 upright faces of 1 model(s)" in said
+    assert walls[..., 2].min() == 1.0 and walls[..., 1].max() == pytest.approx(0.5)

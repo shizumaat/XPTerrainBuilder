@@ -373,13 +373,12 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
             load_rules().cells.min_area_m2, snap_margin_m(law), pages=lots)
         lines, _cut = cut_lines_at_walls(classification.cut_lines, airport.retaining_walls)
         classification = _dc.replace(classification, cells=tuple(cells), cut_lines=tuple(lines))
-    classification, floors, walled = authored_ground_cells(airport, classification, law, notes,
-                                                           bridges)
+    classification, floors = authored_ground_cells(airport, classification, law, notes, bridges)
     for n in notes:
         print(f"[{airport.icao}] authored ground: {n}")
     return (_dc.replace(airport, authored_ground=_dc.replace(
         airport.authored_ground, notes=tuple(notes),
-        retaining=airport.retaining_walls)), classification, floors, walled, notes)
+        retaining=airport.retaining_walls)), classification, floors, notes)
 
 
 def _pack_cuts(airport: Airport, classification: Classification, law: Law, objects, cache,
@@ -433,11 +432,10 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
             break
         objects, classification = objects_tk, cl_tk
     # his own ground, where the pack ships it, and the bridges he drew
-    his_decks, his_walled, his_notes = (), (), []
+    his_decks, his_notes = (), []
     if getattr(airport, "authored_ground", None) is not None:
         his_decks, his_notes = author_decks(airport, law)
-        airport, cl_ag, floors, his_walled, _notes = _author_floors(airport, cl_ag, law,
-                                                                    his_decks)
+        airport, cl_ag, floors, _notes = _author_floors(airport, cl_ag, law, his_decks)
         his_notes += _notes
     # #2156 / #2363: no ground under a pack's deck over water
     classification, _wd_notes = cut_water_decks(cl_ag, airport, law)
@@ -591,7 +589,6 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
     sstats.hard_decks.extend(feet_notes)
     # #2356 L4: the faces the pack draws along the cuts (``planar/walled_cuts``)
     walled, walled_notes = walled_cuts(airport, objects, cache, law, tunnels, floors, decks)
-    walled = (*his_walled, *walled)
     sstats.hard_decks.extend(walled_notes)
     # #2239 (spec cyyz-decks-r3 R1): the ring of a pack deck with a cut under
     # it is the deck's -- the airside pavement inside it is cut, ending on

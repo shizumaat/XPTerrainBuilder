@@ -28,15 +28,13 @@ from shapely.ops import substring
 from .cut_faces import (
     TOUCH_M,
     FaceHit,
-    _outline_stations,
     cut_triangles,
     read_outline,
-    shown_face,
 )
 from .dsf_cell import cell_diagonal_m
 from .wall_lines import CutFace
 
-__all__ = ["cut_faces", "note", "strip_faces"]
+__all__ = ["cut_faces", "note"]
 
 
 @_dc.dataclass
@@ -207,17 +205,12 @@ def _clean(line: list[tuple[np.ndarray, np.ndarray]], closed: bool, rim: LineStr
     return tuple(out)
 
 
-def _reach_end(run: _Run, hit: FaceHit, corners, last: bool, past: float) -> float:
+def _reach_end(run: _Run, hit: FaceHit, corners, last: bool) -> float:
     """How far the run goes past its end station: to the end of the outline
-    edge it stands on (``past`` it, where the outline turns off there), or to where the
-    face's own triangles stop."""
-    sign, k = (1.0, hit.edge + 1) if last else (-1.0, hit.edge)
-    into, off = (np.subtract(corners[(k + i + 1) % len(corners)], corners[(k + i) % len(corners)])
-                 for i in (-1, 0))
-    if into @ off > math.sqrt(0.5) * math.hypot(*into) * math.hypot(*off):
-        past = 0.0
+    edge it stands on, or to where the face's own triangles stop."""
+    sign = 1.0 if last else -1.0
     edge = max(sign * run.along(corners[hit.edge]),
-               sign * run.along(corners[(hit.edge + 1) % len(corners)])) + past
+               sign * run.along(corners[(hit.edge + 1) % len(corners)]))
     drawn = max(sign * run.along(q) for q in hit.span)
     return sign * max(min(edge, drawn), sign * run.along(hit.foot))
 
@@ -278,12 +271,10 @@ def _proud(a: _Run, r: _Run, b: _Run, rim: LineString) -> bool:
 
 
 def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach: float,
-                least_m: float = 0.0, bare_m: float | None = None,
-                past: float = 0.0) -> list[CutFace]:
+                least_m: float = 0.0, bare_m: float | None = None) -> list[CutFace]:
     """The walled stretches of the outline ``ring`` (counter-clockwise; open),
     one :class:`CutFace` per chain of stations; a run under
-    ``least_m`` long is no wall of it; ``bare_m``: :func:`_flush`; ``past``:
-    :func:`_reach_end`."""
+    ``least_m`` long is no wall of it; ``bare_m``: :func:`_flush`."""
     n = len(hits)
     closed = all(hits)
     start = 0 if closed else next((i for i in range(n) if hits[i] and not hits[i - 1]), None)
@@ -327,7 +318,7 @@ def _face_chains(ring: _t.Sequence, hits: list[FaceHit | None], s: float, reach:
         # lines cross each other the chain is its runs alone
         for least in (1, 2, 3):
             got = _chain([r for r in runs if len(r.hits) >= least], closed, ring, rim, reach,
-                         bare_m, past)
+                         bare_m)
             if got is not None:
                 # (a stretch read twice over: the pieces of one wall either
                 # side of a gap that its own line runs across)
@@ -346,7 +337,7 @@ def _on(f: CutFace, g: CutFace, around: float) -> bool:
 
 
 def _chain(runs: list[_Run], closed: bool, ring: _t.Sequence, rim: LineString, reach: float,
-           bare_m: float | None = None, past: float = 0.0) -> CutFace | None:
+           bare_m: float | None = None) -> CutFace | None:
     """The chain of ``runs``, or ``None`` where it is no line or its lines
     cross themselves or each other."""
     part = [h for r in runs for h in r.hits]
@@ -357,8 +348,8 @@ def _chain(runs: list[_Run], closed: bool, ring: _t.Sequence, rim: LineString, r
     shut = closed and len(runs) > 2
     _run_out(runs, shut)
     if not shut:
-        runs[0].ends[0] = _reach_end(runs[0], part[0], ring, False, past)
-        runs[-1].ends[1] = _reach_end(runs[-1], part[-1], ring, True, past)
+        runs[0].ends[0] = _reach_end(runs[0], part[0], ring, False)
+        runs[-1].ends[1] = _reach_end(runs[-1], part[-1], ring, True)
     face, low, high = _join(runs, shut, reach, rim)
     if len(face) < 2 or len(low) < 2 or len(high) < 2:
         return None
@@ -454,34 +445,6 @@ def cut_faces(airport, region, objects: _t.Iterable, cache, law,
     s = cell_diagonal_m(float(airport.frame.origin[0]))
     return outline, _face_chains(outline, hits, s, depth, least_m, bare_m)
 
-
-def strip_faces(ring: _t.Sequence, upper: _t.Sequence, lower: _t.Callable, tris, s: float,
-                step_m: float, thick_m: float, rise_m: float
-                ) -> tuple[list[CutFace], list[tuple]]:
-    """``(the walls along the ground left open between two levels, per station the way from
-    that ground to its wall)``: ``ring`` its outline
-    (open; the levels on its RIGHT), ``upper`` per edge the two heights of the higher
-    level there (``None``: the lower one's own edge), ``lower`` that one's height beside a
-    point; ``tris`` the upright faces the models draw (``geom/cut_faces``), looked for
-    half a wall ``thick_m`` and a lattice step either way.  A wall goes on past the end of
-    the edge it was found from as far as it is drawn, up to ``thick_m`` (MEASURED KPHX
-    33.436054,-112.003471: the open ground turned off in front of it)."""
-    hits: list = []
-    ways: list[tuple] = []
-    for k, t, p, _n in _outline_stations(ring, step_m):
-        got = None
-        if upper[k] is not None:
-            a, b = np.asarray(ring[k]), np.asarray(ring[(k + 1) % len(ring)])
-            size = math.dist(a, b)
-            high = float(np.interp(math.dist(p, a), (0.0, size), upper[k]))
-            low = lower(p)
-            if high - low > rise_m:
-                got = shown_face(tris, p, np.array([b[1] - a[1], a[0] - b[0]]) / size, low, high,
-                                 0.5 * thick_m + step_m / math.sqrt(2.0))
-        hits.append(got and FaceHit(t, k, got[0], got[0], *got[1:], 0.0, 0.0))
-        if got:
-            ways.append((tuple(p), got[0]))
-    return _face_chains(ring, hits, s, 0.5 * thick_m, past=thick_m) if ways else [], ways
 
 def note(faces: _t.Sequence[CutFace]) -> str:
     """The basin record's line on its faces."""

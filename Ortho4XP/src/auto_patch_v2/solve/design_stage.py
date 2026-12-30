@@ -116,10 +116,10 @@ def stage_one_entry(planar: PlanarMap, cs: ConstraintSet, law: Law,
                 f"{next(iter(r.source.inputs), 'no input')} (docs/SEATING-CONTRACT.md, the order)")
         if r.v in fill and k not in on_fill:
             out.append((_said(r), planar.vertices[r.v].xy))
-            off.add(id(r))
+            off.add(r)
     if off:
-        cs = _dc.replace(cs, pins=tuple(r for r in cs.pins if id(r) not in off),
-                         bands=tuple(r for r in cs.bands if id(r) not in off))
+        cs = _dc.replace(cs, pins=tuple(r for r in cs.pins if r not in off),
+                         bands=tuple(r for r in cs.bands if r not in off))
     return cs, out
 
 

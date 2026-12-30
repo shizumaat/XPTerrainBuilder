@@ -805,8 +805,8 @@ class Models:
 
 def with_walls(ground: Ground, models: "Models", law) -> tuple[Ground, str]:
     """``(ground, its log line)`` with the upright faces of his models that stand where a
-    level of the ground ends (:attr:`Ground.walls`): what a step between two levels is
-    drawn at (``emit/wall_rim_out``).  ``stood`` holds the models that are one straight
+    level of the ground ends (:attr:`Ground.walls`): what a step between two levels may
+    stand at.  ``stood`` holds the models that are one straight
     wall as a whole; MEASURED KPHX: 95 % of the ground drawn in front of a wall we had no
     record of stood at a face inside a terminal, a garage or a bridge."""
     steep = float(law.tables.structures.walled_plate.wall_normal_y_max)

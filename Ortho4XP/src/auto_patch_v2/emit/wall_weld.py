@@ -49,7 +49,6 @@ from .ring_fold import refuse_moves_that_fold, ring_is_simple, written_at
 from .surface import GradedSurface, SurfaceVertex
 from .wall_jogs import RingJogs
 from .wall_line import Line, Outline, rises_of, short_of
-from .wall_rim_out import RimOffFloor, StepAtWall, without_crossings, without_lone_points
 
 __all__ = ["WALLED_KEY", "wall_welded"]
 
@@ -80,7 +79,7 @@ class _WeldReport:
     dropped: int = 0
     joined: int = 0
     raised: int = 0
-    #: rim vertices put a cell outward off a floor vertex (``emit/wall_rim_out``)
+    #: rim vertices put a cell outward off a floor vertex (``emit/wall_jogs``)
     off_floor: int = 0
     refused: list[str] = _dc.field(default_factory=list)
     #: ``(cut id, stretch)``: the stretches a vertex was moved onto
@@ -99,7 +98,7 @@ class _WeldReport:
                 f"{len(self.refused)} refused" + "".join(f"; {r}" for r in self.refused))
 
 
-class _Weld(RingJogs, RimOffFloor):
+class _Weld(RingJogs):
     """One surface's weld, cut by cut."""
 
     def __init__(self, surface: GradedSurface, law: Law, rep: _WeldReport):
@@ -987,33 +986,16 @@ def _relocated(v, moves: _t.Mapping):
 
 def wall_welded(surface: GradedSurface, planar, airport, law: Law,
                 out: _t.Callable[[str], None]) -> _Walled:
-    """``surface`` welded to the walls of the map's cuts, then the steps of a pack's own
-    ground drawn at the walls of its models (``emit/wall_rim_out.StepAtWall``), then no point
-    left standing alone and no two lines crossing a step apart (``without_lone_points``,
-    ``without_crossings``); the same object, and nothing said, where there is neither."""
+    """``surface`` welded to the walls of the map's basins, docks, pits and tunnel trenches
+    (it serves those four only: a wall between two levels is no cut of these); the same
+    object, and nothing said, where there is none."""
     cuts = [c for c in (*planar.basins, *(getattr(planar, "walled_cuts", ()) or ()))
             if getattr(c, "faces", ())]
-    walls = getattr(getattr(planar, "authored_ground", None), "walls", None)
-    if not cuts and walls is None:
+    if not cuts:
         return _Walled(surface, [], {})
-    rep, done, at_wall = _WeldReport(), surface, []
-    if cuts:
-        done = _weld_to_walls(surface, cuts, law, rep)
-        out(rep.line(airport.icao))
-    if walls is not None and len(walls[0]):
-        step = StepAtWall(done, walls, planar.authored_shift, law)
-        done, at_wall = step.drawn(), step.cuts
-        out(step.line(airport.icao))
-        rep.gone.update(step.gone)
-    done, lone = without_lone_points(done, law)
-    if lone:
-        out(f"[{airport.icao}] {len(lone)} point(s) that stood alone taken to the ground round "
-            "them: " + "; ".join(f"{d:+.2f} m {la:.6f},{lo:.6f}" for d, (la, lo) in sorted(
-                lone, key=lambda q: -abs(q[0]))[:12]))
-    done, joined = without_crossings(done, law)
-    if joined:
-        out(f"[{airport.icao}] lines that crossed a step apart (#2356): "
-            + ", ".join(f"{k} {n}" for k, n in sorted(joined.items())))
+    rep = _WeldReport()
+    done = _weld_to_walls(surface, cuts, law, rep)
+    out(rep.line(airport.icao))
     now = {v.id: v.ll for v in done.vertices}
 
     def at(i: int):
@@ -1023,6 +1005,5 @@ def wall_welded(surface: GradedSurface, planar, airport, law: Law,
         return now.get(i)
     moves = {(round(v.ll[0], _PUB_DP), round(v.ll[1], _PUB_DP)): at(v.id)
              for v in surface.vertices if at(v.id) not in (None, v.ll)}
-    to_ll = airport.frame.transformers()[1]
-    return _Walled(done, [*_wall_lines(cuts, to_ll, rep.lined, rep.flush),
-                          *_wall_lines(at_wall, to_ll)], moves)
+    return _Walled(done, _wall_lines(cuts, airport.frame.transformers()[1], rep.lined,
+                                     rep.flush), moves)

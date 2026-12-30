@@ -42,6 +42,7 @@ from ..emit.osm_adapter import (
     write_rendered,
 )
 from ..emit.terrain_edge import with_terrain_edges
+from ..emit.ring_fold import ring_folds, tidied
 from ..emit.wall_weld import wall_welded
 from ..geom.water_level import shore_edge_records
 from ..law import Law
@@ -557,11 +558,10 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     walled = wall_welded(surf_out, pm, airport, law, out)
     # (a kerb lies inside its pad's edge as that is drawn: made before the edge went to its
     # wall it stood in front of the wall, KPHX 33.436037,-112.010616)
-    surf_out = with_pad_kerbs(walled.surface, pm, airport, law, out)
+    surf_out = with_pad_kerbs(tidied(walled.surface, pm, law, out), pm, airport, law, out)
     # THE EMITTED RING IS SIMPLE (issue #1275): the mesh drops a closed way
     # that is not a valid polygon, so a folded ring is read HERE, on the
     # rings as written; the verify stage fails the airport on one
-    from ..emit.ring_fold import ring_folds
     report["ring_folds"] = ring_folds(surf_out)
     if report["ring_folds"]:
         out(f"[{icao}] emit: {len(report['ring_folds'])} emitted ring(s) NOT "

@@ -682,11 +682,6 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
             faces.shape[:-1])
         return _dc.replace(f, faces=faces, floor_z=f.floor_z + of[k])
 
-    def cut(c):
-        k = mine(c.id)
-        return c if k is None else _dc.replace(c, faces=tuple(_dc.replace(
-            f, crest=tuple((x, y, z + of[k]) for x, y, z in f.crest)) for f in c.faces))
-
     def carved(d):
         def path(p):
             by = {i: of.get(k, 0.0) for i, k in p.his}
@@ -708,8 +703,7 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
                        faces={k: rolled(f) for k, f in pm.faces.items()},
                        decks=tuple(map(carved, pm.decks)),
                        authored_ground=ground,
-                       object_floors=tuple(floor(f) for f in pm.object_floors),
-                       walled_cuts=tuple(cut(c) for c in pm.walled_cuts))
+                       object_floors=tuple(floor(f) for f in pm.object_floors))
 
 
 def restood(pm: PlanarMap, by: "_t.Mapping[int, float] | None") -> PlanarMap:

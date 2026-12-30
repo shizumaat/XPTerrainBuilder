@@ -151,8 +151,8 @@ def add_object_floor_cells(floors: _t.Sequence[ObjectFloor], law, new_cells: lis
 # ── a pack's authored ground (schema 2) ─────────────────────────────────
 
 def authored_ground_cells(airport, classification, law, notes: list[str], bridges=()
-                          ) -> tuple[_t.Any, list[ObjectFloor], tuple]:
-    """``(classification, floors, walled cuts)`` of the pack's authored
+                          ) -> tuple[_t.Any, list[ObjectFloor]]:
+    """``(classification, floors)`` of the pack's authored
     ground (``airport/authored_ground``; spec msfs-terrain-schema2 §3): one
     face per pad and floor of the file, at its corners, under the role of what
     it is (``geom/authored_ground.ROLE_OF``: a cut alone is ``tunnel_trench``,
@@ -179,7 +179,6 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     alone keeps its own law, so the face stops a band short of it (counted);
     every other cell, pavement aircraft use included, is cut and takes the
     authored height."""
-    from .walled_cuts import authored_cuts
     from .water_deck import MARK, lines_off
     g = airport.authored_ground
     to_ll = airport.frame.transformers()[1]
@@ -334,11 +333,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
                      cut_lines=tuple(lines_off(classification.cut_lines, knife)),
                      keepouts=(*classification.keepouts, *(
                          tuple(p.exterior.coords)[:-1] for p in _parts(knife))))
-    if deriving():
-        return cl, floors, ()
-    walled, wall_notes = authored_cuts(airport, law, g, plans, floors)
-    notes += wall_notes
-    return cl, floors, walled
+    return cl, floors
 
 
 def _beside_roads(plans, inside, roads, band: float, level: float, notes: list[str], to_ll

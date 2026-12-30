@@ -89,7 +89,7 @@ from .overpass_deck import road_overpasses
 from .road_shadow import road_shadow
 from .road_wall_witness import road_witness
 from ..airport.network_pages import taxi_lines
-from ..airport.underside_grid import one_level, sight_m, with_lead
+from ..airport.underside_grid import one_level, with_lead
 from ..geom.fixed_overlay import canonical_union
 from ..airport.bridge_ground import BridgeGround, bridge_ground, bridge_runs
 from ..airport.dem import by_walls, dem_z_at
@@ -740,7 +740,7 @@ def _cut_at_walls(arr, walls, airport: Airport, law: Law):
     def region(role: str, ref: str, polygon) -> Region:
         return Region(role, ref, polygon, None, None, role_side(law, role), "structure")
     faces, report = wall_bodies.cut(arr.faces, walls.bodies, walls.surfaces,
-                                    by_walls(airport).dem, region, sight_m(law))
+                                    by_walls(airport).dem, region)
     print(f"[{airport.icao}] walls: {report.points} points on their edges, "
           f"{len(report.off_face)} over 1 cm off a face, {report.ends} ends parted, "
           f"{report.given:.0f} m2 of ground carried to a wall, {report.cut_off:.0f} m2 of low "

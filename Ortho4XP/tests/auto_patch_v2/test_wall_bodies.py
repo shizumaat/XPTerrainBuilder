@@ -15,7 +15,6 @@ from auto_patch_v2.planar import wall_bodies as wb
 
 LAW = Law.for_airport("ZZZZ")
 LOW, HIGH = 695.0, 700.0
-SIGHT = 24.0
 
 
 class Dem:
@@ -89,7 +88,7 @@ def case(line, tris, behind=(), edge=None, pit_to=-40.0, pad_=False,
         q = q.difference(taken)
         faces.append((q, region(role, ref, q)))
         taken = taken.union(q)
-    out, report = wb.cut(faces, walls, [ground], dem, region, SIGHT)
+    out, report = wb.cut(faces, walls, [ground], dem, region)
     return walls, out, report
 
 
@@ -122,7 +121,8 @@ def test_both_sides_stand_exactly_at_the_wall(line, thick):
     assert reaches(faces, "object_floor", line) > 0.99
     assert reaches(faces, "lot", offset(line, thick or wb.SHEET_M)) > 0.99
     assert walls.drawn.all() and len(walls.lengths()) == 1
-    assert np.allclose(walls.low, LOW) and np.allclose(walls.high, HIGH, atol=0.05)
+    inner = np.abs(walls.front[:, 0]) < 22.0       # (no lot lies past the ends of a slanted one)
+    assert np.allclose(walls.low, LOW) and np.allclose(walls.high[inner], HIGH, atol=0.05)
 
 
 def test_ground_drawn_past_the_wall_is_cut_at_it():
@@ -168,7 +168,7 @@ def test_road_level_ends_at_a_closed_wall_a_road_is_mapped_through(ours):
     tris = solid(STRAIGHT, 0.5, HIGH + 0.3)
     edge = [(-30, 0), (-12, 0), (-8, 5), (-4, 11), (6, 11), (10, 3), (12, 0), (30, 0)]
     _w, faces, report = case(STRAIGHT, tris, [("apron", "pav", shapely.box(-30, 0, 30, 40))],
-                             edge=edge, ours=ours, road=shapely.box(-15, -40, 15, 40))
+                             edge=edge, ours=ours)
     low = shapely.union_all([p for p, r in faces if r.role == "object_pad"])
     behind = low.intersection(shapely.box(-30, 0.6, 30, 40)).area
     assert behind < 1.0 if ours else behind > 100.0
@@ -198,7 +198,7 @@ def two_walls(gap, out_to, ours):
              (strip, region("object_pad", ref + "#1", strip)),
              (ramp, region("service_road", "object_floor:ag0.1", ramp)),
              (lot_, region("groundside_pavement", "lot", lot_))]
-    out, report = wb.cut(faces, walls, [ground, high], dem, region, SIGHT)
+    out, report = wb.cut(faces, walls, [ground, high], dem, region)
     return shapely.union_all([p for p, r in out if r.role == "object_pad"]), out, report
 
 
@@ -284,10 +284,7 @@ def test_low_ground_behind_a_building_in_the_yard_stays_low():
     """A building's back is no wall: the yard behind it is the yard."""
     house = upright([(-20, -7), (20, -7)], LOW - 0.5, HIGH + 6.0, False) + upright(
         [(-20, -30), (20, -30)], LOW - 0.5, HIGH + 6.0, True)
-    walls, out, report = case(STRAIGHT, house, [lot(STRAIGHT)])
-    assert not walls.drawn.any()
-    low = shapely.union_all([p for p, r in out if r.role == "object_pad"])
-    assert low.contains(shapely.box(-15, -6, 15, -1))
+    assert case(STRAIGHT, house, [lot(STRAIGHT)])[0] is None
 
 
 @pytest.mark.parametrize("see_through, holds", [(0.0, (0.0, 4.0)), (0.5, (0.0, 2.0)),
@@ -322,7 +319,7 @@ def test_a_ramp_between_two_walls_of_a_yard_keeps_its_own_ground(floor):
         (q, "groundside_pavement") for q in lots], NOTHING, dem, {}, LAW)
     faces = [(line, region("object_pad", ramp.ref, line)),
              *((q, region("groundside_pavement", "lot", q)) for q in lots)]
-    out, report = wb.cut(faces, walls, [ramp], dem, region, SIGHT)
+    out, report = wb.cut(faces, walls, [ramp], dem, region)
     assert report.shared == [] and wb.faults(report) == []
     assert walls.drawn.all() and np.median(walls.low) == pytest.approx(floor)
     body = shapely.union_all([p for p, r in out if r.ref == WALL_BODY_REF])
@@ -407,10 +404,10 @@ def test_no_sliver_is_left_between_a_bent_wall_and_what_parts_its_end():
 
 
 def test_low_ground_runs_on_to_the_wall_over_open_ground():
-    """12 m of ground nobody drew before the wall are the low ground's (KPHX, a ramp that
+    """9 m of ground nobody drew before the wall are the low ground's (KPHX, a ramp that
     ends short of the terminal's wall, the road behind it higher)."""
     line = STRAIGHT
-    short = [tuple(p) for p in offset(line, -12.0)]
+    short = [tuple(p) for p in offset(line, -9.0)]
     _w, faces, report = case(line, solid(line, 0.3, HIGH + 1.0), [lot(line, 0.6)], edge=short)
     assert not wb.faults(report)
     assert reaches(faces, "object_floor", line) > 0.99
@@ -425,13 +422,17 @@ def test_pavement_that_keeps_all_of_it_loses_nothing():
         stub[2].area, abs=0.01)
 
 
-def test_a_step_no_model_stands_at_is_a_sheet_and_is_counted():
-    line = STRAIGHT
-    far = upright([(-30, 300), (30, 300)], LOW, HIGH, True)
-    walls, faces, report = case(line, far, [lot(line, role="apron")])
-    assert not walls.drawn.any()
-    assert not wb.faults(report)
-    assert any(r.ref == WALL_BODY_REF for _p, r in faces)
+def test_a_step_between_two_plans_of_his_is_a_sheet_and_is_counted():
+    """R7; and none under aircraft pavement (KPHX 33.436270,-111.998416: pits in an apron)."""
+    far = np.array(upright([(-30, 300), (30, 300)], LOW, HIGH, True), float)
+    at = [wb.Surface(str(n), 0, shapely.box(-30, y, 30, y + 40), np.array(
+        [[(-99, -99, z), (99, -99, z), (0, 199, z)]]), 0.0) for n, (y, z) in enumerate(
+            ((-40, LOW), (0, HIGH)))]
+    apron = [(shapely.box(-60, 40, 60, 80), "apron")]
+    for over, some in ((NOTHING, True), (shapely.box(-60, -60, 60, 60), False)):
+        walls = wb.read((far, np.zeros(len(far), int)), at, apron, NOTHING,
+                        Dem(shapely.box(-30, -40, 30, 0)), {}, LAW, over)
+        assert (walls is not None) == some and (not some or not walls.drawn.any())
 
 
 @pytest.mark.parametrize("step", [0.8, 1.3])

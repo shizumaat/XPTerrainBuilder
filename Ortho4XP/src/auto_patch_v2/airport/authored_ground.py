@@ -854,8 +854,9 @@ def with_walls(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]
     tris, flats = ({g: np.concatenate(q) for g, q in of.items()} for of in placed)
     treads = {g: _treads(t, flats[g]) for g, t in tris.items()}
     walls, behind = ((np.concatenate([np.zeros((0, *shape)), *of.values()]).astype(np.float32),
-                      np.concatenate([np.zeros(0, int), *(np.full(len(t), g) for g, t in of.items())]))
-                     for of, shape in ((tris, (3, 3)), (treads, (6,))))
+                      np.concatenate([np.zeros(0, int), *(
+                          np.full(len(t), g) for g, t in of.items())]))
+                     for of, shape in ((tris, (3, 3)), (treads, (3,))))
     return _dc.replace(ground, walls=walls, treads=behind), (
         f"{len(walls[0])} upright solid faces of {n_models} model(s)")
 
@@ -1179,13 +1180,13 @@ def _opaque_upright(steep: float, _state, path: str) -> "tuple[np.ndarray, np.nd
 
 
 def _treads(t: np.ndarray, flat: np.ndarray) -> np.ndarray:
-    """``(m, 6)``: where the models of a structure draw ground behind one of its upright faces
-    ``t``, and where that ends, a metre apart along its top edge: faces of ``flat`` near that height further back
+    """``(m, 3)``: where the models of a structure draw ground behind one of its upright faces
+    ``t``, a metre apart along its top edge: faces of ``flat`` near that height further back
     than a wall is thick or its coping laps over it (``_TREAD_AT``), and on, up or gently
     down, to twice the wall's height, where the ground is natural again: past a walk along
     the wall's top it would be seen to fall to the wall's foot.  Not under a face over it: a
     storey is no terrace (KPHX 33.431600,-112.037408)."""
-    got = [np.zeros((0, 6))]
+    got = [np.zeros((0, 3))]
     if not len(t) or not len(flat):
         return got[0]
     a, b = t, np.roll(t, -1, axis=1)
@@ -1217,8 +1218,7 @@ def _treads(t: np.ndarray, flat: np.ndarray) -> np.ndarray:
             if not up:
                 held[at[rise > _TREAD_DOWN_M]] = False
             left, z = left[held], (top if z is None else z)[held]
-            end = np.c_[q, top][held]
-        got.append(np.c_[p[left, :2] + _TREAD_AT[0] * way[left], z, end])
+        got.append(np.c_[p[left, :2] + _TREAD_AT[0] * way[left], z])
     return np.concatenate(got)
 
 

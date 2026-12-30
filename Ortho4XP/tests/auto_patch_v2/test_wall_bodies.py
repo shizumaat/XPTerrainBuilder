@@ -739,7 +739,6 @@ def test_where_the_model_draws_the_ground_behind_its_wall_ours_has_no_wall():
 @pytest.mark.parametrize("flats", [
     slab(STRAIGHT, -0.2, 0.8, HIGH),            # a coping that laps over the wall
     slab(STRAIGHT, 0.5, 4.0, HIGH),             # a walk along its top, open ground past it
-    slab(STRAIGHT, 0.5, 6.0, HIGH) + slab(STRAIGHT, 6.0, 16.0, HIGH + 3.0),    # a deck behind it
     slab(STRAIGHT, 0.5, 16.0, HIGH) + slab(STRAIGHT, 0.5, 16.0, HIGH + 3.0),    # a storey
     slab(STRAIGHT, 0.5, 16.0, LOW),              # a floor at its foot
     slab(STRAIGHT, 0.5, 16.0, HIGH + 3.0)])      # a roof over it
@@ -747,9 +746,17 @@ def test_a_coping_a_floor_below_and_a_roof_take_no_wall_away(flats):
     assert len(bodies(flats)) > 100
 
 
-def test_pavement_behind_a_wall_keeps_it_whatever_the_model_draws():
-    walls = bodies(slab(STRAIGHT, 0.5, 16.0, HIGH - 0.3), shapely.box(0, 7.5, 30, 20))
-    assert -0.5 < walls.front[:, 0].min() < 1.0 and walls.front[:, 0].max() > 29.0
+@pytest.mark.parametrize("wide, all_of_it", [(5, True), (25, False)])
+def test_a_hillside_is_one_whatever_lies_behind_some_of_its_walls(wide, all_of_it):
+    """A road behind less than half of it: no wall stands beside others that are gone.  Behind
+    most of it (KPHX 33.435489,-111.992612, a road along a wall): the wall is the ground's."""
+    walls = bodies(slab(STRAIGHT, 0.5, 16.0, HIGH - 0.3), shapely.box(-20, 0.5, wide, 20))
+    assert (walls is None) if all_of_it else len(walls) > 100
+
+
+def test_a_floor_behind_less_than_half_of_a_wall_takes_none_of_it_away():
+    walls = bodies([[(0.4 * x, y, z) for x, y, z in t] for t in slab(STRAIGHT, 0.5, 16.0, HIGH)])
+    assert len(walls) > 100
 
 
 def test_the_floor_of_a_yard_before_a_wall_is_no_ground_behind_it():

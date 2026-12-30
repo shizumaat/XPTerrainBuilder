@@ -924,48 +924,46 @@ def _goes_on(b: WallBodies, c: _Columns) -> "WallBodies | None":
         for f in _dc.fields(b) if f.name != "pairs"})
 
 
-def _model_goes_on(b: WallBodies, treads: tuple[np.ndarray, np.ndarray], levels: _Levels, taken,
-                   lies: _t.Mapping[int, float]) -> np.ndarray:
-    """The stations of a terrace: its model draws the ground behind the wall from near the
-    wall's top on (``Ground.treads``) until that is in the ground, and nothing but open ground
-    of ours lies there, up to the structure's next wall.  The step is the model's, the ground
-    under it is natural and has no wall (owner RULINGS 2026-12-22, KMRY
-    36.582611,-121.831465: the terraces' levels in our ground were "a patchwork of tunnel
-    trench shapes").  Not under a deck, whose end is over the ground, nor where anything is
-    ``taken``: paved, or drawn by the author, it comes to the wall at its own level."""
+#: how far behind a wall what its model draws there is read (``Ground.treads``), and how
+#: far apart two walls of one hillside stand
+_TREAD_M, _TIER_M = 1.2, 8.0
+
+
+def _hillsides(b: WallBodies, treads: tuple[np.ndarray, np.ndarray], levels: _Levels, taken,
+               lies: _t.Mapping[int, float]) -> np.ndarray:
+    """The stations of hillsides a model terraces: of a structure's walls, joined where they
+    come within :data:`_TIER_M`, over half end at the ground they hold where the model draws
+    it itself (``Ground.treads``), and most of that over open ground.  The steps are the
+    model's: our ground under all of it is natural and has no wall, what is ``taken`` there
+    -- paved, or drawn by the author -- keeps its level as anywhere without a wall (owner
+    RULINGS 2026-12-22; KMRY 36.582611,-121.831465: levels and walls of ours under some of
+    the terraces were "a patchwork of tunnel trench shapes")."""
     p, who = treads
-    out = np.zeros(len(b), bool)
-    # (the wall ends at the ground it holds, and holds more than a kerb: KPHX
-    # 33.438369,-111.986303, 0.7 m under a parapet)
-    holds = b.drawn & (b.top - b.high < TOP_M) & (b.high - b.low > TALL_M)
-    if not len(p) or not holds.any():
-        return out
-    up = np.array([lies.get(int(g), 0.0) for g in who])
-    ends = p[:, 5] + up < levels.survey(p[:, 3:5]) + RIM_M
-    p, who, z = p[ends], who[ends], (p[:, 2] + up)[ends]
-    far = b.smear()
-    steps = np.r_[0.1, 0.6, np.arange(1.2, far.max() + 1.0)]
-    behind = b.back[:, None] + steps[:, None] * b.toward[:, None]
-    bare = (levels.at(behind)[1] < 0) & ~shapely.contains_xy(taken, behind[..., 0], behind[..., 1])
-    faces = cKDTree(b.front)
-    for k, near in zip(np.flatnonzero(holds), cKDTree(p[:, :2]).query_ball_point(
-            behind[holds, 2], 0.7), strict=True):
+    # (more than a kerb, and no parapet: KPHX 33.438369,-111.986303)
+    holds = np.flatnonzero(b.drawn & (b.top - b.high < TOP_M) & (b.high - b.low > TALL_M))
+    drawn = np.flatnonzero(b.drawn)
+    if not len(p) or not len(holds):
+        return np.zeros(len(b), bool)
+    z = p[:, 2] + np.array([lies.get(int(g), 0.0) for g in who])
+    behind = b.back[:, None] + np.array([0.1, 0.6, _TREAD_M])[:, None] * b.toward[:, None]
+    bare = ((levels.at(behind)[1] < 0) & ~shapely.contains_xy(
+        taken, behind[..., 0], behind[..., 1])).all(1)
+    ends = np.zeros(len(b), bool)
+    for k, near in zip(holds, cKDTree(p[:, :2]).query_ball_point(behind[holds, 2], 0.7),
+                       strict=True):
         near = np.asarray(near, int)
-        if not ((who[near] == b.group[k]) & (z[near] > b.low[k] + RIM_M)
-                & (z[near] < b.high[k] + SAME_LEVEL_M)).any():
-            continue
-        js = np.asarray(faces.query_ball_point(b.back[k], far[k]), int)
-        d = b.front[js] - b.back[k]
-        off = d @ b.toward[k]
-        ahead = (off > 0.6) & (np.abs(d @ (-b.toward[k][1], b.toward[k][0])) < STATION_M) & (
-            b.toward[js] @ b.toward[k] > 0.7) & (b.group[js] == b.group[k])
-        to = off[ahead].min(initial=far[k])
-        out[k] = bare[k, steps < max(to, 0.7)].all()
-    # (a station by itself is a gap in a wall, no terrace)
-    on = b.pairs[out[b.pairs].all(1)]
-    _n, run = connected_components(coo_matrix(
-        (np.ones(len(on)), tuple(on.T)), shape=(len(b),) * 2), directed=False)
-    return out & (np.bincount(run)[run] * STATION_M >= PAST_M)
+        ends[k] = ((who[near] == b.group[k]) & (z[near] > b.low[k] + RIM_M)
+                   & (z[near] < b.high[k] + SAME_LEVEL_M)).any()
+    near = cKDTree(b.front[drawn]).query_pairs(_TIER_M, output_type="ndarray")
+    near = near[b.group[drawn][near[:, 0]] == b.group[drawn][near[:, 1]]]
+    _n, of = connected_components(coo_matrix(
+        (np.ones(len(near)), tuple(near.T)), shape=(len(drawn),) * 2), directed=False)
+    all_, end, open_ = (np.bincount(of, w[drawn]) for w in (b.drawn, ends, ends & bare))
+    out = np.zeros(len(b), bool)
+    out[drawn] = ((end > 0.5 * all_) & (open_ > 0.5 * end))[of]
+    if out.any():       # (a step no model stands at in the midst of it is as much its)
+        out |= ~b.drawn & (cKDTree(b.front[out]).query(b.front)[0] < _TIER_M)
+    return out
 
 
 def stated_faces(walls: _t.Iterable) -> tuple[np.ndarray, np.ndarray]:
@@ -991,7 +989,7 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], b
     no model stands at (module doc).  ``beside``: our pavement and roads, ``streets`` the
     roads alone; ``sight``: how far low ground runs on to a wall over open ground; ``treads``:
     where a model draws the ground behind its wall, and what is ``taken`` there
-    (:func:`_model_goes_on`)."""
+    (:func:`_hillsides`)."""
     levels, c = _Levels(surfaces, dem), _lifted(faces, lies)
     rows = []
     if len(c.at):
@@ -1018,7 +1016,7 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], b
                              for f in _dc.fields(WallBodies))))
     more = _goes_on(b, c) if len(b) and len(c.at) else None
     b = b if more is None else _joined(more)
-    if treads is not None and (own := _model_goes_on(b, treads, levels, taken, lies)).any():
+    if treads is not None and (own := _hillsides(b, treads, levels, taken, lies)).any():
         b = _joined(b.take(np.flatnonzero(~own)))
     return _dc.replace(b, beyond=np.asarray(dem.z_many(
         *(b.back + b.smear()[:, None] * b.toward).T), float)) if len(b) else None

@@ -515,7 +515,7 @@ class Ground:
     #: triangles as placed (n, 3, 3), the structure each moves with (n,))``
     walls: "tuple[np.ndarray, np.ndarray] | None" = None
     #: where a model draws the ground behind its own wall itself, near the wall's top: ``(points
-    #: and where what is drawn ends (m, 6), the structure each moves with (m,))``
+    #: (m, 3), the structure each moves with (m,))``
     treads: "tuple[np.ndarray, np.ndarray] | None" = None
     #: the rail tracks that tilt between two complexes
     tracks: tuple[Bend, ...] = ()

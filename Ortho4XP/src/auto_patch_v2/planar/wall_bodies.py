@@ -1353,8 +1353,8 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
     of a model leads to, is the level around it (KPHX 33.436031,-112.007249: the yard's floor
     ran on under a ramp and came out as a notch 4 m deep between ramp and wall).  It never
     becomes aircraft pavement (KPHX 33.436319,-111.994389: an apron came to the author's pad
-    there, a contact that moved the whole complex 0.23 m): with nothing else beside it, ``plain`` ground (its key).  ``got``:
-    ``(key, polygon)``; ``beside``: the faces of the map round them."""
+    there, a contact that moved the whole complex 0.23 m): with nothing else beside it,
+    ``plain`` ground (its key).  ``got``: ``(key, polygon)``; ``beside``: the faces of the map round them."""
     every = [*((p, regions[k]) for k, p in got), *beside]
     sides = sides.on(every)
     plan = [sides.surfaces.get(r.ref.split("#")[0]) for _p, r in every]

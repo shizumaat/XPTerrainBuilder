@@ -30,7 +30,7 @@ from .parts import polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 
 __all__ = ["Shape", "Deck", "DsfRows", "Ground", "Bend", "NEAR_M", "STEP_M", "SLOPE",
-           "on_triangles", "ground_fit", "undersides",
+           "fields_of", "on_triangles", "ground_fit", "undersides",
            "ROLE_OF", "PAD_ROLE"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
@@ -99,7 +99,7 @@ def undersides(shapes: "_t.Sequence[Shape]", xy, reach: float) -> np.ndarray:
     return z
 
 
-def _fields_of(obj) -> dict:
+def fields_of(obj) -> dict:
     """What a record is pickled and digested as: its fields, never what was
     derived from them and kept (a stage's key would name who had asked)."""
     return {f.name: getattr(obj, f.name) for f in _dc.fields(obj)}
@@ -148,7 +148,7 @@ class Shape:
         return -1 - self.n if self.author_shape is None or self.model else self.author_shape
 
     def __getstate__(self) -> dict:
-        return _fields_of(self)
+        return fields_of(self)
 
     @_ft.cached_property
     def polygon(self):
@@ -428,7 +428,7 @@ class Bend:
         return cKDTree(self.cells)
 
     def __getstate__(self) -> dict:
-        return _fields_of(self)
+        return fields_of(self)
 
 
 #: two levels nearer than this in height are no step for a wall to stand at (m)
@@ -756,7 +756,7 @@ class Ground:
         return {k: max(v) - min(v) for k, v in over.items()}
 
     def __getstate__(self) -> dict:
-        return _fields_of(self)
+        return fields_of(self)
 
     @_ft.cached_property
     def plan(self):

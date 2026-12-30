@@ -233,7 +233,7 @@ def _tile(tmp: str, out: str) -> None:
         """(what a build corrects of his is an input of every stage after it)"""
         got, c = shifts(pm, law, airport), pm.authored_ground.of("contact")[0]
         return _dc.replace(got, facts={**got.facts, "corrected": (
-            (c.n, tuple((*q, 0.01) for q in c.pts[:2])),)})
+            (c.structure, tuple((*q, 0.01) for q in c.pts[:2])),)})
 
     def finished(self):
         why.update({s: [f for _name, f in self.why_miss(s)] for s, r in

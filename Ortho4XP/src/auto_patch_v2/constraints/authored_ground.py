@@ -152,7 +152,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
                   for n in np.unique(net.n[np.abs(off) > STEP_M])
                   for p in [max(np.flatnonzero(net.n == n), key=lambda p: abs(off[p]))]],
         "corrected": tuple(
-            (met[n].n, _along_it(met[n].line, net.xy[net.n == n], off[net.n == n]))
+            (met[n].structure, _along_it(met[n].line, net.xy[net.n == n], off[net.n == n]))
             for n in np.unique(net.n[(np.abs(off) > STEP_M) & (net.may == 2)])),
         "as_delivered": kept, "steep": steep, "routes_s": t1 - t0, "lp_s": time.perf_counter() - t1,
         "inputs": [sorted((int(k), round(float(a), 3)) for k, a in zip(net.k, net.a, strict=True)),
@@ -639,12 +639,16 @@ def with_shift(pm: PlanarMap, of: _t.Mapping[int, float]) -> PlanarMap:
     (:attr:`Ground.corrected`) is at its corrected height, and his floor's edge there
     with it: the floor slopes from it to his own level.  The pavement cut off at the end
     of a road's bridge is a road's from here on, on every map."""
-    way = {n: (shapely.LineString([q[:2] for q in was]), [q[2] for q in was])
-           for n, was in pm.authored_ground.corrected}
     of_his: dict[int, list] = {}
-    for s in pm.authored_ground.of("contact"):
-        if s.n in way:
-            of_his.setdefault(s.structure, []).append(way[s.n])
+    for k, was in pm.authored_ground.corrected:
+        of_his.setdefault(k, []).append((shapely.LineString([q[:2] for q in was]),
+                                         [q[2] for q in was]))
+    # (by its place, never its number: MEASURED KMRY, the map of the first solve held one
+    # contact more before them, and its pavement met none of 8 corrected heights)
+    way = {s.n: w for s in pm.authored_ground.of("contact") if s.meets == "airside"
+           for mid in [s.line.interpolate(0.5, normalized=True)]
+           for w in [min(of_his.get(s.structure, ()), key=lambda w, mid=mid: w[0].distance(mid),
+                         default=None)] if w and w[0].distance(mid) < NEAR_M / 2.0}
 
     def off(ways: _t.Sequence, xy: np.ndarray) -> np.ndarray:
         """What the nearest of the contacts ``ways`` keeps off at the points on it."""

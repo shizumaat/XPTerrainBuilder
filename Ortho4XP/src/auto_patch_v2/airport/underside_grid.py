@@ -195,10 +195,11 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
     if not len(big):
         return [], np.zeros((0, 3))
     level = np.full(_n, np.nan)
-    order = np.argsort(lab[known], kind="stable")
-    for q in np.split(order, np.flatnonzero(np.diff(lab[known][order])) + 1):
-        if count[lab[known][q[0]]] * CELL_M ** 2 >= _FLOOR_M2:
-            level[lab[known][q[0]]] = np.median(z[known][q])
+    named, high = lab[known], z[known]    # (once: per floor it took MMUN over ten minutes)
+    order = np.argsort(named, kind="stable")
+    for q in np.split(order, np.flatnonzero(np.diff(named[order])) + 1):
+        if count[named[q[0]]] * CELL_M ** 2 >= _FLOOR_M2:
+            level[named[q[0]]] = np.median(high[q])
     lab = np.where(known & np.isin(lab, big), lab, -1)
     pairs = np.concatenate([np.c_[q[d:].ravel(), q[:-d].ravel()]
                             for q in (lab, lab.T) for d in (1, 2, 3)])

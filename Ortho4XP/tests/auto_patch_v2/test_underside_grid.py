@@ -872,3 +872,17 @@ def test_a_wall_face_with_no_length_in_plan_hides_nothing():
     faces = np.array([(2.5, 2.5, 8.5, 2.5, 0.0, 5.0), (5.5, 7.5, 5.5, 7.5, 0.0, 5.0)])
     got = _stands(faces, 0.0, 2.0, np.zeros(2), (12, 12))
     assert np.array_equal(np.argwhere(got), [(i, 2) for i in range(2, 9)])
+
+
+@pytest.mark.parametrize("floors", [1, 4])
+def test_the_plan_of_a_model_is_the_same_in_pieces(floors, monkeypatch):
+    """RJTT, KMCI: a terminal of millions of triangles took hours and over 8 GB to join."""
+    from auto_patch_v2.airport import outline_walls as ow
+    rng = np.random.default_rng(3)
+    at, size = rng.uniform(0, 60, (300, 1, 2)), rng.exponential(4.0, (300, 1, 1))
+    tri = np.tile((at + size * rng.uniform(-1, 1, (300, 3, 2))).reshape(-1, 6), (floors, 1))
+    whole = ow._plan_of(tri)
+    monkeypatch.setattr(ow, "PIECE", 40)
+    pieces = ow._plan_of(tri)
+    assert pieces.symmetric_difference(whole).area < 1e-6
+    assert shapely.length(pieces) == pytest.approx(shapely.length(whole), abs=1e-4)

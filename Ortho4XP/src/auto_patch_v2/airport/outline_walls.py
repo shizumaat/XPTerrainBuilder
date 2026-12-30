@@ -42,6 +42,25 @@ __all__ = ["is_wall", "wall_file", "wall_nodes", "settle"]
 PIECE = 50_000
 
 
+def _plan_of(tri: np.ndarray):
+    """The ground the plan triangles ``tri`` ``(m, 6)`` cover, a millimetre over each.  In
+    pieces, the largest first, and what an earlier piece covers is not put together again:
+    the plan of a terminal of 2.6 million triangles took over 8 GB (KMCI), one of 7 million
+    more than half an hour (RJTT)."""
+    import shapely
+    if len(tri) > PIECE:
+        a, b = tri[:, 2:4] - tri[:, :2], tri[:, 4:] - tri[:, :2]
+        tri = tri[np.argsort(-np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]), kind="stable")]
+    plan, wait = shapely.Polygon(), []
+    for q in np.split(tri, range(PIECE, len(tri), PIECE)):
+        g = shapely.buffer(shapely.convex_hull(shapely.linestrings(q.reshape(-1, 3, 2))), 1e-3)
+        wait.extend(g[~shapely.covers(plan, g)])
+        if len(wait) >= PIECE:
+            plan, wait = shapely.union_all([plan, *wait]), []
+            shapely.prepare(plan)
+    return shapely.union_all([plan, *wait]) if wait else plan
+
+
 def is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
             thick: float = 0.0) -> bool:
     """Is the component of plan triangles ``tri`` ``(m, 6)``, from ``lo`` to
@@ -58,11 +77,7 @@ def is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
     n = tri[:, 1::2].max() - tri[:, 1::2].min()
     if math.hypot(float(e), float(n)) < float(og.wall_min_len_m):
         return False
-    # (in pieces: the plan of a terminal of 2.6 million triangles took over 8 GB, KMCI)
-    parts = [shapely.union_all(shapely.buffer(
-        shapely.convex_hull(shapely.linestrings(q.reshape(-1, 3, 2))), 1e-3))
-        for q in np.split(tri, range(PIECE, len(tri), PIECE))]
-    plan = parts[0] if len(parts) == 1 else shapely.union_all(parts)
+    plan = _plan_of(tri)
     half = shapely.length(shapely.get_exterior_ring(plan)) / 2.0 \
         if plan.geom_type == "Polygon" else float(shapely.length(plan)) / 2.0
     wide = max(float(plan.area) / max(half, 1e-9), thick)

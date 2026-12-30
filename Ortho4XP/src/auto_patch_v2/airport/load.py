@@ -586,8 +586,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
     rep.dsf_dump_paths = tuple((t, dp) for t, _m, dp, _p in reads if dp)
     # the pristine dumps by the DSF names the authored-ground file uses
     texts: dict[str, str] = {}
-    from_models = ground is None and bool(sel.root) \
-        and law.tables.structures.placement.ground_from_models
+    from_models = ground is None and bool(sel.root)
     for _t1, _m, dp, _pp in reads if ground is not None or from_models else ():
         if dp and os.path.isfile(dp):
             with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:

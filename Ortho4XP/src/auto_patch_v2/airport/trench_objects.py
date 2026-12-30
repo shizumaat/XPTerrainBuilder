@@ -551,7 +551,6 @@ def mouth_portals(trenches: _t.Sequence[TrenchObject], objects: _t.Sequence[_obj
             # RULINGS 2026-11-16a: an opening under one road lane is a misread;
             # the face is re-read off its walls (:func:`_misread_face`)
             misread = 0.0 < width < lane
-            reseat = False
             if misread:
                 width, edges, re_walled, re_floor, re_plan = _misread_face(
                     o, g, xy, end_into, 2.0 * tol, law, bottom, t.outline, dem_z, walled, floor)
@@ -561,7 +560,6 @@ def mouth_portals(trenches: _t.Sequence[TrenchObject], objects: _t.Sequence[_obj
                 # Its top at grade is then its zero (the walls' top; a
                 # parapet over the opening stands proud of the ground)
                 if not walled:
-                    reseat = re_walled
                     walled, floor, plan = re_walled, re_floor, re_plan
                     if plan is not None:
                         cover, top = floor - bottom, 0.0
@@ -588,7 +586,7 @@ def mouth_portals(trenches: _t.Sequence[TrenchObject], objects: _t.Sequence[_obj
                               # (zero = floor - bottom), never a roofed portal's
                               bottom_y=float(bottom) if walled else None,
                               wall_reach_m=reach, foot_grade=foot,
-                              opening_misread=misread, wall_reseat=reseat,
+                              opening_misread=misread,
                               face_plan=hung.front if hung is not None else
                               None if cover is None else _face_top(
                                   plan, xy, end_into, 2.0 * tol),

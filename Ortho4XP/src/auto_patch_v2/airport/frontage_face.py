@@ -17,7 +17,6 @@ where the steeper steps sit; step 1 reads only the face span (the far test):
 
 - ``face_span``: the lowest base and highest top (authored y) of the unit's
   solid parts along the face -- the height of the groundside face;
-- ``retaining_walls``: the airport's retaining walls within reach of it;
 - ``fences``: pack line parts (fences, walls) within reach: unit, base, height;
 - ``upper_roads``: OSM highways within reach mapped ``bridge`` or
   ``layer`` >= 1 (an upper kerb road, §1.4);
@@ -95,9 +94,6 @@ def face_clues(ui: int, plan, face, airport, plans: UnitPlans, reach_m: float,
     zone, along = line.buffer(reach_m), line.buffer(near_m)
     span = [(p.base_y, p.base_y + float(getattr(p, "height_m", 0.0) or 0.0))
             for p, g in plans.solid[ui] if g.intersects(along)]
-    walls = sorted(str(getattr(w, "resource", "") or "")
-                   for w in (getattr(airport, "retaining_walls", ()) or ())
-                   if getattr(w, "poly", None) is not None and w.poly.intersects(zone))
     roads = sorted(int(w.id) for w in (getattr(airport, "osm_ways", ()) or ())
                    if _upper_road(w, zone))
     fences, neigh = [], []
@@ -118,5 +114,5 @@ def face_clues(ui: int, plan, face, airport, plans: UnitPlans, reach_m: float,
                       "ground": round(_st.median(zs), 2) if zs else None})
     return {"face_span": ([round(min(a for a, _b in span), 2),
                            round(max(b for _a, b in span), 2)] if span else None),
-            "retaining_walls": walls, "fences": fences, "upper_roads": roads,
+            "fences": fences, "upper_roads": roads,
             "neighbours": neigh}

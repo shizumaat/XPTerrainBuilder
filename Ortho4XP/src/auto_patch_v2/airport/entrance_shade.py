@@ -76,8 +76,7 @@ def entrance_pins(airport, objects: _t.Sequence[_obj8.PlacedObject],
                   cache: _obj8.ResourceCache, law) -> list:
     """The entrance pins (``trench_objects.mouth_portals``) of the pack's
     trench objects at the mapped tunnels' ends -- read ONCE where the pack's
-    objects are read, for the shade and the wall re-seats
-    (``airport/wall_reseat``); ``[]`` with none."""
+    objects are read, for the shade; ``[]`` with none."""
     from .deck_signature import is_tunnel_way
     from .trench_objects import mouth_portals, read_trench_objects
     dem = getattr(airport, "dem", None)
@@ -121,8 +120,7 @@ def entrance_shade(airport, objects: _t.Sequence[_obj8.PlacedObject],
 
 def attach_entrance_shade(airport, objects, cache, law, pins=None):
     """``airport`` with :attr:`Airport.entrance_shade` derived — called once
-    beside :func:`airport.wall_shade.attach_wall_shade` (``pipeline/build``,
-    the replay); ``pins`` as :func:`entrance_shade`."""
+    (``pipeline/build``, the replay); ``pins`` as :func:`entrance_shade`."""
     if getattr(airport, "frame", None) is None:
         return airport
     return _dc.replace(airport, entrance_shade=entrance_shade(airport, objects, cache, law,

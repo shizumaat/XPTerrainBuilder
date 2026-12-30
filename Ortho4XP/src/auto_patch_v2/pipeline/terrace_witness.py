@@ -10,22 +10,17 @@ a BORDERED run of a mapped-road ribbon (``PlanarMap.road_terrace``'s
 * the object (its def path / resource and kind),
 * where it runs: its first / last point and length, and the share of its
   stations standing within ``[service] retaining_wall_reach_m`` of a
-  bordered ribbon vertex (the SAME reach and the SAME along-share
-  ``retaining_wall_along_fraction`` the §47 retaining-wall reader uses —
-  one meaning of "runs along a road"),
+  bordered ribbon vertex (runs along: ``retaining_wall_along_fraction``),
 * the elevation the object stands at — a DSF FACADE carries no authored
   height in the DSF (X-Plane seats it on the terrain), so the record gives
-  the DEM along it (min / max / at its first node) and, for an OBJ8 wall-
-  class component, its own base and solid height,
+  the DEM along it (min / max / at its first node),
 * the pavement level the terrace gave the road beside it (the solved z of
   those bordered vertices: mean / min / max) and the AGREEMENT in metres
   (``road_mean - dem_min``, ``road_mean - dem_at_first``) — the reading
   the next round rules on.
 
-Sources: the pack DSF's facades whose def path names a fence or a wall
-(``airport/dsf.read_dump``, the build's own dump) and the wall-class OBJ8
-components (``classify/retaining_wall.wall_class_components``, the one
-classifier; it excludes fences by name, so fences come from the facades).
+Source: the pack DSF's facades whose def path names a fence or a wall
+(``airport/dsf.read_dump``, the build's own dump).
 """
 from __future__ import annotations
 
@@ -63,23 +58,6 @@ def _lines_from_dump(dump_path: str | None, to_xy) -> list[tuple[str, str, list]
     return out
 
 
-def _lines_from_walls(airport, cfg) -> list[tuple[str, str, list, float]]:
-    """Every wall-class OBJ8 piece as its line — ``airport/road_ramp.
-    wall_pieces`` (the one classifier, less a piece shorter than its own
-    height: #291, HECA's 9 sub-metre records were posts and stubs).
-
-    ``cfg`` is the ``[service]`` record ``wall_pieces`` is handed (issue
-    #303: ``airport`` may not read ``classify``, so the thresholds come
-    from the caller)."""
-    from ..airport.road_ramp import wall_midline, wall_pieces
-    out = []
-    for w in wall_pieces(airport, cfg):
-        mid = wall_midline(w.poly)
-        if len(mid) == 2:
-            out.append((w.label, "obj8_wall", mid, w.height_m))
-    return out
-
-
 def terrace_witness(pm, airport, z: _t.Sequence[float] | None, rules,
                     dump_path: str | None = None, law=None) -> list[dict[str, _t.Any]]:
     """The ``road_terrace_witness`` records (module docstring).  Empty
@@ -113,11 +91,8 @@ def terrace_witness(pm, airport, z: _t.Sequence[float] | None, rules,
     to_xy = airport.frame.entry()
     to_ll = airport.frame.transformers()[1]
     dem = getattr(airport, "dem", None)
-    cands: list[tuple[str, str, list, float | None]] = [
-        (p, k, pts, None) for p, k, pts in _lines_from_dump(dump_path, to_xy)]
-    cands.extend(_lines_from_walls(airport, cfg))
     out: list[dict[str, _t.Any]] = []
-    for path, kind, pts, height in cands:
+    for path, kind, pts in _lines_from_dump(dump_path, to_xy):
         ln = LineString(pts)
         if ln.length <= 0.0:
             continue
@@ -152,7 +127,5 @@ def terrace_witness(pm, airport, z: _t.Sequence[float] | None, rules,
                             "first": round(dems[0], 2)}
             rec["agreement_m"] = {"road_minus_dem_min": round(road - min(dems), 2),
                                   "road_minus_dem_first": round(road - dems[0], 2)}
-        if height is not None:
-            rec["height_m"] = round(float(height), 2)
         out.append(rec)
     return out

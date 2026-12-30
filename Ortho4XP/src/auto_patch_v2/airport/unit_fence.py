@@ -8,8 +8,7 @@ carries the author's ground along its foot: the unit's zero plus each
 column's authored base ``y``.  Nothing read it: it is no DSF line facade
 (``Airport.edge_lines`` held only those, ``airport/load``).
 
-ONE derivation site, called beside ``airport/wall_shade.attach_wall_shade``.
-For every member of a unit whose parts are all LINE parts
+One derivation site.  For every member of a unit whose parts are all LINE parts
 (``airport/line_object``) and whose file reads a class that stands on its
 zero (``line_solidity.ON_TOP``), each genuine component's vertices are read
 in the planar frame (``sunken_ramp.member_vertices``), grouped into COLUMNS
@@ -22,7 +21,7 @@ long is one :class:`model.airport.EdgeLine` with ``unit`` set, id
 height.
 
 A DSF line facade, an OSM fence (RULINGS 2026-11-13y (1)) and a retaining
-wall (the step itself, ``airport/wall_class``) are not read here.  This
+wall (the step itself) are not read here.  This
 round the §27 division and the edge strips skip a unit line
 (``classify/fence_division``, ``classify/edge_line_mint``; owner Q4);
 ``classify/fence_yard`` is its one reader."""
@@ -68,6 +67,12 @@ def attach_unit_fences(airport, rules, law, cache=None):
     return _dc.replace(airport, edge_lines=kept + tuple(got))
 
 
+def _origin(unit, member) -> tuple | None:
+    """The placement's ``(lat, lon)`` origin, ``None`` when unread."""
+    org = getattr(member, "origin", None) or getattr(unit, "anchor", None)
+    return None if org is None else tuple(org)
+
+
 def _member_lines(ui, u, m, rules, to_xy, cache, weld, min_run) -> list:
     """The ``EdgeLine`` runs of one member, or ``[]``."""
     from ..model.airport import EdgeLine
@@ -75,7 +80,6 @@ def _member_lines(ui, u, m, rules, to_xy, cache, weld, min_run) -> list:
     from .line_solidity import ON_TOP, kind_of, obj_solidity
     from .placement_cut import pristine_path
     from .sunken_ramp import member_vertices
-    from .wall_class import _origin
     parts = tuple(m.parts or ())
     if not parts or not all(getattr(p, "line", False) for p in parts):
         return []

@@ -46,19 +46,17 @@ class _StepDem:
 
 @pytest.fixture(scope="module")
 def arms(law):
-    """(no wall, a thin wall that does not retain, a retaining wall)."""
+    """(no wall, a retaining wall)."""
     from auto_patch_v2.airport import road_ramp as rr
     from auto_patch_v2.airport.road_ramp import WallPiece
     a = _dc.replace(_with(_way(-3, ROAD, highway="tertiary")), dem=_StepDem())
     out = [_solve(a, law)]
-    for retains in (False, True):
-        mp = pytest.MonkeyPatch()
-        try:
-            mp.setattr(rr, "wall_pieces", lambda _ap, _cfg=None, r=retains: (
-                WallPiece(WALL, 8.0, "wall.obj#comp0", r),))
-            out.append(_solve(a, law))
-        finally:
-            mp.undo()
+    mp = pytest.MonkeyPatch()
+    try:
+        mp.setattr(rr, "mouth_wall_pieces", lambda _pm: (WallPiece(WALL, 8.0, "wall.obj#mouth"),))
+        out.append(_solve(a, law))
+    finally:
+        mp.undo()
     return out
 
 
@@ -76,14 +74,14 @@ def test_without_a_retaining_wall_the_road_below_the_strip_keeps_its_ground(arms
     it sits at 92 m here, 8 m under the runway, and the band meets it
     across the stand-off.  The band's ceiling still keeps any road from
     standing ABOVE it (``constraints/zones``' cap-only kerb)."""
-    for pm, sol, _rep in arms[:2]:
-        road = _road(pm)
-        assert road and road <= pm.band_kerb_vertices()
-        assert max(abs(sol.z[v] - 92.0) for v in road) <= 1.0
+    pm, sol, _rep = arms[0]
+    road = _road(pm)
+    assert road and road <= pm.band_kerb_vertices()
+    assert max(abs(sol.z[v] - 92.0) for v in road) <= 1.0
 
 
 def test_below_a_retaining_wall_the_road_sits_at_the_lower_ground(arms):
-    pm, sol, _rep = arms[2]
+    pm, sol, _rep = arms[1]
     road = _road(pm)
     assert road and not set(pm.road_terrace["foot"]) & road
     # at its ground within a metre (the road here is the zone band's kerb on
@@ -96,7 +94,7 @@ def test_below_a_retaining_wall_the_road_sits_at_the_lower_ground(arms):
 def test_the_step_is_declared_at_the_wall_and_the_airside_is_untouched(arms):
     from auto_patch_v2.pipeline.publication import wall_terrace_joints
     from auto_patch_v2.solve.design_roles import airside_stage_vertices
-    (pm0, sol0, _r0), _thin, (pm2, sol2, _r2) = arms
+    (pm0, sol0, _r0), (pm2, sol2, _r2) = arms
     law = Law.for_airport("SYNT")
     j = wall_terrace_joints(pm2, law, sol2.z)
     # the step is the wall, never more (15a (2); #507): the one-way floor —
@@ -147,7 +145,7 @@ def test_the_bending_is_cut_on_every_edge_across_the_wall(arms):
     (y = -34), not in the record's ``lower`` set (the near kerb, -26)."""
     from auto_patch_v2.solve.rows import _face_triangles
     from auto_patch_v2.solve.wall_cut import wall_cut_edges
-    pm, _sol, _rep = arms[2]
+    pm, _sol, _rep = arms[1]
     tris = [t for fid in pm.faces for t in _face_triangles(pm, fid)]
     cut = wall_cut_edges(pm, tris)
     low = set(next(iter(pm.road_terrace["wall"].values()))["lower"])

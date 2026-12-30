@@ -1086,8 +1086,8 @@ def road_family_roles(law: Law) -> tuple[str, ...]:
     """The roles whose vertices prefer the core profile: the road
     cross-section family (service_road, service_junction) and the
     groundside classes ``roads.road_within_shape`` prices with them.
-    (Read here, below ``classify``, so the road cut-back at a retaining
-    wall — ``classify/wall_cutback``, #1633 — names the same set as the
+    (Read here, below ``classify``, so the road cut-back
+    at a wall — ``classify/wall_cutback``, #1633 — names the same set as the
     road profile, ``airport/road_profile``, which re-exports it.)"""
     return tuple(family(law, "road_cross_section").roles) + \
         ("groundside_pavement", "parking_lot")

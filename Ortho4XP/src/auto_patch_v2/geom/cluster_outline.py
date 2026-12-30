@@ -183,17 +183,15 @@ def with_shade(shades, extra):
 def pad_shade_extra(airport):
     """What the AIRPORT itself takes out of every pad outline, beside the
     partition's own deck and slab shades: issue #516's sunken ramps
-    (``Airport.sunken_ramps``), issue #1633's retaining walls
-    (``Airport.wall_shade``: a wall that retains its height is two levels,
-    never a flat pad) and #1747's tunnel mouths (``Airport.entrance_shade``:
+    (``Airport.sunken_ramps``) and #1747's tunnel mouths (``Airport.entrance_shade``:
     a mouth's walls are no building) and #1971's deck stacks
     (``Airport.stack_shade``: a stack's floor and walls are no pad) and
     RULINGS 2026-12-15f (2)'s floorless ramps (``Airport.ramp_shade``) and
     owner RULINGS 2026-12-18a B8's free-standing bridges
     (:func:`_free_bridge_shade`).  The ``extra`` every pad reader hands
     ``base_slab.pad_shades``; ``None`` where there is none."""
-    return with_shade(with_shade(with_shade(with_shade(with_shade(
-        getattr(airport, "sunken_ramps", None), getattr(airport, "wall_shade", None)),
+    return with_shade(with_shade(with_shade(with_shade(
+        getattr(airport, "sunken_ramps", None),
         getattr(airport, "entrance_shade", None)), getattr(airport, "stack_shade", None)),
         getattr(airport, "ramp_shade", None)), _free_bridge_shade(airport))
 

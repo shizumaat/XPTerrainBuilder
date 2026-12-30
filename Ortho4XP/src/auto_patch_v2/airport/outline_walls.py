@@ -10,8 +10,7 @@ WHICH BODIES (:func:`wall_nodes`):
 * every body of a WALL FILE (:func:`wall_file`): a file whose every
   component is a standing slab -- reaching its ground, at least
   ``[outline_groups] wall_min_h_m`` tall and ``wall_min_len_m`` long, no
-  thicker than ``wall_max_w_m`` or ``wall_w_per_h`` of its height (the wall
-  class's own measure, ``wall_class``: twice the plan area over the
+  thicker than ``wall_max_w_m`` or ``wall_w_per_h`` of its height (twice the plan area over the
   perimeter).  Read from the file, so a wall placed many times, which the
   partition keeps no part of, is read too (KPHX's trench walls).  A file
   with anything else in it is a building with walls: it is drawn.

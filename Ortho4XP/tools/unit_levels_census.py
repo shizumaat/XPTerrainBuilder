@@ -18,7 +18,7 @@ Reads only; builds nothing; one capture at a time.
     venv/bin/python tools/unit_levels_census.py --registered [--icao ICAO ...]
 
 ``--registered`` reads the newest capture per ICAO ``docs/frames.jsonl``
-names that is still on disk (``tools/sunk_census.registered``).
+names that is still on disk (``tools/underside_census.registered``).
 """
 from __future__ import annotations
 
@@ -148,7 +148,7 @@ def differs(row: dict) -> bool:
 
 def _clues(c: dict) -> str:
     return (f"air_planes {[a[0] for a in c.get('air_planes', [])][:4]} "
-            f"span {c['face_span']} walls {len(c['retaining_walls'])} "
+            f"span {c['face_span']} "
             f"fences {len(c['fences'])} upper_roads {len(c['upper_roads'])} "
             f"neighbours {len(c['neighbours'])}")
 
@@ -201,7 +201,7 @@ def main(argv=None) -> int:
     ap.add_argument("--icao", action="append", default=None)
     ap.add_argument("--json", default=None, help="write every row here")
     a = ap.parse_args(argv)
-    from sunk_census import registered
+    from underside_census import registered
     paths = list(a.captures) + (registered(set(a.icao) if a.icao else None)
                                 if a.registered else [])
     results = []

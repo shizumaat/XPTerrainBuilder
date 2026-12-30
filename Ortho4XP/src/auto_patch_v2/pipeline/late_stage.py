@@ -109,9 +109,9 @@ def late_cut(cl, airport, law: Law, base_solution: _t.Mapping[str, _t.Any], *,
                              else pm_base.walls.plan) if g is not None]
         cells, wcut = cut_roads_at_walls(
             _new_cells(cl, cl_cut), frozenset(road_family_roles(law)),
-            (), rules.cells.min_area_m2, snap_margin_m(law),
-            shapely.union_all(solid) if solid else None)
-        if wcut["wall_cut_cells"] or wcut.get("plate_cut_cells"):
+            shapely.union_all(solid) if solid else None, rules.cells.min_area_m2,
+            snap_margin_m(law))
+        if wcut.get("plate_cut_cells"):
             out(f"LAST STAGE roads cut back at retaining walls: {wcut}")
         cl_cut = with_cells(cl, cells)
         cut = {}

@@ -82,11 +82,10 @@ def _walk(planar: PlanarMap, src: _t.Mapping[int, tuple[float, tuple]],
 
 def _on_ground(rec) -> bool:
     """Whether a kerb record's groundside floor is GROUND a road ramps on: a
-    storey DOWN (the landside's own ground), or the level past the retaining
-    wall the pack draws (``planar/upper_level``).  A storey UP without a
-    wall is the upper kerb's deck: no road is filled up to it (MEASURED
+    storey DOWN (the landside's own ground).  A storey UP is the upper
+    kerb's deck: no road is filled up to it (MEASURED
     OMDB: its kerb roads would rise 3-5 m)."""
-    return float(rec["y"]) < 0.0 or rec.get("level") is not None
+    return float(rec["y"]) < 0.0
 
 
 def _ground_floors(planar: PlanarMap) -> set[tuple[str, float]]:

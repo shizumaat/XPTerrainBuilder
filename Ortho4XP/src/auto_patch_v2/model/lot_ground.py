@@ -12,7 +12,6 @@ import typing as _t
 from ..law import Law
 from ..law.tables import family, role_side
 from .planar import PlanarMap, face_vertex_set, is_car_lot_ref
-from .wall_reach import is_wall_slope_ref
 
 __all__ = ["LOT_DATUM_ROLE", "is_datum_lot", "lot_datum_vertices", "lot_follower_vertices",
            "lot_road_faces"]
@@ -109,24 +108,10 @@ def lot_follower_vertices(planar: PlanarMap, law: Law) -> frozenset[int]:
     instead, they were the constants that kept the lot in its cut (MEASURED
     EKVG ``dsf:pol23`` vertex 62.06916, -7.27929: profile 91.21 m, DEM
     91.66, stage 2 88.74, and every lot vertex north of it chained to it at
-    5 %).  The strip from the lot up to a retaining wall (``planar/wall_slope``)
-    is the lot's ground too where the pack states no heights
-    (``Ground.stated``), and holds none of it (MEASURED KBIL
-    45.803672,-108.540528: the lot 0.5 m under its survey all along its walls)."""
+    5 %)."""
     lots = _lot_faces(planar, law)
     lot_v: set[int] = set()
     held: set[int] = set()
-    strips, roads = [], set()
-    stated = getattr(getattr(planar, "authored_ground", None), "stated", True)
     for f in planar.faces.values():
-        vs = face_vertex_set(planar, f)
-        if f.id in lots:
-            (lot_v if _follows_ground(f) else roads).update(vs)
-        elif not stated and is_wall_slope_ref(f.ref):
-            strips.append(vs)
-        else:
-            held |= vs
-    # (a road's own vertex on a strip stays: its ramp is ruled from the ground there)
-    held |= roads & set().union(*strips)
-    lot_v = lot_v.union(roads, *(vs for vs in strips if not vs.isdisjoint(lot_v)))
+        (lot_v if f.id in lots else held).update(face_vertex_set(planar, f))
     return frozenset(v for v in lot_v - held if planar.vertices[v].dem_z is not None)

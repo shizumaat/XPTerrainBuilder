@@ -189,11 +189,10 @@ def platform_split(base_regions, pad_regions, law: Law,
                    grid: float = 0.0, dem=None, airport=None, *,
                    reg: Registries, storey: _t.Mapping[str, float] | None = None,
                    shells: _t.Sequence = (),
-                   upper: _t.Mapping[str, tuple] | None = None, past=None,
+                   upper: _t.Mapping[str, tuple] | None = None,
                    seat=None, adds: _t.Collection[str] = ()) -> tuple[list, dict]:
     """THE BLOCK PLANNER (module docstring).  Returns ``(pad_regions,
-    counts)``.  ``past``: ``planar/upper_level.past_wall``'s reading;
-    ``seat``: the one seat's groups (``airport/group_routing.seat_plan``),
+    counts)``.  ``seat``: the one seat's groups (``airport/group_routing.seat_plan``),
     whose underside levels slice the pads last (``planar/low_slices``;
     ``adds`` the outline additions' refs, cut with their group's root).
 
@@ -389,7 +388,7 @@ def platform_split(base_regions, pad_regions, law: Law,
                           storey_lots=[(r.polygon, float(storey[str(r.ref)]))
                                        for r in base_regions if storey
                                        and str(r.ref) in storey and r.polygon is not None],
-                          shells=shells, upper=upper, past=past)
+                          shells=shells, upper=upper)
     publish_levels(levels, out, reg, airport, counts)
     # RULINGS 2026-12-04f/k (spec one-seat-b2b C3, stage S1): each group's
     # lower underside levels slice its pads, after every registered level

@@ -104,14 +104,13 @@ def test_both_tile_builds_read_every_tile_origin_first(tmp_path):
             == airport_tiles(str(root), ICAO, *EAST) == [ORIGIN, EAST])
     dumps = {ORIGIN: _dump(tmp_path / "+37+023.dsf.t.text", 23.9962),
              EAST: _dump(tmp_path / "+37+024.dsf.t.text", 24.0012)}
-    law = AW.old_path(Law.for_airport(ICAO))
+    law = Law.for_airport(ICAO)
     a1, r1 = load_with_report(ICAO, _inputs(root, dumps), law)
     a2, r2 = load_with_report(ICAO, _inputs(root, dict(reversed(dumps.items()))), law)
-    ids = [o.id for o in a1.dsf_objects]
-    assert ids == ["dsf:obj0", "dsf:obj1", "dsf:obj0@+37+024", "dsf:obj1@+37+024"]
     assert [p.id for p in a1.pavements if p.id.startswith("dsf:")] == [
         "dsf:pol0", "dsf:pol0@+37+024"]
-    assert a1.dsf_objects == a2.dsf_objects and a1.pavements == a2.pavements
+    assert a1.pavements == a2.pavements
+    assert a1.authored_ground.sha256 == a2.authored_ground.sha256
     assert r1.dsf_dump_path == r2.dsf_dump_path == dumps[ORIGIN]
     assert r1.dsf_dump_paths == r2.dsf_dump_paths == (
         (ORIGIN, dumps[ORIGIN]), (EAST, dumps[EAST]))
@@ -120,8 +119,8 @@ def test_both_tile_builds_read_every_tile_origin_first(tmp_path):
 def test_a_single_tile_airport_keeps_its_bare_ids(tmp_path):
     root = _root(tmp_path)
     one = _dump(tmp_path / "+37+023.dsf.t.text", 23.9962)
-    a, rep = load_with_report(ICAO, _inputs(root, one), AW.old_path(Law.for_airport(ICAO)))
-    assert [o.id for o in a.dsf_objects] == ["dsf:obj0", "dsf:obj1"]
+    a, rep = load_with_report(ICAO, _inputs(root, one), Law.for_airport(ICAO))
+    assert [p.id for p in a.pavements if p.id.startswith("dsf:")] == ["dsf:pol0"]
     assert rep.dsf_dump_paths == ((ORIGIN, one),)
 
 

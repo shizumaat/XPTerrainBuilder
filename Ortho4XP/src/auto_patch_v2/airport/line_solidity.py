@@ -25,8 +25,7 @@ the objects its walls attach — in its authored frame:
 
 :func:`kind_of` names the CLASS (wire fence / low barrier / solid wall /
 retaining wall) from the thresholds the CALLER hands it (``classify/
-rules.toml`` ``[service]`` ``line_*``, the record ``airport/wall_class``
-takes); what a class does to the layout is decided by its
+rules.toml`` ``[service]`` ``line_*``); what a class does to the layout is decided by its
 readers (``classify/edge_line_mint``)."""
 from __future__ import annotations
 

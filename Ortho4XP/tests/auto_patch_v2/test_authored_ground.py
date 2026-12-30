@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import shapely
-from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, old_path, pack, sha
+from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, pack, sha
 from auto_patch.dsf_reader import _dsftool_path
 from auto_patch_v2.airport import authored_ground as AG
 
@@ -1133,7 +1133,7 @@ def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank
 def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo):
     """Owner 2026-12-23: which case a wall is.  The survey smears the step over
     6 m either side; the wall stands at x = 40, its top at 16, its foot at 10."""
-    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.airport.wall_sides import WallComponent
     from auto_patch_v2.airport.wall_sides import SideGround, sides_on_ground
     west, east = shapely.box(0.0, -9.0, 39.0, 69.0), shapely.box(42.0, -9.0, 90.0, 69.0)
 
@@ -1170,7 +1170,7 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
     assert low == pytest.approx(12.0 if "nothing" in why else lo)
     assert len(walls) == ("airside" in case)
     for w in walls:
-        assert (w.upper_face.centroid.x > w.lower_face.centroid.x) == (w.height_m > 0)
+        assert (w.upper_face.centroid.x > w.poly.centroid.x) == (w.height_m > 0)
         assert w.upper.centroid.x > 40.0 > w.lower.centroid.x
         assert w.poly.bounds[::2] == pytest.approx((39.75, 40.25))
 
@@ -1179,7 +1179,7 @@ def _walled(shapes, added, walls, ways=()):
     """``author_pads`` on ``shapes`` at the foot (10 m) of ``walls`` (top 16 m)."""
     from types import SimpleNamespace as N
 
-    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.airport.wall_sides import WallComponent
     from auto_patch_v2.geom.authored_ground import Ground
     from auto_patch_v2.law import Law
     from auto_patch_v2.planar import author_pads as A
@@ -2842,7 +2842,7 @@ def test_a_page_through_the_gap_between_two_walls_is_a_road(apart, roads):
     """KBIL 45.803721,-108.542116: a 7.6 m page drawn between two walls 9.5 m apart, laid
     over an apron, is a road whole, and the apron ends at it; between walls an aircraft
     fits through nothing changes, nor between the pieces of one wall."""
-    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.airport.wall_sides import WallComponent
     from auto_patch_v2.airport.wall_sides import ramps_between
     from auto_patch_v2.model.airport import Pavement
     lower, upper = shapely.box(0.0, -0.4, 40.0, 0.0), shapely.box(10.0, apart, 26.0, apart + 0.4)
@@ -2870,7 +2870,7 @@ def test_pavement_drawn_over_a_wall_s_top_ends_at_the_wall():
     """KBIL 45.801594,-108.521909: a taxiway drawn 1 m over a wall it lies at the foot of
     leaves the ground behind no step; one that runs on past the wall is left whole where
     the ground is level there, and has the wall's own plan out of it where it is not."""
-    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.airport.wall_sides import WallComponent
     from auto_patch_v2.airport.wall_sides import short_of_walls
     from auto_patch_v2.model.airport import Pavement
     wall = WallComponent((shapely.box(39.75, 0.0, 40.25, 60.0),), 6.0, "w", 0, top_y=6.0,
@@ -2894,19 +2894,12 @@ def test_pavement_drawn_over_a_wall_s_top_ends_at_the_wall():
     assert short_of_walls((), (whole,), dem, 0.5) == (whole,)
 
 
-def test_a_pack_with_nothing_to_stand_builds_and_the_switch_gives_the_old_path(
-        patch, tmp_path, bare):
+def test_a_pack_with_nothing_to_stand_builds(bare):
     """A pack whose models are all the library's has no pad and no wall: the airport builds
-    on the survey as before.  ``[placement] ground_from_models`` off: no ``Ground``."""
-    from auto_patch_v2.law import Law
+    on the survey."""
     g = bare.airport.authored_ground
     assert not g.stated and g.shapes == g.stood == () and np.isfinite(
         _graded(bare)[0].popitem()[1]).all()
-    law = old_path(Law.for_airport(ICAO))
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(Law, "for_airport", classmethod(lambda cls, *a, **k: law))
-        w = build(tmp_path, patch, doc=None)
-    assert w.airport.authored_ground is None
 
 
 def test_a_native_building_stands_at_its_survey_fit_whatever_the_routes_grant(monkeypatch):

@@ -48,13 +48,11 @@ from .end_barriers import end_barriers
 from .road_yield import road_carriageways, rsa_carriageways
 from .seam_carry import carries, centre_lines, graticule_xy, held_ways, joined_ways
 from .terrain_edge import EdgeReport, road_edges
-from .upper_level import off_floor, past_wall
 from .pad_cut import (_drop_rim_midpoints, _renode_counts, _SHARED_TIE_DP,
                       airside_clip, airside_union, apron_cut_to_pads,
                       build_rim)
 from .weld import WeldStats, weld_cells
 from .ridge_reach import reach_pavement_edge
-from .shore import pack_shore_walls
 from .reach_after_pads import zone_cells
 from .zones import shore_declarations, shore_region, shore_wedge_m, zone_regions
 from .entrance_skirt import BACK_REF, back_road_zone
@@ -427,7 +425,6 @@ def build_arrangement(airport: Airport, classification: Classification,
                           road_edges(getattr(airport, "osm_ways", ()), law), erep,
                           shore_declarations(getattr(airport, "osm_ways", ())),
                           shore_wedge_m(law, getattr(airport, "elevation_m", 0.0) or 0.0),
-                          pack_shore_walls(airport),
                           _runway_records(airport, law),
                           carriageways, yields,
                           rsa_carriageways(getattr(airport, "osm_ways", ()), law),
@@ -569,9 +566,7 @@ def build_arrangement(airport: Airport, classification: Classification,
     # airside's vertex set is then a function of the airside alone, which
     # is what §16g (10) (5) "airside is king" means at the vertex.
     pad_ix = {i for i, r in enumerate(regions) if is_rigid_role(law, r.role)}
-    past = past_wall(cells)
-    base_regions = off_floor([r for i, r in enumerate(regions) if i not in pad_ix], past, law,
-                             float(grid))
+    base_regions = [r for i, r in enumerate(regions) if i not in pad_ix]
     pad_regions = [r for i, r in enumerate(regions) if i in pad_ix]
     # RULINGS 2026-09-23a: the pad keeps its footprint and the APRON is cut
     # back to the pad edge (``apron_cut_to_pads``) — BEFORE pass A, so the
@@ -611,7 +606,7 @@ def build_arrangement(airport: Airport, classification: Classification,
                                             storey=_storey_lots(cells),
                                             shells=shells,
                                             upper=upper_pad_reads(cells),
-                                            past=past, seat=seat,
+                                            seat=seat,
                                             adds=addition_refs(cells))
         _pad_clip.update(_plat)
         # spec group-pads-respec R8: no group outline addition is planned
@@ -654,12 +649,6 @@ def build_arrangement(airport: Airport, classification: Classification,
         from .walled_cut import walled_cut
         base_regions, _walled = walled_cut(base_regions, law, airport, float(grid))
         _pad_clip.update(_walled)
-        # owner RULINGS 2026-11-10a (2) (#1950): a lot at a retaining wall's
-        # foot steps down from the held pad it meets at a declared KERB
-        # (``planar/foot_kerb``), cut out of the lot here
-        from .foot_kerb import foot_kerbs
-        base_regions, pad_regions = foot_kerbs(base_regions, pad_regions, airport, law,
-                                               float(grid), reg, _pad_clip)
 
     _ring_lines_of = ring_reader(airport, law, classification.cells,
                                  (*base_regions, *pad_regions), (back_zone, back_step))
@@ -786,7 +775,7 @@ def build_arrangement(airport: Airport, classification: Classification,
             ribbon_cells, noded, noded, [], regions, bands, law, keeps,
             float(grid), _ring_lines_of, _pad_clip, reg, air_nodes=air_nodes,
             cut=covered_cut_taken(airport, law, pad_regions, reg),
-            walls=getattr(airport, "wall_shade", None), tile_line=tile_line, seam_ways=seam_ways)
+            tile_line=tile_line, seam_ways=seam_ways)
         if frozen is not None:
             _pad_clip.update({f"ribbon_{k}": v for k, v in _renode_counts(
                 nodes_b, _node_coords(noded),
@@ -800,7 +789,7 @@ def build_arrangement(airport: Airport, classification: Classification,
         air_f if frozen is not None else None,
         base_order[0] if frozen is not None else None,
         base_order[1] if frozen is not None else None, reg=reg,
-        air_nodes=air_nodes, walls=getattr(airport, "wall_shade", None),
+        air_nodes=air_nodes,
         tile_line=tile_line, seam_ways=seam_ways)
     if frozen is not None:
         # 30aa rule 10 / 30z (1) AT THE DERIVATION SITE: the airside's own
@@ -1079,8 +1068,7 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
                           refuse_roles: tuple[str, ...] = (),
                           frozen: "set | None" = None,
                           hosts_seen: "dict | None" = None,
-                          air_nodes: "set | None" = None,
-                          slot=None
+                          air_nodes: "set | None" = None
                           ) -> tuple[list[tuple[Polygon, Region]], int, int,
                                      float, tuple]:
     """§41 (4) — A SLIVER ZONE STRIP IS DISSOLVED (owner RULINGS
@@ -1126,16 +1114,7 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
     sliver carrying a coordinate outside it never grows an aircraft-
     pavement host either — the zone's own nodes would become airside
     vertices, so a zone-width change would re-node the pavement (measured
-    CYXY: the last 9 gone / 17 new airside vertices of a 5 m change).
-
-    ``slot`` (#1934 R3, RULINGS 2026-11-16d / 13x (1)): the retaining walls'
-    footprints grown one identity-grid step (``model/wall_reach.wall_slot``).  A
-    sliver lying mostly in it is the step between a wall's two levels: no
-    GROUNDSIDE host takes it (a road dissolved across the wall reaches the
-    upper side's rim and climbs to it -- KLAX ``big_roads:-1143`` took
-    taxi F's 1 m zone sliver between the apron rim and the road at the
-    ``Fence_Terminal_1.obj`` wall, 34.8 m beside 33.6 m); an airside host
-    may, else the DEM owns it and the step stands inside the slot."""
+    CYXY: the last 9 gone / 17 new airside vertices of a 5 m change)."""
     if (area_min_m2 <= 0.0 and width_min_m <= 0.0) or not faces:
         return faces, 0, 0, 0.0, ()
     tree = STRtree([p for p, _r in faces])
@@ -1167,8 +1146,6 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
         best = None
         best_rank = None
         thawed = _thawed(poly)
-        stepped = slot is not None and not slot.is_empty and \
-            poly.intersection(slot).area >= 0.5 * poly.area
         # #2434 (lane l2434b): a RUNWAY zone sliver is never a groundside
         # face's — the strip tie reads every vertex inside the zone-2 half
         # width against the runway edge, and a road there holds the road's
@@ -1185,7 +1162,7 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
             pj, rj = keep[j]
             if rj.role in refused or on_pack_ground(rj.ref or "") or \
                     (thawed and rj.role in hosts) or \
-                    ((stepped or runway_zone) and rj.side == "groundside"):
+                    (runway_zone and rj.side == "groundside"):
                 continue
             try:
                 shared = poly.boundary.intersection(pj.boundary).length

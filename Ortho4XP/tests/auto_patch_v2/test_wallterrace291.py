@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import dataclasses as _dc
-import types
 
 import pytest
 from shapely.geometry import box
@@ -86,7 +85,7 @@ def solved(law):
     no_wall, free = _solve(a1, law), _solve(a0, law)
     mp = pytest.MonkeyPatch()
     try:
-        mp.setattr(rr, "wall_pieces", lambda _ap, _cfg=None: (
+        mp.setattr(rr, "mouth_wall_pieces", lambda _pm: (
             WallPiece(WEST_WALL, 3.0, "wall.obj#comp0"),))
         walled = _solve(a2, law)
     finally:
@@ -199,10 +198,7 @@ def _lot_airport():
 
 def _lot_arm(law, monkeypatch, walls):
     from auto_patch_v2.airport import road_ramp as rr
-    # the stub carries ``wall_pieces``' own signature — it takes the
-    # [service] record the caller hands over (issue #303)
-    monkeypatch.setattr(rr, "wall_pieces",
-                        lambda _ap, _cfg=None: tuple(walls))
+    monkeypatch.setattr(rr, "mouth_wall_pieces", lambda _pm: tuple(walls))
     return _solve(_lot_airport(), law)
 
 
@@ -252,21 +248,6 @@ def test_a_wall_between_the_apron_and_a_lower_lot_is_a_declared_terrace(law, mon
     assert not [j for j in terrace_joints_ll(pm0, law, sol0.z) if j["kind"] == "wall_terrace"]
     m0, m1 = _span(pm0, sol0, lot)
     assert m1 - m0 > 2.0
-
-
-def test_a_piece_shorter_than_its_own_height_is_not_a_wall():
-    """#291: a wall-class piece SHORTER THAN ITS OWN HEIGHT (a post, a pier
-    stub) is not a wall a terrace runs along (HECA's witness carried 9
-    sub-metre records)."""
-    from auto_patch_v2.airport.road_ramp import _piece_length, wall_midline
-    assert _piece_length(box(0.0, 0.0, 2.5, 0.3)) == pytest.approx(2.5, abs=0.05)
-    # a BENT wall is as long as it runs (an L of 2 x 20 m legs: ~40 m)
-    from shapely.geometry import LineString
-    bent = LineString([(0, 0), (20, 0), (20, 20)]).buffer(0.15, cap_style="flat",
-                                                          join_style="mitre")
-    assert _piece_length(bent) == pytest.approx(40.0, abs=0.5)
-    line = wall_midline(box(0.0, 0.0, 20.0, 0.3))
-    assert sorted(line) == [pytest.approx((0.0, 0.15)), pytest.approx((20.0, 0.15))]
 
 
 def test_the_wall_lot_ruling_is_one_way(law):
@@ -343,7 +324,7 @@ def test_a_page_that_is_a_road_only_by_its_shape_is_the_lot_at_the_wall_foot(
     bld = Building("b9", _rect(320.0, 516.0, 480.0, 546.0), (), "osm", None, None)
     a = _dc.replace(a, pavements=tuple(a.pavements) + (strip,),
                     buildings=tuple(a.buildings) + (bld,), dem=_LotDem())
-    monkeypatch.setattr(rr, "wall_pieces", lambda _ap, _cfg=None: (
+    monkeypatch.setattr(rr, "mouth_wall_pieces", lambda _pm: (
         WallPiece(WALL, 3.0, "wall.obj#comp0"),))
     pm, _sol, _rep = _solve(a, law)
     faces = [f for f in pm.faces.values() if str(f.ref).startswith("strip")]
@@ -375,7 +356,7 @@ def test_a_page_that_is_a_road_only_by_its_shape_at_no_wall_stays_in_the_terrace
     a = _dc.replace(a, pavements=tuple(a.pavements) + (strip,),
                     buildings=tuple(a.buildings) + (bld,), dem=_LotDem())
     far = box(300.0, 404.85, 500.0, 405.15)        # 100 m off the page
-    monkeypatch.setattr(rr, "wall_pieces", lambda _ap, _cfg=None: (
+    monkeypatch.setattr(rr, "mouth_wall_pieces", lambda _pm: (
         WallPiece(far, 3.0, "wall.obj#comp0"),))
     seen: list[set] = []
     real = rr._walled_shape_pages
@@ -386,65 +367,3 @@ def test_a_page_that_is_a_road_only_by_its_shape_at_no_wall_stays_in_the_terrace
     assert faces and all(f.road_by_proportions for f in faces)
     strip_v = {v for f in faces for v in pm.ring_vertices(f.ring)}
     assert seen and not any(strip_v & s_ for s_ in seen), seen
-
-
-def test_a_lot_at_a_sheet_walls_foot_is_flat_at_the_foot():
-    """#1952 R5: a lot page touching the LOWER band of a wall whose low
-    side the pack's sheets name takes the wall's foot, one level across the
-    page; a lot clear of the band, and any lot of a DEM-witnessed wall
-    (10-03c: its building's level), take none."""
-    from auto_patch_v2.airport.foot_lot import lots_at_foot
-    from auto_patch_v2.airport.road_ramp import WallPiece
-    from auto_patch_v2.constraints.road_ramp import WALL_FOOT_RULING, wall_terrace_rows
-    from auto_patch_v2.model.constraints import Band
-    from shapely.geometry import LineString
-    face = LineString([(300.0, 505.15), (500.0, 505.15)])
-    band = box(300.0, 505.15, 500.0, 508.96)
-    foot = ((0.0, 299.8), (100.0, 299.8), (200.0, 299.8))
-    wall = WallPiece(WALL, 3.81, "skirt.obj#comp0", True, False, None, None,
-                     face, foot, band, "sheets")
-    lots = {7: box(320.0, 506.0, 360.0, 540.0), 8: box(320.0, 560.0, 360.0, 600.0)}
-    assert lots_at_foot(wall, lots) == {7: pytest.approx(299.8)}
-    assert lots_at_foot(wall._replace(low_side="dem"), lots) == {}
-    planar = types.SimpleNamespace(road_terrace={"wall": {0: {
-        "label": "skirt.obj#comp0", "foot_lots": {11: 299.8, 12: 299.8}}}})
-    rows = [r for r in wall_terrace_rows(planar, None, None) if isinstance(r, Band)]
-    assert [(r.v, r.lo, r.hi) for r in rows] == [(11, 299.8, 299.8), (12, 299.8, 299.8)]
-    assert all(r.source.ruling == WALL_FOOT_RULING for r in rows)
-
-
-def test_a_vertex_held_at_a_named_foot_takes_no_step_floor():
-    """#1952 (KMCI round 4, S1 (a)): a lower vertex carrying a foot Band
-    (``foot_lots`` of ANY wall record -- here the kerb's) is at the foot
-    the pack names: no 15a (2) floor against the pad over it; a lower
-    vertex without one keeps its floor."""
-    from auto_patch_v2.constraints.road_ramp import WALL_STEP_RULING, wall_terrace_rows
-    from auto_patch_v2.model.constraints import Band, Linear
-    V = {21: (0.0, 10.0), 11: (0.0, 0.0), 13: (5.0, 0.0)}
-    planar = types.SimpleNamespace(
-        vertices={v: types.SimpleNamespace(xy=p) for v, p in V.items()},
-        road_terrace={"wall": {
-            0: {"label": "kerb", "upper": [21], "lower": [11, 13], "retains": True,
-                "height_m": 3.81},
-            1: {"label": "skirt.obj#comp0", "foot_lots": {11: 299.8}}}})
-    rows = wall_terrace_rows(planar, None, None)
-    steps = [r for r in rows if isinstance(r, Linear) and r.source.ruling == WALL_STEP_RULING]
-    assert [r.terms[0][0] for r in steps] == [13]
-    assert [(r.v, r.lo) for r in rows if isinstance(r, Band)] == [(11, 299.8)]
-
-
-def test_a_lot_is_at_the_foot_only_where_the_wall_retains():
-    """#1952 (S1 (b); MEASURED KMCI ``dsf:objpav15``, stations 208-270 of
-    its wall retaining nothing): a lot whose nearest point on the lower
-    face is nearest a ``None`` station takes no foot (it keeps its
-    building's level, 10-03c) -- never a level interpolated through it."""
-    from auto_patch_v2.airport.foot_lot import lots_at_foot
-    from auto_patch_v2.airport.road_ramp import WallPiece
-    from shapely.geometry import LineString
-    face = LineString([(300.0, 505.15), (500.0, 505.15)])
-    band = box(300.0, 505.15, 500.0, 508.96)
-    foot = ((0.0, 299.8), (100.0, None), (200.0, 299.8))
-    wall = WallPiece(WALL, 3.81, "skirt.obj#comp0", True, False, None, None,
-                     face, foot, band, "sheets")
-    lots = {7: box(310.0, 506.0, 330.0, 540.0), 8: box(392.0, 506.0, 408.0, 540.0)}
-    assert lots_at_foot(wall, lots) == {7: pytest.approx(299.8)}

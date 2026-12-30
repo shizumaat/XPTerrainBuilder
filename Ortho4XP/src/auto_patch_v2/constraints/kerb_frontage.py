@@ -168,18 +168,8 @@ def _derive(planar: PlanarMap, law: Law, recs) -> tuple[dict, set]:
             d = np.where(shapely.covers(plan, points([planar.vertices[v].xy for v in gv])),
                          0.0, d)
         half = 0.0 if rec.get("lot") is None else 0.5
-        # THE LEVEL PAST THE RETAINING WALL is one flat level (owner
-        # 2026-11-29T15:48Z; ``planar/upper_level``): the wall the pack draws
-        # is the storey's witness there, no vertex's own ground is asked
-        level = rec.get("level")
-        flat = (shapely.covers(level.buffer(back), points([planar.vertices[v].xy for v in gv]))
-                if level is not None else np.zeros(len(gv), dtype=bool))
-        if level is not None:
-            d = np.minimum(d, shapely.distance(level, points(
-                [planar.vertices[v].xy for v in gv])))
-        for v, dv, on in zip(gv, d, flat, strict=True):
-            if on or (0.0 < dv <= reach
-                      and _confirms(planar.vertices[v].dem_z, air_z, y, half)):
+        for v, dv in zip(gv, d, strict=True):
+            if 0.0 < dv <= reach and _confirms(planar.vertices[v].dem_z, air_z, y, half):
                 kerb.setdefault(v, (block, y))
     wall: set[int] = set()
     if kerb and plans:

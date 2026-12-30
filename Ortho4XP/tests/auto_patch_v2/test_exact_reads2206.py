@@ -4,13 +4,10 @@ one it replaces, bit for bit.
 * ``airport/dem_production._BakedTile.sample_one`` -- the point read in
   plain floats -- equals :meth:`sample` at every point;
 * ``planar/low_level.unit_share`` -- the bounding-box pre-selection over
-  the held part centres (``low_level._part_points``) -- equals the full loop;
-* ``airport/wall_class.wall_class_components`` -- read once per airport --
-  is served only while its census fields are the same objects."""
+  the held part centres (``low_level._part_points``) -- equals the full loop."""
 from __future__ import annotations
 
 import numpy as np
-from auto_patch_v2.airport import wall_class
 from auto_patch_v2.airport.dem_production import _BakedTile
 from auto_patch_v2.model.frame import Frame
 from auto_patch_v2.planar import low_level as _ll
@@ -93,24 +90,6 @@ def test_part_points_refuse_another_projection():
 
     got, _xy2 = _ll._part_points(ap.partition, ap.frame, shifted)
     assert [q[2] for q in got] == [(x + 1.0, y) for _u, _p, (x, y) in pts]
-
-
-def test_the_wall_class_reading_is_held_per_census(monkeypatch):
-    calls = []
-    monkeypatch.setattr(wall_class, "_derive", lambda ap, cfg: calls.append(ap) or ["w"])
-    part = _Obj(units=[])
-    ap = _Obj(partition=part, frame=FRAME, dem=object(), osm_ways=(), wall_reseats={},
-              pavements=())
-    cfg = ("service", 1)
-    assert wall_class.wall_class_components(ap, cfg) == ["w"]
-    # the same census objects under another airport record: served
-    twin = _Obj(**{**ap.__dict__, "wall_shade": "x"})
-    assert wall_class.wall_class_components(twin, ("service", 1)) == ["w"]
-    assert len(calls) == 1
-    # a census field replaced, or another cfg: read afresh
-    wall_class.wall_class_components(_Obj(**{**ap.__dict__, "dem": object()}), cfg)
-    wall_class.wall_class_components(ap, ("service", 2))
-    assert len(calls) == 3
 
 
 def test_floor_pads_pre_selection_equals_on():

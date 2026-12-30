@@ -106,7 +106,22 @@ def test_the_mouths_walls_mint_no_pad_and_the_house_beside_it_does(objs, law):
 
 def test_the_shade_is_on_the_one_pad_shade_path(objs, law):
     class _A:
-        sunken_ramps = wall_shade = None
+        sunken_ramps = None
     a = _A()
     _ap, a.entrance_shade = _shade(objs, law)
     assert pad_shade_extra(a) is a.entrance_shade
+
+
+def test_every_pad_reader_takes_the_one_path():
+    """The mint, its census and the apron shelf all subtract
+    ``geom.pad_shade_extra``: a reader that kept the bare sunken-ramp read
+    would mint (or census) the pad the others drop."""
+    from pathlib import Path
+
+    import auto_patch_v2
+    src = Path(auto_patch_v2.__file__).parent
+    for rel in ("classify/evidence.py", "constraints/cluster_pad.py",
+                "planar/apron_shelf.py"):
+        text = (src / rel).read_text(encoding="utf-8")
+        assert "pad_shade_extra(airport)" in text, rel
+        assert 'getattr(airport, "sunken_ramps", None),' not in text, rel

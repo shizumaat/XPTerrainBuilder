@@ -373,16 +373,9 @@ def pack_stage(icao: str, airport, law: Law, inputs: Inputs, lrep,
         # recognised travel on the airport to the end area, the ground and the seat
         airport = _dc.replace(airport, partition=_part,
                               walled_plates=_walled_plate.plates_of(pack_objects))
-        # #2099 F2 P4a: the entrance pins, read once -- a wall the entrance
-        # re-read seats has that one seat in the wall class below
+        # the entrance pins, read once for the shade below
         from ..airport.entrance_shade import entrance_pins
-        from ..airport.wall_reseat import attach_wall_reseats
         _pins = entrance_pins(airport, pack_objects, ocache, law)
-        airport = attach_wall_reseats(airport, _pins)
-        # issue #1633: the retaining walls' footprints, which no pad takes,
-        # and their families, which no group frame below reads (2026-12-19c)
-        from ..airport.wall_shade import attach_wall_shade
-        airport = attach_wall_shade(airport, load_rules().service, ocache)
         # RULINGS 2026-11-25m: THE UNDERSIDE MAPS, one per footprint unit,
         # cached beside the partition (held BEFORE its write so a MISS
         # writes them with it; ``airport/unit_underside``)

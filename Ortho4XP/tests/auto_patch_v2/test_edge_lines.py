@@ -9,7 +9,7 @@ import types
 
 import numpy as np
 import pytest
-from auto_patch_v2.airport import dsf, facade, wall_class, wall_top
+from auto_patch_v2.airport import dsf, facade
 from auto_patch_v2.airport import line_solidity as ls
 from auto_patch_v2.classify import edge_line_mint as em
 from auto_patch_v2.classify.roles import Cell
@@ -268,24 +268,6 @@ class _StepDem:
         return np.where(np.asarray(ys, float) < 0.25, 35.3, 32.5)
 
 
-def test_the_buried_witness_retains_the_step_within_the_buried_face():
-    ap = types.SimpleNamespace(dem=_StepDem())
-    far = (0.0, 1000.0)
-    def read(depth, zero=35.3, origin=far, top_y=3.8):
-        return wall_class._buried_step(ap, WALL, 0.5, 8.0, depth, top_y, zero, origin, CFG)
-    assert read(4.2) == pytest.approx((2.8, 35.3))
-    # an origin in the wall's own step: its zero is the high side's ground
-    assert read(4.2, 33.9, (100.0, 0.0)) == pytest.approx((2.8, 35.3))
-    # the depth and the solid height witnesses do not match a 2.8 m step
-    assert not wall_class._retains_its_height(ap, WALL, 0.5, 8.0, CFG, 4.2)
-    # past the buried face, or a high side off the wall's zero, is none
-    assert read(2.0) is None and read(4.2, 40.0) is None and read(4.2, 34.0, top_y=0.3) is None
-    # a garden wall or a barrier: level ground (within half a metre) on both sides
-    ap.dem = types.SimpleNamespace(z_many=lambda xs, ys: np.where(
-        np.asarray(ys, float) < 0.25, 32.9, 32.5))
-    assert read(4.2, 32.9) is None
-
-
 def test_a_wall_is_read_on_the_survey_the_grid_only_where_none_covers():
     from auto_patch_v2.airport.dem import on_survey
     grid = types.SimpleNamespace(z_many=lambda xs, ys: np.full(len(xs), 7.0))
@@ -295,34 +277,6 @@ def test_a_wall_is_read_on_the_survey_the_grid_only_where_none_covers():
     got = on_survey(types.SimpleNamespace(dem=grid))
     assert list(got.dem.z_many(np.array([1.0, -1.0]), np.zeros(2))) == [9.0, 7.0]
     assert on_survey(got) is got
-
-
-def _fence_airport(tmp_path, base_y, name="Misc/Fence_Terminal_1.obj"):
-    _texture(tmp_path / "t.png")
-    path = _obj(tmp_path / "w.obj", [_quad(base_y, base_y + 8.0, 0.5, 1.0)])
-    ring = [(lat, lon) for lon, lat in WALL.exterior.coords]
-    part = types.SimpleNamespace(rings=[ring], line=False, height_m=8.0,
-                                 base_y=base_y, comp=0, feet=[(0.0, 0.0)])
-    member = types.SimpleNamespace(id="m1", resource=name, authored_path=path,
-                                   parts=[part], zero_y=0.0, origin=(0.0, 100.0))
-    unit = types.SimpleNamespace(id="unit:1", agl_m=0.0, anchor=(0.0, 100.0),
-                                 members=[member])
-    return types.SimpleNamespace(
-        partition=types.SimpleNamespace(units=[unit]), dem=_StepDem(),
-        frame=types.SimpleNamespace(entry=lambda: (lambda lon, lat: (lon, lat))))
-
-
-def test_a_fence_named_wall_buried_under_its_zero_is_a_retaining_wall(tmp_path):
-    wall_class._BURIED.clear()
-    (w,) = wall_class.wall_class_components(_fence_airport(tmp_path, -4.2), CFG)
-    assert w.retains and w.retained_m == pytest.approx(2.8)
-    assert w.retained_top_y == 0.0            # its retained face stops at its zero
-    assert wall_top._retained_floor(w) == pytest.approx(-2.8)
-
-
-def test_a_fence_standing_on_its_zero_stays_no_wall(tmp_path):
-    wall_class._BURIED.clear()
-    assert wall_class.wall_class_components(_fence_airport(tmp_path, 0.0), CFG) == []
 
 
 def test_a_fence_on_a_bank_top_above_the_road_does_not_grow_it():

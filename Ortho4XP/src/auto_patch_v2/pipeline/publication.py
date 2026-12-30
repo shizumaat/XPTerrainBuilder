@@ -94,7 +94,7 @@ from ..constraints import runway_end_report as _end_report
 from .frontage_publication import terminal_frontage_records
 from .underside_publication import underside_records
 from .storey_publication import storey_shell_records
-from .wing_wall_joints import retaining_levels, wing_wall_joints, wing_walls
+from .wing_wall_joints import wing_wall_joints, wing_walls
 from .upper_pad_publication import upper_pad_records
 from ..constraints.contiguity import road_station_caps
 from ..constraints.eat import eat_rects as _eat_rects
@@ -1698,24 +1698,18 @@ def object_floors(planar: PlanarMap, airport: Airport,
 
 
 def retaining_walls(airport: Airport, planar: PlanarMap) -> list[dict[str, _t.Any]]:
-    """Per retaining wall piece (``Airport.retaining_walls``: a retaining
-    block's whole footprint, a deck block's strip along its upper face --
-    2120-W3 §2): its resource, its outline (``tools/harness/drawn_roads.
-    wall_rings``: the gate reads no road inside it) and the levels of its top
-    and its foot (``wing_wall_joints.retaining_levels``: what its step is read from);
-    and the walls of the models in the map, which state no level (no
-    reader measures a pair across one, ``constraints/structure_wall_step.AuthorWalls``)."""
+    """The walls of the models in the map (``constraints/structure_wall_step.
+    author_wall_bands``): each one's resource and its outline
+    (``tools/harness/drawn_roads.wall_rings``: the gate reads no road inside
+    it).  They state no level: no reader measures a pair across one
+    (``AuthorWalls``)."""
     from ..constraints.structure_wall_step import author_wall_bands
-    walls = tuple(getattr(airport, "retaining_walls", ()) or ())
     bands = author_wall_bands(planar)
-    if not (walls or bands) or getattr(airport, "frame", None) is None:
+    if not bands or getattr(airport, "frame", None) is None:
         return []
     to_ll = airport.frame.transformers()[1]
-    return [{"resource": str(w.resource or ""), "outline_ll": _outline_ll(w.poly, to_ll),
-             **_outline_holes(w.poly, to_ll), **retaining_levels(w, to_ll)}
-            for w in walls] + [
-        {"resource": ref, "outline_ll": _outline_ll(p, to_ll), **_outline_holes(p, to_ll)}
-        for ref, p in bands]
+    return [{"resource": ref, "outline_ll": _outline_ll(p, to_ll), **_outline_holes(p, to_ll)}
+            for ref, p in bands]
 
 
 def _outline_holes(footprint, to_ll) -> dict[str, list]:

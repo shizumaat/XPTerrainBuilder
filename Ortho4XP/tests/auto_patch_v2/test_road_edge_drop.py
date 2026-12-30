@@ -311,3 +311,26 @@ def test_a_block_carrying_a_fill_gets_a_stage_two_datum_column():
     assert 0 in pm.vertices[got["b/landing0"]].incident_faces
     pm.registries.landings["x/landing0"]["kind"] = "deck"
     assert datum_vertices(pm, law, air=set(), fills=True) == {}
+
+
+def test_a_shells_kerb_is_read_as_a_declared_wall():
+    """``airport/riser_wall``: the kerb's faces become one wall record --
+    ``upper`` on the pad's edge, ``lower`` on the lot's -- so the readers
+    that take a wall (release, cut, step floor, joint) take it."""
+    import types
+
+    from auto_patch_v2.airport.riser_wall import riser_walls
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.planar import kerb_ref
+    V = {1: (320.0, 540.0), 2: (360.0, 540.0), 3: (360.0, 539.0), 4: (320.0, 539.0)}
+    pm = types.SimpleNamespace(
+        vertices={v: types.SimpleNamespace(xy=p) for v, p in V.items()},
+        faces={0: types.SimpleNamespace(ref=kerb_ref("blk"), ring=(1, 2, 3, 4), holes=())},
+        ring_vertices=lambda ring: ring,
+        registries=types.SimpleNamespace(landings={}, held={"blk": {"kerbs": [{
+            "ring": [(320.0, 539.0), (360.0, 539.0), (360.0, 540.0), (320.0, 540.0),
+                     (320.0, 539.0)],
+            "upper": [[(320.0, 540.0), (360.0, 540.0)]], "height_m": 5.2}]}}))
+    (rec,) = riser_walls(pm, Law.for_airport("ZZZZ"))
+    assert rec["upper"] == [1, 2] and rec["lower"] == [3, 4]
+    assert rec["height_m"] == 5.2 and rec["retains"] and rec["label"].endswith("blk#kerb#0")

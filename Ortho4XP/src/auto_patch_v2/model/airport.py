@@ -509,20 +509,10 @@ class Airport:
     #: its CENSUS (``constraints``, which may not import ``airport``) both
     #: read THIS.  ``None`` = not derived (a capture written before it).
     sunken_ramps: _t.Any = None
-    #: issue #1633 THE RETAINING WALLS' FOOTPRINTS (``airport/wall_shade``):
-    #: a wall that retains its own height is a step between two levels,
-    #: never a flat pad, so its footprint leaves every pad outline like a
-    #: deck shade.  Same reader rule as ``sunken_ramps``; ``None`` = none,
-    #: or not derived (a capture written before it).
-    wall_shade: _t.Any = None
-    #: the object ids of the WALL FAMILIES (``wall_class.wall_family_rows``,
-    #: owner RULINGS 2026-12-19c), derived with ``wall_shade``: their own
-    #: plates seat them, no group reads them.  Empty = none, or not derived.
-    wall_rows: frozenset = frozenset()
     #: #1747 (owner RULINGS 2026-11-06b (6)) THE TUNNEL MOUTHS' WALLS
     #: (``airport/entrance_shade``): an entrance object's mouth components
     #: are no building, so their plan leaves every pad outline like a deck
-    #: shade.  Same reader rule as ``wall_shade``; ``None`` = none, or not
+    #: shade.  Same reader rule as ``sunken_ramps``; ``None`` = none, or not
     #: derived (a capture written before it).
     entrance_shade: _t.Any = None
     #: THE STRUCTURE FLOORS' GROUND (``planar/floor_shade``, spec
@@ -542,11 +532,6 @@ class Airport:
     #: mouth walls and the object seat.  Empty = none, or not derived (a
     #: capture before them: the replay derives them on an early resume).
     cut_portals: tuple = ()
-    #: #2099 F2 P4a: placement id -> the zero its entrance re-read seats it
-    #: at (``airport/wall_reseat``): the retaining-wall law's seat for that
-    #: member (``wall_class._seat_z``).  ``None`` = not derived (a class
-    #: default, so a capture pickled before it reads it too); empty = none.
-    wall_reseats: _t.Any = None
     #: #1971 THE DECK STACKS (``model.deck_stack.DeckStack``, derived at the
     #: pack stage by ``airport/deck_stack``): a trench's floor and the hard
     #: decks spanning it, one zero.  Empty = none (or a capture before them).
@@ -590,12 +575,6 @@ class Airport:
     #: drape, with the plane each was authored to stand on
     #: (``geom/pad_base_slope``).  Empty = none (or an older capture).
     fixed_bodies: tuple = ()
-    #: issue #1633 round 3 THE RETAINING WALLS READ AS TWO LEVELS
-    #: (``airport/wall_sides.WallSides``: footprint, upper and lower side
-    #: bands, smear, the object's top): a road is never on both sides of
-    #: one, and nothing answers, merges or grades across it.  Derived with
-    #: ``wall_shade``; empty = none, or not derived.
-    retaining_walls: tuple = ()
     #: owner RULINGS 2026-10-27t/u (#1201): THE RUNWAY-END WALLED PLATES
     #: (``model.walled_plate.WalledPlate``, recognised on the pack reading by
     #: ``airport/walled_plate``): the end area stops at each one's inner edge

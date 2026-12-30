@@ -508,7 +508,7 @@ class Ground:
     #: the contacts corrected, ``(its number, ((x, y, metres), ...))``: how far off
     #: his height each lies along its line (``constraints/authored_ground.shifts``)
     corrected: tuple[tuple[int, tuple[tuple[float, float, float], ...]], ...] = ()
-    #: those of them that are walls (``airport/wall_class.WallComponent``)
+    #: those of them that are walls (``airport/wall_sides.WallComponent``)
     stood: tuple[_t.Any, ...] = ()
     #: THE WALLS OF ALL HIS MODELS where a level of the ground ends, a wall that is part of
     #: a larger model too (``airport/authored_ground.with_walls``): ``(the upright solid

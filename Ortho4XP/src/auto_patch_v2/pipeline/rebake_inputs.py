@@ -467,83 +467,11 @@ def _mouth_wings(pm, law, airport, objects, plates, authored, excluded) -> tuple
             _mg.wing_records(rowed, authored, _ts.PORTAL_SEAT))
 
 
-def _retaining_plates(pm, law, airport, plates, authored, excluded) -> dict:
-    """#1934 R3, RULINGS 2026-11-20m (``airport/retaining_seat``): placement
-    id -> ``(footing y, low-side stations, 0.0, RETAINING_PLATE)`` for each
-    retaining wall no other rule seats."""
-    from ..airport.retaining_seat import RETAINING_PLATE, retaining_seats
-    from ..classify.rules import load_rules
-    taken = set(plates) | set(excluded) | {str(r.get("id")) for r in authored}
-    service = load_rules().service
-    got = retaining_seats(airport, service,
-                          float(law.tables.emit.identity.min_distinct_spacing_m),
-                          float(law.tables.structures.bridge.abutment_sample_step_m),
-                          taken, level_m=float(getattr(law.tables.structures.placement,
-                                                       "split_bar_m", 0.0) or 0.0),
-                          level_break=_level_break(pm, law, service))
-    for w in got:
-        where = ("footing y {:+.2f} on the road beside it (RULINGS 2026-11-20m)" if w.footing
-                 else "y {:+.2f} on its upper ground").format(w.y)
-        print(f"[{getattr(airport, 'icao', '')}] retaining wall {w.oid} "
-              f"({w.resource.rsplit('/', 1)[-1]}): {where}, {len(w.stations)} stations")
-    return {w.oid: (w.y, list(w.stations), 0.0, RETAINING_PLATE) for w in got}
-
-
-def _level_break(pm, law, service):
-    """RULINGS 2026-11-20m: ``def (low stations, upper stations) -> bool`` --
-    a wall stands on a LEVEL BREAK where at least half its low-side stations
-    are within ``[service] retaining_wall_step_ring_m`` of a GROUNDSIDE
-    pavement (the road) and half its upper-side stations of an AIRSIDE one
-    (``law.tables.contact_roles``); ``None`` with no planar map."""
-    if pm is None or not getattr(pm, "faces", None):
-        return None
-    from shapely import STRtree, points
-
-    from ..law.tables import contact_roles, pavement_roles, role_side
-    from ..planar.index import face_polygon
-    reach = float(getattr(service, "retaining_wall_step_ring_m", 0.0) or 0.0)
-    air = contact_roles(law)
-    road = frozenset(r for r in pavement_roles(law) if role_side(law, r) == "groundside")
-
-    def tree(roles):
-        polys = [face_polygon(pm, fid) for fid, f in pm.faces.items() if f.role in roles]
-        polys = [p for p in polys if p is not None and not p.is_empty]
-        return STRtree(polys) if polys else None
-    t_road, t_air = tree(road), tree(air)
-
-    def near(t, pts) -> bool:
-        if t is None or not pts:
-            return False
-        hit = t.query(points([tuple(p) for p in pts]), predicate="dwithin", distance=reach)[0]
-        return 2 * len(set(hit.tolist())) >= len(pts)
-    return lambda low, up: near(t_road, low) and near(t_air, up)
-
-
-def _hung_wedges(pm, law, airport, plates, authored, excluded) -> dict:
-    """#2099 F2 P5 (``airport/hung_wall_seat``): placement id -> ``(top y,
-    airside stations, 0.0, WALL_TOP_PLATE)`` for each hung wedge wall no
-    other rule seats (P5b: the kind keeps its plate datum at any sign of top
-    y and out of every §16g unit)."""
-    from ..airport.hung_wall_seat import WALL_TOP_PLATE, hung_wedge_plates
-    from ..classify.rules import load_rules
-    from ..law.tables import airside_stage_roles
-    from ..planar.index import face_polygon
-    roles = airside_stage_roles(law)
-    airside = [face_polygon(pm, fid) for fid, f in pm.faces.items() if f.role in roles]
-    taken = set(plates) | set(excluded) | {str(r.get("id")) for r in authored}
-    got = hung_wedge_plates(airport, airside, law, load_rules().service, _solid_cache(law), taken)
-    for w in got:
-        print(f"[{getattr(airport, 'icao', '')}] hung wedge wall {w.oid}: top y {w.top_y:+.2f}, "
-              f"foot range {w.foot_range:.2f} m, airside {100 * w.share:.0f} % upper / "
-              f"{100 * w.other:.0f} % other, {len(w.stations)} stations")
-    return {w.oid: (w.top_y, list(w.stations), 0.0, WALL_TOP_PLATE) for w in got}
-
-
 def _portal_plates(pm, law, airport, plates, authored, excluded) -> dict:
     """#2120 R2 P2 (``airport/cut_portal_seat``): placement id -> ``(cover
     slab y, cover-side stations, 0.0, PORTAL_PLATE)`` for each portal in a
     cut no other rule seats; 2120-WF3 P1: the slab on the airside pavement
-    of the solved surface (the roles ``_hung_wedges`` reads)."""
+    of the solved surface."""
     from ..airport.cut_portal_seat import PORTAL_PLATE, portal_seats
     from ..law.tables import airside_stage_roles
     from ..planar.index import face_polygon
@@ -792,9 +720,6 @@ def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None,
                                         excluded | shelled | modelled)
         plates.update(p_wings)
         authored += tuple(r_wings)
-        # #2099 F2 P5: a hung wedge wall's top is flush with the airside
-        plates.update(_hung_wedges(pm, law, airport, plates, authored,
-                                   excluded | shelled | modelled))
     # #2120 R2 P2: a portal in a cut stands its top on the cover
     plates.update(_portal_plates(pm, law, airport, plates, authored,
                                  excluded | shelled | modelled))
@@ -809,9 +734,6 @@ def _rebake_inputs(pm, law, surf, airport, objects=(), agp_report=None,
             law, airport, objects, _portal_cuts(pm, airport),
             set(plates) | excluded | shelled | modelled | set(free_decks)
             | {str(r.get("id")) for r in authored}))
-    # #1934 R3 (RULINGS 2026-11-20m): a retaining wall's footing on its low side
-    plates.update(_retaining_plates(pm, law, airport, plates, authored,
-                                    excluded | shelled | modelled))
     # ... written WHOLE at it, like a floor's frame: a plan split hands the
     # row to its bodies and drops the seat (``terrain_shaped.row_seats``)
     excluded |= {str(r["id"]) for r in authored if r.get("seat") == _ts.PORTAL_SEAT}

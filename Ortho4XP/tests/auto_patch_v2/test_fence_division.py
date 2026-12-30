@@ -105,10 +105,6 @@ def test_the_fences_are_the_packs_on_top_line_objects_only():
     import O4_Vector_Map as VM
     from auto_patch_v2.airport import osm as _osm
     assert "fences" not in VM.TILE_FEEDS and "fences" not in _osm.FEEDS
-    # a retaining wall with two levels at it does (KBIL): its upper face
-    wall = types.SimpleNamespace(resource="w.obj", upper_face=LineString([(0, 7), (50, 7)]))
-    ap3 = types.SimpleNamespace(edge_lines=(), osm_ways=(), retaining_walls=(wall,))
-    assert fence_lines(ap3, RULES) == [("w.obj", wall.upper_face)]
     # spec 2068 A2 F1 (owner Q4 pending): a UNIT's own fence divides nothing
     # this round — the list is what it was without it
     unit = EdgeLine("unit:0:dsf:obj1#0", "f.obj", ((0.0, 5.0), (50.0, 5.0)), False,
@@ -118,11 +114,11 @@ def test_the_fences_are_the_packs_on_top_line_objects_only():
 
 
 def test_a_wall_of_a_pack_that_ships_its_ground_divides_before_planar_reads_it():
-    """``Airport.retaining_walls`` is filled in ``planar`` for such a pack; the walls its
+    """The walls the pack's
     models draw divide in ``classify`` where the survey steps at them, and only there
     (KPHX states its heights: its walls divide nothing before ``planar`` reads them)."""
     import numpy as np
-    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.airport.wall_sides import WallComponent
     wall = WallComponent((box(39.75, 0.0, 40.25, 60.0),), 6.0, "w.obj", 0, top_y=6.0, seat_z=10.0)
 
     def lines(z_many, stated=False):
@@ -143,7 +139,7 @@ def test_a_low_wall_divides_where_the_survey_steps_and_the_grid_does_not():
     reading ``planar/author_pads`` takes of the same walls: on the working grid, some
     10 m, a step of 0.6-1.0 m at a wall is under ``retaining_wall_level_m``."""
     import numpy as np
-    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.airport.wall_sides import WallComponent
     N = types.SimpleNamespace
 
     def lines(step, survey):

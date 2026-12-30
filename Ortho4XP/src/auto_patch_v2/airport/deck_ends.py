@@ -36,7 +36,7 @@ def deck_end_seeds(pm, law, airport, stacks: "dict[int, str] | None" = None
                    ) -> dict[int, tuple[float, float]]:
     """``{vertex: (zero + top_e, distance to the end line)}`` (v2 §3.4): the
     end-line road vertices (:func:`end_road_vertices`), where the road ramp
-    is seeded as at a foot lot (``airport/road_ramp.road_ramp_targets(
+    is seeded there (``airport/road_ramp.road_ramp_targets(
     deck_ends=...)``; the hold is the slab left beyond the vertex).  ``{}``
     while owner question Q1 reads "no" (:data:`DECK_END_RAMP`).  Given
     ``stacks`` (#2090 B8) it is filled with each end-line or access-road

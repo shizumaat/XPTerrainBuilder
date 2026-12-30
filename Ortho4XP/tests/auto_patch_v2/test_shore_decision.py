@@ -19,7 +19,7 @@ from shapely.geometry import LineString, Polygon
 
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import OsmWay
-from auto_patch_v2.planar.shore import (SHORE_WITNESSES, PackWall,
+from auto_patch_v2.planar.shore import (SHORE_WITNESSES,
                                         shore_contact, shore_declarations,
                                         shore_profile, shore_verdict)
 from auto_patch_v2.planar.zones import zone_regions
@@ -54,16 +54,15 @@ def _reach(regions):
     return [r for r in regions if r.shore is not None]
 
 
-def _decide(law, dem, declared=(), walls=()):
+def _decide(law, dem, declared=()):
     reach = _reach(zone_regions(_zone_cells(), law, (), dem, (), None,
-                                declared, None, walls))
+                                declared, None))
     assert reach
     return reach
 
 
-def test_the_witnesses_are_the_rulings_five_in_order():
-    assert SHORE_WITNESSES == ("declared", "pack_wall", "pavement", "profile",
-                               "default")
+def test_the_witnesses_are_the_rulings_in_order():
+    assert SHORE_WITNESSES == ("declared", "pavement", "profile", "default")
 
 
 def test_the_law_keys(law):
@@ -100,29 +99,6 @@ def test_declared_takes_precedence_over_a_natural_profile(law):
     reach = _decide(law, _ProfileDem(lambda d: 0.25 * d),
                     shore_declarations((line,)))
     assert all(r.shore.witness == "declared" for r in reach)
-
-
-# ── (2) A PACK WALL ──────────────────────────────────────────────────────
-
-def _wall(y0: float, h: float = 3.1):
-    return PackWall(Polygon(((-250.0, y0), (250.0, y0), (250.0, y0 + 0.6),
-                             (-250.0, y0 + 0.6))), h, "fixture/wall.obj")
-
-
-def test_a_pack_wall_along_the_shore_is_a_wall_at_its_height(law):
-    # the wall's seaward face 0.3 m inland of the water line: within one
-    # identity spacing (0.5 m)
-    reach = _decide(law, _ProfileDem(lambda d: 0.1 * d),
-                    walls=(_wall(Y_SHORE + 0.3),))
-    for r in reach:
-        assert r.quay and r.shore.witness == "pack_wall"
-        assert r.shore.height_m == pytest.approx(3.1)
-
-
-def test_a_pack_wall_away_from_the_shore_is_no_witness(law):
-    reach = _decide(law, _ProfileDem(lambda d: 0.1 * d),
-                    walls=(_wall(Y_SHORE + 5.0),))
-    assert all(r.shore.witness == "profile" and r.natural_shore for r in reach)
 
 
 # ── (3) THE PAVEMENT EDGE ON THE COASTLINE ───────────────────────────────
@@ -207,24 +183,3 @@ def test_a_level_platform_at_the_water_line_is_a_built_edge(law):
     for r in _decide(law, _ProfileDem(lambda d: 6.0)):
         assert r.quay and r.shore.witness == "profile"
         assert r.shore.height_m == pytest.approx(6.0)
-
-
-def test_a_fence_is_no_wall_class_witness():
-    """RULINGS 2026-09-29h (Q-72b): TFFJ's ``beach_fence.obj`` (92 m,
-    2.38 m, thin) passes the footprint test but is a FENCE — the wall-class
-    classifier never admits it; a retaining wall resource still passes."""
-    from types import SimpleNamespace as NS
-    from auto_patch_v2.classify.retaining_wall import wall_class_components
-    from auto_patch_v2.classify.rules import load_rules
-    from auto_patch_v2.model.frame import Frame
-    frame = Frame("TFFJ", (17.9, -62.84), 11)
-    ring = [(17.9, -62.84), (17.9, -62.839), (17.900005, -62.839),
-            (17.900005, -62.84)]
-    part = NS(rings=[ring], height_m=2.38, comp=0, line=False)
-    def ap(resource):
-        m = NS(resource=resource, parts=[part])
-        return NS(partition=NS(units=[NS(members=[m])]), frame=frame)
-    cfg = load_rules().service
-    assert wall_class_components(ap("Objects/Airport/beach_fence.obj"), cfg) == []
-    assert len(wall_class_components(ap("Objects/Hangar_Tower/metal_strip_2.obj"),
-                                     cfg)) == 1

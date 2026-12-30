@@ -553,14 +553,12 @@ def loose_to(record: _t.Any, m: _t.Any, zero: float, tol_m: float,
 
 
 #: the plate kinds whose datum LEADS its §16g unit and its connected group:
-#: a runway-end walled plate (#1201, RULINGS 2026-10-27u) and a retaining
-#: wall's footing on its low side (#1934 R3, RULINGS 2026-11-20m; ``airport/retaining_seat``)
-#: and a bridge over a portal's cut's deck end (#2120 S; ``airport/cut_bridge``)
-LEAD_PLATES = frozenset({"walled", "retaining", CUT_BRIDGE_PLATE})
+#: a runway-end walled plate (#1201, RULINGS 2026-10-27u) and a bridge
+#: over a portal's cut's deck end (#2120 S; ``airport/cut_bridge``)
+LEAD_PLATES = frozenset({"walled", CUT_BRIDGE_PLATE})
 
 #: the leading plates that stay OUT of every §16g unit (#2120 R2 W5; 16k,
-#: 14a (2)): a retaining wall's -- a wall never chains a building and its
-#: plate is never another frame's zero; only a runway-end WALLED plate
+#: 14a (2)): only a runway-end WALLED plate
 #: leads a unit (#1977, :func:`walled_unit_zero`)
 UNIT_FREE_PLATES = LEAD_PLATES - {"walled"}
 

@@ -81,14 +81,13 @@ def fence_lines(airport, rules: Rules) -> list[tuple[str, LineString]]:
 
 
 def _walls(airport, rules: Rules) -> tuple:
-    """The walls of ``airport`` that hold ground: ``Airport.retaining_walls``, and where
-    the ground is read off the models, whose walls ``planar`` first reads against the map
-    of the cells (``Ground.stated``), those the survey alone says so of."""
+    """The walls of ``airport`` that hold ground: where the ground is read off
+    the models, whose walls ``planar`` first reads against the map of the cells
+    (``Ground.stated``), those the survey alone says so of."""
     ground = getattr(airport, "authored_ground", None)
-    walls = getattr(airport, "retaining_walls", ()) or ()
-    if walls or getattr(ground, "stated", True) or not ground.stood \
+    if getattr(ground, "stated", True) or not ground.stood \
             or getattr(airport, "dem", None) is None:
-        return tuple(walls)
+        return ()
     return sides_on_ground(ground.stood, (), on_survey(airport).dem,
                            float(rules.service.retaining_wall_level_m))[0]
 

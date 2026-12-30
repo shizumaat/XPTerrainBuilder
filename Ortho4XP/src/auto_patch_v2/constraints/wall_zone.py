@@ -42,8 +42,7 @@ class RetainingLine(_t.NamedTuple):
     poly: _t.Any
     #: how far it reads ground and pavement: ``max(4 h, 20 m)``
     reach: float
-    #: how far a lidar DEM smears its step on either side: the witness's
-    #: ring (``airport/wall_class._retains_its_height``, at least 3 m, the
+    #: how far a lidar DEM smears its step on either side (at least 3 m, the
     #: wall's height out)
     smear: float
     #: the record's labelled sides: vertex -> ``"upper"`` / ``"lower"``

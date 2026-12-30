@@ -342,7 +342,6 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     stats["object_body_cuts"] = len(obj_cuts)
     faces = _slice(region, taxi_parts, truck_parts, spurs + src_cuts, rules)
     stats["slice_faces"] = len(faces)
-    stats.update(ev.wall_clip)              # #1158: pavement cut at the walls
     stats["keyhole_spurs"] = len(spurs)
     stats["source_strips"] = sum(1 for r in sources if r.cls == "strip")
     stats["source_lots"] = sum(1 for r in sources if r.cls == "lot")
@@ -954,15 +953,6 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
                                        cap_style="flat", join_style="mitre"))
     if corridors:
         road = unary_union(corridors)
-        # §47 addendum (owner RULINGS 2026-09-27a (8), issue #8): a wall
-        # along the road edge RETAINS it — the road's graded strip
-        # extends to the wall's face and on to its end
-        from . import retaining_wall as _rw
-        lane_m = float(rules.service.retaining_wall_reach_m)
-        _rpieces = _rw.retaining_pieces(airport, road, lane_m, rules.service)
-        road = unary_union([road, _rw.road_extension(
-            _rpieces, road, lane_m, tuple(getattr(airport, "retaining_walls", ()) or ()))])
-        stats.update({f"retaining_{k}": v for k, v in _rw.STATS.items()})
         road = road.difference(ev.pavement_union)
         if not ev.pad_union.is_empty:
             road = road.difference(ev.pad_union)
@@ -1033,7 +1023,7 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     fences = fence_lines(airport, rules)
     fence_cut = split_at_fences(final, fences, EDGE_CANDIDATES, rules,
                                 born_airside_pages(final, law))
-    band, storey_cuts = storey_band(airport, law, cells, final, rules.service), {}
+    band, storey_cuts = storey_band(airport, law, cells, final), {}
     # #2113: the gates' stands on the gap sheets are airside contact
     from .gap_stands import stand_ground
     stands = stand_ground(airport, [f[2] for f in final] + [p for _r, p in ev.pads],
@@ -1190,18 +1180,13 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     stats["terminal_present"] = float(ev.terminal_present)
 
     laps.section("wall cutback")
-    # Q269 (a) (issue #1633, RULINGS 2026-10-28t): EVERY road-family cell
-    # is CUT BACK at a retaining wall's faces, here, once — the footprint
-    # and the far side are never its (``classify/wall_cutback``)
-    from ..law.tables import family, road_family_roles
+    # no road stands under a runway-end body, here, once (``classify/wall_cutback``)
+    from ..law.tables import road_family_roles
     from ..airport.walled_plate import body_plan
-    from .wall_cutback import cut_lines_at_walls, cut_roads_at_walls
-    _walls = tuple(getattr(airport, "retaining_walls", ()) or ())
+    from .wall_cutback import cut_roads_at_walls
     cells, _wstats = cut_roads_at_walls(cells, frozenset(road_family_roles(law)),
-                                        _walls, rules.cells.min_area_m2,
-                                        snap_margin_m(law), body_plan(airport),
-                                        frozenset(road_family_roles(law)).difference(
-                                            family(law, "road_cross_section").roles))
+                                        body_plan(airport), rules.cells.min_area_m2,
+                                        snap_margin_m(law))
     stats.update(_wstats)
     # RULINGS 2026-12-09g: a groundside page between the airside and a portal
     # in a cut is the tunnel's deck; it ends at the portal's back face
@@ -1209,10 +1194,6 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
     cells, _pstats = cut_back_at_portals(cells, airport, law, rules.cells.min_area_m2,
                                          snap_margin_m(law))
     stats.update(_pstats)
-    # #2054 round 2 (R2): a road or lot at a retaining wall's foot takes the
-    # ground to the wall's lower face (``classify/edge_line_mint``)
-    from .edge_line_mint import grow_feet_to_walls
-    stats.update(grow_feet_to_walls(airport, cells, law, rules))
     # #2054: a pack line facade standing on a paved edge where the ground
     # falls away marks that pavement's TRUE edge — the ground out to it is
     # a late strip at the host's level (``classify/edge_line_mint``)
@@ -1283,9 +1264,6 @@ def _classify(airport: Airport, law: Law, rules: Rules, cache,
         outside = c.line.difference(ev.pavement_union)
         for ln in line_parts(outside):
             cut.append(CutLine("road_centerline", f"route{c.id}", tuple(ln.coords)))
-    # ...and so is every road centreline: each part is its own breakline
-    cut, _lstats = cut_lines_at_walls(cut, _walls)
-    stats.update(_lstats)
     base = None
     if ev.base_pads is not None:
         n0 = len(cells)

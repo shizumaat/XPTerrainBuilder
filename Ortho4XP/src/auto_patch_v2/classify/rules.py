@@ -79,29 +79,16 @@ class Service:
     free_max_width_m: float
     sample_step_m: float
     min_run_m: float
-    #: §47 ADDENDUM (owner RULINGS 2026-09-27a (8)): the WALL-CLASS test
-    #: and the along-the-road test of ``classify/retaining_wall``.
-    retaining_wall_min_height_m: float = 2.0
+    #: how long a wall is (``planar/basin_floor_width``) and what runs along
+    #: a road (``pipeline/terrace_witness``, ``airport/road_ramp``)
     retaining_wall_min_length_m: float = 10.0
-    retaining_wall_max_width_m: float = 1.0
     retaining_wall_along_fraction: float = 0.8
     retaining_wall_reach_m: float = 8.0
-    #: #715 / RULINGS 2026-10-15a (2) A WALL THAT RETAINS ITS OWN HEIGHT
-    #: (``airport/wall_class``): slender for its height, and the ground
-    #: stepping across it by it — a declared terrace (``airport/road_ramp``).
-    retaining_wall_thick_width_per_height: float = 0.5
-    retaining_wall_step_min_fraction: float = 0.75
-    retaining_wall_step_max_fraction: float = 1.25
-    retaining_wall_step_ring_m: float = 3.0
-    #: RULINGS 2026-10-20ba (#1158): a retaining wall taller than this cuts
-    #: the pavement it crosses (``classify/wall_clip``)
-    retaining_wall_clear_step_m: float = 2.0
     #: RULINGS 2026-12-23b: a wall's two sides are two levels past this
     retaining_wall_level_m: float = 0.5
     #: #2054 WHAT A LINE OBJECT IS, by its geometry and texture
-    #: (``airport/line_solidity.kind_of``): read by the wall classifier
-    #: (a buried solid wall retains, whatever its name) and the edge-line
-    #: mint (the rest stand on the upper level)
+    #: (``airport/line_solidity.kind_of``): read by the edge-line mint (a
+    #: buried solid wall retains, the rest stand on the upper level)
     line_wire_max_solid_m: float = 0.3
     line_low_barrier_max_solid_m: float = 1.5
     line_retaining_buried_min_m: float = 1.0

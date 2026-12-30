@@ -102,7 +102,6 @@ def test_a_sub_lane_opening_is_read_jamb_to_jamb(objs, law):
     assert p.opening_m == pytest.approx(30.0, abs=1.0)
     # #2099 F2 P0: its own read walls it (top +1 over bottom -6): it keeps
     # that read's seat -- floor on its top's cover, never the re-read's
-    assert not p.wall_reseat
     assert p.bottom_y == pytest.approx(-6.0, abs=0.01)
     cover = _cover_over(p.top_plan, airport.dem.z)
     assert p.floor_z == pytest.approx(cover - 7.0, abs=0.01)
@@ -113,7 +112,7 @@ def test_a_face_its_own_read_walls_keeps_its_seat(objs, law):
     is re-read jamb to jamb, its floor, top and plan stay its own read's."""
     airport, _c, _o, _t, pins = _pins(objs, law, "lid")
     p = pins[0]
-    assert p.opening_misread and not p.wall_reseat
+    assert p.opening_misread
     assert p.opening_m == pytest.approx(30.0, abs=1.0)
     cover = _cover_over(p.top_plan, airport.dem.z)
     assert p.face_top_z == pytest.approx(cover)
@@ -124,10 +123,10 @@ def test_a_face_its_own_read_walls_keeps_its_seat(objs, law):
 def test_a_face_its_own_read_does_not_wall_is_reseated(objs, law):
     """T1 (#2099 F2 P0): a face whose own read is a floor plate (no wall's
     height) is walled by the re-read, its zero on the ground its walls
-    retain, and says so (``wall_reseat``)."""
+    retain."""
     airport, _c, _o, _t, pins = _pins(objs, law, "floored")
     p = pins[0]
-    assert p.opening_misread and p.wall_reseat
+    assert p.opening_misread
     tol = float(law.tables.structures.tunnel.object.bore_end_tolerance_m)
     ground = _ground_max(airport.dem.z, p.end_xy, 2.0 * tol)
     assert p.floor_z - p.bottom_y == pytest.approx(ground, abs=0.01)
@@ -170,7 +169,7 @@ def test_the_plan_of_a_reseated_face_is_its_wall(objs, law):
     from shapely.geometry import Point
     _a, _c, _o, _t, pins = _pins(objs, law, "parapet")
     p = pins[0]
-    assert p.wall_reseat and p.face_plan is not None
+    assert p.face_plan is not None
     # both faces of the 1 m headwall (authored z -0.5 .. +0.5) are in it
     for y in (-0.45, 0.0, 0.45):
         assert p.face_plan.buffer(0.01).contains(Point(5.0, y))

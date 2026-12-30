@@ -32,7 +32,7 @@ def arms(law):
     mp = pytest.MonkeyPatch()
     walls = (WallPiece(wt.WALL, 3.0, "wall.obj#comp0"),)
     try:
-        mp.setattr(rr, "wall_pieces", lambda _ap, _cfg=None: walls)
+        mp.setattr(rr, "mouth_wall_pieces", lambda _pm: walls)
         base = wt._solve(wt._lot_airport(), law)
         inner = dz.solve_design
 

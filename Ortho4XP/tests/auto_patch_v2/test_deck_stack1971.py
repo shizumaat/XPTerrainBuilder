@@ -55,7 +55,6 @@ class _Airport:
     stack_shade: object = None
     osm_ways_mapped: tuple | None = None
     sunken_ramps: object = None
-    wall_shade: object = None
     entrance_shade: object = None
 
 

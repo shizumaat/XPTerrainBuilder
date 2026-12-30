@@ -611,12 +611,7 @@ def _pack_half(icao: str, airport, law, inputs, t: float) -> tuple:
     airport = _dc.replace(airport, walled_plates=_walled_plate.plates_of(pack_objects))
     print(f"[{icao}] " + _walled_plate.log_line(icao, airport.walled_plates))
     from auto_patch_v2.airport.entrance_shade import entrance_pins
-    from auto_patch_v2.airport.wall_reseat import attach_wall_reseats
     _epins = entrance_pins(airport, pack_objects, ocache, law)
-    airport = attach_wall_reseats(airport, _epins)                # #2099 F2 P4a
-    from auto_patch_v2.airport.wall_shade import attach_wall_shade
-    from auto_patch_v2.classify import load_rules as _load_rules
-    airport = attach_wall_shade(airport, _load_rules().service)   # issue #1633
     # RULINGS 2026-11-25m: the underside maps, as ``pipeline/build.pack_stage``
     # derives them (never cached by a capture)
     from auto_patch_v2.airport import unit_underside as _under
@@ -629,6 +624,7 @@ def _pack_half(icao: str, airport, law, inputs, t: float) -> tuple:
     from auto_patch_v2.airport.sunken_ramp import attach_sunken_ramps
     airport = attach_sunken_ramps(airport, law)       # issue #516
     from auto_patch_v2.airport.unit_fence import attach_unit_fences
+    from auto_patch_v2.classify import load_rules as _load_rules
     airport = attach_unit_fences(airport, _load_rules(), law)      # spec 2068 A2 F1
     from auto_patch_v2.airport.cut_portal import attach_cut_portals
     airport = attach_cut_portals(airport, pack_objects, ocache, law)      # #2120 R2 P1
@@ -2698,22 +2694,6 @@ def _replay_prelude(pkl, resume: str, placement: dict | None) -> dict:
     if getattr(airport, "sunken_ramps", None) is None:
         from auto_patch_v2.airport.sunken_ramp import attach_sunken_ramps
         airport = attach_sunken_ramps(airport, law)
-    # issue #1633: likewise ``Airport.wall_shade`` (the retaining walls no
-    # pad takes) and ``Airport.retaining_walls`` (their two sides, round 3),
-    # derived off the capture's own partition and DEM -- and ALWAYS on an
-    # early resume (#1952): classify and planar re-read the wall class under
-    # the current tree, so the captured walls would be a second reading
-    # (an early resume reads them after the pack's objects below: #2099 F2
-    # P4a's wall re-seats come off the entrance pins)
-    if resume not in ("classify", "planar") and (
-            getattr(airport, "wall_shade", None) is None or
-            not getattr(airport, "retaining_walls", ()) or
-            any(getattr(w, "top_profile", None) is None
-                or getattr(w, "foot_profile", None) is None
-                for w in airport.retaining_walls)):
-        from auto_patch_v2.airport.wall_shade import attach_wall_shade
-        from auto_patch_v2.classify import load_rules as _load_rules
-        airport = attach_wall_shade(airport, _load_rules().service)
     if getattr(airport, "undersides", None) is None and resume not in ("classify", "planar"):
         # RULINGS 2026-11-25m: a capture older than the underside maps
         # derives them here, as ``pipeline/build.pack_stage`` does (the
@@ -2751,21 +2731,16 @@ def _replay_prelude(pkl, resume: str, placement: dict | None) -> dict:
         _ocache = _RCache(law.tables.structures.basin.min_solid_thickness_m,
                           _fe.quantum(law))
         _objs, _orep = _read_objects(airport, law, _ocache)
-        # #2099 F2 P4a: the entrance pins, then the wall re-seats, the wall
-        # class (issue #1633) and the unit fences (spec 2068 A2 F1), under the
+        # the entrance pins and the unit fences (spec 2068 A2 F1), under the
         # current tree, in the build's order
         from auto_patch_v2.airport import fixed_body as _fixed_body
         from auto_patch_v2.airport.entrance_shade import entrance_pins
         from auto_patch_v2.airport.unit_fence import attach_unit_fences
-        from auto_patch_v2.airport.wall_reseat import attach_wall_reseats
-        from auto_patch_v2.airport.wall_shade import attach_wall_shade
         from auto_patch_v2.classify import load_rules as _load_rules
         # #2274: the draped buildings, under the current tree
         airport = _fixed_body.attach_fixed_bodies(airport, law, _ocache)
         print(_fixed_body.log_line(airport.icao, airport.fixed_bodies))
         _epins = entrance_pins(airport, _objs, _ocache, law)
-        airport = attach_wall_reseats(airport, _epins)
-        airport = attach_wall_shade(airport, _load_rules().service)
         airport = attach_unit_fences(airport, _load_rules(), law)
         # #2120 R2 P1: the portals in a cut, and with them the entrance
         # shade (#1747), re-derived under the current tree on every early
@@ -2815,8 +2790,7 @@ def _replay_prelude(pkl, resume: str, placement: dict | None) -> dict:
         # capture that already carries them)
         from auto_patch_v2.planar.road_bridge_gen import attach_road_bridges
         _rb_notes: list = []
-        airport = attach_road_bridges(airport, law, _rb_notes, _objs, _ocache,
-                                      inputs.mod_cache_root)
+        airport = attach_road_bridges(airport, law, _rb_notes, _objs, _ocache)
         for _n in _rb_notes:
             if "GENERATED" in _n or "REFUSED" in _n:
                 print(f"[{icao}] {_n}")

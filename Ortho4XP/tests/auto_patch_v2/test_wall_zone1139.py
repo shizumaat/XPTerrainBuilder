@@ -1,15 +1,12 @@
 """#1139 twin: a pack retaining wall splits the adjacent ground
-(``constraints/wall_zone``) and a one-wall object retains its depth under
-its zero (``airport/wall_class``)."""
+(``constraints/wall_zone``)."""
 from __future__ import annotations
 
-import types
 
 import pytest
-from auto_patch_v2.airport import wall_class
 from auto_patch_v2.constraints import wall_zone as wz
 from auto_patch_v2.model.constraints import Linear, Source
-from shapely.geometry import Polygon, box
+from shapely.geometry import box
 
 SRC = Source("zones", "zones.adjacent_ground (2026-08-01)", ())
 # a 5 m wall along x = -2 .. 0 (reach 20 m, smear 5 m); upper side west
@@ -99,25 +96,6 @@ def test_the_lower_level_runs_flat_to_the_foot():
     out = wz.foot_ground({1: 298.0, 2: 290.0, 3: 301.0}, xy, [WALL])
     assert out[1] == 290.0 and out[2] == 290.0
     assert out[3] == 301.0          # nothing past the smear on its side
-
-
-def test_a_one_wall_object_retains_its_depth_under_its_zero():
-    part = types.SimpleNamespace(base_y=-10.52)
-    assert wall_class._depth_under_zero(part) == 10.52
-    assert wall_class._depth_under_zero(types.SimpleNamespace(base_y=0.4)) is None
-    cfg = types.SimpleNamespace(retaining_wall_thick_width_per_height=0.5,
-                                retaining_wall_step_min_fraction=0.75,
-                                retaining_wall_step_max_fraction=1.25,
-                                retaining_wall_step_ring_m=3.0)
-    ap = types.SimpleNamespace(dem=object())
-    whole = Polygon([(0, 0), (137, 0), (137, 1.46), (0, 1.46)])
-    orig = wall_class._step_across
-    wall_class._step_across = lambda *_a: 11.08      # KATL muro_ladrillo
-    try:
-        assert not wall_class._retains_its_height(ap, whole, 1.46, 16.64, cfg)
-        assert wall_class._retains_its_height(ap, whole, 1.46, 16.64, cfg, 10.52)
-    finally:
-        wall_class._step_across = orig
 
 
 def test_the_ground_beside_a_wall_goes_on_to_its_face():

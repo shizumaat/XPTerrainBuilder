@@ -12,9 +12,7 @@ A vertex is WITNESSED (:meth:`RoadWitness.lines`) when, on its cross-section
 from the road's axis to the vertex, there stands
 
 * a PACK wall or fence: a line facade the pack draws as a fence, barrier or
-  wall (``classify/fence_division.fence_lines``, the one pack-fence reader)
-  or a wall-class pack component (``planar/shore.pack_shore_walls``, the one
-  wall classifier);
+  wall, or a wall that holds ground (``classify/fence_division.fence_lines``);
 * a MAPPED retaining wall: an OSM way ``barrier=retaining_wall`` /
   ``wall=retaining_wall`` (the shore feed's tags, ``planar/shore``);
 
@@ -68,9 +66,7 @@ def road_witness(airport, law: Law) -> RoadWitness:
     from ..classify.fence_division import fence_lines
     from ..classify.pad_cut_corridor import cutting_corridors
     from ..classify.rules import load_rules
-    from .shore import pack_shore_walls
     walls = [ln for _i, ln in fence_lines(airport, load_rules())]
-    walls += [w.poly for w in pack_shore_walls(airport)]
     for w in getattr(airport, "osm_ways", ()) or ():
         tags = getattr(w, "tags", None) or {}
         if len(w.points) >= 2 and any(tags.get(k) == v for k, v in MAPPED_RETAINING.items()):

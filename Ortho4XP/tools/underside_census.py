@@ -45,7 +45,7 @@ reads, I6 seeds and pieces, I5 bodies on the airside, and the STOPs.
 door, the class and the isolated witness, its place; the groups with no water cell and why.
 
 ``--registered`` reads the newest capture per ICAO in ``docs/frames.jsonl``
-(``tools/sunk_census.registered``); ``--unit`` prints every unit whose
+(:func:`registered`); ``--unit`` prints every unit whose
 members' resources contain the text.  Twin: ``tests/test_underside_census.py``.
 """
 from __future__ import annotations
@@ -74,6 +74,8 @@ _o4console.configure_console_streams()
 
 #: where the last object-stage plans stand
 PATCHES = os.environ.get("O4_PATCHES_ROOT", "/Users/noah/XPTerrainBuilderData/Patches")
+#: the registered captures (``tools/harness``)
+LEDGER = ROOT.parent / "docs" / "frames.jsonl"
 #: a station this far off is a gap (m; 25n)
 GAP_M = 0.5
 _PAD = re.compile(r"on pad (\S+) at (-?\d+(?:\.\d+)?)")
@@ -390,6 +392,21 @@ def water_lines(res: dict) -> list[str]:
     return out
 
 
+def registered(icaos: set[str] | None = None) -> list[str]:
+    """The newest registered capture per ICAO that is still on disk."""
+    newest: dict = {}
+    for line in LEDGER.read_text().splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get("kind") != "capture" or (icaos and row.get("icao") not in icaos):
+            continue
+        if Path(row["path"]).is_file() and row.get("at", "") >= newest.get(row["icao"], ("",))[0]:
+            newest[row["icao"]] = (row.get("at", ""), row["path"])
+    return [p for _a, p in sorted(newest.values(), key=lambda t: t[1])]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("captures", nargs="*")
@@ -471,7 +488,6 @@ def main(argv=None) -> int:
         if a.json:
             Path(a.json).write_text(json.dumps(results, indent=1, default=str))
         return 0
-    from sunk_census import registered
     jobs = [("cap", p) for p in a.captures]
     if a.registered:
         jobs += [("cap", p) for p in registered(set(a.icao) if a.icao else None)]

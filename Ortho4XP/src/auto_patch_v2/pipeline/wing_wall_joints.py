@@ -9,8 +9,7 @@ change of level stands inside each wall's own plan (``WingCut.walls``,
 ``wall_terrace``) per wall plan, along the plan's OUTLINE (every segment
 across the wall crosses it), declares the step: the solved step across it
 where the solve put less there than the wall, never more than the wall's
-own height (its top over its foot) -- plus the emit's rounding, as
-``publication.wall_terrace_joints`` declares a pack retaining wall.  The
+own height (its top over its foot) -- plus the emit's rounding.  The
 strip families forgive a pair across the line up to it and price any
 excess.  Nothing here names an airport.
 
@@ -18,9 +17,8 @@ THE WALLS' PLANS WITH THEIR OWN FOOT AND TOP (RULINGS 2026-12-18c; reader:
 ``verify/steps.WallPlans``): ``outline_ll`` (exterior rings), ``holes_ll``
 where the plan has any, ``top`` and ``foot`` -- ``[[lat, lon, z], ...]``
 along the wall's face, absolute, ``z`` null where the wall retains nothing.
-Two sources: a pack retaining wall (:func:`retaining_levels`, beside the
-outline ``publication.retaining_walls`` writes) and every wing cut's wall
-lines (:func:`wing_walls`, sidecar ``wing_walls``), whose feet and tops stand
+Their source is every wing cut's wall lines (:func:`wing_walls`, sidecar
+``wing_walls``), whose feet and tops stand
 over the mouth's floor as the cut's own rows seat them
 (``constraints/wing_cut.floor_zeros``).  Nothing here reaches the solve.
 """
@@ -33,7 +31,7 @@ from ..constraints.wing_cut import floor_zeros
 from ..law import Law
 from ..model.planar import PlanarMap
 
-__all__ = ["wing_wall_joints", "retaining_levels", "wing_walls", "LABEL"]
+__all__ = ["wing_wall_joints", "wing_walls", "LABEL"]
 
 #: the joint's shape label (``wing_wall:<ramp>``, the plan's own ref)
 LABEL = "wing_wall"
@@ -87,23 +85,6 @@ def _solved_step(planar: PlanarMap, plan, z) -> "float | None":
 def _level(to_ll, xy, z: "float | None") -> list:
     lat, lon = to_ll(float(xy[0]), float(xy[1]))[:2]
     return [round(float(lat), 8), round(float(lon), 8), None if z is None else round(float(z), 3)]
-
-
-def retaining_levels(wall, to_ll) -> dict[str, list]:
-    """The ``top`` / ``foot`` keys of one ``WallSides``: its profiles along
-    its faces; a wall whose foot is unread stands its own height under its
-    top.  Empty where the top is unread: it states no level."""
-    if wall.upper_face is None or not wall.top_profile:
-        return {}
-
-    def along(face, profile) -> list:
-        return [_level(to_ll, face.interpolate(s).coords[0], z) for s, z in profile]
-    if wall.lower_face is not None and wall.foot_profile:
-        foot = along(wall.lower_face, wall.foot_profile)
-    else:
-        foot = along(wall.upper_face, [(s, None if z is None else z - float(wall.height_m))
-                                       for s, z in wall.top_profile])
-    return {"top": along(wall.upper_face, wall.top_profile), "foot": foot}
 
 
 def wing_walls(planar: PlanarMap, law: Law, z: "_t.Sequence[float] | None"

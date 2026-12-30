@@ -1543,6 +1543,8 @@ def _stands(q: np.ndarray, z: float, tall: float, corner, size) -> np.ndarray:
     ``z``: from a foot less than that over it (a gap no higher than the least wall is
     no opening: the foot of a retaining wall stands on its own verge) up without a gap,
     one wall being often drawn as a base and what stands on it."""
+    # (one with no length in plan hides nothing, and GEOS divides no such line: MEASURED SBRJ)
+    q = q[(q[:, :2] != q[:, 2:4]).any(axis=1)]
     lines = shapely.segmentize(shapely.linestrings(q[:, :4].reshape(-1, 2, 2)), 0.5 * CELL_M)
     xy, of = shapely.get_coordinates(lines, return_index=True)
     at = np.floor((xy - corner) / CELL_M).astype(int)

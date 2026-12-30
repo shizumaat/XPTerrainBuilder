@@ -864,3 +864,11 @@ def test_a_model_of_many_faces_is_read_in_pieces_and_is_the_same(tmp_path, monke
         said = outline_walls.is_wall(plan, 0.0, 4.0, og, np.inf)
         monkeypatch.setattr(outline_walls, "PIECE", 7)
         assert outline_walls.is_wall(plan, 0.0, 4.0, og, np.inf) == said == (wide < 1.0)
+
+
+def test_a_wall_face_with_no_length_in_plan_hides_nothing():
+    """SBRJ: a point of a wall drawn twice, and the airport stopped on it."""
+    from auto_patch_v2.airport.underside_grid import _stands
+    faces = np.array([(2.5, 2.5, 8.5, 2.5, 0.0, 5.0), (5.5, 7.5, 5.5, 7.5, 0.0, 5.0)])
+    got = _stands(faces, 0.0, 2.0, np.zeros(2), (12, 12))
+    assert np.array_equal(np.argwhere(got), [(i, 2) for i in range(2, 9)])

@@ -507,6 +507,16 @@ class _Grounds(_t.NamedTuple):
     on: np.ndarray              #: the highest stated level as low that lies right behind the face
 
 
+def _level_of(s: Surface):
+    """Its ``polygon`` without what is steeper than ground lies (1 in 1): there the author's mesh
+    draws a step, over the metres to its next point (KMRY 36.586937,-121.849169)."""
+    n = np.cross(s.faces[:, 1] - s.faces[:, 0], s.faces[:, 2] - s.faces[:, 0])
+    flat = np.abs(n[:, 2])
+    steep = (np.hypot(n[:, 0], n[:, 1]) > flat) & (flat > 1e-6)
+    return s.polygon if not steep.any() else shapely.difference(
+        s.polygon, shapely.union_all(shapely.polygons(s.faces[steep, :, :2])))
+
+
 class _Levels:
     """EVERY LEVEL OF THE GROUND, whatever walls there are (owner 2026-12-30): what the author
     draws and ours beside it (``surfaces``) at the heights stated, our pavement (``ours``,
@@ -532,7 +542,7 @@ class _Levels:
         self.air = [p for p, role in ours if role_side(law, role) == "airside"]
         self.low = ~self.pad
         self.low[:self.stated] |= self._ramps()
-        self.polys = np.array([*(s.polygon for s in surfaces), *(p for p, _r in ours)], object)
+        self.polys = np.array([*(_level_of(s) for s in surfaces), *(p for p, _r in ours)], object)
         self.tree = shapely.STRtree(self.polys)
         self.treads = None
         if treads is not None and len(treads[0]):
@@ -781,7 +791,8 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
     """``(how thick, its top, the ground behind, is it a building's front)`` of the one solid that
     parts the two grounds at the face ``col``, of the columns ``near`` it: it stands on the low
     ground, its faces no further apart than :data:`ONE_WALL_M` of open, or a wall's thickness where
-    they are as high as one another (KPHX 33.434710,-112.004731), its courses on one another, and it holds at least half of the step (KPHX 33.436200,-112.000876: its top is under a deck).
+    they are as high as one another (KPHX 33.434710,-112.004731), its courses on one another, and it holds at least half of the step (KPHX 33.436200,-112.000876: its top is under a deck), or,
+    at the toe of a bank, no more than its own part (KMRY 36.586715,-121.850045).
     Where another wall stands behind it and nobody drew the ground between, that is a shelf at its
     top (3B, 2026-12-29). None: that ground is low ground, or low ground runs on behind it, or all
     the high ground is under the solid itself and the low ground goes on past that."""
@@ -835,7 +846,7 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
     for k in over[np.argsort(c.foot[over])]:
         if c.foot[k] <= top + COURSE_M:
             top = max(top, c.top[k])
-    if (top < low + max(0.5 * (g.slope[q] - low), RIM_M)
+    if (top < low + max(0.5 * (g.slope[q] - low) * (begins <= back + APART_AT_M), RIM_M)
             or g.under[q] > back + (THICK_M if foot <= low + COURSE_M else APART_AT_M)
             or g.past[q] > back + SMEAR_M and g.seen[q] < holds):
         return None

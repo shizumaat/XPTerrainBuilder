@@ -1,6 +1,7 @@
 """The walls of the models and the map cut along them (``planar/wall_bodies``): Noah's rules
 of 2026-12-29/30, each on a pit with one wall, in seconds."""
 import dataclasses
+import itertools
 import types
 
 import numpy as np
@@ -972,6 +973,28 @@ def test_two_faces_of_one_height_a_wall_apart_are_one_wall():
                     level(shapely.box(-30, 4.3, 30, 40), HIGH)], [], Dem(YARD), {}, LAW)
         return np.median(b.front[:, 1])
     assert abs(front(HIGH)) < 0.1 and front(HIGH - 1.5) > 3.0
+
+
+def bank(y0, y1, low, high):
+    """The author's ground: ``low`` up to ``y0``, a slope to ``high`` at ``y1``, and on."""
+    ys = [(-40, low), (y0, low), (y1, high), (40, high)]
+    f = [[(x, y, z) for x, (y, z) in q] for a, b in itertools.pairwise(ys)
+         for q in ([(-30, a), (30, a), (30, b)], [(-30, a), (30, b), (-30, b)])]
+    return level(shapely.box(-30, -40, 30, 40), LOW)._replace(faces=np.array(f, float))
+
+
+def test_a_step_of_the_authors_mesh_is_drawn_as_a_slope():
+    """KMRY 36.586981,-121.849165: his ground rises 4.5 m in 2.5 m behind the wall.  A slope one
+    can walk on is none."""
+    side = solid([(-30, 0), (30, 0)], 0.5, HIGH - 0.5)
+    assert stand(side, [bank(1.0, 3.5, LOW, HIGH)]) > 55.0
+    assert stand(side, [bank(1.0, 20.0, LOW, HIGH)]) == 0.0
+
+
+def test_a_wall_at_the_toe_of_a_bank_holds_its_own_part():
+    """KMRY 36.586715,-121.850045: a brick wall 2 m high, the hillside behind it."""
+    side = solid([(-30, 0), (30, 0)], 0.5, LOW + 1.7)
+    assert stand(side, [bank(1.8, 5.0, LOW, HIGH)]) > 55.0
 
 
 def test_a_hump_of_the_survey_as_wide_as_a_track_is_no_high_ground():

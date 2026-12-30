@@ -120,6 +120,19 @@ def test_match_lab_moves_the_statistics():
     assert numpy.allclose(lab.std(0), (8, 2, 3), atol=1.0)
 
 
+def test_a_dark_crack_is_a_groove():
+    """Its left wall faces right, its lower wall up; flat rock faces out."""
+    rock = numpy.full((64, 64, 3), 150, numpy.uint8)
+    rock[:, 30:33] = 60
+    normal = TEX.bumps(rock)[32].astype(int)
+    assert normal[29, 0] > 140 and normal[33, 0] < 115
+    assert (normal[:, 1] == 128).all() and normal[31, 2] > 250
+    turned = TEX.bumps(rock.transpose(1, 0, 2))[:, 32].astype(int)
+    assert turned[29, 1] < 115 and turned[33, 1] > 140
+    assert (TEX.bumps(numpy.full((8, 8, 3), 90, numpy.uint8))
+            == (128, 128, 255)).all()
+
+
 def test_blend_ramp_reads_the_same_either_way_up():
     ramp = TEX.blend_ramp(64, 2)[:, 0].astype(int)
     assert (ramp == ramp[::-1]).all()
@@ -204,6 +217,9 @@ def test_a_wall_is_drawn_in_rock_of_the_photos_colour(tmp_path, monkeypatch):
     ter = (tmp_path / "cliff_rock_0_0.ter").read_text(encoding="utf-8")
     assert "BASE_TEX ../textures/cliff_rock_0_0.dds" in ter
     assert "BORDER_TEX ../textures/_shared/cliff_blend.png" in ter
+    assert "NORMAL_TEX 1.0 ../textures/cliff_rock_0_NML.png\nSPECULAR 0" in ter
+    with Image.open(tmp_path / "textures" / "cliff_rock_0_NML.png") as image:
+        assert (image.size, image.mode) == ((64, 64), "RGB")
     assert (tmp_path / "textures" / "_shared" / "cliff_blend.png").is_file()
     with Image.open(tmp_path / "textures" / "cliff_rock_0_0.dds") as image:
         drawn = numpy.asarray(image.convert("RGB")).reshape(-1, 3).mean(0)

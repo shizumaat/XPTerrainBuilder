@@ -142,12 +142,23 @@ _BLEND_REL = WP.SHARED_DIR + "/" + BLEND_TEXTURE
 
 def _write_blend(tile):
     """The ramp in the build's ``textures/_shared/``, once."""
-    path = os.path.join(tile.build_dir, "textures", _BLEND_REL)
-    if os.path.isfile(path):
-        return
+    if not os.path.isfile(os.path.join(tile.build_dir, "textures",
+                                       _BLEND_REL)):
+        _write_image(tile, _BLEND_REL, TEXTURE.blend_ramp())
+
+
+def _write_image(tile, rel, pixels):
+    """``pixels`` as the PNG ``textures/<rel>``."""
     from PIL import Image
+    path = os.path.join(tile.build_dir, "textures", rel)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    Image.fromarray(TEXTURE.blend_ramp()).save(path)
+    Image.fromarray(pixels).save(path)
+
+
+def _relief_lines(rel):
+    """The ``.ter`` lines of a normal map laid as its texture is, on dry
+    rock: a normal map without ``SPECULAR`` shines."""
+    return ("NORMAL_TEX 1.0 ../textures/" + rel, "SPECULAR 0.0")
 
 
 def _write_texture(tile, name, rgb):
@@ -287,6 +298,8 @@ def _emit_rock(tile, layout, mesh, nodes, dico_customzl, terrains):
         tile, nodes[:, :2][tri_idx], layout.region_tris)]
     for (p, dds) in enumerate(sorted(set(filter(None, pictures)))):
         rock = LIBRARY.picture(dds)
+        relief = "cliff_rock_%d_NML.png" % p
+        _write_image(tile, relief, TEXTURE.bumps(rock))
         repeat = (REPEAT_M, REPEAT_M * rock.shape[0] / rock.shape[1])
         for (k, centre) in enumerate(centres):
             name = "cliff_rock_%d_%d" % (p, k)
@@ -295,8 +308,8 @@ def _emit_rock(tile, layout, mesh, nodes, dico_customzl, terrains):
             dico_terrains[("cliff", name)] = terrain_idx
             overlay_terrains.add(terrain_idx)
             textured_tris[terrain_idx] = {}
-            bTERT += bytes("terrain/" + _terrain_file(tile, name) + "\0",
-                           "ascii")
+            bTERT += bytes("terrain/" + _terrain_file(
+                tile, name, material=_relief_lines(relief)) + "\0", "ascii")
             _emit_charts(layout, *mesh, [terrain_idx if own == dds else None
                                          for own in pictures], textured_tris,
                          [repeat] * len(pictures),

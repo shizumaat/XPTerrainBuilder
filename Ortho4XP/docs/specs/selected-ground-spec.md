@@ -21,7 +21,8 @@ levelling). Mesh step only; step 1 and its products are unchanged.
   or a cut's bank: the ease fades out by 7.5 m and the lidar runs up to it.
 - Between two held edges the offsets of both count, the nearer one more: the
   nearer edge's alone jumped 2 m halfway across a bank (KBIL).
-- The slopes a vertex is shaded by are smoothed over 3 m, its height is not:
+- The slopes a vertex is shaded by are smoothed over 3 m (one lattice step on
+  the sharp ground), its height is not:
   finer ones drew every triangle as a crease (KBIL's rims, Kilauea).
 - At the box's edge (60 m) and at raster nodes no lidar within one posting
   explains (terrain cuts) the ground is the working raster.
@@ -103,14 +104,25 @@ rock should get it around those cliff edges".
 - The 1 m cells are the coastline band's own files, holding only the area
   asked for. A source is used only if it can read a part of a cell.
 - Laid into the working raster over the rings, and fitted inside the area like
-  an airport's lidar, 4,500 points a km2 at most. Not inside an airport's own
-  lidar.
-- Its knife-edge ridges are weathered too, one 3 m step round (owner, 2026-12-29,
-  Smith Rock: "a bit more erosion applied to steep ridges"). Until then only the
-  rest of the tile was rounded. The strength is set by photos (owner, same day):
-  the skyline from two geotagged photos, camera fitted, is missed by a median
+  an airport's lidar, but on a 1.5 m lattice. Not inside an airport's own
+  lidar. Owner, 2026-12-30, Smith Rock: "it still looks TOO smooth. Like clearly
+  less than real resolution". On its steep ground the lidar's height varies by
+  0.25, 0.58 and 1.20 m rms at 3, 6 and 12 m across; averaged onto 3 m, as it
+  was, by 0.17, 0.45 and 1.08; onto 1.5 m by 0.21, 0.51 and 1.14. A 1 m lattice
+  gives no more.
+- All the sharp ground of a tile shares one budget, 6,750 points a km2, fitted to
+  one tolerance. With a budget for each box (4,500 a km2) the roughest cliff had
+  the loosest fit, up to 9 m off on the Redmond tile. Built, that tile's steep
+  rock at Smith Rock is off its lidar by 0.54 m (median; before 1.36) and has
+  1.69 M triangles (1.46), the mesh step 133 s (129).
+- What the lidar measured is not weathered: "we don't want any erosion, since the
+  lidar already captures that. We just need to smooth the knife edge ridges ...
+  that are lost in the elevation resolution" (owner, 2026-12-30). Only its
+  holes are, 10 m round, as coarse as the data their shape comes from (Na Pali:
+  18 % of the ridges). Photos agree: the skyline of
+  Smith Rock from two geotagged photos, camera fitted, is missed by a median
   2.1 and 4.9 px with none, 2.7 and 5.5 with 3 m, 5.1 and 9.5 with 8 m (photos
-  960 px wide); 8 m wears away pinnacles that are there.
+  960 px wide).
 - Weathered (`_weathered`; owner, same day: "an erosion model so they more
   accurately represent how the rock would have been eroded by weather"): rock is
   lost where it stands out into the air, the surface drawing back along its
@@ -143,6 +155,9 @@ for the steepest, near vertical walls".
   2026-12-29 it was one picture a tile, chosen by how green the faces were:
   the trees round Redmond gave Smith Rock's dry walls a mossy rock.
   A face in shadow is drawn grey, without the sky's blue.
+- The picture's own cracks are shaded as relief, a normal map made from its light
+  and dark: they are 1 to 5 m wide, on a face an elevation from above sees edge
+  on. No points; the Redmond tile's seven files are 16 MB.
 - Rocks in the sea the photo does not show (#2358) are drawn as before.
 
 ## Photo shadow beside a cliff

@@ -424,7 +424,8 @@ class _Levels:
 
 
 def _posts(c: _Columns) -> np.ndarray:
-    """Per column, is it of a post (:data:`POST_M`): faces of one height that go round it.
+    """Per column, is it of a post (:data:`POST_M`): faces that go round it, and nothing
+    beside them (KMRY 36.582480,-121.838645: a house wall of short boxes).
     MEASURED KPHX 33.434367,-111.989082: the round posts of an elevated track read as walls
     1.5 m long; a road and a pad were carried 9 m out to them, the pad came down with the road,
     the apron with the pad, and a connector 300 m off lay 0.33 m under the survey."""
@@ -440,7 +441,15 @@ def _posts(c: _Columns) -> np.ndarray:
         np.minimum.at(lo, of, s)
         np.maximum.at(hi, of, s)
         wide[:, k] = hi - lo
-    return ((wide.max(1) <= POST_M) & (wide.min(1) >= 0.5 * wide.max(1)))[of]
+    post = ((wide.max(1) <= POST_M) & (wide.min(1) >= 0.5 * wide.max(1)))[of]
+    # (what stands beside it over some of its height; the deck on top of it does not)
+    mine = np.flatnonzero(post)
+    for k, js in zip(mine, cKDTree(c.at).query_ball_point(c.at[mine], ONE_WALL_M), strict=True):
+        js = np.asarray(js)
+        if ((of[js] != of[k]) & (np.minimum(c.top[js], c.top[k]) - np.maximum(
+                c.foot[js], c.foot[k]) > RIM_M)).any():
+            post[of == of[k]] = False
+    return post
 
 
 def _parting(c: _Columns, levels: _Levels, sight: float) -> _Columns:

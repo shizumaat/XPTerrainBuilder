@@ -100,6 +100,53 @@ def test_an_apron_behind_a_wall_takes_no_height_from_it():
     assert not pins and not ceilings
 
 
+def test_ground_beside_an_apron_is_no_higher_than_it_for_a_walls_top():
+    """KPHX 33.436306,-111.991805: a lip 0.8 m over the apron, as high as the wall's top."""
+    walls, faces, _r = case(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 0.8), [
+        lot(STRAIGHT, 6.0, role="apron"),
+        *(("graded_strip", f"zone{x}", shapely.box(x, 0, x + 6, 6)) for x in range(-30, 30, 6))])
+    pm = planar(walls, faces, HIGH)
+    walls.beyond[:] = HIGH + 3.0
+    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=None))
+    z = {v: HIGH for v in pm.vertices}
+    out = {r.follows: (r.hi - sum(c * z[u] for u, c in r.terms if u != r.follows))
+           for r in got if isinstance(r, Linear)}
+    behind = {v for v, x in pm.vertices.items() if 0.1 < x.xy[1] < 0.3}
+    assert len(behind & set(out)) > 3 and max(out.values()) <= HIGH + 1e-6
+    assert not any(r.z > HIGH for r in got if isinstance(r, Pin))
+
+
+@pytest.mark.parametrize("half", [6.0, 30.0])
+def test_a_short_wall_holds_its_ground_between_its_two_ends(half):
+    """KPHX 33.431605,-112.037542: the slopes to its two ends met, and the ground was a pit."""
+    pins, _c, _pm = rows([(-half, 0), (half, 0)], solid([(-half, 0), (half, 0)], 0.2, HIGH + 1.0))
+    at_wall = {x: z for (x, y), z in pins.items() if 0.1 < y < 0.3}
+    slope = min(2.0 * half / 3.0, 2.0 * (HIGH - LOW))
+    whole = [z for x, z in at_wall.items() if abs(x) <= half - slope + 0.4]
+    assert whole and np.allclose(whole, HIGH, atol=0.3)
+    assert min(at_wall.values()) == pytest.approx(LOW, abs=0.05)
+
+
+def test_no_height_is_carried_past_the_strip_beside_a_wall():
+    """KMRY 36.584206,-121.831980: a road's level went 17 m through open ground to a wall."""
+    walls, faces, _r = case(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0))
+    far = shapely.box(-30, -57, 30, -40)
+    faces.append((far, types.SimpleNamespace(role="groundside_pavement", ref="wall_ground:99")))
+    pm = planar(walls, faces)
+    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=None))
+    assert got and all(pm.vertices[r.v].xy[1] > -5.0 for r in got if isinstance(r, Pin))
+
+
+def test_ground_behind_a_wall_stays_under_a_floor_its_model_draws_there():
+    """KMSO 46.919811,-114.084779, KMRY 36.586822,-121.850402: half a metre under it."""
+    floor = HIGH - 1.0
+    p = np.array([(x, y, floor) for x in np.arange(-30, 30.5, 0.5) for y in (0.5, 1.0)])
+    pins, _c, _pm = rows(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0), ground=types.SimpleNamespace(
+        ground=lambda: [], limits=lambda: (), treads=(p, np.zeros(len(p), int))))
+    behind = [z for (x, y), z in pins.items() if abs(x) < 20.1 and 0.1 < y < 0.3]
+    assert behind and np.allclose(behind, floor - 0.5)
+
+
 def test_a_shelf_between_two_walls_is_at_the_front_ones_top():
     """3B."""
     tris = solid(STRAIGHT, 0.2, LOW + 2.5) + solid(offset(STRAIGHT, 2.2), 0.2, HIGH + 1.0)

@@ -691,6 +691,99 @@ def test_a_post_that_stands_alone_is_no_wall(across, boxes, wall):
     assert (_walls_of((np.array(post), np.zeros(len(post), int))) is not None) == wall
 
 
+def level(polygon, z, road=False):
+    """The author's ground, a plan at one height."""
+    ring = tuple(polygon.exterior.coords)[:-1]
+    return wb.Surface(f"object_floor:ag0.{z}", 0, polygon, Shape(
+        "pad", 0, 0, ring, (z,) * len(ring), cls="level pad").triangles(), 0.0, road=road)
+
+
+def stand(tris, his=(), ours=(), dem=None, covered=NOTHING):
+    """How many metres of wall there are among the faces ``tris``, ``his`` ground and ``ours``
+    beside them."""
+    t = np.array(tris, float).reshape(-1, 3, 3)
+    b = wb.read((t, np.zeros(len(t), int)), list(his), list(ours), NOTHING,
+                dem or Dem(shapely.box(900, 900, 901, 901)), {}, LAW, covered)
+    return 0.0 if b is None else sum(b.lengths().values())
+
+
+class Slope:
+    """The survey: ``low`` before y = 0, ``high`` behind, 4 m of smear either side."""
+
+    def __init__(self, low, high):
+        self.low, self.high = low, high
+
+    def z_many(self, _x, y):
+        return self.low + (self.high - self.low) * np.clip((np.asarray(y, float) + 4) / 8, 0, 1)
+
+
+YARD, BACK = shapely.box(-30, -40, 30, 0), shapely.box(-30, 0.2, 30, 40)
+
+
+def test_a_sloping_face_far_overhead_is_no_wall_at_the_ground():
+    """One triangle 200 m long that climbs 12 m, its low edge 5 m over flat ground: read as
+    one it had its foot in the ground at its high end."""
+    face = [[(-100, 0, LOW + 5), (100, 0, LOW + 17), (100, 0, LOW + 20)],
+            [(-100, 0, LOW + 5), (100, 0, LOW + 20), (-100, 0, LOW + 8)]]
+    c = wb._columns(np.array(face, float), np.zeros(2, int))
+    at = (c.at[:, 0] + 100) / 200
+    assert np.allclose(c.foot, LOW + 5 + 12 * at, atol=0.1)
+    assert np.allclose(c.top, LOW + 8 + 12 * at, atol=0.1)
+    assert stand(face, [level(shapely.box(-100, -20, 100, 20), LOW)]) == 0.0
+
+
+@pytest.mark.parametrize("model", [True, False])
+def test_a_road_in_a_trench_has_a_wall_where_a_model_shows_one(model):
+    """5 m under an apron; with no model there is no wall and no step."""
+    got = stand(solid(STRAIGHT, 0.2, HIGH) if model else [], ours=[
+        (YARD, "service_road"), (BACK, "apron")], dem=Slope(LOW, HIGH))
+    assert got == pytest.approx(60.0, abs=2.0) if model else got == 0.0
+
+
+def test_a_bridge_on_piers_over_a_road_has_no_wall():
+    beams = [t for y in (0, 3, 6, 9) for t in solid(
+        [(-30, y), (30, y)], 0.8, LOW + 7.5, foot=LOW + 6.0)]
+    piers = [t for x in (-15, 0, 15) for t in solid([(x, 0), (x + 1, 0)], 9.8, LOW + 6.0)]
+    assert stand(beams + piers, [level(shapely.box(-30, -20, 30, 30), LOW, road=True)]) == 0.0
+
+
+def test_his_floor_under_an_apron_is_no_step():
+    apron = shapely.box(-50, -50, 50, 50)
+    assert stand([], [level(shapely.box(-10, -10, 10, 10), LOW)], [(apron, "apron")],
+                 covered=apron) == 0.0
+
+
+@pytest.mark.parametrize("rise, wall", [(3.0, True), (1.0, False)])
+def test_with_open_ground_behind_the_survey_says_if_a_wall_holds_any(rise, wall):
+    got = stand(solid(STRAIGHT, 0.3, LOW + 4.0), ours=[(YARD, "service_road")],
+                dem=Slope(LOW, LOW + rise))
+    assert (got > 50.0) == wall
+
+
+def test_a_wall_in_open_ground_is_none_of_ours():
+    """Nothing drawn within 5 m of it (a road's level was carried 17 m to 3 m of a terrace's
+    wall that stood alone, KMRY 36.584206,-121.831980)."""
+    dem = Slope(LOW, HIGH)
+    assert stand(solid(STRAIGHT, 0.3, HIGH), dem=dem) == 0.0
+    assert stand(solid([(-1.5, 0), (1.5, 0)], 0.3, HIGH), [
+        level(shapely.box(-30, -40, 30, -17), LOW, road=True)], dem=dem) == 0.0
+
+
+def test_a_wall_inside_a_garage_parts_nothing():
+    walls = solid(STRAIGHT, 0.3, LOW + 3.0) + solid(offset(STRAIGHT, 8.0), 0.3, LOW + 3.0)
+    assert stand(walls, [level(shapely.box(-30, -20, 30, 30), LOW)]) == 0.0
+
+
+def test_a_picket_fence_on_a_wall_is_the_same_wall():
+    """The wall's two faces, its parapet's and a fence half a metre behind: one wall."""
+    tris = solid(STRAIGHT, 0.5, HIGH) + solid(STRAIGHT, 0.5, HIGH + 1.0, foot=HIGH) + solid(
+        offset(STRAIGHT, 0.9), 0.0, HIGH + 2.0, foot=HIGH)
+    w = wb.read((np.array(tris, float), np.zeros(len(tris), int)), [
+        level(YARD, LOW), level(shapely.box(-30, 1.0, 30, 40), HIGH)], [], NOTHING,
+                Slope(LOW, HIGH), {}, LAW)
+    assert len(w.lengths()) == 1 and np.allclose(w.front[:, 1], 0.0)
+
+
 def slab(line, at, to, z):
     """Two flat faces ``at`` to ``to`` behind ``line``: what a model draws there."""
     a, b = offset(line, at), offset(line, to)

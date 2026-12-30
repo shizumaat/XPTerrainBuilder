@@ -2138,12 +2138,13 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.channel constraints.geometry constraints.precedence model.airport
     """),
     "object_floor": _mods(_GENERATOR_CORE + """
-        airport airport.dem geom.trend constraints.object_floor geom.containment geom.lowest_face model.airport model.islands
+        airport geom.trend constraints.object_floor geom.containment geom.lowest_face model.airport model.islands
         model.map_memo
         model.platform
     """),
     "wall_heights": _mods(_GENERATOR_CORE + """
-        airport airport.dem geom.trend constraints.wall_heights model.airport
+        constraints.wall_heights model.airport
+        geom.authored_ground geom.exact geom.fixed_overlay geom.parts
     """),
     "wing_cut": _mods(_GENERATOR_CORE + """
         constraints.wing_cut constraints.edge_floor constraints.geometry geom.exact geom.containment
@@ -2380,7 +2381,8 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.deck_ground constraints.deck_runout
     constraints.deck_runout constraints.agp_level model.level_pads model.agp_group
         geom.exact
-        airport.dem constraints.wall_heights constraints.wall_zone model.wall_reach
+        constraints.wall_heights constraints.wall_zone model.wall_reach
+        geom.authored_ground
         constraints.airside_top constraints.edge_floor
         constraints.apron constraints.apron_shelf constraints.cut_kerb constraints.cluster_pad
         constraints.geometry constraints.pad_relief
@@ -2402,7 +2404,8 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
     "road_ramp": _mods(_GENERATOR_CORE + """
     constraints.deck_runout geom.deck_ground constraints.agp_level model.level_pads model.agp_group
         geom.exact
-        airport.dem constraints.wall_heights constraints.wall_zone model.wall_reach
+        constraints.wall_heights constraints.wall_zone model.wall_reach
+        geom.authored_ground
         constraints.airside_top constraints.edge_floor
         constraints.apron constraints.apron_shelf constraints.cut_kerb constraints.cluster_pad
         constraints.geometry constraints.pad_relief constraints.pad_warning
@@ -3832,7 +3835,8 @@ _GENERATOR_CLOSURES["kerb_frontage"] = _mods(_GENERATOR_CORE + """
     constraints.roads constraints.route_work
     constraints.routes constraints.stretches constraints.strips
     airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
-    constraints.taxi constraints.taxi_route_yield airport.dem constraints.wall_heights
+    constraints.taxi constraints.taxi_route_yield constraints.wall_heights
+        geom.authored_ground
     constraints.wall_zone geom.base_slab
     geom.cluster_outline geom.containment geom.deck_ground geom.deg_metres geom.exact
     geom.pad_base_slope geom.pad_evidence geom.place_matrix geom.plate_bands geom.ramp_grade

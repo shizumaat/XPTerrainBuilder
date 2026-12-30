@@ -543,6 +543,7 @@ EXCEPTION_CODES = {
     "RulesError": UNMAPPED_AIRPORT,
     "OrphanShapeError": UNMAPPED_AIRPORT,
     "OutsideMeshError": UNMAPPED_AIRPORT,
+    "WallCutError": UNMAPPED_AIRPORT,
     "NonFiniteDesign": UNMAPPED_AIRPORT,
     "StrippedField": UNMAPPED_AIRPORT,
     "Unreplayable": UNMAPPED_AIRPORT,

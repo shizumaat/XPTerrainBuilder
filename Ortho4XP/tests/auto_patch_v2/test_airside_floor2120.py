@@ -149,18 +149,6 @@ def test_a_floor_zero_frame_is_never_a_split_level(tmp_path):
     assert not sls and any("floor_zero frame" in n for n in notes)
 
 
-def test_the_airside_is_in_the_partition_key():
-    from auto_patch_v2.airport import partition_cache as PC
-    pv = types.SimpleNamespace(id="p1", outer=[(0, 0), (1, 0), (1, 1)], holes=[])
-    a = types.SimpleNamespace(pavements=[pv])
-    b = types.SimpleNamespace(pavements=[types.SimpleNamespace(
-        id="p1", outer=[(0, 0), (2, 0), (1, 1)], holes=[])])
-    page = types.SimpleNamespace(id="dsf:9", outer=[(0, 0), (5, 0), (1, 1)], holes=[])
-    c = types.SimpleNamespace(pavements=[pv, page])
-    assert PC._airside_digest(a) != PC._airside_digest(b)
-    assert PC._airside_digest(a) == PC._airside_digest(c)      # a DSF page is no airside
-
-
 def test_a_floor_zero_frame_mints_no_pier_fill():
     """A frame read at its airside floor stands its zero on the apron: its
     parts at the zero under its viaduct are no piers on the ground."""

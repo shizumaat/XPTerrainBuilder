@@ -1,102 +1,12 @@
-"""THE PACK PARTITION, CACHED (lane ``v2cost2``, RULINGS 2026-09-14q
-item 1) — beside ``o4_object_footprints_<tile>.cache`` in the pack's
-Ortho4XP mod-cache folder, under the same fingerprint discipline.
+"""THE RECORDS KEPT BESIDE A PACK READING, in the pack's Ortho4XP mod-cache folder:
+the companions (:func:`companion`, :func:`hold_companion`), the pack walk at its
+pristine state (:func:`pristine_stamps`), and the payload reader and writer
+(:func:`read`, :func:`write`), which refuse a payload read on other ground
+(``dem_witness``), by other code (:func:`code_digest`) or of other files.
 
-WHAT IS CACHED AND WHY IT IS LAWFUL TO CACHE IT.  ``planar/basins.
-read_objects`` and ``airport/pack_partition.partition_pack`` are a PURE
-READING of the pack: the module doc of ``pack_partition`` states it
-itself — "the pack, the law, and the DEM the loader already sampled at
-every anchor.  No planar product, no solved surface, no environment."
-``planar/cluster.clusters`` is a function of that partition and the law
-alone.  At OTHH they are 298 of the patch stage's 841 s (14q).
-``planar/group.derive`` is NOT cached: it reads ``dem_at``, so its
-answer depends on the DEM frame, and it is 15 s.
-
-THE FINGERPRINT covers everything the reading is a function of:
-
-* the DSFTool text dump the placements are read from, BY CONTENT
-  (:func:`dump_digest`, issue #362): its sha256 with the ``# file:``
-  header line left out.  The name, size and mtime it was keyed on all
-  move when the object stage sets the pristine DSF aside — the same DSF
-  is then dumped again as ``<tile>.dsf.anchor_bak.<tag>.text``, 11 bytes
-  longer for the one path in its header — so the SECOND build of every
-  airport missed (OTHH: +500 s) on an input that had not changed;
-* every ``.obj`` under the pack root at its PRISTINE state — the
-  ``.anchor_bak`` original where this engine's own y-bake moved the
-  authored file aside, the live file otherwise (owner ruling
-  2026-08-13, "AIRPORT DERIVED CACHES KEY ON PRISTINE INPUTS": the
-  bake must not invalidate its own cache, and the pristine file IS
-  what the reading parsed — ``airport/pack.authored_source`` is the
-  same rule the loader reads through).  THE ENGINE'S OWN SPLIT BODIES
-  ARE NOT PACK CONTENT (issue #362): the object stage mints
-  ``<stem>__b<k>[_<tag>].obj`` files into the pack AFTER the build that
-  wrote the cache, and the walk then found ~1,900 new files at OTHH and
-  moved the key.  A file is left out only when it carries the split
-  NAME, the writer's ``CUT_MARK`` in its head, AND no placement of this
-  run resolves to it (:func:`_pack_content`) — a body the reading does
-  parse stays in the key like any authored file;
-* every resource a placement resolves to OUTSIDE the pack (issue #382:
-  a library object, 8,640 stock placements at OTHH) under the SAME rule —
-  its size in the key, its mtime and content hash in the header
-  (:func:`_outside_stamps`).  They were in the key by path alone (the
-  resolved set below), so an edited library ``.obj`` was a HIT;
-* the BRIDGE WAYS of the airport's OSM (issue #382): the deck signature
-  (``deck_signature.classify``) reads which placed plates span a mapped
-  bridge, so the ways it is handed are part of the reading
-  (:func:`_bridge_digest`);
-* the APT.DAT AIRSIDE PAVEMENT (spec 2120-F R1): a frame standing its
-  airside floor a storey over its zero is read at that floor
-  (``airside_floor``), so the pavement it is read against is part of the
-  reading (:func:`_airside_digest`);
-* THE TERRAIN OBJECTS THE READING HIDES (#2285, :func:`_hiding_digest`):
-  the pack's "Hide terrain objects" answer dissolves a model's frame;
-* the LAW TABLES (``law_tables_digest``'s sha256) and the ruleset key;
-* the FRAME the geometry is placed in (its CRS and origin) — every
-  coordinate in the result is in it;
-* the OSM window (``radius_deg``), the airport, and the PLACEMENT WINDOW
-  (#1653): a digest of the admitted placement ids (:func:`_window_digest`);
-* THE RESOLVED-PLACEMENT SET (issue #88): the count and a sha256 of the
-  sorted ``(def_path, resolved_path)`` pairs of the airport's placements
-  that resolved — pack-relative OR through the library index.  The pack
-  walk above cannot see the index (``lib/`` resolves outside the pack),
-  so a partition read while 3,354 of 3,585 ``lib/`` placements were
-  unresolved was served to a run that resolved them all (SPJC, lane
-  corpusspjc).  The resolved path is taken at its LIVE name (the
-  ``.anchor_bak`` suffix stripped), so the engine's own y-bake does not
-  invalidate its own cache (owner ruling 2026-08-13).  A miss on a file
-  whose stored set differs is logged with both digests (:func:`peek`);
-* THE GROUND (issue #382): the reading stores what the DEM answered —
-  ``anchor_z`` on every placed object, the witness depths and the part
-  boxes built on it — and the key above names no DEM.  Which points it
-  asks is only known once the pack is parsed, so they are not in the key:
-  the reading runs on a :func:`ground_witness`, the questions and answers
-  are stored in the payload header, and :func:`read` serves the payload
-  only when THIS run's DEM gives every one of those answers again, bit
-  for bit (``dem_witness`` carries the argument and why no name for "the
-  DEM" is reused).  The companions follow by content: the extension's key
-  and the object-plan sidecar both digest the reading in hand
-  (``extension_cache.base_digest`` — every placement's ``anchor_z``, every
-  part box), so a reading re-taken on new ground is never joined to a
-  record of the old one;
-* THE CODE that produced it: the source bytes of the modules the
-  reading runs through.  A derived cache keyed only on data is a
-  correctness hazard in a tree that changes every commit, and this one
-  holds parsed geometry, a contact graph and a clustering that a dozen
-  files decide.  In a FROZEN engine there are no source files: the
-  freeze writes the SAME digest of the same sources beside
-  ``partition_code`` and the engine reads it (issue #362 — the app
-  version stood in for the code, so every update cold-started every
-  user's partition).  The version is the fallback only for an engine
-  frozen without that file.
-
-THE WRITE IS NOT A ``--refresh-data`` ACT.  It is the SAME CLASS as
-``o4_object_footprints_<tile>.cache``: a derived, self-invalidating
-Ortho4XP cache in the pack's mod-cache folder, never corpus data, never
-a download, and never written into the pack itself (user ruling
-2026-07-15).  Under a lane's ``O4_AIRPORT_MOD_CACHE_DIR`` overlay it
-lands lane-local like every other mod-cache write; the app's own run
-writes it to the shared mod cache exactly as the footprints cache does.
-"""
+Nothing files a partition here any more (2026-12-30): an airport's own pack is read
+into ``authored_ground``, a companion pack's partition is made per run.  :func:`filed`
+therefore answers None and the companions keyed on it stay OFF."""
 from __future__ import annotations
 
 import hashlib
@@ -116,53 +26,7 @@ __all__ = ["CACHE_VERSION", "read", "write",
 
 #: Bump when the SHAPE of the cached payload changes (the code digest
 #: already covers a change in what the reading produces).
-CACHE_VERSION = 12  # spec 2120-F R1 (lane lkatlF): every PlacedObject carries
-                    # ``floor_zero`` and the report ``floor_frames``; the key
-                    # carries the apt.dat airside the reading is a function of
-                    # (:func:`_airside_digest`).  A v11 payload has neither.
-# was 11:           # #1201 (lane l1201): every PlacedObject carries ``walled_plate``
-                    # (RULINGS 2026-10-27t/u) and a walled plate's MSL set is
-                    # no longer ``origin_built``; a v10 payload has neither.
-# was 10:           # issue #382 (lane key382): the header carries the DEM
-                    # samples the reading took (``"ground"``) and the
-                    # resources resolved OUTSIDE the pack join the pristine
-                    # stamps (and the OSM bridge ways the key).  A v9
-                    # payload has neither, so it cannot say
-                    # which ground it was read on: refused, never repaired.
-# was 9:            # issue #222 (lane snap222, owner RULINGS 2026-10-02v
-                    # (4)): every cached partition on disk was read through
-                    # a cache WITHOUT the §51 (6) input quantum, because
-                    # ``pipeline/build.pack_stage`` built it without one.
-                    # ``pipeline.build`` is NOT in :data:`_CODE_MODULES`
-                    # (the reading's own modules are), so the code digest
-                    # cannot see that fix — the bump is what stops an
-                    # unsnapped payload being served to a snapped build.
-                    # A stale payload is refused, never repaired on read.
-# was 8:            # issue #73 (lane courtyards): ``PlanCluster.bridges``
-                    # (the posts' and flat lines' rings, which close a
-                    # split outline); the frozen engine's digest is this.
-# was 7:            # issue #73 (lane lacepad): ``PlanCluster.rings``
-                    # (the cached clusters) omit POSTS and FLAT LINES
-                    # (``placement_family.draws_outline``); the frozen
-                    # engine's digest is this number.
-# was 6:            # issue #69 (lane outlinebisect): ``Part.height_m``
-                    # also reads the WALL CHORD of steep triangles
-                    # (``contact.wall_chord_height``) — a leaning facade
-                    # is a wall; the frozen engine's digest is this number.
-# was 5:            # merge of two v4 bumps, BOTH reasons stand:
-                    # (a) #27/#29 (lane packperf): per-airport path + pristine
-                    # header, and the SCATTER class (parts / members / base
-                    # index carry ``scatter``);
-                    # (b) lane ``surfacesettle``: ``Part.height_m`` is the
-                    # LOCAL solid height (``contact.solid_height``); a cached
-                    # reading carries the whole-extent one.
-                    # A v3 / v4 payload is refused, never repaired.
-# was 3:            # §51 (4) row 17: every placed footprint in a cached
-                    # reading was minted by the PRE-§51 entry path.  The
-                    # bump INVALIDATES them; a stale payload is never
-                    # repaired on read, because a repair-on-read is a
-                    # second entry site.  The bump is also what covers the
-                    # FROZEN engine, where the code digest is the version.
+CACHE_VERSION = 12
 
 #: The payload is DEFLATED at level 1 (owner RULINGS 2026-09-14v: the
 #: file has a size bar).  Measured on the OTHH payload: 72.6 -> 31.3 MB,

@@ -47,7 +47,7 @@ from ..law.reference_code import runway_status
 from ..law.tables import runway_safety_area_length_m, zone2_half_width_m
 from ..model.walled_plate import WalledPlate
 
-__all__ = ["recognise", "mark", "plates_of", "log_line", "JOINT_KEY", "declare_joints",
+__all__ = ["recognise", "mark", "JOINT_KEY", "declare_joints",
            "body_plan"]
 
 
@@ -205,7 +205,7 @@ def _read(o, g, e: _End, dem, law: Law) -> "WalledPlate | None":
     y_lo = P[steep][:, :, 2].min(axis=1)
     half = 0.5 * wl.station_m
     depth = []
-    for t, s_in, s_out in across:
+    for t, _s_in, s_out in across:
         m = (t_lo <= t + half) & (t_hi >= t - half) & \
             (s_hi >= s_out - 3.0) & (s_lo <= s_out + 15.0)
         depth.append(plate_y - float(y_lo[m].min()) if m.any() else 0.0)
@@ -299,16 +299,6 @@ def mark(airport, objects: _t.Sequence[_t.Any], cache, law: Law) -> list[_t.Any]
     return out
 
 
-def plates_of(objects: _t.Sequence[_t.Any]) -> tuple[WalledPlate, ...]:
-    """The distinct records ``mark`` stamped on ``objects``."""
-    seen: dict[tuple, WalledPlate] = {}
-    for o in objects:
-        p = getattr(o, "walled_plate", None)
-        if p is not None:
-            seen.setdefault(p.ids, p)
-    return tuple(seen.values())
-
-
 #: :func:`body_plan`'s memo: ``(id(partition), ids) -> (partition, plan)``
 _BODY_PLAN: dict[tuple, tuple] = {}
 
@@ -354,16 +344,6 @@ def body_plan(airport) -> _t.Any:
         _BODY_PLAN.clear()
     _BODY_PLAN[key] = (part, plan)
     return plan
-
-
-def log_line(icao: str, plates: _t.Sequence[WalledPlate]) -> str:
-    """The build log's one line."""
-    if not plates:
-        return f"[walled-plate] {icao}: none recognised"
-    return (f"[walled-plate] {icao}: {len(plates)} recognised (RULINGS 2026-10-27t/u): "
-            + "; ".join(f"{p.end_name or p.runway} inner {p.inner_s:.1f} m, plate y "
-                        f"{p.plate_y:+.2f}, wall {p.height_m:.1f} m, step {p.step_m:.1f} m, "
-                        f"{len(p.ids)} row(s)" for p in plates))
 
 
 #: the sidecar ``terrace_joints`` flag the census reads (``check_grade.

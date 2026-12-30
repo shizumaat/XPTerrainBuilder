@@ -493,7 +493,6 @@ def test_the_fixed_rows_move_and_nothing_else_changes(world, monkeypatch, tmp_pa
     from auto_patch import object_stage as stage
     from auto_patch.dsf_reader import ensure_dsf_text_path
     from auto_patch_v2.airport.authored_ground import AuthoredGroundError
-    from auto_patch_v2.airport.dsf_heights import FINEST_QUANTUM_M
     from auto_patch_v2.airport.dsf_rows import placement_rows
     from auto_patch_v2.law import Law
     from auto_patch_v2.model.rebake import RebakePlan
@@ -525,7 +524,7 @@ def test_the_fixed_rows_move_and_nothing_else_changes(world, monkeypatch, tmp_pa
         assert [float(v) for v in b[2:4]] == pytest.approx([float(v) for v in a[2:4]], abs=5e-7)
         if len(a) > 5:
             assert float(b[4]) == pytest.approx(
-                float(a[4]) + shift.get(i, 0.0), abs=0.5 * FINEST_QUANTUM_M + 1e-4)
+                float(a[4]) + shift.get(i, 0.0), abs=0.5 / 32.0 + 1e-4)
     assert sha(root / (str(DSF) + ".anchor_bak")) == author != first
     write()
     assert sha(root / DSF) == first

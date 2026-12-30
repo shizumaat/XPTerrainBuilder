@@ -11,10 +11,7 @@ Read from the dump (v1 ``dsf_reader`` is the reference for the grammar):
   polygons; ``.fac`` facades whose path names a terminal / hangar /
   stock building are BUILDING footprints (v1 ``_building_role_for_def``);
 * ``OBJECT_DEF`` / ``OBJECT idx lon lat heading`` (``OBJECT_MSL`` /
-  ``OBJECT_AGL`` carry an elevation before the heading) — placements;
-* the per-pack ``o4_object_footprints_<tile>.cache`` sidecar (a pickle of
-  ``{"fingerprint", "result": [(outer, holes, role), ...]}``) — the OBJ8
-  structure footprints v1 partitioned, reused as-is.
+  ``OBJECT_AGL`` carry an elevation before the heading) — placements.
 
 OBJ8 geometry (hardness, decks, below-grade solids) is read by
 ``airport/obj8.py`` (M4b) from the RESOLVED path the loader records on
@@ -24,7 +21,6 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import os
-import pickle
 import re
 import typing as _t
 
@@ -37,8 +33,7 @@ __all__ = ["DsfPolygon", "DsfPlacement", "DsfDump", "find_text_dump",
            "content_keyed_dump",
            "read_dump", "PolDeclaration", "pol_declaration", "ground_photograph",
            "pavement_verdict", "names_soft_ground",
-           "is_pavement_def", "pavement_gate", "building_role_for_def", "read_footprint_cache",
-           "footprint_cache_name",
+           "is_pavement_def", "pavement_gate", "building_role_for_def",
            "mod_cache_dir", "on_tile", "row_of", "guest_key", "owner_of"]
 
 
@@ -496,7 +491,6 @@ def names_soft_ground(path: str) -> bool:
 #: they stand only when the file names no layer group (see the gate).
 DECORATIVE_TOKENS = ("paint", "line", "marking", "light", "decal", "sign",
                      "logo", "grunge", "stain", "skid", "crack_line")
-THIRD_PARTY_SKIP = PAVEMENT_SKIP + SOFT_NAME_TOKENS + DECORATIVE_TOKENS
 #: A SHADE OF A MATERIAL (issue #1686): ``light`` names a light FIXTURE,
 #: but written against a material word it is the material's colour —
 #: ``ConcreteLight``, ``AsphaltLight``, ``DarkAsphaltLighter``,
@@ -805,55 +799,3 @@ def building_role_for_def(path: str) -> str | None:
     if "/misc_buildings/" in p or p.startswith("lib/airport/buildings/"):
         return "building"
     return None
-
-
-#: v1 ``agp_reader.is_agp_building_def``'s scope: the stock library's
-#: point-placed hangars.  A def-path gate like ``building_role_for_def``'s
-#: facade rows above (``"hangar" in p``) — the SAME kind of admission the
-#: ``.fac`` hangars already have, for the ``.agp`` ones.
-AGP_BUILDING_PREFIX = "lib/airport/common_elements/hangars/"
-
-
-def agp_building_role(path: str) -> str | None:
-    """``hangar`` for an ``OBJECT_DEF`` that is a stock-library hangar
-    ``.agp`` (issue #263: CYXY's ``Med_Blue_Hangar.agp`` had no pad
-    because v2 read ``.agp`` placements only as RIDERS), else ``None``.
-    v1 ``dsf_reader.read_dsf_buildings``'s second source (``AGP_BUILDINGS``,
-    user 2026-06-17), ported with its own scope."""
-    p = path.lower()
-    if p.endswith(".agp") and p.startswith(AGP_BUILDING_PREFIX):
-        return "hangar"
-    return None
-
-
-def footprint_cache_name(dsf_path: str) -> str:
-    """The footprint sidecar's file name for a DSF, as v1's writer names it
-    (``dsf_reader._object_footprint_sidecar``): the DSF's stem, so the
-    pristine ``<tile>.dsf.anchor_bak`` has its own sidecar beside the live
-    file's (issue #713)."""
-    return f"o4_object_footprints_{os.path.splitext(os.path.basename(dsf_path))[0]}.cache"
-
-
-def read_footprint_cache(path: str) -> list[tuple[tuple[LonLat, ...], str]]:
-    """The OBJ8 structure footprints v1 cached for the pack's tile:
-    ``[(outer_ring, role), ...]`` (rings ``(lon, lat)``, unclosed).
-    Unreadable or unexpected content -> ``[]`` (reported by the caller)."""
-    try:
-        with open(path, "rb") as fh:
-            blob = pickle.load(fh)
-    except (OSError, pickle.UnpicklingError, EOFError, AttributeError,
-            ValueError):
-        return []
-    result = blob.get("result") if isinstance(blob, dict) else blob
-    out: list[tuple[tuple[LonLat, ...], str]] = []
-    for item in result or []:
-        try:
-            outer = tuple((float(a), float(b)) for a, b in item[0])
-            role = str(item[-1]) if len(item) >= 2 else "object"
-        except (TypeError, ValueError, IndexError):
-            continue
-        if len(outer) >= 3:
-            if outer[0] == outer[-1]:
-                outer = outer[:-1]
-            out.append((outer, role))
-    return out

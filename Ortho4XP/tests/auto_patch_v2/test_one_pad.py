@@ -23,18 +23,6 @@ from auto_patch_v2.geom.terrain_deck import DeckGrid  # noqa: E402
 from test_group_record import _grid, _level  # noqa: E402
 
 
-def test_a_replay_names_the_captured_terrain_models():
-    """(a): ``v2_solve_replay`` hands the outline groups the captured
-    terrain models as the build does (``pack_partition._footprint``)."""
-    from v2_solve_replay import terrain_model_objects
-    tm = SimpleNamespace(name="trench")
-    ap = SimpleNamespace(terrain_models=(("dsf:obj1", "a.obj", tm, 0.0),
-                                         ("dsf:obj2", "b.obj", None, 0.0)))
-    got = terrain_model_objects(ap)
-    assert [(o.id, o.terrain_model) for o in got] == [("dsf:obj1", tm)]
-    assert terrain_model_objects(SimpleNamespace()) == ()
-
-
 def _author(floor_y: float, lift: float = 0.0) -> AG.AuthorGround:
     """An author's ground of one flat terrain model over 0..10 x 0..10 at
     ``floor_y`` (placed at the frame origin, heading 0)."""

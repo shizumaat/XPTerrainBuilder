@@ -127,15 +127,6 @@ def test_a_guideway_node_is_never_the_root():
     assert gf._never_root([1, 2, 3], node, area, frozenset({1})) == frozenset()
 
 
-def test_the_build_log_names_who_chose_each_step():
-    fr = gf.GroupFrames({}, {}, {}, {(4, ("unit", 2)): (6.75, "contact/margin",
-                                                        (6.75, 6.75, 3.18, 0.39)),
-                                     (4, ("unit", 3)): (0.0, "none", None)}, {4: 11})
-    (line,) = gf.step_lines("XXXX", fr)
-    assert "unit 2 contact/margin +6.75 (files +6.75 want +3.18 margin 0.39)" in line
-    assert "unit 3 none +0.00" in line
-
-
 def _part_area(units, area):
     for u in units:
         for m in u.members:

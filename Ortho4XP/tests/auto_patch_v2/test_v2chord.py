@@ -311,21 +311,19 @@ def test_the_apron_edge_ramps_to_the_groundside(lot_site, law):
     # the ramp row's own residual is what the design report carries)
 
 
-def test_no_ramp_row_crosses_a_wall_of_a_pack_that_states_no_heights(lot_site, law):
+def test_no_ramp_row_crosses_a_wall(lot_site, law):
     """KBIL 45.803768,-108.542075: a wall in the stand-off is the step between the two
-    levels; the pairs past its end keep their row, and a pack that states heights all."""
+    levels; the pairs past its end keep their row."""
     import dataclasses
 
     from auto_patch_v2.constraints.groundside import groundside_ramps
     airport, pm, _st = lot_site
-    wall = SimpleNamespace(pieces=(Polygon(_rect(0.4, 118.0, 0.6, 150.0)),))
 
-    def rows(stated):
-        ground = SimpleNamespace(stated=stated, stood=(wall,))
+    def rows(walls):
         return {(r.a, r.b) for r in groundside_ramps(
-            dataclasses.replace(pm, authored_ground=ground), law, airport)}
-    every, kept = rows(True), rows(False)
-    assert every == {(r.a, r.b) for r in groundside_ramps(pm, law, airport)}
+            dataclasses.replace(pm, walls=walls), law, airport)}
+    every = rows(None)
+    kept = rows(SimpleNamespace(plan=Polygon(_rect(0.4, 118.0, 0.6, 150.0))))
     assert kept < every
     y = {e: max(pm.vertices[v].xy[1] for v in e) for e in every}
     assert all(y[e] > 150.0 for e in kept) and all(y[e] < 151.5 for e in every - kept)

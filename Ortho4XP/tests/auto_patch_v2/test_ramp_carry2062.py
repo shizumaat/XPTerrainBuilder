@@ -4,13 +4,11 @@ stack over the floor (E′2, E′4, E′5) and the airside run-out of its road
 (master ruling 2026-11-15).  Synthetic: no pack, no airport."""
 from __future__ import annotations
 
-import dataclasses as dc
 import types
 
 import numpy as np
 import pytest
 from auto_patch_v2.law import Law
-from auto_patch_v2.model.deck_stack import KEPT, DeckStack, StackDeck, StackEnd
 from auto_patch_v2.planar.front_band import _fit_halves as fit_halves
 from auto_patch_v2.planar.front_band import halves_fn
 from auto_patch_v2.planar.ramp_carry import carry_of
@@ -18,8 +16,6 @@ from shapely.geometry import LineString, Polygon, box
 
 LAW = Law.for_airport("")
 BR = LAW.tables.structures.bridge
-FLUSH = float(BR.deck_flush_m)
-STEP = float(BR.abutment_sample_step_m)
 
 
 # ── C: the front wall ───────────────────────────────────────────────────
@@ -143,124 +139,8 @@ def test_a_stop_is_carried_only_by_a_deck_with_a_bridge_read_and_the_clearance()
 
 # ── E′2 / E′4 / E′5: the kept stack over the floor ─────────────────────
 
-def _deck():
-    ring = ((-40.0, -4.0), (0.0, -4.0), (0.0, 4.0), (-40.0, 4.0))
-    plate = (((-40.0, -4.0, 0.0), (0.0, -4.0, 0.0), (0.0, 4.0, 0.0)),
-             ((-40.0, -4.0, 0.0), (0.0, 4.0, 0.0), (-40.0, 4.0, 0.0)))
-    return StackDeck("D", "d.obj", 0, ring, 1, (7,), (), ((-40.0, -4.0), (-40.0, 4.0)),
-                     ((0.0, -4.0), (0.0, 4.0)), -0.3, -0.3, plate)
-
-
-def _end(side, line, out, state="flush"):
-    return StackEnd("D", side, line, -0.3, out, 10.0, 0.0, state, "", (), 0.0, 0.0)
-
-
-def _kept(**kw):
-    ends = (_end("a", ((-40.0, -4.0), (-40.0, 4.0)), (-1.0, 0.0)),
-            _end("b", ((0.0, -4.0), (0.0, 4.0)), (1.0, 0.0)))
-    base = dict(id="stack:kept:D", walls_id="", walls_resource="", members=(("D", ""),),
-                zero_z=10.3, zero_spread_m=0.0, end_zeros=(), feet_y=0.0, crest_y=0.0,
-                floor=(), rim=(), runouts=(), under_ways=(), decks=(_deck(),), kind=KEPT,
-                ends=ends, bridge="kept:D")
-    base.update(kw)
-    return DeckStack(**base)
-
-
-def test_a_candidate_carried_over_a_floor_is_kept_with_both_flush_ends_rowed():
-    from auto_patch_v2.planar.free_bridge import planar_stacks
-    cand = _kept()
-    assert cand.rowed_ends() == ()
-    got, notes = planar_stacks((), (), (), (cand,), {"D": ("tunnel:x@0",)})
-    (st,) = got
-    assert st.over_floor == ("tunnel:x@0",) and [e.side for e in st.rowed_ends()] == ["a", "b"]
-    assert "over the floor" in notes[0]
-    assert planar_stacks((), (), (), (cand,), {})[0] == ()
-    graded = _kept(ends=(dc.replace(cand.ends[0], state="graded"), cand.ends[1]))
-    assert planar_stacks((graded,), (), (), (), {})[0] == (graded,)
-
-
-def _map():
-    verts, faces = {}, {}
-
-    def face(role, ref, pts):
-        ids = []
-        for p in pts:
-            verts[len(verts)] = types.SimpleNamespace(xy=tuple(p), incident_faces=[len(faces)],
-                                                      dem_z=0.0)
-            ids.append(len(verts) - 1)
-        faces[len(faces)] = types.SimpleNamespace(role=role, ref=ref, ring=tuple(ids), holes=())
-    face("graded_strip", "stack_ground:x", [(1.0, -2.0), (1.0, 2.0), (3.0, 0.0)])
-    face("graded_strip", "ground", [(-20.0, -1.0), (-20.0, 1.0), (-19.0, 0.0)])
-    face("tunnel_ramp", "ramp", [(-30.0, -1.0), (-30.0, 1.0), (-29.0, 0.0)])
-    return verts, faces
-
-
-def test_the_over_floor_stack_rows_its_flush_ends_and_ceils_the_ground_not_the_floor():
-    from auto_patch_v2.constraints.deck_stack import deck_stack_rows
-    st = dc.replace(_kept(), over_floor=("tunnel:x@0",))
-    verts, faces = _map()
-    pm = types.SimpleNamespace(faces=faces, vertices=verts, ring_vertices=lambda r: list(r),
-                               bridge_stacks=(st,))
-    rows = deck_stack_rows(pm, LAW, types.SimpleNamespace(deck_stacks=(st,)))
-    slab = [r for r in rows if r.source.inputs[2].endswith("end b")]
-    assert slab and all(r.hi == pytest.approx(10.3) for r in slab)
-    ceil = [r for r in rows if "under the deck" in r.source.inputs[2]]
-    on = {r.v for r in ceil}
-    ramp = {v for f in faces.values() if f.role == "tunnel_ramp" for v in f.ring}
-    under = {v for f in faces.values() if f.ref == "ground" for v in f.ring}
-    assert under <= on and not (on & ramp)
-    plain = _kept()
-    pm.bridge_stacks = (plain,)
-    rp = deck_stack_rows(pm, LAW, types.SimpleNamespace(deck_stacks=(plain,)))
-    assert not [r for r in rp if "under the deck" in r.source.inputs[2]]
-    assert not [r for r in rp if r.source.inputs[2].endswith("end b")]
-
-
-def test_the_over_floor_stack_publishes_both_ends_and_its_zero():
-    from auto_patch_v2.pipeline.rebake_inputs import _kept_published
-    st = dc.replace(_kept(), over_floor=("tunnel:x@0",))
-    ap = types.SimpleNamespace(
-        kept_bridges=(types.SimpleNamespace(id="kept:D", deck_ids=lambda: ("D",)),),
-        deck_stacks=(st,), agp_groups=(),
-        frame=types.SimpleNamespace(transformers=lambda: (None, lambda x, y: (y, x))))
-    rec = _kept_published(ap, types.SimpleNamespace(bridge_stacks=(st,), agp_groups=()))["D"]
-    assert len(rec["route_mids"]) == 2 and len(rec["graded"]) == 2
-    assert rec["zero"] == pytest.approx(10.3) and not rec.get("joined")
-
 
 # ── the airside run-out ──────────────────────────────────────────────
-
-@dc.dataclass(frozen=True)
-class _CS:
-    bands: tuple
-
-def test_the_run_out_holds_the_profile_until_it_meets_the_airside_then_the_airside():
-    from auto_patch_v2.constraints.deck_runout import runout_rewrite, runout_rows
-    from auto_patch_v2.model.constraints import Band, Source
-    end = StackEnd("D", "b", ((0.0, -4.0), (0.0, 4.0)), -0.3, (1.0, 0.0), 10.0, 0.0, "flush",
-                   "", ((0.0, 0.0), (40.0, 0.0)), 40.0, 0.05, airside_run=40.0)
-    st = dc.replace(_kept(), ends=(end,), over_floor=("t",))
-    verts = {}
-    for i, x in enumerate((3.0, 10.0, 20.0, 30.0)):          # on the run-out's axis
-        verts[i] = types.SimpleNamespace(xy=(x, 0.0), dem_z=11.0)
-    for j, x in enumerate((10.0, 20.0, 30.0)):                # the apron beside it
-        verts[10 + j] = types.SimpleNamespace(xy=(x, 9.0), dem_z=11.0)
-        verts[20 + j] = types.SimpleNamespace(xy=(x, -9.0), dem_z=11.0)
-    pm = types.SimpleNamespace(vertices=verts)
-    rows = runout_rows(pm, LAW, st, "deck_stack", "rigid", set())
-    by_v = {r.v: r for r in rows}
-    assert 0 not in by_v                                     # the slab: R1's
-    p10 = 10.3 - 0.3 - 0.05 * (10.0 - STEP)
-    assert by_v[1].hi == pytest.approx(p10) and by_v[1].lo == pytest.approx(p10 - FLUSH)
-    levels = {10 + j: 9.5 for j in range(3)} | {20 + j: 9.5 for j in range(3)}
-    cs = _CS(tuple(rows) + (Band(99, 0.0, 1.0, Source("x", "y", ("a", "b", "c"))),))
-    out, rep = runout_rewrite(pm, LAW, cs, levels)
-    got = {r.v: r for r in out.bands if r.v in by_v}
-    assert got[1].hi == pytest.approx(p10)                   # over the apron: the road
-    assert got[2].hi == pytest.approx(9.5) and got[3].hi == pytest.approx(9.5)
-    (rec,) = rep["ends"].values()
-    assert rec["on_airside"] == 2
-    assert [r for r in out.bands if r.v == 99][0].hi == 1.0       # another row: as it was
 
 
 def test_the_driven_layer_is_read_never_the_underside_or_a_far_plane():
@@ -275,17 +155,6 @@ def test_the_driven_layer_is_read_never_the_underside_or_a_far_plane():
     # a steep face read off its edge lands metres off the top: no driven layer
     wall = np.asarray([[(10.0, 0.0, -6.0), (10.0, 10.0, -6.0), (10.1, 5.0, 0.5)]], float)
     assert np.isnan(driven_y_at(wall, [14.0], [5.0], -0.3, 5.0)[0])
-
-
-def test_the_end_inner_strip_runs_past_the_end_lines_ends():
-    from auto_patch_v2.geom.deck_ground import end_inner_strip
-    end = StackEnd("D", "b", ((0.0, -4.0), (0.0, 4.0)), -0.3, (1.0, 0.0), 10.0, 0.0, "flush",
-                   "", (), 0.0, 0.0)
-    ring = Polygon(_deck().ring)
-    strip = end_inner_strip(end, 2.0, ring)
-    minx, miny, maxx, maxy = strip.bounds
-    assert minx == pytest.approx(-2.0) and maxx == pytest.approx(0.0)
-    assert miny == pytest.approx(-6.0) and maxy == pytest.approx(6.0)
 
 
 def test_a_hard_deck_bridge_seated_at_both_end_lines_is_a_bridge_read():

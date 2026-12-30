@@ -10,15 +10,11 @@ import types
 import numpy as np
 from auto_patch_v2.airport import bridge_axis as BA
 from auto_patch_v2.airport import bridge_witness as BW
-from auto_patch_v2.airport import deck_routes as DRT
-from auto_patch_v2.airport import osm as OSM
 from auto_patch_v2.law import Law
-from auto_patch_v2.model.frame import Frame
 from shapely.geometry import Polygon
 from shapely.geometry import box as _box
 
 LAW = Law.for_airport("")
-FRAME = Frame("TEST", (40.0, -100.0), 9)
 
 
 def _way(i, pts, **tags):
@@ -70,40 +66,3 @@ def test_the_axis_span_needs_the_clearance_under_both_ends():
         return np.where(np.asarray(xs) < -20.0, bar - 0.5, g)
     assert BA.axis_span(r, st, [MOTORWAY], LAW, _embankment).startswith("way 7")
     assert BA.axis_span(r, st, [MOTORWAY], LAW, one_end_low) == ""
-
-
-def _doc(ways):
-    raw = [OSM.RawWay(f"+40-100:{i}", tuple(pts), tags) for i, pts, tags in ways]
-    return OSM.OsmDoc("big_roads", tuple(raw), (), OSM.RelationReport(), ())
-
-
-def test_a_far_decks_route_and_its_continuation_are_read(monkeypatch):
-    to_ll = FRAME.transformers()[1]
-    to_xy = FRAME.entry()
-    # a 16 m rail viaduct 9 km east of the reference point (past a 0.05 deg box)
-    x0 = 9000.0
-    deck = types.SimpleNamespace(id="dsf:obj1", resolved="x.obj", deck_top_z=16.0,
-                                 hard_deck=_box(x0 - 30.0, -6.0, x0 + 30.0, 6.0))
-
-    def ll(x, y):
-        return to_ll(x, y)
-    viaduct = [ll(x0 - 40.0, 0.0), ll(x0 + 40.0, 0.0)]
-    on = [ll(x0 + 40.0, 0.0), ll(x0 + 400.0, 0.0)]
-    beside = [ll(x0 - 20.0, 200.0), ll(x0 + 20.0, 200.0)]
-    feed = _doc([(-1, viaduct, {"railway": "rail", "bridge": "viaduct"}),
-                 (-2, on, {"railway": "rail"}),
-                 (-3, beside, {"highway": "service"})])
-    monkeypatch.setattr(OSM, "load_feed", lambda *a, **k: feed)
-    monkeypatch.setattr(OSM, "ROAD_FEEDS", ("big_roads",))
-    airport = types.SimpleNamespace(frame=FRAME, osm_ways=())
-    import dataclasses as dc
-    monkeypatch.setattr(dc, "replace", lambda o, **kw: types.SimpleNamespace(
-        **{**vars(o), **kw}))
-    got, notes = DRT.attach_deck_routes(airport, [deck], "root", LAW, 0.05)
-    assert [w.id for w in got.osm_ways] == [
-        OSM.way_id(f"+40-100:{k}", "big_roads") for k in (-1, -2)] and notes
-    assert got.osm_ways[0].points[0] == to_xy(viaduct[0][1], viaduct[0][0])
-    # a deck whose reach lies inside the box reads nothing
-    near = types.SimpleNamespace(id="dsf:obj2", resolved="x.obj", deck_top_z=1.0,
-                                 hard_deck=_box(-30.0, -6.0, 30.0, 6.0))
-    assert DRT.attach_deck_routes(airport, [near], "root", LAW, 0.05) == (airport, [])

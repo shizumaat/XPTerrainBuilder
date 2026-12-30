@@ -92,7 +92,10 @@ def _rect(x0, y0, x1, y1):
 SPJC_TAGS = {"highway": "secondary", "lanes": "3", "tunnel": "yes"}
 
 
-def _spjc(law, fence=_rect(-800, -800, 800, 800), bore_pts=((300.0, -100.0), (335.0, -100.0)),
+FENCE = _rect(-800, -800, 800, 800)
+
+
+def _spjc(law, fence=FENCE, bore_pts=((300.0, -100.0), (335.0, -100.0)),
           tags=SPJC_TAGS, partition=None, extra_cells=(), dem=None, portals=(), extra_ways=()):
     """SPJC -5724's shape: a 35 m ``secondary`` bore on a plane falling
     0.53 m, the nearest classified cell off it, inside a fence."""

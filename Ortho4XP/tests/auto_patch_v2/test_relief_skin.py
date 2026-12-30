@@ -173,6 +173,3 @@ def test_the_frame_carries_its_plane_and_writes_it(tmp_path):
     ring = np.asarray(cut["plane"]["rings"][0])
     assert abs(ring[:, 1].mean() - 47.8) < 0.01 and abs(ring[:, 0].mean() - 13.04) < 0.01
     assert "cut" not in recs[1]
-    assert "relief skins:" in RS.log_line("TEST", [m for _o, _d, m, _l in _A.terrain_models])
-    # the terrain model's own line leaves a skin out
-    assert TM.log_line("TEST", [members["dsf:obj0"]]).endswith("none")

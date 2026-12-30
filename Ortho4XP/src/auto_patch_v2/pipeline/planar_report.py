@@ -180,8 +180,7 @@ def say_planar(icao: str, pm, pstats, airport, lrep, planar_s: float,
         out(f"[{icao}] objects: {o.placements} placements, {o.resolved} resolved "
              f"({o.unresolved} unresolved, {o.stock_placements} stock), "
              f"{o.resources_parsed} resources parsed in {bs.object_read_s:.2f} s, "
-             f"{o.below_grade_objects} below grade, {o.hard_deck_objects} hard-deck, "
-             f"{lrep.objects_restored_for_read} restored-for-read (.anchor_bak)")
+             f"{o.below_grade_objects} below grade, {o.hard_deck_objects} hard-deck")
         for up in o.unresolved_paths[:10]:
             out(f"    unresolved {up}")
     # THE AT-GRADE READ, TIMED (owner RULINGS 2026-09-13bp (iii)): it was

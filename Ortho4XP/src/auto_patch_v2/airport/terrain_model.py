@@ -89,8 +89,7 @@ __all__ = ["MIN_PLAN_M", "MIN_RELIEF_M", "MAX_PHOTO_SPREAD", "MIN_CORR", "MAX_PE
            "QUALITY_PIXEL_M", "MIN_QUALITY_COVER", "MIN_QUALITY_CORR", "QUALITY_P90_M",
            "QUALITY_P90_SHARE", "WATER_RIM_SHARE", "SEAT",
            "Shape", "TerrainModel", "shape_of", "photo_spread", "match", "outer_rim",
-           "placement_models", "set_members", "member_lift", "seat_records", "log_line",
-           "wet_cap", "model_paths",
+           "placement_models", "set_members", "member_lift", "seat_records", "wet_cap", "model_paths",
            "hideable_paths", "plan_grid", "plan_solid", "rim_seat", "post_m", "quality"]
 
 MIN_PLAN_M = 500.0
@@ -773,26 +772,3 @@ def model_paths(records: _t.Iterable[_t.Any]) -> tuple[str, ...]:
            if hasattr(r, "get") and r.get("seat") == SEAT and ("cut" in r or "shell" in r)
            and not r.get("by")}
     return tuple(sorted(own | set(hideable_paths(records))))
-
-
-def log_line(icao: str, models: _t.Iterable[TerrainModel]) -> str:
-    """The build log's one line on the terrain models (a ground object
-    seated on its bridges has its own line, ``bridged_ground.log_line``;
-    a ground shell has its own, ``ground_shell.log_line``)."""
-    models = sorted({m.id: m for m in models
-                     if not getattr(m, "seat_by", "") and not getattr(m, "skin", False)
-                     and (not getattr(m, "ground", "") or getattr(m, "fill", False))}.values(),
-                    key=lambda m: m.id)
-    if not models:
-        return f"[{icao}] terrain-modelling objects: none"
-    return f"[{icao}] terrain-modelling objects: " + "; ".join(
-        f"{m.path} ({m.id}) " + ("HIDDEN (the user's answer; its frame read as objects), "
-                                 if m.ground else "")
-        + f"seated at {m.z0:.2f} m ("
-        + ("its author's datum, a small shell seated by its skirt on the drawn mesh"
-           if getattr(m, "small", False) else "its L1 fit, the rim filled")
-        + "), top follows "
-        f"the DEM r={m.corr:.2f}, peak off {m.peak_err:.0%} of {m.relief_m:.0f} m, "
-        f"{m.area_m2:,.0f} m2" + (f", hideable ({m.quality_cover:.0%} under quality "
-                                  f"elevation)" if m.hideable else "")
-        for m in models)

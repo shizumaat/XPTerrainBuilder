@@ -25,7 +25,7 @@ import typing as _t
 
 import numpy as np
 
-__all__ = ["expand_primitive", "physical_triangles", "stream_text"]
+__all__ = ["physical_triangles", "stream_text"]
 
 _PHYSICAL = 1
 

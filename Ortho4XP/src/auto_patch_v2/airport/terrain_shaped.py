@@ -57,7 +57,7 @@ from . import dsf as _dsf
 
 __all__ = ["MIN_AREA_M2", "MIN_RELIEF_M", "MIN_FOLLOW", "FOLLOW_BAND_M", "SEAT",
            "placement_fits", "fit", "grid_of_triangles", "bin_triangles", "dem_many_of",
-           "grid_of_resource", "seat_records", "log_line", "row_seats",
+           "grid_of_resource", "seat_records", "row_seats",
            "PORTAL_SEAT", "ENTRANCE_SEAT", "OBJECT_FLOOR_SEAT", "HIDDEN_SEAT",
            "FRAME_SEAT", "DECK_ENDS_SEAT", "ADAPTED_SEAT", "ADAPTED_WHY", "frame_zeros",
            "portal_seat_records", "portal_frame_records"]
@@ -288,15 +288,6 @@ def seat_records(airport: _t.Any) -> list[dict[str, _t.Any]]:
              "elevation": round(f.z0, 3), "follow": round(f.follow, 3),
              "area_m2": round(f.area_m2, 1), "relief_m": round(f.relief_m, 2)}
             for f in sorted(decks, key=lambda f: f.id)]
-
-
-def log_line(icao: str, decks: _t.Sequence[TerrainFit]) -> str:
-    """The build log's one line on the terrain-shaped decks."""
-    if not decks:
-        return f"[{icao}] terrain-shaped decks: none"
-    return f"[{icao}] terrain-shaped decks: " + "; ".join(
-        f"{f.path} ({f.id}) seated at {f.z0:.2f} m, follows {f.follow:.0%} of "
-        f"{f.area_m2:,.0f} m2, relief {f.relief_m:.1f} m" for f in decks)
 
 
 def portal_seat_records(structures: _t.Iterable[_t.Any], to_ll=None,

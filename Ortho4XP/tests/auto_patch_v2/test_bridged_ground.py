@@ -131,8 +131,6 @@ def test_the_origin_set_rides_the_island_on_the_terrain_model_path():
     rec = TM.seat_records(_A())[0]
     assert rec["by"] == BG.SEAT_BY and rec["cut"]["erode_m"] == BG.ERODE_M
     assert rec["cut"]["floor_m"] == 3.0
-    assert TM.log_line("TEST", [m]).endswith("none")
-    assert "dsf:obj0" in BG.log_line("TEST", [m])
 
 
 def test_the_cut_erodes_by_the_radius_it_is_given():

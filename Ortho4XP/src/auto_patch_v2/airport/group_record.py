@@ -57,7 +57,7 @@ import numpy as np
 from ..model.group_record import End, Ends, GroupRecord, Level, Member, class_counts
 from .underside_levels import group_read
 
-__all__ = ["SAMPLES", "build", "attach_group_records", "with_planar", "log_line"]
+__all__ = ["SAMPLES", "build", "with_planar"]
 
 #: post bottoms and floor undersides kept per group for the scorecard (O5, O7)
 SAMPLES = 48
@@ -975,31 +975,3 @@ def with_planar(airport: _t.Any, planar: _t.Any, law: _t.Any) -> _t.Any:
         _dc.replace(r, adapted_pids=tuple(p for p in r.pids if p in sp.adapted),
                     under_keys=ukeys.get(r.gid, ()))
         for r in recs))
-
-
-def attach_group_records(airport: _t.Any, law: _t.Any) -> tuple[_t.Any, dict]:
-    """``airport`` with :attr:`Airport.group_records` built (:func:`build`)."""
-    recs, stats = build(airport, law)
-    return _dc.replace(airport, group_records=recs), stats
-
-
-def log_line(icao: str, records: _t.Sequence[GroupRecord], stats: _t.Mapping) -> str:
-    """The build log's ``[groups]`` line: groups by class, levels by kind
-    and verdict, door lines, seconds."""
-    cc = stats.get("classes") or class_counts(records)
-    lv = Counter((x.kind, x.accepted) for r in records for x in r.levels if x.kind != "root")
-    return (f"[groups] {icao}: {len(records)} group record(s) ("
-            + ", ".join(f"{k} {v}" for k, v in cc.items() if v)
-            + f"); levels lower {lv[('lower', True)]}+{lv[('lower', False)]} unwitnessed, "
-              f"upper {lv[('upper', True)]}+{lv[('upper', False)]} unwitnessed; door lines "
-              f"{sum(1 for r in records if r.door_line is not None)}; "
-              f"{_agree_text(stats.get('frame_agree'))}"
-              f"{stats.get('seconds', 0.0):.2f} s (reader {stats.get('reader_s', 0.0):.2f} s)")
-
-
-def _agree_text(fa: "_t.Mapping | None") -> str:
-    """The log's frame-agreement clause (:func:`_frame_agree`)."""
-    if not fa:
-        return ""
-    return (f"frames: {fa['off']} of {fa['maps']} map(s) off their rows over 0.01 m, "
-            f"{fa['foreign']} foreign; ")

@@ -66,7 +66,7 @@ from .file_verdict import FileVerdict
 
 __all__ = ["MIN_SHARE", "MIN_RELIEF_M", "MIN_SKIN", "SKIN_BAND_M", "MAX_FLOOR_SHARE",
            "MIN_STEEP", "STEEP_GRADIENT", "WALL_NY", "SKIRT_M", "CLOSE_M",
-           "shape_of", "placement_skins", "with_planes", "log_line"]
+           "shape_of", "placement_skins", "with_planes"]
 
 MIN_SHARE = 0.9
 MIN_RELIEF_M = 30.0
@@ -298,17 +298,3 @@ def with_planes(models: _t.Mapping[str, _tm.TerrainModel], placements: _t.Sequen
         planes[sid] = tuple(_to_frame(m.xy, m.heading, r) for r in rings)
     return {oid: (_dc.replace(m, plane=planes[m.id]) if m.id in planes else m)
             for oid, m in models.items()}
-
-
-def log_line(icao: str, models: _t.Iterable[_tm.TerrainModel]) -> str:
-    """The build log's one line on the relief skins."""
-    skins = sorted({m.id: m for m in models if getattr(m, "skin", False)}.values(),
-                   key=lambda m: m.id)
-    if not skins:
-        return f"[{icao}] relief skins: none"
-    return f"[{icao}] relief skins: " + "; ".join(
-        f"{m.path} ({m.id}) {'HIDDEN' if m.ground else 'seated'} at its origin's ground "
-        f"{m.z0:.2f} m, {m.relief_m:.0f} m relief, {m.area_m2:,.0f} m2, zero footprint "
-        f"{len(m.plane)} ring(s)" + (f", hideable ({m.quality_cover:.0%} under quality "
-                                     f"elevation)" if m.hideable else "")
-        for m in skins)

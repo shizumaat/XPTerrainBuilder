@@ -13,11 +13,10 @@ every view group's outline per group id, read off the VIEW
 (``model/outline_pad.group_outlines``, the reading the pad mint takes --
 never off a cluster, whose key a cut re-numbers), with each group's record
 class where the stage carries records: ``tools/harness/roadsin.py``'s
-``OUTLINES``.  A capture drawn before the outline groups is drawn here as
-``v2_solve_replay`` draws it.
+``OUTLINES``.
 
-``STAGE.pkl``: ``tools/pack_stage_profile.py ICAO --pickle`` (a capture's
-``{"icao", "airport"}`` shape; a ``v2_solve_replay --capture`` reads too).
+``STAGE.pkl``: a stage kept while packs were partitioned (``{"icao",
+"airport"}``; a capture taken since carries no partition).
 ``DIR``: the prototype's ``<ICAO>.pkl`` / ``.npz`` (raw labels ``lab``,
 0.25 m) / ``.groups.pkl`` (``out`` after the link test, 1 m; ``links``).
 
@@ -27,7 +26,7 @@ the two partitions are compared both ways: an engine group holding two
 prototype groups is MERGED, a prototype group the engine holds in two is
 PARTED.  The identity gates run with ``railing_links = true`` (the
 prototype's reading); the default's difference is printed after.  Rows
-G1-G9 of the spec; G10 is ``pack_stage_profile``'s.  Reads only."""
+G1-G9 of the spec.  Reads only."""
 from __future__ import annotations
 
 import os as _o4os  # noqa: E402
@@ -377,15 +376,11 @@ def census(stage: str, proto_dir: str, sites=(), probes=(), radius: float = 15.0
 
 
 def outline_dump(stage: str) -> dict:
-    """:func:`outline_rows` of a stage pickle (``--outlines``, module doc);
-    a capture drawn before the outline groups is drawn first."""
+    """:func:`outline_rows` of a stage pickle (``--outlines``, module doc)."""
     with open(stage, "rb") as fh:
         cap = pickle.load(fh)
     airport = cap["airport"]
     icao = cap.get("icao") or airport.icao
-    if getattr(getattr(airport.partition, "footprint", None), "outline", None) is None:
-        from v2_solve_replay import _outline_groups
-        airport = _outline_groups(airport, _law(airport, False), icao)
     return outline_rows(airport, icao)
 
 

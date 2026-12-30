@@ -11,8 +11,7 @@ In ``model`` (it reads only ``geom``, ``law`` and ``model``) so both the
 """
 from __future__ import annotations
 
-__all__ = ["end_road_vertices", "access_road_vertices", "way_of_ref", "sibling_ends",
-           "between_siblings", "end_mid"]
+__all__ = ["end_road_vertices", "access_road_vertices", "way_of_ref",            "end_mid"]
 
 
 def _road_vertices(pm, law) -> list[int]:
@@ -231,5 +230,3 @@ def end_road_vertices(pm, law, airport) -> dict[int, tuple[float, str, str, str,
         if max(tops) - min(tops) <= flush:
             out[v] = cl[0][1]
     return out
-
-

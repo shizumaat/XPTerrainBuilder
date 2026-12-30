@@ -49,12 +49,11 @@ from ..law.inset_class import dem_source_class
 from ..law.tables import flat_pack, flat_relief_floor_m, flat_site
 from ..model.airport import Airport, FlatPackVerdict
 
-__all__ = ["VERDICTS", "detect", "drawn_level", "record", "log_line"]
+__all__ = ["drawn_level"]
 
 FLAT_ASSUMED = "flat_assumed"
 FOLLOWS_TERRAIN = "follows_terrain"
 NO_DATA = "no_data"
-VERDICTS = (FLAT_ASSUMED, FOLLOWS_TERRAIN, NO_DATA)
 
 #: Percentiles of the relief measure (p95 − p5, the flat-site detector's).
 _P_LO, _P_HI = 5.0, 95.0
@@ -172,26 +171,3 @@ def drawn_level(airport: Airport, law: Law) -> bool:
     if v is None and getattr(airport, "partition", None) is not None:
         v = detect(airport, law)
     return v is not None and v.verdict == FLAT_ASSUMED
-
-
-def record(v: FlatPackVerdict) -> dict:
-    """``report.load.flat_pack``: the verdict and every signal, JSON-plain."""
-    return {"verdict": v.verdict, "witness": v.witness,
-            "level_share": v.level_share, "level_m": v.level_m,
-            "relief_m": v.relief_m, "signals": dict(v.signals)}
-
-
-def log_line(icao: str, v: FlatPackVerdict) -> str:
-    """The one ``[flat-pack]`` line per airport."""
-    s = v.signals
-
-    def num(x, unit: str = " m") -> str:
-        return "?" if x is None else f"{float(x):.2f}{unit}"
-    return (f"[flat-pack] {icao}: {v.verdict}"
-            + (f" ({v.witness})" if v.witness else "")
-            + f" — {s.get('level_objects', 0)} of {s.get('objects', 0)} objects at one "
-            f"level {num(v.level_m)} (share {num(v.level_share, '')}, need > "
-            f"{num(s.get('level_share_min'), '')}), ground relief under them "
-            f"{num(v.relief_m)} vs floor {num(s.get('relief_floor_m'))} "
-            f"[{s.get('dem_class') or '?'}]; flatten flag "
-            f"{'yes' if s.get('flatten_flag') else 'no'}  (report only)")

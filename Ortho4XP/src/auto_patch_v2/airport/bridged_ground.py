@@ -75,7 +75,7 @@ from .msl_feet import static_triangles
 
 __all__ = ["MIN_PLAN_M", "MIN_RIM_WATER", "EXTEND_M", "CONTINUE_M", "GAP_M",
            "PROBE_M", "TOP_SPAN_M", "STEP_M", "ERODE_M", "RING_M", "SEAT_BY",
-           "mark", "log_line"]
+           "mark"]
 
 #: the least longer plan side of the object's static solid (m)
 MIN_PLAN_M = 100.0
@@ -360,15 +360,3 @@ def mark(airport: _t.Any, objects: _t.Sequence[_t.Any], cache: _t.Any) -> list:
         deck_evidence=(), deck_plate=None, below_grade=None, below_grade_comps=(),
         witnesses=(), buried=())
         for o in objects]
-
-
-def log_line(icao: str, models: _t.Iterable[_t.Any]) -> str:
-    """The build log's one line on the ground objects seated here."""
-    got = sorted({m.id: m for m in models
-                  if getattr(m, "seat_by", "") == SEAT_BY}.values(), key=lambda m: m.id)
-    if not got:
-        return f"[{icao}] ground objects on their bridges: none"
-    return f"[{icao}] ground objects on their bridges: " + "; ".join(
-        f"{m.path} ({m.id}) seated at {m.z0:.2f} m (its bridges' far ends meet the "
-        f"shore; the other ends sink up to {m.spread_m:.2f} m), the ground under it "
-        f"cut to it" for m in got)

@@ -28,7 +28,6 @@ import pytest
 from auto_patch_v2.airport import authored_ground as AG
 from auto_patch_v2.airport import authored_links as AL
 from auto_patch_v2.airport import dsf as S
-from auto_patch_v2.airport import partition_cache as PC
 from auto_patch_v2.airport.load import Inputs, LoadReport, load_with_report, tiles_of
 from auto_patch_v2.airport.tile_rows import for_tile
 from auto_patch_v2.law import Law
@@ -122,19 +121,6 @@ def test_a_single_tile_airport_keeps_its_bare_ids(tmp_path):
     a, rep = load_with_report(ICAO, _inputs(root, one), Law.for_airport(ICAO))
     assert [p.id for p in a.pavements if p.id.startswith("dsf:")] == ["dsf:pol0"]
     assert rep.dsf_dump_paths == ((ORIGIN, one),)
-
-
-def test_the_partition_key_names_the_full_dump_set(tmp_path):
-    a = tmp_path / "+37+023.dsf.t.text"
-    b = tmp_path / "+37+024.dsf.t.text"
-    for f, body in ((a, "A\n"), (b, "B\n")):
-        f.write_text(body, encoding="utf-8", newline="")
-    assert PC.dump_digest(str(a)) is not None
-    # the cache file is named by the origin's dump in both tile builds
-    air = type("Air", (), {"pack": type("P", (), {"name": "Seam Pack"})(),
-                           "icao": ICAO})()
-    assert PC.cache_path(air, str(tmp_path), str(a)).endswith(
-        "o4_v2_partition_+37+023_ZZTT.cache")
 
 
 def _member(oid: str) -> Member:

@@ -26,7 +26,7 @@ import dataclasses as _dc
 import math
 import typing as _t
 
-__all__ = ["GroundFit", "ground_fit", "m_per_deg_spherical"]
+__all__ = ["GroundFit", "ground_fit"]
 
 #: metres per degree of latitude — the plane reading a body's feet are
 #: compared in (they span tens of metres, never a projection's worth)

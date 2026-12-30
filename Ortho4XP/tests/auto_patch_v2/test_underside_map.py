@@ -188,12 +188,11 @@ def test_a_second_cluster_on_the_same_rows_takes_its_id():
     assert keys[0] == keys[1][:-1] and keys[1][-1] == f"@{c.id}x"
 
 
-def test_no_composite_without_a_sheet_and_the_log_line():
+def test_no_composite_without_a_sheet():
     ap, law, cache = _airport()
     got = uu._derive(ap, law, cache)
     joined = uc.join(ap, law, got["maps"], got["sets"])
     assert set(joined) == set(got["maps"]) and not any(m.composite for m in joined.values())
-    assert "2 grounded unit(s)" in uu.log_line("TEST", joined)
 
 
 def test_a_paved_skirt_on_our_ground_is_a_composite():

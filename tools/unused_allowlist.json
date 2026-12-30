@@ -165,11 +165,6 @@
   "reason": "spec 2123: the return type of this module's public writer (named in its signature and docstring); its readers take the value, never the class name"
  },
  {
-  "path": "Ortho4XP/src/auto_patch_v2/airport/bridge_end_state.py",
-  "name": "standing_plan",
-  "reason": "test seam for Obstacles.standing on placed faces; pinned by test_free_bridge_seat / test_bridge_stack2065 (#2065)"
- },
- {
   "path": "Ortho4XP/src/auto_patch_v2/airport/dsf_poly_clip.py",
   "name": "ClipReport",
   "reason": "spec 2123: the return type of this module's public writer (named in its signature and docstring); its readers take the value, never the class name"

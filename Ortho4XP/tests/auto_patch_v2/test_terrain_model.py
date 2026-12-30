@@ -279,7 +279,6 @@ def test_a_model_the_user_hid_dissolves_and_keeps_its_offer(tmp_path):
     recs = TM.seat_records(_A())
     assert recs[0]["seat"] == TS.HIDDEN_SEAT and "cut" not in recs[0]
     assert TM.hideable_paths(recs) == ("m.obj",)
-    assert "HIDDEN" in TM.log_line("TEST", [m])
 
 
 def test_a_pack_hiding_its_offer_hides_a_hideable_model_this_build(tmp_path):

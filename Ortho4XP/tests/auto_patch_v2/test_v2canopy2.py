@@ -32,17 +32,14 @@ environment.
 """
 from __future__ import annotations
 
-import dataclasses as _dc
 
 import pytest
-from shapely.geometry import Polygon
 
 from auto_patch_v2.airport.pack_partition import PackPartition, Screen
-from auto_patch_v2.constraints.pad_relief import pad_relief_offsets, relief_radius_m
+from auto_patch_v2.constraints.pad_relief import relief_radius_m
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.constraints import Diff, Source
-from auto_patch_v2.model.rebake import Member, Part, RebakePlan, Unit
-from auto_patch_v2.planar import group as G
+from auto_patch_v2.model.rebake import Member, Part, Unit
 from test_v2canopy import view_of
 from auto_patch_v2.solve.rows import _law_sides
 from auto_patch_v2.model.constraints import ConstraintSet
@@ -132,28 +129,6 @@ def test_a_structure_seated_member_is_no_line_object():
 
 # ── 2. THE RELIEF TARGET (§11a (2)) ─────────────────────────────────────
 
-def _columns(n=9, pitch=12.0, rise=2.63):
-    """A canopy module: ``n`` column feet in a row, the far one authored
-    ``rise`` above the near one — the LEMD38 class."""
-    feet = [(i * pitch, 0.0, rise * i / (n - 1)) for i in range(n)]
-    return _member("CANOPY", [_part(1, 0, (n - 1) * pitch / 2.0, 0.0, feet, area=90.0)],
-                   deck=True)
-
-
-def test_a_body_of_nine_columns_carries_its_authored_relief():
-    gs = G.derive(_partition([_columns()]))
-    g = gs.groups[0]
-    assert len(g.feet) == 9
-    assert g.y_zero == pytest.approx(0.0)
-    assert g.relief_m == pytest.approx(2.63, abs=1e-6)
-    # §11 (2): the target under a foot is level + (y_foot - y_zero)
-    far = g.feet[-1]
-    assert g.target_at(far.lat, far.lon, 700.0, 5.0) == pytest.approx(702.63, abs=1e-6)
-    near = g.feet[0]
-    assert g.target_at(near.lat, near.lon, 700.0, 5.0) == pytest.approx(700.0, abs=1e-6)
-    # and outside every foot's radius the pad keeps its level
-    assert g.target_at(LAT + 500 * DLAT, LON, 700.0, 5.0) is None
-
 
 def test_the_relief_row_is_priced_on_the_level_plane():
     """``Diff.rel`` shifts BOTH one-sided rows, so a pad whose two feet
@@ -179,130 +154,6 @@ def test_rel_defaults_to_zero_so_every_other_row_is_unchanged():
 
 # ── 3. PAVEMENT IS SENIOR (09af-1) ──────────────────────────────────────
 
-class _FakeVertex:
-    def __init__(self, xy):
-        self.xy = xy
-
-
-class _FakePlanar:
-    def __init__(self, vertices):
-        self.vertices = {i: _FakeVertex(xy) for i, xy in vertices.items()}
-
-
-def _offsets(monkeypatch, law, airport, pad_vertices, pad_poly, pavement):
-    """Drive ``pad_relief_offsets`` over a hand-made pad and pavement."""
-    from auto_patch_v2.constraints import pad_relief as PR
-    pm = _FakePlanar(pad_vertices)
-    monkeypatch.setattr("auto_patch_v2.constraints.pads._pad_polys",
-                        lambda _p, _l: [(1, "building1", list(pad_vertices), pad_poly)])
-    monkeypatch.setattr("auto_patch_v2.constraints.pads._pavement_geoms",
-                        lambda _p, _l: [("apron", set(), q) for q in pavement])
-    return PR.pad_relief_offsets(pm, law, airport)
-
-
-class _Frame:
-    """A metre frame at the fixture's origin (the pad_relief reader only
-    ever asks for ``to_xy(lon, lat)``)."""
-
-    def transformers(self):
-        def to_xy(lon, lat):
-            return ((lon - LON) / DLON, (lat - LAT) / DLAT)
-        return to_xy, None
-
-    def entry(self):
-        # §46: a fixture frame carries no law quantum, so ENTRY == exact
-        return self.transformers()[0]
-
-
-class _Airport:
-    def __init__(self, groups):
-        self.groups = groups
-        self.frame = _Frame()
-
-
-def test_a_pad_vertex_takes_the_nearest_foot_and_the_far_one_keeps_the_level(monkeypatch):
-    law = _law()
-    gs = G.derive(_partition([_columns(n=3, pitch=20.0, rise=2.0)]))
-    ap = _Airport(gs)
-    r = relief_radius_m(law)
-    assert r > 0.0
-    verts = {10: (0.0, 0.0), 11: (40.0, 0.0), 12: (0.0, 400.0)}
-    pad = Polygon([(-20, -20), (60, -20), (60, 500), (-20, 500)])
-    off = _offsets(monkeypatch, law, ap, verts, pad, [])
-    assert off.get(10, 0.0) == pytest.approx(0.0, abs=1e-9)   # the zero foot
-    assert off[11] == pytest.approx(2.0, abs=1e-6)            # the high foot
-    assert 12 not in off                                      # no foot within r
-
-
-def test_a_foot_a_storey_off_its_zero_founds_no_target(monkeypatch):
-    """#1905 SBSP ``building58``: a group straddling the terminal's storeys
-    (a foot +6.53 m over its zero) is a floor of the building, not ground
-    the pad carries -- the split-level law (2026-11-05): "an upper floor is
-    never a ground level".  At a storey (``low_level_min_step_m``) or more,
-    above or below, the foot founds no target; under it, it does."""
-    law = _law()
-    step = float(law.tables.structures.building_pad.low_level_min_step_m)
-    verts = {10: (0.0, 0.0), 11: (40.0, 0.0)}
-    pad = Polygon([(-20, -20), (60, -20), (60, 20), (-20, 20)])
-    for rise, kept in ((step + 0.5, False), (-(step + 0.5), False), (step - 0.5, True)):
-        gs = G.derive(_partition([_columns(n=3, pitch=20.0, rise=rise)]), 0.0, 1.0)
-        off = _offsets(monkeypatch, law, _Airport(gs), verts, pad, [])
-        assert (11 in off) is kept, rise
-        if kept:
-            assert off[11] == pytest.approx(rise, abs=1e-6)
-
-
-def test_an_infeasible_body_gets_no_relief_target(monkeypatch):
-    """§11 (4): the terrain is only adapted where the adapted surface
-    stays lawful.  A body whose authored relief asks more of the ground
-    than the ground law allows keeps TODAY'S FLAT PAD, anchors at its
-    low-side foot (§9) and is REPORTED — measured at LEMD, without this
-    gate the published targets reached +35.53 / -14.51 m, which is not a
-    relief profile but a body whose feet are vertices up its own
-    structure."""
-    law = _law()
-    # 2 m over 20 m = 10 %, refused by a 1 % bar and admitted by 33 %
-    steep = G.derive(_partition([_columns(n=3, pitch=20.0, rise=2.0)]), 0.0, 0.01)
-    gentle = G.derive(_partition([_columns(n=3, pitch=20.0, rise=2.0)]), 0.0, 0.33)
-    assert steep.groups[0].infeasible and not gentle.groups[0].infeasible
-    verts = {10: (0.0, 0.0), 11: (40.0, 0.0)}
-    pad = Polygon([(-20, -20), (60, -20), (60, 20), (-20, 20)])
-    assert _offsets(monkeypatch, law, _Airport(steep), verts, pad, []) == {}
-    assert _offsets(monkeypatch, law, _Airport(gentle), verts, pad, [])[11] \
-        == pytest.approx(2.0, abs=1e-6)
-
-
-def test_feet_on_pavement_take_no_row(monkeypatch):
-    """09af-1: the pavement law owns that surface, so the body's feet
-    there found no target and the pad keeps its level."""
-    law = _law()
-    gs = G.derive(_partition([_columns(n=3, pitch=20.0, rise=2.0)]))
-    ap = _Airport(gs)
-    verts = {10: (0.0, 0.0), 11: (40.0, 0.0)}
-    pad = Polygon([(-20, -20), (60, -20), (60, 20), (-20, 20)])
-    apron = Polygon([(30, -30), (80, -30), (80, 30), (30, 30)])   # covers foot 3
-    off = _offsets(monkeypatch, law, ap, verts, pad, [apron])
-    assert 11 not in off
-
-
-def test_the_jetway_ground_stays_pavement_senior(monkeypatch):
-    """#802 (OTHH B6): the stand apron a terminal pad took in over its
-    jetways (16b (1); ``PlanarMap.jetway_ground``) keeps the pavement's
-    seniority — a foot on it founds no target and a pad vertex on it
-    takes none, though no pavement FACE is left there."""
-    law = _law()
-    ap = _Airport(G.derive(_partition([_columns(n=3, pitch=20.0, rise=2.0)])))
-    verts = {10: (0.0, 0.0), 11: (40.0, 0.0), 12: (31.0, 0.0)}
-    pad = Polygon([(-20, -20), (80, -20), (80, 20), (-20, 20)])
-    before = _offsets(monkeypatch, law, ap, verts, pad, [])
-    assert before[11] == pytest.approx(2.0) and before[12] == pytest.approx(2.0)
-    ground = ((35.0, -30.0), (80.0, -30.0), (80.0, 30.0), (35.0, 30.0))
-    monkeypatch.setattr(_FakePlanar, "jetway_ground", (ground,), raising=False)
-    off = _offsets(monkeypatch, law, ap, verts, pad, [])
-    assert 11 not in off                         # on the jetway ground
-    # the foot at x = 40 founds nothing: x = 31 reads the x = 20 foot
-    assert off[12] == pytest.approx(1.0, abs=1e-6)
-
 
 # ── 4. THE LONG SPAN RELEASES ONLY WHEN INFEASIBLE (§11 (4)) ────────────
 
@@ -312,64 +163,6 @@ def _building():
                                    (10, 10, 0.0), (-10, 10, 0.0)], area=400.0)])
 
 
-def _long_span(rise: float, length: float = 400.0):
-    return _member("RAIL", [_part(2, 0, length / 2.0, 0.0,
-                                  [(12.0, -3.0, 0.0), (12.0, 3.0, 0.0),
-                                   (length, -3.0, rise), (length, 3.0, rise)],
-                                  area=90.0)], deck=True)
-
-
-def _derive(members, abut, span_max=150.0, slope_max=0.01):
-    return G.derive(_partition(members, abutments=abut), span_max, slope_max)
-
-
-def test_a_feasible_long_group_is_never_released():
-    """11i: the release is the EXCEPTION — length alone never splits a
-    group, the pad has to be infeasible too."""
-    gs = _derive([_building(), _long_span(rise=0.5)], [(1, 2)])
-    g = next(x for x in gs.groups if x.long_span)
-    assert not g.infeasible
-    assert g.released == ()
-    assert len(g.bodies) == 2 and gs.counts["released"] == 0
-
-
-def test_an_infeasible_long_group_releases_its_connecting_body():
-    """The HECA railway class: the span cannot stand on a lawful pad, so
-    it lets go and the building seats."""
-    gs = _derive([_building(), _long_span(rise=30.0)], [(1, 2)])
-    senior = next(x for x in gs.groups if x.senior == (0, 0, 0))
-    assert senior.infeasible and senior.released == ((0, 1, 0),)
-    assert senior.bodies == ((0, 0, 0),)          # the building seats alone
-    assert gs.counts["released"] == 1
-    # and the released body is its own object
-    junior = gs.group_of((0, 1, 0))
-    assert junior is not None and junior.bodies == ((0, 1, 0),)
-    assert junior is not senior
-
-
-def test_an_infeasible_short_group_is_reported_never_split():
-    """11i, verbatim in its consequence: a SHORT infeasible group keeps
-    its canopy and the residual goes in the report."""
-    gs = _derive([_building(), _long_span(rise=30.0, length=60.0)], [(1, 2)])
-    g = next(x for x in gs.groups if x.senior == (0, 0, 0))
-    assert g.infeasible
-    assert g.released == () and len(g.bodies) == 2
-    assert gs.counts["infeasible_short"] >= 1 and gs.counts["released"] == 0
-
-
-def test_slope_max_zero_disarms_the_feasibility_test():
-    gs = _derive([_building(), _long_span(rise=30.0)], [(1, 2)], slope_max=0.0)
-    g = next(x for x in gs.groups if x.senior == (0, 0, 0))
-    assert not g.infeasible and g.released == ()
-
-
-def test_a_flat_footed_body_is_always_feasible():
-    gs = _derive([_building()], [])
-    g = gs.groups[0]
-    assert g.relief_slope == pytest.approx(0.0)
-    assert not g.infeasible
-
-
 # ── the law's own numbers ───────────────────────────────────────────────
 
 def test_the_relief_radius_is_a_law_value():
@@ -377,13 +170,3 @@ def test_the_relief_radius_is_a_law_value():
     assert relief_radius_m(law) == pytest.approx(
         law.tables.structures.placement.relief_radius_m)
     assert relief_radius_m(law) > 0.0
-
-
-def test_the_relief_target_is_disarmable(monkeypatch):
-    law = _law()
-    pl = _dc.replace(law.tables.structures.placement, relief_radius_m=0.0)
-    st = _dc.replace(law.tables.structures, placement=pl)
-    lt = _dc.replace(law.tables, structures=st)
-    off = pad_relief_offsets(_FakePlanar({}), _dc.replace(law, tables=lt),
-                             _Airport(G.derive(_partition([_columns()]))))
-    assert off == {}

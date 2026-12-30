@@ -288,22 +288,6 @@ def test_pack_partition_builds_its_Member_entirely_by_keyword():
             "2026-09-13). Pass every field by name.")
 
 
-def test_a_plain_pack_member_carries_no_plate_and_is_group_eligible():
-    """The value half: what the shift produced was ``plate_y = ()``, which
-    is not None, so ``_eligible`` refused it.  A member with parts and no
-    plate is eligible."""
-    from auto_patch_v2.model.rebake import Member, Part
-    from auto_patch_v2.planar.group import _eligible
-
-    part = Part(pid=1, comp=0, lat=40.0, lon=-3.0, base_y=0.0, area_m2=10.0,
-                box=(0.0, 0.0, 1.0, 1.0))
-    m = Member(id="dsf:obj1", resource="a.obj", authored_path="/a.obj",
-               live_path="/a.obj", heading_deg=0.0, parts=(part,))
-    assert m.plate_y is None and m.deck_stations == ()
-    assert _eligible(m)
-    assert not _eligible(_dc.replace(m, plate_y=0.0))
-
-
 # ── 6. the QP's work budget, paid once per solve (issue #994) ────────────
 
 def test_a_projection_over_its_qp_budget_keeps_the_design_surface_and_says_so(

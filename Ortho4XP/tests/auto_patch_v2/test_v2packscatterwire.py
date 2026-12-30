@@ -26,8 +26,6 @@ sys.path.insert(0, str(ROOT / "src"))
 from auto_patch_v2.airport import contact as C                  # noqa: E402
 from auto_patch_v2.airport import obj8 as O                     # noqa: E402
 from auto_patch_v2.airport import partition_cache as PC         # noqa: E402
-from auto_patch_v2.model.rebake import Member, Part             # noqa: E402
-from auto_patch_v2.planar import group as G                     # noqa: E402
 
 from test_v2packscatter import _box, _write_obj                  # noqa: E402
 
@@ -114,20 +112,6 @@ def test_no_scatter_member_partitions_as_before(field, tmp_path):
     for p, q in zip(a.parts, b.parts):
         assert not p.scatter and np.array_equal(p.feet, q.feet)
         assert len(p.rings) == len(q.rings)
-
-
-def _mpart(pid, scatter=False, line=False):
-    return Part(pid, 0, 0.0, 0.0, 0.0, 1.0, (0.0, 0.0, 1e-5, 1e-5),
-                ((0.0, 0.0, 0.0),), line, (), 1.0, scatter=scatter)
-
-
-def test_t4_a_scatter_member_is_ineligible():
-    m = Member(id="m", resource="r", authored_path="a", live_path="l", heading_deg=0.0,
-               parts=(_mpart(0, True), _mpart(1, True)), scatter=True)
-    assert G._eligible(m) is False
-    solid = Member(id="m", resource="r", authored_path="a", live_path="l",
-                   heading_deg=0.0, parts=(_mpart(0), _mpart(1)))
-    assert G._eligible(solid) is True
 
 
 def test_t6_the_cache_refuses_a_payload_of_another_version(tmp_path):

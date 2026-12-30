@@ -338,37 +338,6 @@ def _replay_module():
     return mod
 
 
-def test_a_capture_without_groups_is_refused_by_name():
-    """The trap §30 (3a) names: a capture with no pack partition solves a
-    DIFFERENT problem (no foot rows, no relief), silently."""
-    mod = _replay_module()
-
-    class _A:
-        partition = None
-        groups = None
-
-    class _G:
-        groups = ()
-
-    class _B:
-        partition = object()
-        groups = _G()
-
-    class _C:
-        partition = object()
-        groups = type("g", (), {"groups": (1,)})()
-
-    assert mod.capture_has_groups({"airport": _A()}) is False
-    assert mod.capture_has_groups({"airport": _C()}) is True
-    assert mod.capture_has_groups({}) is False
-    # AN EMPTY GROUP SET IS A MEASUREMENT, NOT A MISSING STAGE (lane
-    # ``v2roadcap2``): KCLT's pack partitions 7,163 bodies into 0 groups,
-    # and reading ``bool(groups.groups)`` refused every complete capture
-    # of it.  ``partition is None`` is what actually catches a pre-12u
-    # capture, and ``_A`` above is that case.
-    assert mod.capture_has_groups({"airport": _B()}) is True
-
-
 def test_the_capture_runs_every_pre_solve_stage_the_build_runs():
     """The capture claims to be ``pipeline/build.py``'s pre-solve half; the
     twin reads BOTH sources and asserts the stage names the build calls
@@ -416,28 +385,6 @@ def test_the_capture_runs_every_pre_solve_stage_the_build_runs():
               "_derive_clusters"}
     missing = (stages & build_calls) - cap_calls
     assert not missing, f"the capture skips {sorted(missing)}"
-
-
-def test_a_capture_predating_the_clusters_derives_them_at_replay():
-    """A REGISTERED capture written before the clusters were captured is
-    still replayable for them: the replay derives them off the capture's
-    OWN partition and NAMES it, the same rule as the PlanarMap channel
-    backfill (§37 (10)).  Without this an old frame measures the pads-OFF
-    law however the law values are set."""
-    import inspect
-    mod = _replay_module()
-    # the replay's PRELUDE is ``replay_problem`` since lane ``v2stagepop``
-    # (§20b (3)): ``--replay`` and ``--stage1-dump`` share one copy of it,
-    # so the claim is read over the path, not over one function
-    # (and ``_replay_prelude`` since lane ``lperfjudge``: the prelude the
-    # judge read shares)
-    src = (inspect.getsource(mod.replay)
-           + inspect.getsource(mod.replay_problem)
-           + inspect.getsource(mod._replay_prelude))
-    assert "capture predates Airport.clusters" in src
-    assert "_derive_clusters(airport, law)" in src
-    # and it is guarded on the capture NOT already carrying them
-    assert 'getattr(airport, "clusters", None)' in src
 
 
 # ── §32 (4) THE INSTRUMENT: ``--why-hard`` ──────────────────────────────

@@ -104,13 +104,6 @@ def test_too_few_objects_is_no_data():
     assert v.verdict == fp.NO_DATA and v.level_share is None
 
 
-def test_record_and_log_line_are_plain():
-    v = fp.detect(_airport(shared=True, slope=0.011), LAW)
-    rec = fp.record(v)
-    assert rec["verdict"] == "flat_assumed" and rec["signals"]["objects"] == 10
-    assert fp.log_line("TEST", v).startswith("[flat-pack] TEST: flat_assumed")
-
-
 def test_flatten_metadata_read():
     assert flatten_declared(["1 100 0 0 TEST x", "1302 flatten 1"])
     assert not flatten_declared(["1302 flatten 0"])

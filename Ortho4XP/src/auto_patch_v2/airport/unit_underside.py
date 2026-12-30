@@ -59,7 +59,7 @@ from ..geom.place_matrix import anchor_at, place
 from . import group_frame as _gf
 
 __all__ = ["AIRSIDE_NEAR_M", "SUFFIX", "LABEL", "unit_population",
-           "attach_undersides", "log_line"]
+           "attach_undersides"]
 
 #: a station within this of airside pavement is an airside contact (m)
 AIRSIDE_NEAR_M = 3.0
@@ -457,17 +457,3 @@ def attach_undersides(airport, law, cache, *, write_cache: bool = False,
     return (_dc.replace(airport, undersides=maps, water=got["water"],
                         group_frames=got.get("frames")),
             (time.perf_counter() - t0, state))
-
-
-def log_line(icao: str, maps: "dict | None", seconds: float = 0.0, state: str = "") -> str:
-    """The build log's one line on the underside maps."""
-    ms = list((maps or {}).values())
-    if not ms:
-        return f"[{icao}] underside maps: none"
-    comp = [m for m in ms if m.composite]
-    sunk = sum(len(m.interiors) for m in ms)
-    return (f"[{icao}] underside maps: {len(ms)} grounded unit(s), {len(comp)} composite"
-            + (" (" + ", ".join(f"{m.unit} t {m.t:+.2f}" for m in comp
-                                if m.t is not None) + ")" if comp else "")
-            + f", {sunk} below-grade interior(s), {seconds:.2f} s"
-            + (f" (cache {state})" if state else ""))

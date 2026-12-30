@@ -83,26 +83,3 @@ def test_water_is_land_under_the_pack_ground():
     ap = types.SimpleNamespace(terrain_decks=(fit,))
     xy = {1: (0.0, 0.0), 2: (900.0, 0.0)}
     assert W._off_pack_ground(ap, [1, 2], xy) == [2]
-
-
-def test_the_notice_names_the_skin_and_the_rows_reach_build_done(monkeypatch):
-    cache = _Cache({"terrain.obj": _skin(600, 100, 25.0)})
-    fits = list(PG._ground_fits(_airport(), [_obj("dsf:obj0", "terrain.obj")], cache,
-                               _flat_dem(25.0)).values())
-    note = PG.notice("PAKT", fits, "Some Pack")
-    assert note["resource"] == "terrain.obj" and note["runway_cover"] == 1.0
-    assert "NO companion" in PG.log_line("PAKT", fits, False)
-    assert "kept as authored" in PG.log_line("PAKT", fits, True)
-    import O4_Tile_Failures as FAIL
-    import O4_Unpatched_Airports as UNPATCHED
-    from auto_patch import driver
-    got = {}
-    monkeypatch.setattr(UNPATCHED, "record_degraded",
-                        lambda tile, source, rows: got.setdefault(source, rows))
-    monkeypatch.setattr(driver.UI, "loud_warning", lambda *a: None)
-    driver._record_pack_ground(object(), [{"ok": True, "pack_ground_no_mesh": note}])
-    rows = got["pack-ground"]
-    assert [r["code"] for r in rows] == ["pack_ground_no_mesh"]
-    assert FAIL.severity_of("pack_ground_no_mesh") == "degraded"
-    w = FAIL.from_degraded(rows)
-    assert w and w[0]["code"] == "pack_ground_no_mesh"

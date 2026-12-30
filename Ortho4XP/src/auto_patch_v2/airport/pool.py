@@ -362,8 +362,9 @@ def _reap(proc) -> None:
             break
         time.sleep(REAP_POLL_S)
     if t_taken is not None:
+        key = id(proc)
         try:
-            _TAKEN[id(proc)] = weakref.ref(proc, lambda _r, k=id(proc): _TAKEN.pop(k, None))
+            _TAKEN[key] = weakref.ref(proc, lambda _r: _TAKEN.pop(key, None))
         except TypeError:
             pass
 

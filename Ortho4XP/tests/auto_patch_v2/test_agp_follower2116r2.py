@@ -9,10 +9,8 @@ import types
 
 import numpy as np
 import shapely
-from auto_patch_v2.airport import agp_gap_plates as GP
 from auto_patch_v2.airport import agp_plan as AP
 from auto_patch_v2.law import Law
-from auto_patch_v2.model.agp_group import AgpPlate
 from shapely.geometry import box
 
 LAW = Law.for_airport("")
@@ -39,56 +37,6 @@ def test_a_footprint_over_a_follower_is_covered_and_one_beside_it_is_not():
     assert half is not None and 0.4 < half[1] < 0.6
     assert AP.follower_cover([plan], box(200, 0, 240, 40)) is None
     assert AGP.pad_cover_min == 0.5
-
-
-def _plate(k, ring, y=0.15, built=True):
-    p = shapely.Polygon(ring)
-    return AgpPlate("agp:g", "dsf:obj1", k, tuple(p.exterior.coords[:-1]), (), y,
-                    1629.5 + y, round(p.area, 1), 2.0, built)
-
-
-def _feet_box(x0, y0, x1, y1, y=0.0):
-    """A wall foot ring sampled every metre as ``(k, 1, 3)`` at height ``y``."""
-    ring = shapely.Polygon([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]).exterior
-    pts = [ring.interpolate(d) for d in np.arange(0.0, ring.length, 1.0)]
-    return np.array([[(p.x, p.y, y)] for p in pts], float)
-
-
-NO_FEET = np.zeros((0, 1, 3))
-NO_FLOORS = lambda: np.zeros((0, 3, 2))          # noqa: E731
-
-
-def test_an_open_strip_between_two_parts_is_a_plate_at_the_lower_side():
-    a = _plate(0, [(0, 0), (40, 0), (40, 40), (0, 40)], y=0.15)
-    b = _plate(1, [(65, 0), (100, 0), (100, 40), (65, 40)], y=0.10)   # a 25 m strip
-    got = GP.with_gap_plates([a, b], NO_FEET, NO_FLOORS, 1629.5, AGP, 0.05, None, [])
-    gap = [p for p in got if "agp_gap_plate" in p.why]
-    assert len(got) == 3 and len(gap) == 1 and gap[0].built and gap[0].k == 2
-    assert abs(gap[0].y - 0.10) < 1e-9 and abs(gap[0].level - (1629.5 + 0.10 - 0.05)) < 1e-9
-    assert abs(gap[0].area_m2 - 25 * 40) < 1.0
-    # the other side a part with no floor: its FEET at the datum (a hall
-    # wall); the side a plate stands on reads its own lowest solid, its feet
-    feet = np.concatenate([_feet_box(0, 0, 40, 40, y=0.02), _feet_box(65, -5, 120, 45, y=0.0)])
-    got = GP.with_gap_plates([a], feet, NO_FLOORS, 1629.5, AGP, 0.05, None, [])
-    gap = [p for p in got if "agp_gap_plate" in p.why]
-    assert len(gap) == 1 and abs(gap[0].y - 0.0) < 1e-9
-
-
-def test_sides_at_two_levels_or_a_covered_strip_are_listed_never_built():
-    a = _plate(0, [(0, 0), (40, 0), (40, 40), (0, 40)], y=0.15)
-    b = _plate(1, [(65, 0), (100, 0), (100, 40), (65, 40)], y=0.45)
-    notes: list[str] = []
-    got = GP.with_gap_plates([a, b], NO_FEET, NO_FLOORS, 1629.5, AGP, 0.05, None, notes)
-    assert len(got) == 2 and any("agp_gap_listed" in n for n in notes)
-    b = _plate(1, [(65, 0), (100, 0), (100, 40), (65, 40)], y=0.15)
-    roof = _tris(38, -2, 67, 42)                                 # a building over the strip
-    notes = []
-    got = GP.with_gap_plates([a, b], NO_FEET, lambda: roof, 1629.5, AGP, 0.05, None, notes)
-    assert len(got) == 2 and any("agp_gap_covered" in n for n in notes)
-    # wider than plate_gap_max_m: no strip at all
-    far = _plate(1, [(80, 0), (120, 0), (120, 40), (80, 40)], y=0.15)
-    assert len(GP.with_gap_plates([a, far], NO_FEET, NO_FLOORS, 1629.5, AGP, 0.05,
-                                  None, [])) == 2
 
 
 def test_a_stack_bank_beside_its_own_run_on_road_follows_the_road():

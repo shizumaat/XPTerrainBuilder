@@ -41,37 +41,6 @@ def cyxy():
     return load_with_report("CYXY", fixture_inputs(), Law.for_airport("CYXY"))
 
 
-def test_a_missing_footprint_file_is_said_and_the_capture_tells_lost_from_none(cyxy, tmp_path):
-    """A pack that places no object, its dump in hand, the sidecar gone: the load
-    says so with the count.  The capture refuses only where its own refresh has the rings."""
-    import dataclasses as dc
-    import importlib.util
-    import shutil
-    from auto_patch_v2.airport.load import footprint_warning
-    a, rep = cyxy
-    root = tmp_path / "cache"
-    shutil.copytree(FIX / "Airport_mod_cache", root)
-    gone = [p for p in root.rglob("o4_object_footprints_*")]
-    assert gone
-    for p in gone:
-        p.unlink()
-    dump = tmp_path / "dump.text"
-    dump.write_text("".join(ln for ln in Path(rep.dsf_dump_path).read_text(
-        encoding="utf-8").splitlines(True) if "OBJECT" not in ln), encoding="utf-8", newline="")
-    bare = load_with_report("CYXY", dc.replace(
-        fixture_inputs(), mod_cache_root=str(root), dsf_dump_path=str(dump)),
-        Law.for_airport("CYXY"))[1]
-    assert len(bare.footprints_missing) == 1
-    assert "no building-footprint file for 1 scenery pack tile(s)" in footprint_warning(bare)
-    spec = importlib.util.spec_from_file_location(
-        "v2_solve_replay", Path(__file__).resolve().parents[2] / "tools" / "v2_solve_replay.py")
-    VR = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(VR)
-    lost = lambda r: VR.lost_footprints(bare.footprints_missing, a.pack.name, str(r))  # noqa: E731
-    assert lost(FIX / "Airport_mod_cache") == list(bare.footprints_missing)
-    assert lost(root) == []                  # the refresh made none: no object building
-
-
 # ── fixtures stay small ──────────────────────────────────────────────────
 
 def test_fixture_budget_200kb():
@@ -233,7 +202,6 @@ def test_the_osm_witness_names_the_feeds_the_load_could_read(cyxy, tmp_path):
     near.parent.mkdir(parents=True, exist_ok=True)
     near.write_bytes(b"<osm/>")
     assert O.feed_witness(str(root), 60, -136) != before
-
 
 
 def test_the_osm_content_stamp_is_what_the_gate_recomputes(cyxy):
@@ -684,22 +652,6 @@ def test_transparent_pavement_covers_nothing(tmp_path):
     assert B.counts_as_pavement(1) and not B.counts_as_pavement(15)
 
 
-def test_borrow_sha_is_in_the_partition_key(tmp_path):
-    """§44 (4) C5: a Global Airports update invalidates the cache."""
-    from auto_patch_v2.airport import partition_cache as PC
-    root = _borrow_root(tmp_path, _CUSTOM_THIN, _GLOBAL_FOUR)
-    a, _ = load_with_report(_BORROW_ICAO, _borrow_inputs(root), _borrow_law())
-    dump = tmp_path / "dump.text"
-    dump.write_text("OBJECT_DEF objects/a.obj\n", encoding="utf-8", newline="")
-    (Path(a.pack.apt_dat_path).parent.parent / "x.obj").write_text("A\n800\nOBJ\n", encoding="utf-8", newline="")
-    law = _borrow_law()
-    fp = PC.fingerprint(a, law, dump_path=str(dump), radius_deg=0.05)
-    other = _dcx.replace(a.pack, borrowed_block_sha256="0" * 64)
-    fp2 = PC.fingerprint(_dcx.replace(a, pack=other), law,
-                         dump_path=str(dump), radius_deg=0.05)
-    assert fp and fp2 and fp != fp2
-
-
 def test_borrow_holds_at_or_above_the_coverage_key(tmp_path):
     """(b) coverage >= 25 %: nothing borrowed, the pack's pavement stands."""
     body = "".join(_sq(_LA + 0.004 * k, _LO, 0.004) for k in range(2))
@@ -920,23 +872,6 @@ def test_a_sheet_page_takes_no_polygon_index(tmp_path):
         ["dsf:pol0", "dsf:pol2"], ["dsf:fac1"])
     assert [g.id for g in with_sheet.gap_sheets] == ["dsf:gapsheet0", "dsf:gapsheet1"]
     assert without.gap_sheets == ()
-
-
-def test_object_sheets_number_before_page_sheets(tmp_path, monkeypatch):
-    """Twin (c): an OBJ8 ``gap_only`` body keeps ``dsf:gapsheet0``; the
-    ``.pol`` page numbers on from it."""
-    from shapely.geometry import box
-    from auto_patch_v2.airport import object_pavement as OP
-
-    body = OP.DrapedBody("dsf:obj0", "objects/sheet.obj", "",
-                         box(500.0, 0.0, 540.0, 40.0), gap_only=True)
-    monkeypatch.setattr(OP, "read_object_pavements",
-                        lambda *a, **k: ([body], OP.ObjectPavementReport()))
-    ap, rep = _sheet_fixture(tmp_path, (1,))
-    assert [(g.id, g.description) for g in ap.gap_sheets] == [
-        ("dsf:gapsheet0", "objects/sheet.obj"),
-        ("dsf:gapsheet1", "Ground/Poly/ASPH1.pol")]
-    assert rep.dsf_gap_sheets == 1                       # the pages only
 
 
 # ── #1160: the pack's own draped pavement counts before the borrow ───────

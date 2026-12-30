@@ -480,8 +480,8 @@ def test_osm_writer_contract(synthetic, law, tmp_path):
 # ── verify == the v1 census on v2's own CYXY patch (row-set diff) ────────
 
 DATA = Path("/Users/noah/XPTerrainBuilderData")
-#: The airport's base raster in the shared corpus.  The two real-corpus
-#: twins below build CYXY on it; with the data repo present but the tile's
+#: The airport's base raster in the shared corpus.  The real-corpus
+#: twin below builds CYXY on it; with the data repo present but the tile's
 #: base DEM absent the build refuses ``PlanarError: no DEM sample``, which
 #: is corpus state, not the lockstep.  Same skip convention as the data
 #: repo's own (``reason="shared data repo"``), one tile finer; the remedy
@@ -492,35 +492,17 @@ _NO_CYXY_CORPUS = pytest.mark.skipif(
     reason=f"shared data repo: no CYXY base DEM {_CYXY_DEM} (refresh-data dem)")
 
 
-@_NO_CYXY_CORPUS
 def test_cyxy_verify_matches_v1_census(tmp_path):
-    from auto_patch_v2.pipeline.build import Config, build as build_v2
-    from auto_patch_v2.planar.__main__ import default_inputs
-    # THE SHARED CORPUS'S CYXY ``airport_small_roads`` CARRIES NO
-    # ``o4_tag_schema`` (lane ``v2channelfp``, owner RULINGS 2026-09-17t):
-    # an UNSTAMPED feed is now refused exactly like a stale-stamped one, so
-    # this twin — whose subject is the CENSUS LOCKSTEP and not the feed's
-    # schema — takes the standing, recorded override, which authorises NO
-    # write.  The feed is owed the owner's ``build_airport.py CYXY
-    # --refresh-data osm_layers``, exactly as HECA's is; when it runs this
-    # line can drop the flag.  (``dem_frame="authored"`` is the other
-    # exemption and is NOT usable here: it would change the geometry the
-    # lockstep is measured on.)
-    # THE PACK DUMP IS MADE HERE, as both build entries make it (the app's
-    # driver and ``build_airport.py``: ``engine_v2.fresh_pack_dumps``, one
-    # implementation).  The twin used to read whatever dump the shared mod
-    # cache happened to hold, and the shared corpus holds no CYXY dump, so
-    # it refused ``PackDumpStale`` on corpus state rather than on the
-    # lockstep.  The dump lands in the suite's lane-local mod-cache overlay
-    # (``conftest._airport_mod_cache_is_a_lane_local_overlay``).
-    import dataclasses as _dc
+    """On the CYXY of ``fixtures/`` alone: the twin's subject is the census lockstep, and
+    an update of the installed pack (2026-12-29) is no change of it."""
+    import dataclasses
+    import shutil
 
-    from auto_patch.engine_v2 import airport_tiles, fresh_pack_dumps
-    inputs = default_inputs(allow_degraded_dem=True)
-    dumps = fresh_pack_dumps(inputs.xplane_root, "CYXY",
-                             airport_tiles(inputs.xplane_root, "CYXY", 60, -136))
-    if dumps:
-        inputs = _dc.replace(inputs, dsf_dump_path=dumps)
+    from auto_patch_v2.pipeline.build import Config, build as build_v2
+    from test_airport_load import fixture_inputs
+    inputs = fixture_inputs()                       # (the build writes into its mod cache)
+    cache = shutil.copytree(inputs.mod_cache_root, tmp_path / "mod")
+    inputs = dataclasses.replace(inputs, mod_cache_root=str(cache))
     res = build_v2("CYXY", inputs, tmp_path, Config())
     assert res.solution.status in (Status.OPTIMAL, Status.FEASIBLE)
     # The pipeline's wall clock is read by ``test_cyxy_pipeline_wall``

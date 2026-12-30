@@ -166,7 +166,8 @@ class AuthorWalls:
 
     #: the readers' families that measure a pair straight across the ground
     FAMILIES = ("within_shape", "road_cross_section", "taxi_box", "airside_no_step",
-                "vertex_to_edge_step", "mid_edge_step")
+                "vertex_to_edge_step", "mid_edge_step", "cross_shape",
+                "pavement_over_road_cap", "strip_seam_tear", "adjacent_ground_step")
 
     def __init__(self, plans: _t.Iterable[_t.Any], ends: _t.Iterable[_t.Any] = ()) -> None:
         # a pair along the band's edge is not across it, one round its ``ends`` is

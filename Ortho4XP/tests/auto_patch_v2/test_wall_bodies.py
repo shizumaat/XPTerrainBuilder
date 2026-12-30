@@ -212,7 +212,7 @@ def test_low_ground_cut_off_from_its_plan_is_the_level_around_it(wide, stays):
     assert (report.cut_off > 0.0) != stays
 
 
-def cut_off(strip, beside, surface):
+def cut_off(strip, beside, surface, ours=True):
     """What becomes of ``strip`` of the yard's floor, cut off between a wall (y 0..1) and
     ``beside`` (from y ``top`` on)."""
     ref = "object_floor:ag0.0"
@@ -220,7 +220,8 @@ def cut_off(strip, beside, surface):
     x0, _y, x1, top = strip.bounds
     wall, other = shapely.box(-50, 0, 50, 1), shapely.box(x0, top, x1, top + 10)
     flat = np.array([[(-99, -99, LOW), (99, -99, LOW), (0, 99, LOW)]])
-    surfaces = [wb.Surface(ref, 0, shapely.union_all([yard, strip]), flat, 0.0, pad=True)] + surface
+    surfaces = [wb.Surface(ref, 0, shapely.union_all([yard, strip]), flat, 0.0, pad=True,
+                           ours=ours)] + surface
     got = [(0, yard), (0, strip), (1, wall)] + ([(2, other)] if beside != "apron" else [])
     regions = [region("object_pad", ref, yard), region("void", WALL_BODY_REF, wall),
                region("object_pad" if surface else "service_road", surface[0].ref if surface
@@ -241,6 +242,15 @@ def test_low_ground_cut_off_beside_an_apron_never_becomes_it():
 
 def test_a_yard_a_street_leads_to_stays():
     assert cut_off(shapely.box(-10, 1, 10, 6), "street", []) == {}
+
+
+def test_what_the_author_drew_between_two_walls_keeps_his_height():
+    """KMRY 36.582273,-121.832921: his terraces at a tunnel's mouth came 25 m up to the plateau."""
+    flat = np.array([[(-99, -99, HIGH), (99, -99, HIGH), (0, 99, HIGH)]])
+    plateau = wb.Surface("object_floor:ag0.2", 0, shapely.box(-10, 6, 10, 16), flat, 0.0, meets=True)
+    strip = shapely.box(-10, 1, 10, 6)
+    assert cut_off(strip, "plateau", [plateau]) == {1: 2}
+    assert cut_off(strip, "plateau", [plateau], ours=False) == {}
 
 
 def test_a_slot_between_a_ramp_and_a_wall_is_no_yard():
@@ -475,23 +485,6 @@ def test_the_build_stops_on_a_point_on_both_sides():
     assert len(wb.faults(report)) == 4
 
 
-@pytest.mark.parametrize("gap, want", [(0.0, 2.16), (0.3, 2.0)])
-def test_a_coping_is_the_top_of_its_wall(gap, want):
-    """KBIL 45.803677,-108.540953: slabs 0.16 m thick on the walls, 5 cm over each side."""
-    from auto_patch_v2.airport.authored_ground import _coped
-    body, slab = (_sides(w, a, h) for w, a, h in ((0.17, 0.0, 2.0), (0.22, 2.0 + gap, 2.16 + gap)))
-    assert _coped(body, slab)[..., 1].max() == pytest.approx(want)
-
-
-def _sides(w, low, high):
-    """The two long sides of a slab 20 m long, height as the second axis."""
-    out = []
-    for z in (-w, w):
-        a, b, c, d = (-10, low, z), (10, low, z), (10, high, z), (-10, high, z)
-        out += [(a, b, c), (a, c, d)]
-    return np.array(out, float)
-
-
 def test_a_wall_beside_a_ramp_is_one_where_the_two_levels_cross():
     """KPHX 33.434832,-112.007430: pavement behind a wall met the ramp in front of it where
     the ramp comes to the pavement's level, and was pulled down to it."""
@@ -526,7 +519,7 @@ def test_road_level_left_beside_an_apron_is_plain_ground():
     walls, faces, _report = case(
         STRAIGHT, solid(STRAIGHT, 0.4, HIGH + 1.0),
         [("apron", "stand", shapely.box(-30, 3, 30, 40))],
-        edge=[(-30, 0), (-4, 0), (-4, 3), (4, 3), (4, 0), (30, 0)], ours=True)
+        edge=[(-30, 0), (-4, 0), (-4, 28), (4, 28), (4, 0), (30, 0)], ours=True)
     pit = shapely.union_all([p for p, r in faces if r.role == "object_pad"])
     assert pit.intersection(shapely.box(-30, 0.5, 30, 40)).area < 0.1
 
@@ -539,3 +532,20 @@ def test_a_taxiway_s_edge_beside_a_wall_keeps_its_own_corners_and_no_other_point
     ground = shapely.box(-5, -5, 25, 12).difference(shapely.Polygon(ring)).difference(body)
     got = wb._noded({0: shapely.Polygon(ring), 1: ground}, body, set(), own.boundary, True)
     assert [set(p.exterior.coords) for k, p in got if k == 0] == [set(own.exterior.coords)]
+
+
+@pytest.mark.parametrize("gap, want", [(0.0, 2.16), (0.3, 2.0)])
+def test_a_coping_is_the_top_of_its_wall(gap, want):
+    """KBIL 45.803677,-108.540953: slabs 0.16 m thick on the walls, 5 cm over each side."""
+    from auto_patch_v2.airport.authored_ground import _coped
+    body, slab = (_sides(w, a, h) for w, a, h in ((0.17, 0.0, 2.0), (0.22, 2.0 + gap, 2.16 + gap)))
+    assert _coped(body, slab)[..., 1].max() == pytest.approx(want)
+
+
+def _sides(w, low, high):
+    """The two long sides of a slab 20 m long, height as the second axis."""
+    out = []
+    for z in (-w, w):
+        a, b, c, d = (-10, low, z), (10, low, z), (10, high, z), (-10, high, z)
+        out += [(a, b, c), (a, c, d)]
+    return np.array(out, float)

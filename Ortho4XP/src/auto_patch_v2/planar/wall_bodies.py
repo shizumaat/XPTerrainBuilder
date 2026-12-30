@@ -1219,7 +1219,7 @@ def _shared(faces, sides: _Sides, near: _t.Iterable[int], body) -> list[tuple]:
 def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plain: int
              ) -> dict[int, int]:
     """``{piece: the key of what it becomes}``: low ground that walls, ramps or high ground cut
-    off from the rest of its plan, and that no street and no floor of a model leads to, is the
+    off from the rest of its plan, that the author did not draw and that no street and no floor of a model leads to, is the
     level around it (KPHX 33.436031,-112.007249: the yard's floor ran on under a ramp and came
     out as a notch 4 m deep between ramp and wall).  It never becomes aircraft pavement (KPHX
     33.436319,-111.994389: an apron came to the author's pad there, a contact that moved the
@@ -1264,6 +1264,10 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
     area = np.bincount(part, [p.area for p, _r in every])
     # (road level is drawn by us round what stands there: all of a structure's is one plan)
     ours = [s is not None and s.ours and not s.pad for s in plan]
+    # (what he drew keeps his height, but for a sliver beside a wall.  MEASURED KMRY
+    # 36.582273,-121.832921: his terraces between the walls of a tunnel's mouth, 3000 m2, came
+    # 25 m up to the plateau behind them, and the road below with them)
+    his = [s is not None and not s.ours and not t for s, t in zip(plan, slot, strict=True)]
     name = [s and (("ours", s.structure) if o else s.ref)
             for s, o in zip(plan, ours, strict=True)]
     most: dict[_t.Any, float] = collections.defaultdict(float)
@@ -1275,7 +1279,7 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
                         and area[part[i]] < most[name[i]] - 1e-6]):
         mine = set(np.flatnonzero(part == c).tolist())
         if max(mine) >= len(got) or not all(ours[i] for i in mine) and any(
-                floor[i] or plan[i] is None and every[i][1].role in ROAD_ROLES for i in mine):
+                floor[i] or his[i] or plan[i] is None and every[i][1].role in ROAD_ROLES for i in mine):
             continue
         round_: dict[int, float] = collections.defaultdict(float)
         alone = -1 if all(slot[i] for i in mine) else None

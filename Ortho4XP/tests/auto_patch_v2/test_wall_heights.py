@@ -51,6 +51,21 @@ def test_open_ground_behind_is_level_to_the_wall_and_never_over_its_top():
         assert behind and np.allclose(behind, min(top, HIGH), atol=0.02)
 
 
+def test_open_ground_behind_a_wall_covers_no_road_the_pack_draws(monkeypatch):
+    """KPHX 33.434871,-112.002132: his road 1.4 m behind the wall, our ground 2.1 m over it."""
+    road = HIGH - 2.0
+    monkeypatch.setattr(wh, "undersides", lambda _limits, xy, _near: np.full(len(xy), road))
+    walls, faces, _report = case(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0))
+    pm = planar(walls, faces)
+    pm.authored_ground = types.SimpleNamespace(limits=lambda: ("a road",))
+    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(dem=Dem(shapely.Polygon(
+        [*STRAIGHT, (30.0, -40.0), (-30.0, -40.0)])), authored_ground=None))
+    at = {pm.vertices[r.v].xy: r.z for r in got if isinstance(r, Pin)}
+    far = [z for (_x, y), z in at.items() if y > 0.8]
+    assert far and max(far) < road
+    assert max(z for (_x, y), z in at.items() if 0.1 < y < 0.3) == pytest.approx(HIGH, abs=0.02)
+
+
 def test_open_ground_slopes_down_before_the_walls_end():
     """4B: low where the wall stops, whole twice the drop before it."""
     pins, _c, _pm = rows(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0))

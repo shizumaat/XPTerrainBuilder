@@ -66,7 +66,7 @@ HAIR_M = 0.01
 #: two points of the map this near are doubles
 SAME_M = 1e-3
 #: how far a wall whose face goes on is one wall where the levels on its two sides cross
-CROSS_M = 12.0
+CROSS_M = 30.0
 #: how far behind a wall that spans a step low ground drawn on is looked for
 REACH_M = 24.0
 #: two levels nearer than this are one, where a plan's own heights are read beside a wall
@@ -505,7 +505,11 @@ def _partings(c: _Columns, levels: _Levels, storey: float, sight: float) -> dict
         step = np.where(np.isfinite(low) & np.isfinite(high), high - low, -np.inf)
         # (it reaches into the higher ground: what stands on that holds none of it)
         ours = np.isin(low_on, pads) & (high_on < 0) | np.isin(high_on, pads) & (low_on < 0)
-        ok = ~(ours & _a_front(c.top, high, step, storey)) & (step >= RIM_M) & (c.foot <= high - RIM_M) & np.isfinite(low_at) & np.isfinite(
+        # (nor does a pier or a front that stands on it, a storey up from there: KPHX
+        # 33.436182,-112.000180, the road behind the wall came 2.5 m down to a row of piers)
+        stands = (high - c.foot < 0.25 * step) & (c.top > high + 0.5 * storey)
+        ok = ~(ours & _a_front(c.top, high, step, storey)) & (step >= RIM_M) & (
+            c.foot <= high - RIM_M) & ~stands & np.isfinite(low_at) & np.isfinite(
             high_at) & ((low_on < 0) | (low_on != high_on))
         cost = np.where(ok, low_at + high_at - 0.3 * np.minimum(step, 3.0), np.inf)
         got = dict(toward=toward, low=low, high=high, read=read_, low_at=low_at, high_at=high_at,
@@ -1176,33 +1180,52 @@ def _on_lines(segs: np.ndarray, edge, held: set, kept) -> list:
 
 
 def _unpinched(net, body, held: set, kept):
-    """``net`` with the short side of every needle of the ground made one point: a corner of
-    a wall 2 to 10 cm from its next, seen edge on from across the face (KPHX
-    33.434742,-112.006595).  A point ``held`` or on a ``kept`` edge does not move."""
+    """``net`` without the needles of the ground its last points leave.  Two points a wall's
+    corner has 2 to 10 cm apart, seen edge on from across the face, are one (KPHX
+    33.434742,-112.006595); any other's middle point goes: off the line it bends, or, a corner,
+    to the far side of the line its neighbours see past it (KPHX 33.434767,-112.004159: 8 mm of
+    a connector before the notch of a pier).  A point ``held`` does not move, and one on a
+    ``kept`` edge by no more than the needle is thin."""
     for _turn in range(3):
         cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(net)))
         cells = cells[~shapely.intersects(body, shapely.point_on_surface(cells))]
-        c = _thin(cells)[1]
-        if not len(c):
+        thin, tris = _thin(cells)
+        if not len(thin):
             break
-        side = np.linalg.norm(c[:, :3] - c[:, 1:], axis=2)
-        k, i = side.argmin(1), np.arange(len(c))
         segs = np.array([q for g in shapely.get_parts(net)
                          for w in (shapely.get_coordinates(g),)
                          for q in np.stack([w[:-1], w[1:]], 1)])
-        at, of, lines = np.unique(segs.reshape(-1, 2), axis=0, return_inverse=True,
-                                  return_counts=True)
+        at, of = np.unique(segs.reshape(-1, 2), axis=0, return_inverse=True)
         pair, ids = of.reshape(-1, 2), {tuple(p): n for n, p in enumerate(at.tolist())}
-        joined = {tuple(sorted(q)) for q in pair.tolist()}
-        stays = shapely.dwithin(kept, shapely.points(at), 1e-4) | np.array(
-            [tuple(p) in held for p in at.tolist()])
-        to = np.arange(len(at))
-        for p, q, d in zip(c[i, k], c[i, k + 1], side[i, k], strict=True):
-            a, b = sorted((ids[tuple(p.tolist())], ids[tuple(q.tolist())]),
-                          key=lambda n: (stays[n], lines[n]))
-            if d < WELD_M and not stays[a] and (min(a, b), max(a, b)) in joined and (
-                    to[a] == a and to[b] == b):
+        beside: dict[int, set] = collections.defaultdict(set)
+        for a, b in pair.tolist():
+            beside[a].add(b)
+            beside[b].add(a)
+        stays = shapely.dwithin(kept, shapely.points(at), 1e-4)
+        fast = np.array([tuple(p) in held for p in at.tolist()])
+        to, done = np.arange(len(at)), set()
+        for h, ring in zip(thin, tris, strict=True):
+            size = np.linalg.norm(np.diff(ring, axis=0), axis=1)
+            n = [ids[tuple(p)] for p in ring[:3].tolist()]
+            if done & set(n):
+                continue
+            done |= set(n)
+            k = int(size.argmin())
+            a, b = sorted((n[k], n[(k + 1) % 3]),
+                          key=lambda m: (fast[m], stays[m], len(beside[m])))
+            if size[k] < WELD_M and b in beside[a] and not (fast[a] or stays[a]):
                 to[a] = b
+                continue
+            k = int(size.argmax())
+            p, q, mid = n[k], n[(k + 1) % 3], n[(k + 2) % 3]
+            if fast[mid]:
+                continue
+            if beside[mid] == {p, q}:
+                to[mid] = p if size[(k + 2) % 3] < size[(k + 1) % 3] else q
+                continue
+            way = (at[q] - at[p]) / size[k]
+            foot = at[p] + ((at[mid] - at[p]) @ way) * way
+            at[mid] = foot + (foot - at[mid]) / h * 3e-5
         pair = to[pair]
         net = shapely.union_all(shapely.linestrings(at[pair[pair[:, 0] != pair[:, 1]]]),
                                 grid_size=1e-5)

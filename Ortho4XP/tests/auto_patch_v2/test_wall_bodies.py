@@ -447,7 +447,37 @@ def test_an_apron_never_comes_past_a_wall_to_the_low_ground():
     assert stand.distance(shapely.union_all([p for p, r in faces if r.role == "object_pad"])) > 0.25
 
 
+@pytest.mark.parametrize("step, cut", [(1.2, False), (5.0, True)])
+def test_a_plan_beside_aircraft_pavement_keeps_its_contact_to_a_storey(monkeypatch, step, cut):
+    """KMRY 36.588797,-121.840810: a wall 3 m inside a pad along a taxiway cut a notch in it."""
+    monkeypatch.setitem(globals(), "HIGH", LOW + step)
+    t = np.array(solid(STRAIGHT, 0.4, LOW + step), float)
+    floor = shapely.box(-30, -40, 30, 3)
+    shape = Shape("pad", 0, 0, tuple(floor.exterior.coords)[:-1], (LOW,) * 4, cls="level pad")
+    got = wb.run_past((t, np.zeros(len(t), int)), [wb.Surface("a", 0, floor, shape.triangles(), 0.0)],
+                      Dem(shapely.box(-30, -40, 30, 0)), {}, shapely.Polygon(), shapely.Polygon(), storey_m(LAW),
+                      shapely.box(-30, 3, 30, 40))
+    assert (sum(q.area for _z, q in got) > 100.0) == cut
+
+
 def test_the_build_stops_on_a_point_on_both_sides():
     report = wb.CutReport(shared=[(1.0, 2.0)], folded=1, lost={"stub": 3.0},
                            met=[("stand", "yard", (1.0, 2.0))])
     assert len(wb.faults(report)) == 4
+
+
+def test_a_wall_beside_a_ramp_is_one_where_the_two_levels_cross():
+    """KPHX 33.434832,-112.007430: pavement behind a wall met the ramp in front of it where
+    the ramp comes to the pavement's level, and was pulled down to it."""
+    tris = np.array(solid(STRAIGHT, 0.4, HIGH + 1.0, foot=LOW - 4.0), float)
+    ramp = shapely.box(-30, -10, 30, 0)
+    z = [LOW - 1.0, HIGH + 0.8, HIGH + 0.8, LOW - 1.0]        # (crosses 698 at x = -1.0)
+    shape = Shape("pad", 0, 0, ((-30, -10), (30, -10), (30, 0), (-30, 0)), tuple(z), cls="plan")
+    lot_z = Shape("pad", 0, 0, ((-30, 0), (30, 0), (30, 40), (-30, 40)), (698.0,) * 4, cls="plan")
+    yard = shapely.box(-30, 0, 30, 40)
+    walls = wb.read((tris, np.zeros(len(tris), int)), [
+        wb.Surface("ramp", 0, ramp, shape.triangles(), 0.0),
+        wb.Surface("yard", 0, yard, lot_z.triangles(), 0.0)], shapely.Polygon(), shapely.Polygon(),
+        shapely.Polygon(), Dem(ramp), {}, LAW, SIGHT)
+    x = np.sort(walls.front[:, 0])
+    assert walls.drawn.all() and np.diff(x).max() < 1.0 and x[0] < -28 and x[-1] > 28

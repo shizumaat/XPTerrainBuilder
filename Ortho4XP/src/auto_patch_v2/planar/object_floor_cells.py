@@ -69,6 +69,7 @@ from .deck_carve import end_walls
 from .floor_decks import floor_decks
 from .structure_approach import approach
 from .wall_bodies import (
+    AIRCRAFT,
     SAME_LEVEL_M,
     Surface,
     WallBodies,
@@ -232,7 +233,8 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     crossings = _crossings(airport, g, law)
     plans = _up_to_walls(airport, g, faces, plans, unary_union(
         [_meeting(g), decks, *(s.polygon for s in g.of("deck"))]), crossings, lies, notes, to_ll,
-        storey_m(law))
+        storey_m(law), unary_union([p for p, c in zip(polys, cells, strict=True)
+                                    if c.role in AIRCRAFT]))
     plans, through = _roads_through(airport, plans, lies, law, band, notes, to_ll)
     own = unary_union([q for _s, _k, q in plans])
     # (nothing of ours is under his bridges, and the pavement on a deck he states is its)
@@ -349,11 +351,11 @@ def _meeting(g):
 
 
 def _up_to_walls(airport, g, faces, plans, spared, roads, lies, notes: list[str], to_ll,
-                 storey: float) -> list[tuple]:
+                 storey: float, air) -> list[tuple]:
     """``plans`` without what is drawn on behind the wall that holds the step up from them
     (``wall_bodies.run_past``)."""
     past = run_past(faces, _surfaces(g, plans, (), (), lies), by_walls(airport).dem, lies,
-                    spared, roads, storey)
+                    spared, roads, storey, air)
     out: list[tuple] = []
     for s, _k, q in plans:
         near = []

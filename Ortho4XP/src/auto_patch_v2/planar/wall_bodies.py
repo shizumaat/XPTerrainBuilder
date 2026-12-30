@@ -38,8 +38,8 @@ from ..law.tables import storey_m
 from ..model.planar import ROAD_ROLES
 from ..model.structures import WALL_BODY_REF, WALL_GROUND_REF
 
-__all__ = ["CutReport", "Surface", "WallBodies", "WallCutError", "cut", "faults", "read",
-           "run_past", "stated_faces"]
+__all__ = ["AIRCRAFT", "CutReport", "Surface", "WallBodies", "WallCutError", "cut", "faults",
+           "read", "run_past", "stated_faces"]
 
 #: the columns of a face stand on one lattice of this step, so stacked courses meet
 STATION_M = 0.5
@@ -55,6 +55,8 @@ ONE_WALL_M, THICK_M = 1.0, 2.6
 SHEET_FROM_M, SHEET_M = 0.05, 0.5
 #: how far past a wall a plan may be drawn at the other side's level, and still be cut at it
 PAST_M = 3.0
+#: how far a wall whose face goes on is one wall where the levels on its two sides cross
+CROSS_M = 12.0
 #: how far behind a wall that spans a step low ground drawn on is looked for
 REACH_M = 24.0
 #: two levels nearer than this are one, where a plan's own heights are read beside a wall
@@ -79,7 +81,7 @@ _KEEPS = ("runway", "runway_crossing", "primary_parallel", "secondary_parallel",
           "junction", "cross_connector")
 _FIXED = _KEEPS[:5]
 #: what no wall gives a height to, nor a contact with a plan of the author's
-_AIRCRAFT = (*_KEEPS, "apron")
+AIRCRAFT = (*_KEEPS, "apron")
 #: a cell with no floor of its own that stands at the bottom of a cut
 _CUT_ROLES = ("tunnel_trench", "tunnel_ramp")
 _WALL_ROLE, _OPEN_ROLE = "retaining_wall", "groundside_pavement"
@@ -580,16 +582,20 @@ def _edges(levels: _Levels) -> _t.Iterator[tuple]:
 
 
 def run_past(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], dem,
-             lies: _t.Mapping[int, float], spared, roads, storey: float) -> list[tuple[float, _t.Any]]:
+             lies: _t.Mapping[int, float], spared, roads, storey: float, air=shapely.Polygon()
+             ) -> list[tuple[float, _t.Any]]:
     """``[(level, ground)]``: where low ground is drawn on behind the wall that holds the step
     up from it.  One step has one wall, the one whose body spans it: its foot at the low
     ground or under it, its top near the high ground or over it.  Where the low ground ends
     and no wall spans the step, the next one down the step does that stands within twice its
     height, and its low ground ends there: a parapet or a building's front on the higher
     ground holds none of it (MEASURED KPHX 33.436113,-112.002757: a floor drawn 4.5 m on
-    under the street behind its wall, the street 5.9 m down).  Not in ``spared``, and a floor of his not
-    where one of the ``roads`` runs on; ours, at the level of the roads, ends at a closed wall
-    whatever is mapped through it, up to three times its height behind it (MEASURED KPHX
+    under the street behind its wall, the street 5.9 m down).  Not in ``spared``, nor
+    under a storey beside aircraft pavement (``air``), which comes to its level (MEASURED KMRY
+    36.588797,-121.840810: a notch of 3 m2 in a pad along a taxiway took the pad's contact
+    there, and the pavement round it moved by 0.6 m), and a floor of his not where one of the
+    ``roads`` runs on.  Ours, at the level of the roads, ends at a closed wall whatever is
+    mapped through it, up to three times its height behind it (MEASURED KPHX
     33.436148,-111.999673: road level ran on 11 to 21 m behind Terminal 4's back wall, to the
     apron 5.8 m up)."""
     levels, c = _Levels(surfaces, dem), _lifted(faces, lies)
@@ -597,14 +603,15 @@ def run_past(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface
         return []
     tree = cKDTree(c.at)
     kept = shapely.union_all([spared, roads])
-    shapely.prepare([spared, kept])
+    shapely.prepare([spared, kept, air])
     got: dict[float, list] = collections.defaultdict(list)
     for s, at, out, here in _edges(levels):
         z, on = levels.at(at + 0.3 * out)
         z = np.where(on < 0, levels.survey(at + SMEAR_M * out), z)
         below = s.ours and not s.pad
         for k in np.flatnonzero((z - here >= RIM_M) & ~s.road & ~shapely.contains_xy(
-                spared if below else kept, at - out)):
+                spared if below else kept, at - out) & ~(
+                (z - here < storey) & shapely.contains_xy(air, at + 0.5 * out))):
             p, u, low, high = at[k], out[k], here[k], z[k]
             js = np.asarray(tree.query_ball_point(p, REACH_M), dtype=int)
             turn = c.normal[js] @ u
@@ -738,6 +745,53 @@ def _joined(b: WallBodies) -> WallBodies:
                        wall=np.unique(wall[good], return_inverse=True)[1])
 
 
+def _goes_on(b: WallBodies, c: _Columns) -> "WallBodies | None":
+    """The stations between two ends of walls on one line, where the model's face goes on
+    from one to the other: beside a ramp the two levels cross there, and a wall parts its two
+    sides there too (no point is on both sides of a wall, owner 2026-12-30).  MEASURED KPHX
+    33.434832,-112.007430: a taxiway junction met the ramp behind the wall over 4.5 m and came
+    down 0.8 m to it."""
+    mid, along = (b.front + b.back) / 2.0, np.c_[-b.toward[:, 1], b.toward[:, 0]]
+    tree, faces, new = cKDTree(mid), cKDTree(c.at), []
+    beyond = np.zeros((len(b), 2), bool)        # (another station within 1.5 m each way)
+    for k, near in enumerate(tree.query_ball_point(mid, 1.5)):
+        t = (mid[near] - mid[k]) @ along[k]
+        beyond[k] = (t > 0.2).any(), (t < -0.2).any()
+    for k, w in np.argwhere(~beyond):
+        if not b.drawn[k]:
+            continue
+        way = along[k] * (1.0 if w == 0 else -1.0)
+        js = np.array(tree.query_ball_point(mid[k], CROSS_M), int)
+        d = mid[js] - mid[k]
+        t = d @ way
+        ok = (t > 0.6) & (np.abs(d @ b.toward[k]) < 0.5) & b.drawn[js] & (
+            np.abs(b.toward[js] @ b.toward[k]) > 0.98)
+        if not ok.any():
+            continue
+        j, far = js[ok][t[ok].argmin()], t[ok].min()
+        n = max(int(np.ceil(far / STATION_M)), 2)
+        share = np.arange(1, n + 1)[:, None] / n
+        at = mid[k] + share * (mid[j] - mid[k])
+        same = b.toward[j] @ b.toward[k] > 0.0
+        side = np.array([b.low[j], b.high[j]] if same else [b.high[j], b.low[j]])
+        level = np.sort([b.low[k], b.high[k]] + share * (side - [b.low[k], b.high[k]]), axis=1)
+        stands = [any(abs((c.at[i] - p) @ way) < 0.36 and abs(c.normal[i] @ b.toward[k]) > 0.94
+                      and c.foot[i] <= z[0] + FOOT_M and c.top[i] >= z[1] - TOP_M
+                      for i in faces.query_ball_point(p, 0.5 * THICK_M))
+                  for p, z in zip(at, level, strict=True)]
+        if np.mean(stands) < 0.9:
+            continue
+        half = 0.5 * (b.thick[k] + share[:, 0] * (b.thick[j] - b.thick[k]))[:, None]
+        got = b.take(np.full(n, k))
+        new.append(_dc.replace(got, front=at - half * b.toward[k], back=at + half * b.toward[k],
+                               low=level[:, 0], high=level[:, 1]))
+    if not new:
+        return None
+    return _dc.replace(b, pairs=np.zeros((0, 2), int), **{
+        f.name: np.concatenate([getattr(q, f.name) for q in (b, *new)])
+        for f in _dc.fields(b) if f.name != "pairs"})
+
+
 def stated_faces(walls: _t.Iterable) -> tuple[np.ndarray, np.ndarray]:
     """``(triangles, structures)`` of the walls the author's file states (``Shape``: a line,
     its top and its foot), as the faces of a model that looks at their low side."""
@@ -781,6 +835,8 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], b
         return None
     b = _joined(WallBodies(*(np.concatenate([getattr(m, f.name) for m in made])
                              for f in _dc.fields(WallBodies))))
+    more = _goes_on(b, c) if len(b) and len(c.at) else None
+    b = b if more is None else _joined(more)
     return b if len(b) else None
 
 
@@ -867,7 +923,7 @@ def _owners(walls: WallBodies, sides: _Sides, runs, back: bool, body: int
             xy = face[k] + (a + min(4.0, 0.8 * (b - a))) * way[k]
             if role != _WALL_ROLE and sides.low(i, xy) != back:
                 # (aircraft pavement comes to the wall beside it, never past another one)
-                past = role in _FIXED or role in _AIRCRAFT and a > PAST_M
+                past = role in _FIXED or role in AIRCRAFT and a > PAST_M
                 own[k], free = -1 if past else i, max(free, a)
                 break
             if i == body or role in _KEEPS or b > PAST_M:
@@ -917,9 +973,9 @@ def _carried(walls: WallBodies, sides: _Sides, tree, polys, body: int, sight: fl
 def _contacts(faces, polys, surfaces: _t.Mapping[str, Surface]) -> dict[tuple[int, int], _t.Any]:
     """``{(aircraft pavement, a face of a plan of the author's): where they touch}``, the
     faces as ``polys`` has them."""
-    air = [i for i, (_p, r) in enumerate(faces) if r.role in _AIRCRAFT]
+    air = [i for i, (_p, r) in enumerate(faces) if r.role in AIRCRAFT]
     his = [i for i, (_p, r) in enumerate(faces)
-           if r.role not in _AIRCRAFT and r.ref.split("#")[0] in surfaces]
+           if r.role not in AIRCRAFT and r.ref.split("#")[0] in surfaces]
     polys = np.array(polys, object)
     # (before they are cut on one set of points two edges on one line miss by the digits)
     wide = shapely.buffer(polys[his], 1e-3, join_style="mitre")
@@ -1181,7 +1237,7 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
         for (i, j), size in met.items():
             if (i in mine) != (j in mine):
                 k = j if i in mine else i
-                if every[k][1].role in _AIRCRAFT:
+                if every[k][1].role in AIRCRAFT:
                     alone = plain
                 elif k < len(got) and got[k][0] >= 0:
                     round_[got[k][0]] += size

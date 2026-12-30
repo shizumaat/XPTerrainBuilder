@@ -514,7 +514,8 @@ def relayout_tile(tile_dir: str, out_dir: str, lat: int, lon: int,
     return counts
 
 
-_TER_REF = re.compile(r"^\s*\S*TEX\S*\s+(\S+)", re.M)
+#: A texture line's file; ``NORMAL_TEX`` puts its scale before the name.
+_TER_REF = re.compile(r"^\s*\S*TEX\S*\s+(?:[\d.]+\s+)?(\S+)", re.M)
 
 
 def _ter_textures(text: str, tile: str) -> "set[str]":

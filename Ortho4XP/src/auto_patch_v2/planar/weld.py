@@ -118,8 +118,11 @@ def weld_cells(cells: tuple[Cell, ...], law: Law,
     out = list(cells)
     for i in order:
         p = polys[i]
-        near = [order[int(j)] for j in tree.query(p.buffer(2.0 * tol),
-                                                  predicate="intersects")]
+        # in the cells' own order: the index gives them in one that hangs on how many cells
+        # there are, and the union below on their order (MEASURED KMRY 36.589512,-121.851145:
+        # 14.5 m2 of a runway were a stub's after a lot was cut 700 m away)
+        near = [order[int(j)] for j in sorted(tree.query(p.buffer(2.0 * tol),
+                                                         predicate="intersects"))]
         refs = [current[j].boundary for j in near
                 if j != i and j in current and cells[j].side == cells[i].side]
         for ref in weld_partners(cells[i], law):
@@ -127,12 +130,12 @@ def weld_cells(cells: tuple[Cell, ...], law: Law,
         if not refs:
             current[i] = p
             continue
-        frozen = [others[int(j)] for j in other_tree.query(
-            p.buffer(tol), predicate="intersects")] if other_tree is not None else []
+        frozen = [others[int(j)] for j in sorted(other_tree.query(
+            p.buffer(tol), predicate="intersects"))] if other_tree is not None else []
         ref = unary_union(refs)
         on_ref = [] if node_tree is None else [
-            node_pts[int(j)] for j in node_tree.query(p.buffer(2.0 * tol),
-                                                      predicate="intersects")
+            node_pts[int(j)] for j in sorted(node_tree.query(p.buffer(2.0 * tol),
+                                                             predicate="intersects"))
             if ref.distance(node_pts[int(j)]) <= on_tol]
         q, moved, inserted, passes = _weld_one(
             p, ref, tol, unary_union(frozen) if frozen else None, on_ref, on_tol)

@@ -50,7 +50,7 @@ from ..geom.authored_ground import (
 from ..geom.carve_profile import merged
 from ..geom.deck_end_edge import end_edge
 from ..geom.deck_plan import prolonged
-from ..geom.fixed_overlay import canonical_union
+from ..geom.fixed_overlay import canonical_union, fixed_intersection
 from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..geom.plane_groups import plane_groups
@@ -1576,7 +1576,7 @@ def buildings(ground: Ground, have: _t.Iterable[Building]) -> list[Building]:
 
     def ours(b: Building) -> bool:
         p = shapely.make_valid(shapely.Polygon(b.outer))
-        return 2.0 * p.intersection(plan).area <= p.area
+        return 2.0 * fixed_intersection(p, plan).area <= p.area
     return [b for b in have if ours(b)] + [
         Building(f"authored:{s.structure}.{s.n}", s.pts, (), FREE_PAD, None, None)
         for s in ground.of("pad") if not s.z]

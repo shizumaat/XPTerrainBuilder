@@ -48,7 +48,7 @@ STATION_M = 0.5
 #: nearer than ``RIM_M`` are one
 TALL_M, COURSE_TALL_M, RIM_M = 1.2, 0.5, 0.5
 #: how far over the low ground a wall's foot may stand, wall and ground of two models
-FOOT_M = 0.75
+FOOT_M = 1.0
 #: the ground this near a wall is ground beside it
 NEAR_M = 5.0
 #: how far from a wall the level beside it may end where none is drawn between (KPHX has a yard
@@ -58,10 +58,10 @@ REACH_M, FAR_M = 8.0, 24.0
 APART_AT_M = 1.5
 #: a floor that falls this much is a ramp, and one this near its foot is led to by it
 RAMP_M = 1.0
-#: how far from a face the ground a model draws itself is read
-TREAD_M = 0.6
-#: a wall is no shorter
-SHORT_M = 3.0
+#: how far behind a face the ground a model draws itself is read (``Ground.treads``)
+TREAD_M = 1.2
+#: a wall is no shorter, nor is one with nothing drawn on one side
+SHORT_M, ALONE_M = 3.0, 10.0
 #: faces over one another with no more open between are courses of one
 COURSE_M = 0.3
 #: faces with less open between them are one wall; a wall is at most ``THICK_M`` thick
@@ -460,6 +460,7 @@ class _Grounds(_t.NamedTuple):
     ok: np.ndarray              #: two levels part there
     low: np.ndarray
     high: np.ndarray
+    stands: np.ndarray          #: a wall's foot is no higher: near the low ground, not the high
     slope: np.ndarray           #: ``high``, brought to the face down the slope behind it
     since: np.ndarray           #: how far in front of the face the high ground is drawn
     begins: np.ndarray          #: where it begins behind it
@@ -619,8 +620,7 @@ class _Levels:
         high[k] = self._to_face(at[k], way[k], over[k], high[k])
         slope, k = high.copy(), np.flatnonzero(both & surveyed[1])
         slope[k] = self._to_face(at[k], way[k], over[k], high[k])
-        for level, off, on in ((low, -TREAD_M, surveyed[0]), (high, TREAD_M, surveyed[1])):
-            self._drawn_by_a_model(level, at + off * way, on)
+        self._drawn_by_a_model(high, at + TREAD_M * way, surveyed[1])
 
         ok = np.isfinite(low) & (begins < FAR_M) & (
             high - low >= np.where(alone, SAME_LEVEL_M, RIM_M))
@@ -630,15 +630,17 @@ class _Levels:
                               for f in (0.3, 0.45, 0.6, 0.75, 0.9)], axis=0)
         roof = np.where(np.r_[~self.low, False][thing[b]] & (high - low < self.storey),
                         high + self.storey, np.inf)
-        mine = np.r_[~self.inferred[:self.stated], np.zeros(len(self.polys) + 1 - self.stated, bool)]
-        return _Grounds(ok, low, high, slope, since, begins, past, under, seen, alone, roof,
-                        mine[thing[a]] & (np.abs(np.r_[x[:, 1], np.inf][a]) <= APART_AT_M))
+        his = (a >= 0) & (thing[a] < self.stated) & ~np.r_[self.inferred, True][thing[a]] & (
+            np.abs(np.r_[x[:, 1], np.inf][a]) <= APART_AT_M)
+        return _Grounds(ok, low, high, low + np.minimum(FOOT_M, 0.5 * (high - low)), slope,
+                        since, begins, past, under, seen, alone, roof, his)
 
     def _drawn_by_a_model(self, level: np.ndarray, xy: np.ndarray, on: np.ndarray) -> None:
-        """Takes the surveyed ``level`` away where a model draws the ground at another."""
+        """Takes the surveyed ``level`` away where a model draws the ground at another (its
+        treads are a metre apart along a face)."""
         if self.treads is None:
             return
-        d, k = self.treads[0].query(xy, distance_upper_bound=TREAD_M + 0.1)
+        d, k = self.treads[0].query(xy, distance_upper_bound=0.6)
         k = np.where(np.isfinite(d), k, 0)
         level[on & np.isfinite(d) & (np.abs(self.treads[1][k] - level) >= SAME_LEVEL_M)] = np.nan
 
@@ -666,38 +668,48 @@ def _first(line: np.ndarray, n: int, key: np.ndarray, ok: np.ndarray) -> np.ndar
 
 
 def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds, q: int
-          ) -> tuple[float, float] | None:
-    """``(how thick, its top)`` of the one solid that parts the two grounds at the face
-    ``col``, of the columns ``near`` it: it stands on the low ground, its faces no further
-    apart than :data:`ONE_WALL_M` of open, its courses on one another, and it holds at least
-    half of the step (KPHX 33.436200,-112.000876: its top is under a deck).  None: another wall
-    stands between it and the high ground, or low ground runs on behind it."""
+          ) -> tuple[float, float, float] | None:
+    """``(how thick, its top, the ground behind)`` of the one solid that parts the two grounds
+    at the face ``col``, of the columns ``near`` it: it stands on the low ground, its faces no
+    further apart than :data:`ONE_WALL_M` of open, its courses on one another, and it holds at
+    least half of the step (KPHX 33.436200,-112.000876: its top is under a deck).  Where another
+    wall stands behind it and nobody drew the ground between, that is a shelf at its top (3B,
+    2026-12-29).  None: that ground is low ground, or low ground runs on behind it."""
     low, high, begins = g.low[q], g.high[q], g.begins[q]
     d = c.at[near] - c.at[col]
     x, turn = d @ way, c.normal[near] @ way
     line = (np.abs(d @ np.array([-way[1], way[0]])) < 0.3) & (np.abs(turn) > 0.9)
     near, x, turn = near[line], x[line], turn[line]
-    stands = (c.foot[near] <= low + FOOT_M) & (c.top[near] >= low + RIM_M)
-    fronts, backs = np.sort(x[stands & (turn > 0)]), np.sort(x[stands & (turn < 0)])
+    stands = (c.foot[near] <= g.stands[q]) & (c.top[near] >= low + RIM_M)
+    front, shut = stands & (turn > 0), stands & (turn < 0)
+    fronts, backs = np.sort(x[front]), np.sort(x[shut])
+
+    def closed(at):
+        """Where the wall whose front stands ``at`` is closed, whatever faces are within it."""
+        top = c.top[near[front & (np.abs(x - at) <= 0.02)]].max()
+        end = x[shut & (x >= at) & (np.abs(c.top[near] - top) < 0.1)].min(initial=np.inf)
+        return end if end - at < THICK_M else at
 
     def one(a, b):
-        shut = backs[(backs >= a - 0.02) & (backs <= b + 0.02)]
-        return b - (shut.max() if len(shut) else a) < ONE_WALL_M
+        between = backs[(backs >= a - 0.02) & (backs <= b + 0.02)]
+        return b - max(closed(a), between.max(initial=a)) < ONE_WALL_M
 
-    back, holds = 0.0, low + 0.75 * (high - low)
     before = fronts[fronts < -0.02]
     if len(before) and one(before.max(), 0.0):
         return None                             # (the face before it is this wall's front)
+    back, holds, shelf = 0.0, low + 0.75 * (high - low), False
     if c.normal[col] @ way > 0:
         for f in fronts[(fronts > 0.02) & (fronts <= begins + 0.3)]:
             if not one(back, f):
-                if not np.isfinite(g.seen[q]) or g.seen[q] < holds:
+                shelf = g.past[q] <= max(back, closed(back)) + SLIVER_M
+                if not shelf and not holds <= g.seen[q] < np.inf:
                     return None
-                break                           # (the survey stands high between the two)
+                break                           # (else the survey stands high between the two)
             back = f
-        shut = backs[backs >= back - 0.02]
-        if len(shut) and shut.min() <= min(begins + APART_AT_M, BLOCK_M):
-            back = shut.min()
+        back = max(back, closed(back))
+        if len(ends := backs[backs >= back - 0.02]) and ends.min() <= min(
+                begins + APART_AT_M, BLOCK_M):
+            back = ends.min()
     own = near[stands & (x >= -0.02) & (x <= back + 0.02)]
     foot, top = c.foot[own].min(), c.top[own].max()
     over = near[(x >= -0.3) & (x <= back + 0.3)]
@@ -709,7 +721,9 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
             or g.under[q] > back + APART_AT_M
             or g.past[q] > back + SMEAR_M and g.seen[q] < holds):
         return None
-    return back, top
+    if top < high:                              # (never over the top where nothing is drawn: 1B)
+        high = min(g.slope[q], top) if shelf or g.alone[q] else g.slope[q]
+    return back, top, high
 
 
 def _joined(b: WallBodies) -> WallBodies:
@@ -774,15 +788,15 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
     for way, seen in ((normal, met), (-normal, levels.turned(met))):
         g = levels.beside(at, way, back, seen)
         # (the face that looks at the low ground; and the back of a sheet his ground ends at)
-        k = np.flatnonzero(g.ok[of] & (c.foot <= g.low[of] + FOOT_M) & (
+        k = np.flatnonzero(g.ok[of] & (c.foot <= g.stands[of]) & (
             c.top >= g.low[of] + RIM_M) & (
             (np.einsum("ij,ij->i", c.normal, way[of]) > 0) | g.his[of]))
         reach = np.minimum(g.begins[of[k]], FAR_M) + PAST_M
         for col, near in zip(k, tree.query_ball_point(c.at[k], reach), strict=True):
             q = of[col]
             if got := _body(c, np.asarray(near), col, way[q], g, q):
-                thick, top = got
-                rows.append((col, *way[q], g.low[q], g.high[q] if top >= g.high[q] else g.slope[q],
+                thick, top, high = got
+                rows.append((col, *way[q], g.low[q], high,
                              thick if thick >= SHEET_FROM_M else SHEET_M, top, g.since[q],
                              g.past[q], g.alone[q]))
     if not rows:
@@ -795,8 +809,11 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
         front, front + thick[:, None] * toward, toward, low, high, c.foot[k], top, c.group[k],
         _lies_at(c.group[k], lies), np.zeros((0, 2), int), none.astype(int), none, since,
         np.maximum(past - thick, 0.0), alone > 0))
-    if (air := levels.both_air(b)).any():
-        b = _joined(b.take(np.flatnonzero(~air)))
+    # (with nothing drawn on one side a short face is no wall, its two end slopes would take
+    # the ground between them down: KPHX 33.431605,-112.037542)
+    gone = levels.both_air(b) | b.alone & (STATION_M * np.bincount(b.wall)[b.wall] < ALONE_M)
+    if gone.any():
+        b = _joined(b.take(np.flatnonzero(~gone)))
     return _dc.replace(b, beyond=np.asarray(dem.z_many(
         *(b.back + b.smear()[:, None] * b.toward).T), float)) if len(b) else None
 

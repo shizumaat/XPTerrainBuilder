@@ -919,7 +919,7 @@ def _walls_stood(pm: PlanarMap, g, z, dem, at_zero) -> dict[int, list[float]]:
                     and shapely.Point(q.xy).distance(w.pieces[0]) <= q.size)
         up = []
         if walls is not None:
-            k = np.flatnonzero(walls.drawn & (walls.group == q.group)
+            k = np.flatnonzero((walls.group == q.group)
                                & shapely.dwithin(back, wall.pieces[0], _BEHIND_M))
             up = _ours(pm, z, walls.back[k] + _BEHIND_M * walls.toward[k], dem) if len(k) else []
         up = [u for u in up if math.isfinite(u)]

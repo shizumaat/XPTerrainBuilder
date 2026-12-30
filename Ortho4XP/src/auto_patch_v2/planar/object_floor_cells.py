@@ -227,7 +227,6 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
         plans += [(s, k, q) for k, q in enumerate(parts)]
         of[i] = parts
     faces = _wall_faces(g)
-    crossings = _crossings(airport, g, law)
     plans, through = _roads_through(airport, plans, lies, law, band, notes, to_ll)
     own = unary_union([q for _s, _k, q in plans])
     # (nothing of ours is under his bridges, and the pavement on a deck he states is its)
@@ -236,9 +235,9 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     below = _under_roads(airport, g, unary_union([own, decks]), (cells, polys, runway), law, band,
                          notes, to_ll)
     surfaces = _surfaces(g, plans, through, below[0], lies)
-    walls = _walls(airport, faces, crossings, surfaces, [(p, c.role) for p, c in zip(polys, cells, strict=True)
-                                          if not is_rigid_role(law, c.role)], his, decks, lies,
-                   law, notes, to_ll)
+    walls = _walls(airport, faces, surfaces, [(p, c.role) for p, c in zip(polys, cells, strict=True)
+                                              if not is_rigid_role(law, c.role)],
+                   his, lies, law, notes)
     shared = unary_union([s.line.buffer(_SAME_M, cap_style="flat") for s in g.of("contact")])
     ways = [(p if deriving() else p.difference(decks), c)
             for p, c in zip(polys, cells, strict=True)
@@ -330,45 +329,17 @@ def _wall_faces(g) -> tuple[np.ndarray, np.ndarray]:
         np.concatenate(q) for q in zip(models, stated, strict=True))
 
 
-def _crossings(airport, g, law):
-    """Where a mapped road on the ground runs, or two levels meet (:func:`_meeting`)."""
-    return unary_union([_meeting(g), *(
-        ln.buffer(half, cap_style="flat") for ln, half in low_roads(airport.osm_ways, law))])
-
-
-def _meeting(g):
-    """Where a bridge comes down, or he has two levels meet."""
-    return unary_union([
-        *(e.line.buffer(2.0 * _SAME_M) for e in g.bridge_ends),
-        *(c.line.buffer(2.0 * _SAME_M) for c in g.of("contact"))])
-
-
-def _walls(airport, faces, crossings, surfaces, cells, his, decks, lies, law, notes: list[str],
-           to_ll) -> "Walls | None":
+def _walls(airport, faces, surfaces, cells, his, lies, law, notes: list[str]) -> "Walls | None":
     """The walls that part the ``surfaces`` from each other and from our ``cells``
-    (``(polygon, role)``); those no model stands at are named one by one."""
-    drawn = unary_union([s.polygon for s in surfaces])
+    (``(polygon, role)``)."""
     ours = [(q, role) for p, role in cells for q in (
         polygon_parts_with_area(p.difference(his), _LEAST_M2) if p.intersects(his) else (p,))]
-    bodies = read(faces, surfaces, ours, crossings, by_walls(airport).dem, lies, law, unary_union(
-        [p.intersection(drawn) for p, role in cells if role_side(law, role) == "airside"]
-        ).difference(decks),        # (KPHX 33.434689,-112.006151: his road under a taxiway's bridge)
-        airport.authored_ground.treads, unary_union([his, *(p for p, _role in cells), *(
-            s.polygon for s in airport.authored_ground.limits())]))
+    bodies = read(faces, surfaces, ours, by_walls(airport).dem, lies, law,
+                  airport.authored_ground.treads)
     if bodies is None:
         return None
     long = bodies.lengths()
-    drawn = {int(w): bool(d) for w, d in zip(bodies.wall, bodies.drawn, strict=True)}
-    notes.append(f"walls: {sum(drawn.values())} of the models, "
-                 f"{sum(m for w, m in long.items() if drawn[w]):.0f} m; "
-                 f"{len(drawn) - sum(drawn.values())} steps no model stands at, "
-                 f"{sum(m for w, m in long.items() if not drawn[w]):.0f} m")
-    for w, m in sorted(long.items(), key=lambda t: -t[1]):
-        if not drawn[w]:
-            at = bodies.wall == w
-            mid = np.flatnonzero(at)[at.sum() // 2]
-            notes.append(f"step_without_wall: {m:.1f} m at {_ll(to_ll, shapely.Point(bodies.front[mid]))}"
-                         f", {bodies.low[mid]:.2f} to {bodies.high[mid]:.2f} m")
+    notes.append(f"walls: {len(long)} of the models, {sum(long.values()):.0f} m")
     return Walls(bodies, surfaces)
 
 

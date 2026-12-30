@@ -80,7 +80,7 @@ def case(line, tris, behind=(), edge=None, pit_to=-40.0, pad_=False,
     t = np.array(tris, float)
     dem = Dem(pit)
     walls = wb.read((t, np.zeros(len(t), int)), [ground], [
-        (q.difference(low), role) for role, _ref, q in behind], NOTHING, dem, {}, LAW)
+        (q.difference(low), role) for role, _ref, q in behind], dem, {}, LAW)
     if walls is None:
         return None, [], wb.CutReport()
     faces = [(low, region("object_pad", "object_floor:ag0.0", low))]
@@ -121,7 +121,7 @@ def test_both_sides_stand_exactly_at_the_wall(line, thick):
     assert not report.off_face
     assert reaches(faces, "object_floor", line) > 0.99
     assert reaches(faces, "lot", offset(line, thick or wb.SHEET_M)) > 0.99
-    assert walls.drawn.all() and len(walls.lengths()) == 1
+    assert len(walls.lengths()) == 1
     inner = np.abs(walls.front[:, 0]) < 22.0       # (no lot lies past the ends of a slanted one)
     assert np.allclose(walls.low, LOW) and np.allclose(walls.high[inner], HIGH, atol=0.05)
 
@@ -156,7 +156,7 @@ def test_one_step_has_one_wall_the_one_that_spans_it(by, more):
     assert not wb.faults(report)
     x0, _y, x1, top = low.bounds
     assert top == pytest.approx(0.0, abs=0.01)
-    assert np.allclose(walls.front[:, 1], 0.0, atol=1e-6) and walls.drawn.all()
+    assert np.allclose(walls.front[:, 1], 0.0, atol=1e-6)
     street = shapely.union_all([p for p, r in out if r.role == "groundside_pavement"])
     assert street.bounds[1] == pytest.approx(0.6, abs=0.01)
 
@@ -194,7 +194,7 @@ def two_walls(gap, out_to, ours):
     t = np.array(tris, float)
     lot_ = shapely.box(-30, gap + out_to, 30, 40)
     walls = wb.read((t, np.zeros(len(t), int)), [ground, high], [(lot_, "groundside_pavement")],
-                    NOTHING, dem, {}, LAW)
+                    dem, {}, LAW)
     faces = [(pit, region("object_pad", ref, pit)),
              (strip, region("object_pad", ref + "#1", strip)),
              (ramp, region("service_road", "object_floor:ag0.1", ramp)),
@@ -317,12 +317,12 @@ def test_a_ramp_between_two_walls_of_a_yard_keeps_its_own_ground(floor):
     lots = [shapely.box(-30, 6, 30, 40), shapely.box(-30, -40, 30, 0)]
     dem = Dem(line)
     walls = wb.read((tris, np.zeros(len(tris), int)), [ramp], [
-        (q, "groundside_pavement") for q in lots], NOTHING, dem, {}, LAW)
+        (q, "groundside_pavement") for q in lots], dem, {}, LAW)
     faces = [(line, region("object_pad", ramp.ref, line)),
              *((q, region("groundside_pavement", "lot", q)) for q in lots)]
     out, report = wb.cut(faces, walls, [ramp], dem, region)
     assert report.shared == [] and wb.faults(report) == []
-    assert walls.drawn.all() and np.median(walls.low) == pytest.approx(floor)
+    assert np.median(walls.low) == pytest.approx(floor)
     body = shapely.union_all([p for p, r in out if r.ref == WALL_BODY_REF])
     assert body.intersection(shapely.box(-28, -1, 28, 1)).area > 15.0
     assert body.intersection(shapely.box(-28, 5, 28, 7)).area > 15.0
@@ -423,19 +423,6 @@ def test_pavement_that_keeps_all_of_it_loses_nothing():
         stub[2].area, abs=0.01)
 
 
-def test_a_step_between_two_plans_of_his_is_a_sheet_and_is_counted():
-    """R7; and none under aircraft pavement (KPHX 33.436270,-111.998416: pits in an apron)."""
-    far = np.array(upright([(-30, 300), (30, 300)], LOW, HIGH, True), float)
-    at = [wb.Surface(str(n), 0, shapely.box(-30, y, 30, y + 40), np.array(
-        [[(-99, -99, z), (99, -99, z), (0, 199, z)]]), 0.0) for n, (y, z) in enumerate(
-            ((-40, LOW), (0, HIGH)))]
-    apron = [(shapely.box(-60, 40, 60, 80), "apron")]
-    for over, some in ((NOTHING, True), (shapely.box(-60, -60, 60, 60), False)):
-        walls = wb.read((far, np.zeros(len(far), int)), at, apron, NOTHING,
-                        Dem(shapely.box(-30, -40, 30, 0)), {}, LAW, over)
-        assert (walls is not None) == some and (not some or not walls.drawn.any())
-
-
 @pytest.mark.parametrize("step", [0.8, 1.3])
 @pytest.mark.parametrize("over, wall", [(0.0, True), (9.0, False)])
 def test_a_low_step_beside_a_pad_is_a_wall_s_and_no_building_front_s(monkeypatch, step, over, wall):
@@ -494,9 +481,9 @@ def test_a_wall_beside_a_ramp_is_one_where_the_two_levels_cross():
     yard = shapely.box(-30, 0, 30, 40)
     walls = wb.read((tris, np.zeros(len(tris), int)), [
         wb.Surface("ramp", 0, ramp, shape.triangles(), 0.0),
-        wb.Surface("yard", 0, yard, lot_z.triangles(), 0.0)], [], NOTHING, Dem(ramp), {}, LAW)
+        wb.Surface("yard", 0, yard, lot_z.triangles(), 0.0)], [], Dem(ramp), {}, LAW)
     x = np.sort(walls.front[:, 0])
-    assert walls.drawn.all() and np.diff(x).max() < 1.0 and x[0] < -28 and x[-1] > 28
+    assert np.diff(x).max() < 1.0 and x[0] < -28 and x[-1] > 28
 
 
 def test_an_apron_is_as_drawn_and_ends_at_the_wall_it_comes_to():
@@ -668,7 +655,7 @@ def _walls_of(faces):
     return wb.read(faces, [wb.Surface(
         "a", 0, shapely.box(-30, -40, 30, 0), Shape("pad", 0, 0, (
             (-30.0, -40.0), (30.0, -40.0), (30.0, 0.0), (-30.0, 0.0)), (LOW,) * 4,
-            cls="level pad").triangles(), 0.0)], [], NOTHING,
+            cls="level pad").triangles(), 0.0)], [],
         Dem(shapely.box(-30, -40, 30, 0)), {}, LAW)
 
 
@@ -700,12 +687,12 @@ def level(polygon, z, road=False):
         "pad", 0, 0, ring, (z,) * len(ring), cls="level pad").triangles(), 0.0, road=road)
 
 
-def stand(tris, his=(), ours=(), dem=None, covered=NOTHING):
+def stand(tris, his=(), ours=(), dem=None):
     """How many metres of wall there are among the faces ``tris``, ``his`` ground and ``ours``
     beside them."""
     t = np.array(tris, float).reshape(-1, 3, 3)
-    b = wb.read((t, np.zeros(len(t), int)), list(his), list(ours), NOTHING,
-                dem or Dem(shapely.box(900, 900, 901, 901)), {}, LAW, covered)
+    b = wb.read((t, np.zeros(len(t), int)), list(his), list(ours),
+                dem or Dem(shapely.box(900, 900, 901, 901)), {}, LAW)
     return 0.0 if b is None else sum(b.lengths().values())
 
 
@@ -749,12 +736,6 @@ def test_a_bridge_on_piers_over_a_road_has_no_wall():
     assert stand(beams + piers, [level(shapely.box(-30, -20, 30, 30), LOW, road=True)]) == 0.0
 
 
-def test_his_floor_under_an_apron_is_no_step():
-    apron = shapely.box(-50, -50, 50, 50)
-    assert stand([], [level(shapely.box(-10, -10, 10, 10), LOW)], [(apron, "apron")],
-                 covered=apron) == 0.0
-
-
 @pytest.mark.parametrize("rise, wall", [(3.0, True), (1.0, False)])
 def test_with_open_ground_behind_the_survey_says_if_a_wall_holds_any(rise, wall):
     got = stand(solid(STRAIGHT, 0.3, LOW + 4.0), ours=[(YARD, "service_road")],
@@ -781,7 +762,7 @@ def test_a_picket_fence_on_a_wall_is_the_same_wall():
     tris = solid(STRAIGHT, 0.5, HIGH) + solid(STRAIGHT, 0.5, HIGH + 1.0, foot=HIGH) + solid(
         offset(STRAIGHT, 0.9), 0.0, HIGH + 2.0, foot=HIGH)
     w = wb.read((np.array(tris, float), np.zeros(len(tris), int)), [
-        level(YARD, LOW), level(shapely.box(-30, 1.0, 30, 40), HIGH)], [], NOTHING,
+        level(YARD, LOW), level(shapely.box(-30, 1.0, 30, 40), HIGH)], [],
                 Slope(LOW, HIGH), {}, LAW)
     assert len(w.lengths()) == 1 and np.allclose(w.front[:, 1], 0.0)
 
@@ -794,19 +775,6 @@ def test_a_wall_in_panels_has_no_gaps():
     assert stand(tris, [level(YARD, LOW), level(BACK, HIGH)]) == pytest.approx(60.0, abs=1.0)
 
 
-def test_a_point_at_two_levels_in_a_gap_of_a_wall_stops_the_build():
-    """The same with a gap left in it: the map may not pass."""
-    tris, two = solid(STRAIGHT, 0.2, HIGH), [level(YARD, LOW), level(shapely.box(
-        -30, 0, 30, 40), HIGH)]
-    faces, t = [(s.polygon, region("object_pad", s.ref, s.polygon)) for s in two], np.array(tris)
-    w = wb.read((t, np.zeros(len(t), int)), two, [], NOTHING, Slope(LOW, HIGH), {}, LAW)
-    some = wb._joined(w.take(np.flatnonzero(np.abs(w.front[:, 0]) > 4.0)))
-    some = dataclasses.replace(some, gaps=wb._gaps(wb._lifted((t, np.zeros(len(t), int)), {}), some))
-    for walls, wrong in ((w, False), (some, True)):
-        _out, report = wb.cut(faces, walls, two, Slope(LOW, HIGH), region)
-        assert any("two levels" in f for f in wb.faults(report)) == wrong
-
-
 def test_the_outer_wall_of_a_ramp_is_its_own_and_not_the_next_ones():
     """KMRY 36.591607,-121.857273: a road 11 m wide with open ground 4 m under it on one side
     and a floor 2 m over it on the other; the step on the far side was taken for the outer
@@ -817,22 +785,6 @@ def test_the_outer_wall_of_a_ramp_is_its_own_and_not_the_next_ones():
                        level(shapely.box(-30, 11.5, 30, 14), HIGH + 2.0),
                        level(shapely.box(-30, 16, 30, 40), HIGH + 4.0)], dem=Slope(LOW, HIGH))
     assert got > 110.0
-
-
-def test_two_floors_of_one_model_part_where_they_meet():
-    """KMSO 46.920212,-114.085131: the head of a ramp beside its hall, no face between."""
-    pads = [level(YARD, LOW)._replace(pad=True, ours=True),
-            level(shapely.box(-30, 0, 30, 40), LOW + 1.0)._replace(pad=True, ours=True)]
-    assert stand([], pads) > 30.0
-
-
-def test_ground_under_a_deck_of_his_is_no_open_ground():
-    """KPHX 33.434884,-111.992254: in a cut between two bridges the survey is the bridge's."""
-    face, road = np.array(solid(STRAIGHT, 0.2, HIGH), float), level(YARD, LOW, road=True)
-    for deck, wall in ((NOTHING, True), (shapely.box(-30, 0, 30, 10), False)):
-        got = wb.read((face, np.zeros(len(face), int)), [road], [], NOTHING, Slope(LOW, HIGH), {},
-                      LAW, taken=deck)
-        assert (got is not None) == wall
 
 
 @pytest.mark.parametrize("role, tilt, wall", [
@@ -903,8 +855,8 @@ def bodies(flats, paved=NOTHING):
     p = _treads(np.array(tris, float), np.array(flats, float))
     return wb.read((np.array(tris, float), np.zeros(len(tris), int)),
                    [wb.Surface("object_floor:ag0.0", 0, pit, low.triangles(), 0.0)],
-                   [(paved, "groundside_pavement")] if paved.area else [], NOTHING, Dem(pit), {},
-                   LAW, NOTHING, (p, np.zeros(len(p), int)), paved)
+                   [(paved, "groundside_pavement")] if paved.area else [], Dem(pit), {},
+                   LAW, (p, np.zeros(len(p), int)))
 
 
 def test_where_the_model_draws_the_ground_behind_its_wall_ours_has_no_wall():

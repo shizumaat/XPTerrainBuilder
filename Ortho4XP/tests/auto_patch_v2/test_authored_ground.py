@@ -38,6 +38,9 @@ class _Patch:
         for o, name, v in reversed(self.was):
             setattr(o, name, v)
 
+#: an airport no road is mapped at
+NO_WAYS = SimpleNamespace(osm_ways=(), dem=None)
+
 
 @pytest.fixture(scope="module")
 def patch():
@@ -2616,6 +2619,14 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
         got_ = AG.road_ends(soft, ways, law)("a.dsf", (0,), (0.0, 0.0), 72.0)
         assert (len(got_), {float(z.max()) for _l, _xy, z, _r in got_}) == (
             ends, {6.0} if ends else set())
+    # (mapped on to the middle of the road it ends on, and into the building behind: an end
+    # there alone; never where another bridge goes on; KPHX 33.436079,-112.008003)
+    on_ = N(id=3, tags={"highway": "service"}, points=((-90, 67), (20, 67), (90, 67)))
+    for tags, ends in ((on_.tags, [60.0]), (over.tags, [])):
+        ways = [N(id=1, tags=over.tags, points=((20, 8), (20, 67))),
+                N(id=3, tags=tags, points=on_.points)]
+        assert [float(xy[:, 1].mean()) for _l, xy, _z, _r in AG.road_ends(soft, ways, law)(
+            "a.dsf", (0,), (0.0, 0.0), 72.0)] == ends
     # (a kerb at its corner is no part of the way over it)
     z = AG._driven_on(np.array([(0, 0), (2, 0), (4, 0), (6, 0)]), np.array(
         [6.4, 6.0, 6.02, 6.5]), np.array([(3.0, 0.0)]))
@@ -2791,11 +2802,11 @@ def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it()
     end = Shape("bridge end", 0, 9, ((0.0, 0.0), (40.0, 0.0)), (6.0, 6.0), low="left")
     g = Ground("", "", "", (pad,), {}, outlines=(), added=frozenset({0}), bridge_ends=(end,))
     paving = shapely.box(-10, -80, 50, -0.15).difference(pad.polygon)
-    got = _abutments(g, paving, shapely.Polygon(), Law.for_airport(ICAO), [])
+    got = _abutments(g, NO_WAYS, paving, shapely.Polygon(), Law.for_airport(ICAO), [])
     assert [round(s.polygon.area) for s in got.shapes] == [80, 30]
     # (the end of a road's bridge takes the road alone)
     road = dataclasses.replace(g, bridge_ends=(dataclasses.replace(end, meets="road"),))
-    got = _abutments(road, shapely.box(-10, -80, 50, 20), shapely.box(10, -80, 20, 20),
+    got = _abutments(road, NO_WAYS, shapely.box(-10, -80, 50, 20), shapely.box(10, -80, 20, 20),
                      Law.for_airport(ICAO), [])
     assert [round(s.polygon.area) for s in got.shapes] == [80 + 10 * 13, 30]
     assert got.at_ends == []
@@ -2902,11 +2913,53 @@ def test_the_ends_of_a_road_bridge_are_those_on_the_ground():
     # (none of his ground at either: both alike and less than a storey over the survey)
     nan, high = float("nan"), [(e[0], e[1], e[2] - 98.0, ring) for e in got]
     assert (on(nan, 9.2), on(nan, 9.2, high), on(nan, 5.0, high)) == (0, 2, 0)
+    # (its road goes on to his ground: that end holds, whatever the other does)
+    g, dem = Ground("", "", "", (), {}), type("D", (), {
+        "z_many": lambda _s, x, _y: np.full(len(x), 101.0)})()
+    assert len(AG._landed(got, 100.0, g, dem, law, lambda _low, xy, z: float(z[0]) == 107.0
+                          and xy[0, 0] == 60.0)) == 1
     # (what lies a storey under the deck there is what it passes over, no ground it is off)
     assert (on(5.0, 9.2, high), on(8.0, 9.2, high)) == (2, 0)
     got[1] = ("left", np.array([(2.0, 0.0), (2.0, 5.0)]), z, ring)
     assert on(107.1, 9.2) == 0      # (one end drawn as two lines: KDFW's Bridge_50)
 
+
+
+@pytest.mark.parametrize("why, his, far, survey, want", [
+    ("his road at the deck's height", 6.1, 30.0, 2.0, True),
+    ("his road is under the deck", 4.0, 30.0, 2.0, False),
+    ("room to come down and up again", 6.1, 200.0, 2.0, False),
+    ("the survey is at the deck", 6.1, 30.0, 6.0, False)])
+def test_the_ground_runs_from_a_deck_to_his_own_road(why, his, far, survey, want):
+    """KPHX 33.436079,-112.008003: a deck ends at a road 0.13 m under his ramp 27 m on;
+    the road between stood 1.1 to 1.5 m under both, a strip of the yard below in the deck's
+    mouth.  Level from the one to the other, up to the wall, off the apron."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _abutments
+    law, service = Law.for_airport(ICAO), {"highway": "service"}
+    road = Shape("floor", 1, 1, _box(-far - 40, 1, -far, 9), (his - 1.0, his, his, his - 1.0),
+                 cls="road strip")
+    yard = Shape("pad", 1, 2, _box(-60, -30, 0, -0.5), (0.0,) * 4)
+    end = Shape("bridge end", 1, 9, ((0.0, 0.0), (10.0, 0.0)), (6.0, 6.0), low="right",
+                meets="road")
+    ways = (N(id=1, tags={**service, "bridge": "yes"}, points=((5, -40), (5, 6))),
+            N(id=2, tags=service, points=((90, 6), (5, 6), (-250, 6))))
+    airport = N(osm_ways=ways, dem=N(z_many=lambda x, _y: np.full(np.shape(x), survey)))
+    apron = shapely.box(-300, 12, 100, 60)
+    g = _abutments(Ground("", "", "", (road, yard), {}, outlines=(), added=frozenset({2}),
+                          bridge_ends=(end,)), airport, apron, shapely.box(-300, 0.5, 100, 9),
+                   law, [])
+    laid = [s for s in g.ground() if s.n in g.landings]
+    plan = shapely.union_all([s.polygon for s in laid])
+    assert plan.intersects(shapely.Point(-far / 2, 6)) == want
+    if want:
+        (land,) = laid
+        assert land.at([(5, 0), (5, 6), (-30, 6)]) == pytest.approx([6.0, 6.0, 6.1], abs=0.01)
+        assert plan.distance(apron) >= 2.0 and plan.distance(yard.polygon) < 0.05
+        assert plan.covers(shapely.box(0.1, 0.1, 9.9, 8.9)) and plan.distance(road.polygon) < 0.1
 
 
 def test_two_pieces_of_one_drawn_shape_stand_on_their_own_structures():
@@ -3036,7 +3089,8 @@ def test_a_road_bridge_s_end_lands_level_and_keeps_off_the_aircraft_pavement():
     g = Ground("", "", "", (foot,), {}, outlines=(), added=frozenset({0}), bridge_ends=(end,))
     g = _pads_ended(g, [], 0.5, 2.0)
     assert not any(s.polygon.dwithin(shapely.Point(13.0, 0.0), 0.5) for s in g.ground())
-    got = _abutments(g, shapely.box(-5, 2.0, 6, 9), shapely.Polygon(), Law.for_airport(ICAO), [])
+    got = _abutments(g, NO_WAYS, shapely.box(-5, 2.0, 6, 9), shapely.Polygon(),
+                     Law.for_airport(ICAO), [])
     land = [s for s in got.shapes if s.n in got.landings]
     assert {z for s in land for z in s.z} == {6.0}
     whole = shapely.union_all([s.polygon for s in land])

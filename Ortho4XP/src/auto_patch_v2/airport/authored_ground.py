@@ -31,6 +31,7 @@ from scipy import ndimage
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
+from shapely.ops import substring
 
 from ..geom.authored_ground import (
     NEAR_M,
@@ -44,7 +45,9 @@ from ..geom.authored_ground import (
     Shape,
     ground_fit,
     on_triangles,
+    outward,
 )
+from ..geom.carve_profile import merged
 from ..geom.deck_end_edge import end_edge
 from ..geom.deck_plan import prolonged
 from ..geom.fixed_overlay import canonical_union
@@ -52,7 +55,13 @@ from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..geom.plane_groups import plane_groups
 from ..geom.rotated_rect import rectangle_axes
-from ..law.tables import ground_fit_figures, road_terrain_cap, snap_margin_m, storey_m
+from ..law.tables import (
+    ground_fit_figures,
+    groundside_ramp_max,
+    road_terrain_cap,
+    snap_margin_m,
+    storey_m,
+)
 from ..model.airport import Building
 from ..model.placement import (
     KIND_MSL,
@@ -846,11 +855,15 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
     (MEASURED KDFW: 75 false ends along the sides of bridges).  A model with nothing
     hard under that line has a deck there where one of its surfaces ends where the
     bridge does (MEASURED KPHX 33.434638,-112.006162: a slab over a garage's ramp; the
-    garages' own floors run on past the line)."""
+    garages' own floors run on past the line), and where one carries most of it an end at
+    each side a road goes on from (33.436079,-112.008003: a deck out of a terminal, mapped
+    to the middle of the road it ends on, 6.6 m further; never where another bridge does:
+    33.435878,-111.993806, a viaduct 4 m over his roads)."""
     spans = [ln for _w, ln in bridge_lines(
         osm_ways, lambda tags: "highway" in tags and is_bridge_way(tags))]
     on = [ln for _w, ln in road_ways(osm_ways)]
     at, tree = shapely.STRtree(spans), shapely.STRtree([ln.boundary for ln in on])
+    roads = shapely.STRtree(on)
     thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
 
     def ends(dsf: str, rows: _t.Sequence[int], xy, size: float) -> list:
@@ -867,22 +880,29 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
         for ln in rest if len(t) else ():
             decks: dict[tuple, list] = {}
             for e in _deck_ends(t[shapely.intersects(shapely.polygons(t[:, :, :2]), ln)],
-                                shapely.LineString(prolonged(ln.coords, thick)), law):
+                                shapely.LineString(prolonged(ln.coords, thick)), law, 1):
                 decks.setdefault(e[3], []).append(e)
             a, b = shapely.get_parts(ln.boundary)
-            for got in decks.values():
-                edges = [shapely.LineString(e[1]) for e in got]
+            for ring, got in decks.items():
+                edges, deck = [shapely.LineString(e[1]) for e in got], shapely.Polygon(ring)
+                if len(edges) != 2 or not any(a.dwithin(p, thick) and b.dwithin(q, thick)
+                                              for p, q in (edges, edges[::-1])):
+                    most = 2.0 * ln.intersection(deck).length > ln.length
+                    tips = [q for q in (a, b) if most and not q.intersects(deck)
+                            and len(roads.query(q, "dwithin", distance=STEP_M))]
+                    got = [e for e, edge in zip(got, edges, strict=True) if any(shapely.LineString(
+                        [q, deck.centroid]).intersects(edge) for q in tips)]
                 # (one deck once: the map may hold its way twice)
-                if len(edges) == 2 and got[0][3] not in {e[3] for e in out} and any(
-                        a.dwithin(p, thick) and b.dwithin(q, thick)
-                        for p, q in (edges, edges[::-1])):
+                if ring not in {e[3] for e in out}:
                     out += got
         return out
     return ends
 
 
-def _deck_ends(t: np.ndarray, routes, law) -> list[tuple[str, np.ndarray, np.ndarray, tuple]]:
-    """:func:`deck_ends` of the faces ``t`` (:meth:`Models.driven`)."""
+def _deck_ends(t: np.ndarray, routes, law, least: int = 2
+               ) -> list[tuple[str, np.ndarray, np.ndarray, tuple]]:
+    """:func:`deck_ends` of the faces ``t`` (:meth:`Models.driven`), of a deck with
+    ``least`` of them."""
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
@@ -909,20 +929,23 @@ def _deck_ends(t: np.ndarray, routes, law) -> list[tuple[str, np.ndarray, np.nda
         ring = shapely.get_coordinates(q.exterior.simplify(2.0 * STEP_M))
         met = shapely.get_coordinates(routes.intersection(shapely.LineString(ring)))
         ends = {tuple(map(tuple, end_edge(ring, [c]))) for c in met.tolist()}
-        for e in sorted(ends) if len(ends) > 1 else ():
+        for e in sorted(ends) if len(ends) >= least else ():
             xy = shapely.get_coordinates(shapely.segmentize(shapely.LineString(e), step))
             out.append(("left" if shapely.Polygon(ring).exterior.is_ccw else "right", xy,
                         _driven_on(xy, _tops(t, xy, NEAR_M), met), tuple(map(tuple, ring[:-1]))))
     return out
 
 
-def _landed(got: list, zero: float, drawn: Ground, dem, law) -> list:
+def _landed(got: list, zero: float, drawn: Ground, dem, law,
+            onward: _t.Callable = lambda *_end: None) -> list:
     """Those of the ends ``got`` (:func:`road_ends`) of one deck, its model's zero at
     ``zero``, that come down to the ground: on his (``drawn``) at the deck's height,
     or, where he drew none, as far off the survey as one that does (none comes down
     on his: as far as each other, less than a storey).  On both
     sides of its middle, else none: a viaduct's end in the air is no end (MEASURED
-    KDFW: 39 of the terminals' roads, 5 to 8 m up)."""
+    KDFW: 39 of the terminals' roads, 5 to 8 m up).  One whose road goes ``onward``
+    to his ground at the deck's height is on it whatever the other does
+    (:func:`road_onward`)."""
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     his = [drawn.height(xy) - zero - z for _low, xy, z, _ring in got]
     his = [float(np.nanmedian(h)) if np.isfinite(h).mean() > 0.5 else math.nan for h in his]
@@ -937,17 +960,72 @@ def _landed(got: list, zero: float, drawn: Ground, dem, law) -> list:
         math.isnan(h) and min((abs(z - q) for q in on), default=math.inf) <= level)]
     off = [xy.mean(0) - shapely.get_coordinates(shapely.Polygon(ring).centroid)[0]
            for _low, xy, _z, ring in out]
-    return out if any(a @ b < 0.0 for a in off for b in off) else []
+    return out if any(a @ b < 0.0 for a in off for b in off) else [
+        e for e, h in zip(got, his, strict=True) if math.isnan(h)
+        and onward(e[0], e[1], zero + e[2])]
 
 
-def landed(ends: _t.Callable, drawn: Ground, dem, law) -> _t.Callable:
+class Onward(_t.NamedTuple):
+    """The way from the end of his deck to his ground (:func:`road_onward`)."""
+
+    line: shapely.LineString
+    #: how far along it the bridge ends, and his ground there: its height, itself
+    tip: float
+    z: float
+    of: Shape
+
+
+def road_onward(drawn: Ground, osm_ways, dem, law) -> _t.Callable:
+    """Of a deck's end (its lower side, points, heights): the way of the mapped road its
+    bridge ends on, as far as his ground at that height (:class:`Onward`; ``None``: it
+    comes to none, or could leave the level and come back before it at
+    ``groundside_ramp_max``: :func:`~..geom.carve_profile.merged`, the rule of
+    ``planar/author_pads._landings``).  MEASURED KPHX 33.436079,-112.008003: his road
+    27 m on, 0.13 m over the deck, and between them ours 1.1 to 1.5 m under it."""
+    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    spans = [ln for _w, ln in bridge_lines(
+        osm_ways, lambda tags: "highway" in tags and is_bridge_way(tags))]
+    roads = shapely.STRtree([ln for _w, ln in road_ways(osm_ways)])
+    his = [s for s in drawn.ground() if s.n not in drawn.added]
+    on = shapely.STRtree([s.polygon.buffer(NEAR_M) for s in his])
+    cap = groundside_ramp_max(law)
+
+    def onward(low: str, xy, z) -> "Onward | None":
+        edge, top = shapely.LineString(xy), float(np.median(z))
+        for ln in (q for q in spans if q.intersects(edge)):
+            tip = max(shapely.points([ln.coords[0], ln.coords[-1]]), key=lambda q: outward(
+                xy, low) @ (shapely.get_coordinates(q)[0] - np.mean(xy, axis=0)))
+            off = substring(ln, *(ln.project(q) for q in (ln.intersection(edge).centroid, tip)))
+            for road in roads.geometries[roads.query(tip, "dwithin", distance=STEP_M)]:
+                met = [(shapely.shortest_line(q, tip), his[k])
+                       for k in on.query(road, "intersects")
+                       for q in [road.intersection(on.geometries[k])]]
+                if not met:
+                    continue
+                at, of = min(met, key=lambda q: q[0].length)
+                way = substring(road, *(road.project(q) for q in (
+                    tip, shapely.Point(at.coords[0]))))
+                line = shapely.LineString([*off.coords, *way.coords[1:]])
+                z_ = float(of.at(at.coords[:1])[0])
+                far = np.abs(dem.z_many(*shapely.get_coordinates(line.segmentize(1.0)).T) - top)
+                if abs(z_ - top) <= min(level, cap * line.length) and merged(
+                        line.length, 0.0, 0.0, float(far.max()), cap):
+                    return Onward(line, off.length, z_, of)
+        return None
+    return onward
+
+
+def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
     """Of a placed model (:class:`Placed`) the ``ends`` (:func:`road_ends`) of each
     of its decks that come down to the ground (:func:`_landed`)."""
+    onward = road_onward(drawn, osm_ways, dem, law)
+
     def of(p) -> list:
         decks: dict[tuple, list] = {}
         for e in ends(p.dsf, p.rows, p.xy, p.size):
             decks.setdefault(e[3], []).append(e)
-        return [e for got in decks.values() for e in _landed(got, p.z, drawn, dem, law)]
+        return [e for got in decks.values() for e in _landed(
+            got, p.z, drawn, dem, law, onward)]
     return of
 
 

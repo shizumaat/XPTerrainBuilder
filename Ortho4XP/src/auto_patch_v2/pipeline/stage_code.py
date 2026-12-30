@@ -4754,7 +4754,7 @@ for _stage in ("road_profile", "channels", "classify", "shapes", "planar", "jetw
 #: (``geom/authored_ground``)
 for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
-        "planar.author_pads classify.sources")}))
+        "planar.author_pads classify.sources airport.authored_ground")}))
 for _stage in ("shapes", "constraints.object_floor", "constraints.assembly"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "geom.authored_ground geom.exact geom.fixed_overlay geom.parts")}))
@@ -4854,6 +4854,7 @@ CODE_MODULES["authored_ground"] = _mods("""
     airport.wall_geometry airport.wall_sheets airport.wall_sides airport.wall_top
     airport.walled_pit airport.walled_plate airport.written_group airport.written_pieces
     airport.zero_level_seat geom geom.author_ground geom.authored_ground geom.base_slab
+    geom.carve_profile
     geom.centreline geom.cluster_outline geom.deck_end_edge geom.deg_metres geom.diameter
     geom.dsf_cell geom.exact geom.foot_planes geom.grid_pickle geom.line_walk
     geom.lowest_face geom.memo_scope geom.outline_pads geom.pad_evidence geom.parts

@@ -159,6 +159,9 @@ class WallBodies:
     def __len__(self) -> int:
         return len(self.front)
 
+    def __getstate__(self) -> dict:     # (what was worked out of them is no part of a record)
+        return {f.name: getattr(self, f.name) for f in _dc.fields(self)}
+
     def take(self, k) -> "WallBodies":
         """The stations ``k``, without what joins them."""
         return _dc.replace(self, pairs=np.zeros((0, 2), int), **{

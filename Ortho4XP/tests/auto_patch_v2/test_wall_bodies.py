@@ -168,6 +168,30 @@ def test_no_point_of_a_wall_is_on_both_sides_where_pavement_passes_its_end(role)
     assert report.ends
 
 
+@pytest.mark.parametrize("deep", [0.05, 0.3, 1.5])
+def test_a_needle_of_low_ground_at_a_wall_s_end_is_the_wall_s(deep):
+    """KPHX 33.434764,-112.002427: a pad that ends in a needle where a wall stops: cut off
+    at its tip it closed again, and stood on both sides of the wall in every round."""
+    line = [(-30, 0), (0, 0)]
+    pad = shapely.Polygon([(0, 0), (30, -deep), (30, -8), (0, -40), (-30, -40), (-30, 0)])
+    lot_ = shapely.Polygon([*offset(line, 0.0), (30, 0), (30, 40), (-30, 40)])
+    _w, faces, report = case(line, solid(line, 0.6, HIGH + 0.2), [
+        ("object_pad", "object_floor:ag0.0#1", pad), ("groundside_pavement", "lot", lot_)])
+    assert report.shared == [] and wb.faults(report) == []
+
+
+def test_no_sliver_is_left_between_a_bent_wall_and_what_parts_its_end():
+    """KPHX, five places: a wall drawn in chords of a few mm: its edge in the map has few
+    points and must not stand off it before the last round."""
+    a = np.linspace(0.0, np.pi / 2, 60)
+    line = np.c_[-20.0 * np.cos(a), 20.0 * np.sin(a) - 20.0]
+    _w, faces, report = case(line, solid(line, 0.6, HIGH + 0.2), [
+        ("groundside_pavement", "lot", shapely.box(-40, -40, 40, 40))], pit_to=-40.0)
+    assert wb.faults(report) == []
+    wall = [p for p, r in faces if r.ref == WALL_BODY_REF]
+    assert sum(len(p.exterior.coords) for p in wall) < 110
+
+
 def test_low_ground_runs_on_to_the_wall_over_open_ground():
     """12 m of ground nobody drew before the wall are the low ground's (KPHX, a ramp that
     ends short of the terminal's wall, the road behind it higher)."""

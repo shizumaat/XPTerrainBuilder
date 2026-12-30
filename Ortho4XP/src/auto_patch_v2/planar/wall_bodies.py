@@ -67,6 +67,8 @@ CRUMB_M2 = 0.5
 ROUNDS = 8
 #: two points of the map at a wall nearer than this are one, and anywhere two this near
 WELD_M, SAME_M = 0.2, 1e-3
+#: how far a needle of ground at a wall's end is followed
+NEEDLE_M = 12.0
 #: a straight edge at a wall has a point at least this often
 STRAIGHT_M = 5.0
 
@@ -784,11 +786,14 @@ def _split(q, step: float = 1.0) -> list:
     return [p for g in shapely.intersection(cells, q) for p in _parts(g, 1e-6)]
 
 
-def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept) -> list[tuple[int, _t.Any]]:
+def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept, last: bool = False
+           ) -> list[tuple[int, _t.Any]]:
     """``(key, polygon)`` of the faces ``polys`` round the walls ``body`` (key -1) on one set
     of points: what stands on an edge is a corner of both sides, and no two points at a wall
     are nearer than :data:`WELD_M`: a wall's own corners stay, then what is on its edges, and
-    the points ``held`` that the map beyond has too, and those on ``kept`` edges."""
+    the points ``held`` that the map beyond has too, and those on ``kept`` edges.
+    The ``last`` time the edges lose the points they do not need (:func:`_straightened`:
+    before that they would stand off ``body`` by what those bend them)."""
     def lines_of(geoms):
         return [np.asarray(r.coords) for g in geoms for r in _rings(g)]
     edge = shapely.union_all([p.boundary for p in _parts(body)])
@@ -802,7 +807,8 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept) -> list[tuple[
     pair = np.unique(pair[pair[:, 0] != pair[:, 1]], axis=0)
     # (cut again with the points put together, so nothing can fold)
     net = shapely.union_all(shapely.linestrings(at[pair]), grid_size=1e-5)
-    net = shapely.union_all(_straightened(net, held, kept), grid_size=1e-5)
+    if last:
+        net = shapely.union_all(_straightened(net, held, kept), grid_size=1e-5)
     cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(net)))
     keys = [-1, *polys]
     i, j = shapely.STRtree([body, *polys.values()]).query(
@@ -901,6 +907,17 @@ def _shared(faces, sides: _Sides, near: _t.Iterable[int], body) -> list[tuple]:
     return out
 
 
+def _tip(face, wedge):
+    """What ``face`` gives up to the ``wedge`` at a wall's end, with the needle it leaves
+    behind it: ground narrower than two points stand apart would close over the wedge."""
+    g = face.intersection(wedge)
+    near = face.intersection(wedge.buffer(NEEDLE_M)).difference(wedge)
+    wide = near.buffer(-WELD_M / 2.0, join_style="mitre").buffer(
+        WELD_M / 2.0 + 1e-4, join_style="mitre")
+    return areal_part(shapely.union_all([g, *(
+        q for q in _parts(near.difference(wide)) if q.dwithin(wedge, 1e-6))]))
+
+
 def _parted_ends(faces, sides: _Sides, near: list[int], body) -> tuple[dict[int, _t.Any], list]:
     """``({face: what it gives up}, the wedges)``: where low and high ground would meet ON a
     wall, at its end, they part :data:`APART_M` before it and meet :data:`MEET_M` out along
@@ -929,7 +946,7 @@ def _parted_ends(faces, sides: _Sides, near: list[int], body) -> tuple[dict[int,
         paved = all(faces[i][1].role in _KEEPS for i in low)
         for i in (high if paved or crumbs == [False, True] else low):
             if faces[i][1].role not in _KEEPS:
-                g = faces[i][0] if any(crumbs) else areal_part(faces[i][0].intersection(wedge))
+                g = faces[i][0] if any(crumbs) else _tip(faces[i][0], wedge)
                 lose[i].append(g)
                 wedges.append(g)
     return {i: _union(g) for i, g in lose.items()}, wedges
@@ -988,12 +1005,15 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
         if not wedges or turn == ROUNDS - 1:
             break
         report.ends += len(wedges)
-        body = areal_part(shapely.union_all([body, *wedges]))
+        # (the walls as they now stand in the map: beside their exact outline a sliver of
+        # what gave way would stay)
+        body = areal_part(shapely.union_all([*(p for k, p in got if k < 0), *wedges]))
         keyed = collections.defaultdict(list)
         for n, (k, p) in enumerate(got):
             if k >= 0:
                 keyed[k].append(p.difference(lose[n]) if n in lose else p)
         new = {k: _union(v) for k, v in keyed.items()}
+    here = [(p, regions[k]) for k, p in _noded(new, body, held, kept, last=True)]
     out = [*rest, *here]
     _judge(report, faces, out, here, near, walls, sides.on(here), body)
     return out, report

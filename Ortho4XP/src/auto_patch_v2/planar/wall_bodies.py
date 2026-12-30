@@ -496,11 +496,12 @@ class _Drawn:
         return np.r_[self.kind, -1][np.maximum(j - self.stated, -1)] == 0
 
     def both_air(self, b: WallBodies) -> np.ndarray:
-        """The stations with aircraft pavement on both sides (no strip of an apron a wall cut
-        off, KBIL 45.804077,-108.535735: 1 m behind one)."""
+        """The stations in the middle of aircraft pavement: with it on both sides (no strip of an
+        apron a wall cut off, KBIL 45.804077,-108.535735: 1 m behind one) and through them (KBIL
+        45.803846,-108.542063: two aprons 1.2 m apart in height, a gap along the wall)."""
         air = self.tree.geometries[self.stated:][self.kind == 0]
         out = np.ones(len(b), bool)
-        for xy in (b.front - 0.4 * b.toward, b.back + 0.4 * b.toward,
+        for xy in (b.front - 0.4 * b.toward, b.back + 0.4 * b.toward, (b.front + b.back) / 2.0,
                    b.front - PAST_M * b.toward, b.back + PAST_M * b.toward):
             on = np.zeros(len(b), bool)
             on[shapely.STRtree(air).query(shapely.points(xy), predicate="within")[0]] = True
@@ -628,7 +629,8 @@ def _steps(c: _Columns, drawn: _Drawn, storey: float) -> dict[str, np.ndarray]:
         rise, one = high - low, no_low | no_high
         weak = rise < np.where(one, ALONE_RIM_M, RIM_M)
         ok &= (rise > np.where(one, RIM_M, 0.0)) & (~weak | one | (
-            np.minimum(lo, hi) < drawn.stated)) & ~(drawn.air(lo) & drawn.air(hi))
+            np.minimum(lo, hi) < drawn.stated)) & ~(
+                drawn.air(lo) & drawn.air(hi) & (begins - ends < 0.1))
         far = np.maximum(np.maximum(-begins, ends), 0.0)
         rows.append(dict(col=col[ok], way=way[ok], low=low[ok], high=high[ok], ends=ends[ok],
                          begins=begins[ok], lo=lo[ok], hi=hi[ok], weak=weak[ok], since=since[ok],

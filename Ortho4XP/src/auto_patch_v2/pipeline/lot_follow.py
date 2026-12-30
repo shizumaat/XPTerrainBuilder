@@ -180,7 +180,9 @@ def _on_survey(pm: PlanarMap, cs: ConstraintSet, fixed: _t.Mapping[int, float],
     it from tearing off what is fixed.  MEASURED KBIL 45.803758,-108.535071: it climbs
     10.3 % from the apron to the lot over the wall, which 5 % held half a metre low).  On a
     wall of the models it is what the map read there, past the survey's slope through the
-    wall, and never over the wall's top (the row's own bounds)."""
+    wall, and never over the wall's top (the row's own bounds).  A height the map states
+    there stays it (MEASURED KMSO 46.919697,-114.084892: the lot at a yard's wall, stated at
+    975.57 like the ground behind it, rose to 0.5 m over the wall)."""
     lot, road = (role_cap(law, r).longitudinal for r in (LOT_DATUM_ROLE, "service_road"))
     win = _cap_windows(_dc.replace(cs, diffs=tuple(
         _dc.replace(d, cap=road) if lot <= d.cap < road else d for d in cs.diffs)), fixed, free)
@@ -188,7 +190,8 @@ def _on_survey(pm: PlanarMap, cs: ConstraintSet, fixed: _t.Mapping[int, float],
     own = survey.z_many(*np.array([pm.vertices[v].xy for v in ids], float).reshape(-1, 2).T)
     walls = {v for f in pm.faces.values() if f.ref.startswith(WALL_BODY_REF)
              for v in face_vertex_set(pm, f)}
-    at = {v: float(pm.vertices[v].dem_z if v in walls else s)
+    said = {r.v: r.z for r in cs.pins}
+    at = {v: float(said.get(v, pm.vertices[v].dem_z) if v in walls else s)
           for v, s in zip(ids, own, strict=True) if np.isfinite(s)}
     out = {v: min(max(s, win[v][0]), win[v][1]) for v, s in at.items()}
     for b in cs.bands:

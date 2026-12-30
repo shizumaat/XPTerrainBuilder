@@ -157,6 +157,29 @@ def test_a_pad_gives_a_way_at_most_its_tiers_give():
     assert got.pins == cs.pins
 
 
+def test_a_way_drawn_across_a_wall_ties_nothing_over_it():
+    """KPHX 33.435835,-112.024327: a mapped track, the rail 332.1 before the wall, the lot
+    337.5 behind it: two levels, and no step of the track's."""
+    from auto_patch_v2.constraints import pad_road_reach as R
+    from shapely.geometry import box
+    law = Law.for_airport("ZZZZ")
+    airport, pm, cs, _on = _two_levels(law, 10.4, ours=(2,))
+    ways = graded_ways(airport, law)
+    wall = NS(core=box(90, 399.8, 130, 400.2))
+    walled = dataclasses.replace(pm, walls=NS(footprints=lambda: (wall,)))
+    (_k, _w, xy, *_o), = ways
+    apart = R._walled(walled, xy)
+    assert apart.any() and (abs(xy[apart][:, 1] - 400.0) < 1.5).all()
+    assert not R._walled(pm, xy).any()
+    seen = []
+    keep, R._grade_rows = R._grade_rows, lambda t, u, on, *a: seen.append(on) or iter(())
+    try:
+        R.way_rows(walled, law, ways, cs, {})
+    finally:
+        R._grade_rows = keep
+    assert not seen[0][apart].any() and seen[0].sum() == len(xy) - apart.sum()
+
+
 def test_every_pair_along_a_way_has_its_row():
     """One row per triangle and one per edge crossed: each pair of samples is
     held (MEASURED KPHX: with the first crossing's alone, 32 rail steps)."""

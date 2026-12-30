@@ -254,7 +254,9 @@ def _wall_tree(planar: PlanarMap, void: str | None, width: float) -> STRtree:
     """The walls no contact crosses: the declared ones' lines
     (``road_terrace['wall']``) and the faces of role ``void`` (the strip between
     his ground and what stands at another level), each less a quarter of
-    ``width``, the least there is between two vertices: what starts on a strip's
+    ``width``, the least there is between two vertices, or of its own where it is narrower
+    (MEASURED KPHX 33.435974,-112.007147: a wall 0.24 m thick was none, and the lot behind it
+    came down to the yard at its foot): what starts on a strip's
     edge and leads away from it, or runs along it, does not cross it, nor does
     what passes its end, where the levels meet.  Round the end face of a wall of the models
     they do not: the pavement behind it keeps its height there (``WallBodies.
@@ -263,12 +265,15 @@ def _wall_tree(planar: PlanarMap, void: str | None, width: float) -> STRtree:
     wall between them."""
     walls = (getattr(planar, "road_terrace", None) or {}).get("wall") or {}
     V = planar.vertices
+
+    def less(p):
+        return p.buffer(-min(0.25 * width, 0.5 * p.area / max(p.length, 1e-9)),
+                        join_style="mitre")
     return STRtree([*(shapely.make_valid(shapely.Polygon(r["line"]))
                       for _k, r in sorted(walls.items()) if len(r.get("line") or ()) >= 4),
-                    *(shapely.make_valid(shapely.Polygon(
+                    *(less(shapely.make_valid(shapely.Polygon(
                         [V[v].xy for v in planar.ring_vertices(f.ring)],
-                        [[V[v].xy for v in planar.ring_vertices(h)] for h in f.holes])).buffer(
-                            -0.25 * width, join_style="mitre")
+                        [[V[v].xy for v in planar.ring_vertices(h)] for h in f.holes])))
                       for f in planar.faces.values() if f.role == void),
                     *(planar.walls.end_bars(planar)
                       if getattr(planar, "walls", None) is not None else ())])
@@ -455,7 +460,12 @@ def contact_rows(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
             GEN, MEETS_RULING, (f"face:{c.face}", str(F[c.face].ref), str(F[c.other].ref)))))
     _standing_holds(planar, law, fixed, on_sheet, caps, {f.id for f in (*net, *pads)},
                     behind_step, holds)
-    for v, best in sorted(holds.items()):
+    walls, at = getattr(planar, "walls", None), sorted(holds)
+    if walls is not None and at:
+        for v, z in zip(at, walls.half_way(planar, [planar.vertices[v].xy for v in at]).tolist(),
+                        strict=True):
+            holds[v] = {name: b for name, b in holds[v].items() if not b[1] < z}
+    for v, best in sorted((v, b) for v, b in holds.items() if b):
         rep["holds"] += [(v, z, allow, name) for name, (_d, z, allow, _at) in sorted(best.items())]
         lo, hi = (max(z - a for _d, z, a, _p in best.values()),
                   min(z + a for _d, z, a, _p in best.values()))

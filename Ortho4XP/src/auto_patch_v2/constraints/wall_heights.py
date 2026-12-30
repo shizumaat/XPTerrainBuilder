@@ -26,7 +26,7 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-from ..airport.dem import by_walls
+from ..geom.authored_ground import STEP_M, undersides
 from ..law.tables import pavement_roles, road_family_roles, role_side
 from ..model.airport import Airport
 from ..model.constraints import Band, Linear, Pin, Row, Source
@@ -44,14 +44,10 @@ _AT_M = 0.2
 _SHELF_M = 9.0
 #: ground this much over the low side is the high side's
 _STEP_M = 0.7
+#: ground this far behind a wall is seen: a road the pack draws there is not covered
+_SEEN_M = 0.5
 #: what a shelf may be of
 _SHELF_ROLES = frozenset({"groundside_pavement", "graded_strip", "retaining_wall"})
-
-
-def _shifts(planar: PlanarMap, walls) -> np.ndarray:
-    """What the solve moved each station by, over what the walls were read at."""
-    of = planar.authored_shift or {}
-    return np.array([of.get(int(g), 0.0) for g in walls.group]) - walls.lies
 
 
 def _faces(planar: PlanarMap, v: int) -> list:
@@ -150,7 +146,10 @@ def _shelf_levels(planar: PlanarMap, walls, moved, his_level) -> dict[int, float
         behind = off @ walls.toward[k]
         along = abs(off @ (-walls.toward[k][1], walls.toward[k][0]))
         if along <= 1.0 and -0.1 < behind < wide[k] + 0.1:
+            # (his plan may end a hand short of the walls: KPHX 33.434684,-112.003938)
             b, his = which[k], his_level(xy[i])
+            if his is None:
+                his = his_level(xy[i] + (0.5 * wide[k] - behind) * walls.toward[k])
             out[ids[i]] = his if his is not None else float(
                 min(walls.top[k] + moved[k], walls.high[b] + moved[b]))
     return out
@@ -257,7 +256,7 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     if not ids:
         return []
     src = Source(GEN, AUTHORED_LEVEL, ("wall body",))
-    moved = _shifts(planar, walls)
+    moved = walls.moved(planar)
     xy = np.array([planar.vertices[v].xy for v in ids])
     k, _d, off = walls.nearest(xy)
     his_level = _his_levels(airport.authored_ground, planar.authored_shift or {})
@@ -266,14 +265,19 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     top, low = walls.top[k] + moved[k], walls.low[k] + moved[k]
     open_ = np.array([all(map(_open, _faces(planar, v))) for v in ids])
     # 1B, 4B
-    smear = walls.smear()[k]
-    deep = walls.back[k] + smear[:, None] * walls.toward[k]
-    survey = np.asarray(by_walls(airport).dem.z_many(*deep.T), float)
+    smear, survey = walls.smear()[k], walls.beyond[k]
     back = np.clip((off - thick) / smear, 0.0, 1.0)
     level = np.minimum(top, survey)
     share = _to_end(walls, k, level - low, behind.at_ends(walls.low + moved))
     level, whole = low + (level - low) * share, share > 0.99
     level = level * (1.0 - back) + survey * back
+    # (KPHX 33.434871,-112.002132: a road he draws 1.4 m behind a wall, 2.1 m under our ground.
+    # Nearer the wall it is the wall that is seen, not the ground)
+    drawn = getattr(planar, "authored_ground", None)
+    if drawn is not None and (roads := drawn.limits()):
+        seen = high_side & (off - thick > _SEEN_M)
+        level[seen] = np.minimum(level[seen], undersides(roads, xy[seen], float(
+            law.tables.emit.identity.min_distinct_spacing_m)) - STEP_M)
     shelf = _shelf_levels(planar, walls, moved, his_level)
     rows: list[Row] = [Pin(v, z, src) for v, z in shelf.items()]
     slack = float(law.tables.structures.tunnel.object.shell_rim_ground_m)

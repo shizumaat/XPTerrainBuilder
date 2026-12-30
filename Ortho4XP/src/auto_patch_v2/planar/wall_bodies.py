@@ -510,6 +510,7 @@ class _Grounds(_t.NamedTuple):
     read: np.ndarray            #: the high ground is at the survey
     on: np.ndarray              #: the highest stated level as low that lies right behind the face
     rough: np.ndarray           #: one of the two is off the survey
+    off: np.ndarray             #: how far in front of the face the low ground ends (0: at it)
 
 
 def _level_of(s: Surface):
@@ -699,7 +700,7 @@ class _Levels:
                         high + self.storey, np.inf)
         return _Grounds(ok, low, high, low + np.minimum(FOOT_M, 0.5 * (high - low)), slope,
                         since, begins, past, under, seen, alone, roof, surveyed[1], on,
-                        surveyed[0] | surveyed[1])
+                        surveyed[0] | surveyed[1], np.where(a >= 0, np.r_[away, 0.0][a], 0.0))
 
     def drawn_by_a_model(self, xy, low, level, top, bare) -> np.ndarray:
         """Where behind walls that end at ``top`` a model draws the ground itself (its treads are
@@ -748,7 +749,8 @@ class _Levels:
             stands=low + np.minimum(FOOT_M, 0.5 * (high - low)),
             since=np.where(held, none, g.since), begins=np.where(held, none, g.begins),
             past=np.where(over, none, g.past), under=np.where(over, none, g.under),
-            alone=g.alone & ~held, roof=np.where(held, np.inf, g.roof), read=none > 0)
+            alone=g.alone & ~held, roof=np.where(held, np.inf, g.roof), read=none > 0,
+            off=np.where(np.isfinite(before), none, g.off))
 
     def wrong_way(self, b: WallBodies) -> np.ndarray:
         """The stations that read a body from the back: it holds one step, the greater of the two
@@ -812,8 +814,10 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
     they are as high as one another (KPHX 33.434710,-112.004731), its courses on one another, and it holds at least half of the step (KPHX 33.436200,-112.000876: its top is under a deck), or,
     at the toe of a bank, no more than its own part (KMRY 36.586715,-121.850045).
     Where another wall stands behind it and nobody drew the ground between, that is a shelf at its
-    top (3B, 2026-12-29). None: that ground is low ground, or low ground runs on behind it, or all
-    the high ground is under the solid itself and the low ground goes on past that."""
+    top (3B, 2026-12-29). None: another body stands between the low ground and the face (KPHX
+    33.436554,-112.010377), or that ground is low ground, or low ground runs on behind it, or all
+    the high ground is under the solid itself and the low ground goes on past that (a train's box,
+    KPHX 33.434835,-112.006283)."""
     low, high, begins = g.low[q], g.high[q], g.begins[q]
     d = c.at[near] - c.at[col]
     x, turn = d @ way, c.normal[near] @ way
@@ -844,7 +848,7 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
             THICK_M if abs(crown(min(a, 0.0), a) - crown(b, b)) < 0.1 else ONE_WALL_M)
 
     before = tall[tall < -0.02]
-    if len(before) and one(before.max(), 0.0):
+    if len(before) and (one(before.max(), 0.0) or before.max() > -g.off[q]):
         return None                             # (the face before it is this wall's front)
     back, holds, shelf = 0.0, low + 0.75 * (high - low), False
     for f in fronts[(fronts > 0.02) & (fronts <= begins + 0.3)]:
@@ -866,7 +870,8 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
             top = max(top, c.top[k])
     if (top < low + max(0.5 * (g.slope[q] - low) * (begins <= back + APART_AT_M), RIM_M)
             or g.under[q] > back + (THICK_M if foot <= low + COURSE_M else APART_AT_M)
-            or g.past[q] > back + SMEAR_M and g.seen[q] < holds):
+            or g.past[q] > back + SMEAR_M and g.seen[q] < holds
+            or g.past[q] >= back > THICK_M and (g.read[q] or begins > back + APART_AT_M)):
         return None
     housed = bool(top > g.roof[q])
     if top < high:                              # (never over the top where nothing is drawn: 1B)

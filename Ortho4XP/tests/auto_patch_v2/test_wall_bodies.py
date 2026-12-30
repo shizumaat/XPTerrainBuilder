@@ -1033,6 +1033,27 @@ def test_low_ground_off_the_survey_needs_a_rise_of_the_survey_at_the_wall():
     assert stand(pier, near, dem=Slope(LOW, LOW + 1.2)) > 55.0
 
 
+def test_low_ground_past_another_body_is_not_at_the_face():
+    """An inner parapet: the road at the foot of the wall 6 m before it (KPHX
+    33.436554,-112.010377)."""
+    wall, inner = (solid([(-30, y), (30, y)], 0.5, HIGH + 2.0) for y in (0, 6.0))
+    his = [level(shapely.box(-30, -40, 30, -0.3), LOW), level(shapely.box(-30, 7.0, 30, 40), HIGH)]
+    t = np.array([*wall, *inner], float).reshape(-1, 3, 3)
+    b = wb.read((t, np.zeros(len(t), int)), his, [], Slope(LOW, HIGH), {}, LAW)
+    assert abs(b.front[:, 1]).max() < 0.1
+    assert stand(inner, his, dem=Slope(LOW, HIGH)) > 55.0
+
+
+def test_a_box_the_low_ground_runs_under_is_no_wall():
+    """KPHX 33.434835,-112.006283: 10 m of train on the author's floor.  Where he states the high
+    ground at its back it holds that (33.436109,-111.990932: a road on a block 8 m thick)."""
+    box = solid([(-30, 0), (30, 0)], 8.0, HIGH)
+    under = level(shapely.box(-30, -40, 30, 9.0), LOW)
+    assert stand(box, [under], [(shapely.box(-30, 9.0, 30, 40), "apron")], Slope(LOW, HIGH)) == 0.0
+    assert stand(box, [under, level(shapely.box(-30, 9.0, 30, 40), HIGH)],
+                 dem=Slope(LOW, HIGH)) > 55.0
+
+
 def test_a_hump_of_the_survey_as_wide_as_a_track_is_no_high_ground():
     """The survey has the elevated track itself in it, 8 m wide and gone behind it (KPHX
     33.438207,-111.986224)."""

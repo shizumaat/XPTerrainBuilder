@@ -32,7 +32,8 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "DECK_APRON_REF", "is_deck_apron_ref",
            "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "AUTHOR_WITNESS", "is_generated", "is_carved",
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
-           "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_ROAD",
+           "OBJECT_FLOOR_WALL_REF", "WALL_BODY_REF", "WALL_GROUND_REF", "AUTHORED_MARK",
+           "AUTHORED", "UNDER_ROAD",
            "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BRIDGE_GEN", "MODELS_CONTACT",
            "authored_floor_of", "on_pack_ground"]
 
@@ -180,6 +181,10 @@ SKIRT_ROLE = "object_pad"
 #: them, ``constraints/object_floor`` pins them (#1903).
 OBJECT_FLOOR_REF = "object_floor:"
 OBJECT_FLOOR_WALL_REF = "object_floor_wall:"
+#: The planar ref of a wall of the models (``planar/wall_bodies``: a void face between its
+#: two faces, role ``retaining_wall``), and of the open ground behind one nobody drew.
+WALL_BODY_REF = "wall_body"
+WALL_GROUND_REF = "wall_ground:"
 #: the generator of the levels a bridge's crest and cut state between the stages
 #: (``constraints/deck_floor_follow``), and the ruling of a level of the author's
 BRIDGE_GEN = "deck_floor_follow"

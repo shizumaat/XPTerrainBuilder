@@ -17,6 +17,7 @@ The rule reads the FILE only (RULINGS 05e -- no names, no airport table).
 from __future__ import annotations
 
 import dataclasses as _dc
+import functools as _ft
 import hashlib
 import itertools
 import json
@@ -38,7 +39,6 @@ from ..geom.authored_ground import (
     SLOPE,
     SQUARE,
     STEP_M,
-    STEP_RISE_M,
     Deck,
     DsfRows,
     Ground,
@@ -804,35 +804,29 @@ class Models:
 
 
 def with_walls(ground: Ground, models: "Models", law) -> tuple[Ground, str]:
-    """``(ground, its log line)`` with the upright faces of his models that stand where a
-    level of the ground ends (:attr:`Ground.walls`): what a step between two levels is
-    drawn at (``emit/wall_rim_out``).  ``stood`` holds the models that are one straight
-    wall as a whole; MEASURED KPHX: 95 % of the ground drawn in front of a wall we had no
-    record of stood at a face inside a terminal, a garage or a bridge."""
+    """``(ground, its log line)`` with every upright solid face of the models that stand on
+    it (:attr:`Ground.walls`), as far up and down as it is opaque: what holds ground, and
+    where, is read off them (``planar/wall_bodies``).  All of them, not only those at an edge
+    he drew (owner 2026-12-30T01:13Z: "we can never succeed if are unable to identify all the
+    walls correctly")."""
     steep = float(law.tables.structures.walled_plate.wall_normal_y_max)
-    reach = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
-    edges = shapely.STRtree([ln for s in ground.ground() for ln in shapely.get_parts(
-        shapely.segmentize(s.polygon.boundary, 10.0 * reach)).tolist()])
-    models.read((p.dsf, p.rows) for p in ground.placed)
+    faces: dict[str, _t.Any] = {}
+    models.read(((p.dsf, p.rows) for p in ground.placed), _ft.partial(_opaque_upright, steep),
+                faces)
     tris, who = [np.zeros((0, 3, 3))], [np.zeros(0, int)]
     for p in ground.placed:
         for row in p.rows:
-            v, f = models.faces(p.dsf, row, p.z)
-            t = v[f]
-            up = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-            t = t[(np.abs(up[:, 2]) < steep * np.linalg.norm(up, axis=1))
-                  & (np.ptp(t[..., 2], axis=1) > STEP_RISE_M)]
-            if not len(t) or not len(edges.query(shapely.box(
-                    *t[..., :2].min((0, 1)), *t[..., :2].max((0, 1))), "dwithin", distance=reach)):
+            at = models._at(p.dsf, row)
+            t = None if at is None else faces.get(at[0])
+            if t is None:
                 continue
-            box = shapely.box(*t[..., :2].min(1).T, *t[..., :2].max(1).T)
-            t = t[np.unique(edges.query(box, "dwithin", distance=reach)[0])]
-            tris.append(t)
+            _obj, xy, heading, _t0 = at
+            e, n = place(xy, heading, t[..., 0].ravel(), t[..., 2].ravel())
+            tris.append(np.c_[e, n, p.z + t[..., 1].ravel()].reshape(-1, 3, 3))
             who.append(np.full(len(t), p.group))
-    got = np.concatenate(tris).astype(np.float32), np.concatenate(who)
-    return _dc.replace(ground, walls=got), (
-        f"{len(got[0])} upright faces of {len(tris) - 1} model(s) stand where a level of the "
-        "ground ends")
+    walls = np.concatenate(tris).astype(np.float32), np.concatenate(who)
+    return _dc.replace(ground, walls=walls), (
+        f"{len(walls[0])} upright solid faces of {len(tris) - 1} model(s)")
 
 
 def deck_ends(models: "Models", routes: _t.Iterable, law) -> _t.Callable:
@@ -1126,6 +1120,26 @@ def _solid(_state, path: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | No
     over = ~g.under_terrain if len(g.under_terrain) else np.ones(len(g.solid), bool)
     f = g.solid[over]
     return (g.vertices, f, g.solid[over & (g.hardness > 0)]) if len(f) else None
+
+
+def _opaque_upright(steep: float, _state, path: str) -> "np.ndarray | None":
+    """``(n, 3, 3)`` in a model's own axes: its upright solid faces, each no higher and no
+    lower than it is opaque (``line_solidity.solid_bands``)."""
+    from .line_solidity import drawn_on, solid_bands
+    got = _solid(_state, path)
+    if got is None:
+        return None
+    v, f, _hard = got
+    t = v[f]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    k = (np.abs(n[:, 1]) < steep * np.linalg.norm(n, axis=1)) & (np.ptp(t[..., 1], axis=1) > NEAR_M)
+    t, f = t[k], f[k]
+    uv, alpha = drawn_on(path)
+    if len(t) and len(uv) >= len(v):
+        band = solid_bands(t[..., 1], uv[f], alpha)
+        t[..., 1] = np.clip(t[..., 1], band[:, :1], band[:, 1:])
+        t = t[band[:, 1] - band[:, 0] > NEAR_M]
+    return t if len(t) else None
 
 
 def _upright(v: np.ndarray, f: np.ndarray) -> np.ndarray:

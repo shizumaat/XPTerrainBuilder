@@ -38,7 +38,7 @@ import numpy as np
 
 __all__ = ["Solidity", "obj_solidity", "facade_solidity", "kind_of", "ON_TOP",
            "WIRE_FENCE", "LOW_BARRIER", "SOLID_WALL", "RETAINING_WALL", "ELEVATED", "BIN_M",
-           "OPAQUE_SHARE", "FOOT_M"]
+           "OPAQUE_SHARE", "FOOT_M", "drawn_on", "solid_bands"]
 
 #: the height slice the opaque band is read in
 BIN_M = 0.25
@@ -148,11 +148,9 @@ def _texture(owner: str, name: str | None) -> str | None:
     return texture_file(owner, name)
 
 
-def _obj_tris(path: str, dy: float = 0.0):
-    """``(xyz, uv, alpha)`` of an OBJ8's solid triangles (authored frame,
-    lifted ``dy``)."""
-    from .obj8 import _floats, parse_obj8
-    g = parse_obj8(path)
+def drawn_on(path: str) -> tuple:
+    """``(uv per vertex, the texture's alpha)`` of an OBJ8 (:func:`_alpha`)."""
+    from .obj8 import _floats
     tex = None
     vt: list[bytes] = []
     with open(path, "rb") as fh:
@@ -163,13 +161,43 @@ def _obj_tris(path: str, dy: float = 0.0):
             elif tex is None and s.split(None, 1)[:1] == [b"TEXTURE"]:
                 parts = s.split(None, 1)
                 tex = parts[1].decode("utf-8", "replace").strip() if len(parts) == 2 else None
-    uvs = _floats(vt, 8)[:, 6:8] if vt else np.zeros((0, 2))
+    return (_floats(vt, 8)[:, 6:8] if vt else np.zeros((0, 2))), _alpha(_texture(path, tex))
+
+
+def _obj_tris(path: str, dy: float = 0.0):
+    """``(xyz, uv, alpha)`` of an OBJ8's solid triangles (authored frame,
+    lifted ``dy``)."""
+    from .obj8 import parse_obj8
+    g = parse_obj8(path)
+    uvs, a = drawn_on(path)
     tri = g.solid
     if tri.shape[0] == 0 or uvs.shape[0] < g.vertices.shape[0]:
         return np.zeros((0, 3, 3)), np.zeros((0, 3, 2)), []
     xyz = g.vertices[tri] + np.array([0.0, dy, 0.0])
-    a = _alpha(_texture(path, tex))
     return xyz, uvs[tri], [a] * tri.shape[0]
+
+
+def solid_bands(ys: np.ndarray, uv: np.ndarray, alpha) -> np.ndarray:
+    """``(n, 2)``: per triangle (heights ``(n, 3)``, ``uv`` ``(n, 3, 2)``) the lowest and the
+    highest height of its longest opaque stretch, in slices of :data:`BIN_M`; the two are one
+    where it is see-through all over (a fence, a railing, a pane of nothing)."""
+    lo, hi = ys.min(1), ys.max(1)
+    out = np.c_[lo, hi]
+    if alpha is None or float(alpha.min()) > OPAQUE_SHARE or not len(ys):
+        return out
+    sy = np.einsum("kj,nj->nk", _BARY, ys)
+    op = _opaque(sy, np.einsum("kj,nj->nk", _BARY, uv[:, :, 0]),
+                 np.einsum("kj,nj->nk", _BARY, uv[:, :, 1]), [alpha] * len(ys))
+    for i in np.flatnonzero(op.min(1) <= OPAQUE_SHARE):
+        n = max(1, int(np.ceil((hi[i] - lo[i]) / BIN_M)))
+        b = np.clip(((sy[i] - lo[i]) / BIN_M).astype(int), 0, n - 1)
+        count = np.bincount(b, minlength=n)
+        solid = (np.bincount(b, op[i], minlength=n) >= OPAQUE_SHARE * count).astype(int)
+        turn = np.flatnonzero(np.diff(np.r_[0, solid, 0]))
+        runs = turn.reshape(-1, 2)
+        best = runs[np.argmax(runs[:, 1] - runs[:, 0])] if len(runs) else np.zeros(2)
+        out[i] = np.minimum(lo[i] + BIN_M * best, hi[i])
+    return out
 
 
 def obj_solidity(path: str) -> Solidity | None:

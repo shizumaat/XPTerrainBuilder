@@ -66,12 +66,17 @@ mesh's own divider). Before the strip bake blends the band (and the
 tile-wide numeric overlay), INSIDE the layer's own footprint (its member
 rasters' boxes):
 
-- a land hole within one feather of valid data takes the ground underneath,
-  moved to meet that data (2026-12-29; the heights alone drew a sheet through
+- a land hole within four feathers of valid data (`HOLE_REACH`; where the fill
+  stopped inside a hole, the ground underneath stood up as a fin) takes the
+  ground underneath, moved to meet that data (2026-12-29; the heights alone drew a sheet through
   a peak in a hole): what is filled is the difference from it (box mean of the
-  valid cells, widening to the feather, then 20 Jacobi sweeps: plane-exact
+  valid cells, widening to that reach, then 20 Jacobi sweeps: plane-exact
   harmonic fill, and a gap between the lidar's last land and the shore
   ramps to sea level);
+- the 10 m data of the steep blocks is laid under the band first
+  (`O4_Sharp_Ground.bake_under_band`), so that ground is the 10 m one and not
+  the base raster's. Na Pali, holes against the 10 m data moved to meet the
+  lidar: 13.2 m off at the median before, 7.3 with the base raster, 4.7 now;
 - an OSM-sea cell within two feathers of covered data is sea level (0 m);
 - the layer is sampled with a bilinear renormalised over its valid corners
   (a speckled source is not eroded first);

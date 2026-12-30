@@ -1894,9 +1894,11 @@ def bake_overlay_layer_into_alt_dem(
             shore_boxes = [box for (box, _posting_m)
                            in SHORE_FILL.raster_members(overlay_path)]
             shore_sea = _tile_sea_wkt(tile)
-            # the land fill reaches one feather, the sea level two, and
-            # the blur one more beyond them
-            halo_cells = 3 * feather_cells
+            # the land fill reaches HOLE_REACH feathers, the sea level two
+            # and the blur one beyond it; a strip thinner than that is read
+            # over and over
+            halo_cells = (SHORE_FILL.HOLE_REACH + 3) * feather_cells
+            strip_rows = max(strip_rows, 2 * halo_cells)
 
         def _read_overlay_rows(row_start, row_stop, c0, c1):
             """Overlay rows [row_start, row_stop), clipped to the file, over
@@ -2185,8 +2187,9 @@ def _shore_fill_strip(values, valid, base, boxes, sea_wkt, grid_x, grid_y,
     if not holes.any():
         return values, valid
     columns = numpy.nonzero(holes.any(axis=0))[0]
-    c0 = max(int(columns[0]) - 3 * reach_cells, 0)
-    c1 = min(int(columns[-1]) + 3 * reach_cells + 1, values.shape[1])
+    reach = (SHORE_FILL.HOLE_REACH + 3) * reach_cells
+    c0 = max(int(columns[0]) - reach, 0)
+    c1 = min(int(columns[-1]) + reach + 1, values.shape[1])
     sea = None
     if sea_wkt is not None:
         sea = _region_strip_mask(

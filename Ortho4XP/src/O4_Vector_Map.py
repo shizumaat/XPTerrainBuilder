@@ -2244,6 +2244,7 @@ def compose_tile_dem_from_disk(tile, dico_airports, write_alt_file=True):
     INSETS.plan_tidal_water(tile, dico_airports)
     # The tile-wide overlay is base terrain: bake it BEFORE the airport
     # smoothing pass (airport insets keep baking last, after smoothing).
+    SHARP.bake_under_band(tile)
     ELEVATION_LEVEL.bake_tile_overlay_into_alt_dem(tile)
     # Approach rings are BASE TERRAIN too: baked immediately after the
     # tile-wide overlay and BEFORE the airport smoothing pass, coarsest

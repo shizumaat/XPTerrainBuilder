@@ -1075,6 +1075,15 @@ def test_his_ground_a_little_under_a_level_survey_is_no_step():
     assert stand(side, his, apron, Slope(LOW, LOW + 1.9)) > 55.0
 
 
+def test_inferred_low_ground_running_on_behind_needs_half_of_the_step_there():
+    """KPHX 33.434837,-111.996475: we drew the low road on to 12 m behind the terminal's block; the
+    survey, its rise smeared, stands between half and three quarters up over that."""
+    block = solid([(-30, 0), (30, 0)], 2.2, HIGH)
+    under = level(shapely.box(-30, -40, 30, 12.0), LOW)._replace(ours=True)
+    assert stand(block, [under], dem=Slope(LOW, HIGH, 30.0)) > 55.0
+    assert stand(block, [under], dem=Slope(LOW, LOW + 2.0, 30.0)) == 0.0
+
+
 def test_a_hump_of_the_survey_as_wide_as_a_track_is_no_high_ground():
     """The survey has the elevated track itself in it, 8 m wide and gone behind it (KPHX
     33.438207,-111.986224)."""

@@ -858,7 +858,7 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
     before = tall[tall < -0.02]
     if len(before) and (one(before.max(), 0.0) or before.max() > -g.off[q]):
         return None                             # (the face before it is this wall's front)
-    back, holds, shelf = 0.0, low + 0.75 * (high - low), False
+    back, holds, shelf = 0.0, 0.5 * (low + high), False
     for f in fronts[(fronts > 0.02) & (fronts <= begins + 0.3)]:
         if not one(back, f):
             shelf = g.past[q] <= max(back, closed(back)) + SLIVER_M

@@ -5,7 +5,6 @@ from __future__ import annotations
 import types
 
 import numpy as np
-
 from auto_patch_v2.constraints import road_ramp as RR
 from auto_patch_v2.law import Law
 

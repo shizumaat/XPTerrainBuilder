@@ -692,6 +692,10 @@ class _Levels:
         # the top of a bank)
         # (nor on a hump of the survey no wider than the track or the deck that made it)
         ok &= ~surveyed[1] | (self.survey(at, way, np.full(n, 2.0 * REACH_M)) >= (low + high) / 2.0)
+        # (nor on a strip no wider than a track between two of the author's low grounds that the
+        # survey does not rise to)
+        m = there & ~up & (j < self.stated) & (starts > begins[i]) & (starts < begins[i] + REACH_M)
+        ok &= ~surveyed[1] | (rise >= (high - low) / 2.0) | (np.bincount(i[m], minlength=n) == 0)
         seen, k = np.full(n, np.inf), np.flatnonzero(ok & (past > SMEAR_M))
         if len(k):
             seen[k] = np.max([self.survey(at[k], way[k], f * past[k])

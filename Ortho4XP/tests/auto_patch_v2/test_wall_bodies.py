@@ -1004,6 +1004,21 @@ def test_a_wall_at_the_toe_of_a_bank_holds_its_own_part():
     assert stand(side, [bank(1.8, 5.0, LOW, HIGH)]) > 55.0
 
 
+def test_a_step_under_a_metre_off_the_survey_needs_a_wall_that_ends_at_it():
+    """A fence on a gentle bank (KPHX 33.435528,-112.030683) and the 1 m wall at KBIL's apron,
+    45.803677,-108.541376.  One that grows past a metre is a wall over its whole length."""
+    class Grows(Slope):
+        def z_many(self, x, y):
+            self.high = LOW + 0.7 + 0.02 * (np.asarray(x, float) + 30.0)
+            return super().z_many(x, y)
+
+    fence, wall = (solid([(-30, 0), (30, 0)], 0.3, LOW + top) for top in (2.8, 0.9))
+    his, lot = [level(shapely.box(-30, -40, 30, 0), LOW)], [(BACK, "apron")]
+    assert stand(fence, his, lot, dem=Slope(LOW, LOW + 0.8)) == 0.0
+    assert stand(wall, his, lot, dem=Slope(LOW, LOW + 0.8)) > 55.0
+    assert stand(fence, his, lot, dem=Grows(LOW, LOW)) > 55.0
+
+
 def test_a_hump_of_the_survey_as_wide_as_a_track_is_no_high_ground():
     """The survey has the elevated track itself in it, 8 m wide and gone behind it (KPHX
     33.438207,-111.986224)."""

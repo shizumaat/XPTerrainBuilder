@@ -83,6 +83,10 @@ ON_LINE_M = 2.0 * HAIR_M
 SAME_M = 1e-3
 #: two levels nearer than this are one, where a plan's own heights are read beside a wall
 SAME_LEVEL_M = 1.0
+#: a station's step may be a slope of the survey (KPHX 33.437311,-112.010912: most of the wall must
+#: be clear of that), or off the survey, under :data:`SAME_LEVEL_M` and the body goes on up past it
+#: (a storey, a fence, a pier: KPHX 33.434807,-112.001104): somewhere the wall must have more
+SLOPE, DOUBTED = 1, 2
 #: low ground meets nothing this much higher but at a wall or on a slope
 BARE_M = 1.5
 #: the survey is smeared at a wall over about this much
@@ -202,8 +206,8 @@ class WallBodies:
     not_ours: np.ndarray        #: it goes on up as a storey over the ground behind (``roof``): a
                                 #: wall that is so over most of its length is none
     drawn: np.ndarray           #: its model draws the ground beside it itself, over ours
-    faint: np.ndarray           #: the step is a slope of the survey there: a wall only where it
-                                #: runs on from one that is not (KPHX 33.437311,-112.010912)
+    faint: np.ndarray           #: the step is a :data:`SLOPE` of the survey there, or one to be
+                                #: :data:`DOUBTED`: a wall only where it runs on from a clear one
 
     def __len__(self) -> int:
         return len(self.front)
@@ -505,6 +509,7 @@ class _Grounds(_t.NamedTuple):
                                 #: own, and its front no wall, where that rises above this
     read: np.ndarray            #: the high ground is at the survey
     on: np.ndarray              #: the highest stated level as low that lies right behind the face
+    rough: np.ndarray           #: one of the two is off the survey
 
 
 def _level_of(s: Surface):
@@ -687,7 +692,8 @@ class _Levels:
         roof = np.where(np.r_[~self.low, False][thing[b]] & (high - low < self.storey),
                         high + self.storey, np.inf)
         return _Grounds(ok, low, high, low + np.minimum(FOOT_M, 0.5 * (high - low)), slope,
-                        since, begins, past, under, seen, alone, roof, surveyed[1], on)
+                        since, begins, past, under, seen, alone, roof, surveyed[1], on,
+                        surveyed[0] | surveyed[1])
 
     def drawn_by_a_model(self, xy, low, level, top, bare) -> np.ndarray:
         """Where behind walls that end at ``top`` a model draws the ground itself (its treads are
@@ -944,7 +950,9 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
                                  thick if thick >= SHEET_FROM_M else SHEET_M, over, g.since[q],
                                  g.past[q], g.alone[q], housed,
                                  g.begins[q] if g.read[q] else -1.0, drawn,
-                                 not (drawn or clear[q])))
+                                 SLOPE if not (drawn or clear[q]) else DOUBTED if g.rough[q] and (
+                                     high - g.low[q] < SAME_LEVEL_M and over > high + RIM_M)
+                                 else 0))
     if not rows:
         return None
     r = np.array(rows, float)
@@ -963,15 +971,16 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
     b = _joined(WallBodies(
         front, front + thick[:, None] * toward, toward, low, high, c.foot[k], top, c.group[k],
         _lies_at(c.group[k], lies), np.zeros((0, 2), int), none.astype(int), none, since,
-        np.maximum(past - thick, 0.0), alone > 0, housed > 0, drawn > 0, faint > 0))
+        np.maximum(past - thick, 0.0), alone > 0, housed > 0, drawn > 0, faint))
     # (with nothing drawn on one side a short face is no wall, its two end slopes would take
     # the ground between them down: KPHX 33.431605,-112.037542)
     # (a building's front is one over most of its length: a pier of the storey on the wall
     # beside a ramp left 3 m open in it, KPHX 33.434602,-111.998121)
-    tall = np.zeros(len(b))
+    tall, step = np.zeros((2, len(b)))
     np.maximum.at(tall, b.wall, b.top - b.foot)
-    gone = levels.both_air(b) | _most(b, b.not_ours) | _most(b, b.faint) | (
-        tall[b.wall] < TALL_M) | b.alone & (b.long() < ALONE_M)
+    np.maximum.at(step, b.wall, np.where(b.faint == DOUBTED, 0.0, b.high - b.low))
+    gone = levels.both_air(b) | _most(b, b.not_ours) | _most(b, b.faint == SLOPE) | (
+        step[b.wall] < RIM_M) | (tall[b.wall] < TALL_M) | b.alone & (b.long() < ALONE_M)
     b = _joined(b.take(np.flatnonzero(~gone)))
     b = _joined(b.take(np.flatnonzero(~_most(b, levels.behind_another(b)))))
     b = _joined(b.take(np.flatnonzero(~levels.wrong_way(b))))

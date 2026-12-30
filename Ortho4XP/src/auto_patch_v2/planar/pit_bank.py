@@ -52,6 +52,8 @@ from ..model.structures import AUTHORED, UNDER_ROAD
 from .bank_cut import bank_width, knives, pieces
 from .stack_ground import _areal
 
+SQUARE_M = 200.0        #: the airport's knife is cut out in squares of it
+
 __all__ = ["pit_bank_pieces", "banked_floors"]
 
 
@@ -157,6 +159,19 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         # two of his floors on one level, with the slot ``q`` between them
         r = rims[at.query(q, predicate="dwithin", distance=step)]
         return len(set(r[:, 3])) > 1 and float(np.ptp(r[:, 2])) <= level
+    squares: dict[tuple[int, int], _t.Any] = {}
+
+    def _knife_in(here):
+        # (cut out of the square it lies in: out of the whole airport's per run it took
+        # half an hour for SBRJ's)
+        x0, y0, x1, y1 = here.bounds
+        if max(x1 - x0, y1 - y0) > SQUARE_M:
+            return knife.intersection(here)
+        i, j = int(x0 // SQUARE_M), int(y0 // SQUARE_M)
+        if (i, j) not in squares:
+            squares[i, j] = knife.intersection(shapely.box(
+                i * SQUARE_M, j * SQUARE_M, (i + 2) * SQUARE_M, (j + 2) * SQUARE_M))
+        return squares[i, j].intersection(here)
     out: list[tuple[str, _t.Any]] = []
     his: list[tuple[str, float, _t.Any]] = []
     high: list[bool] = []
@@ -179,7 +194,7 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
             near = [_areal(q.difference(own)) for q in by] if base in ways else [
                 q for q in by if not mine.intersects(q)] if rise >= storey_m(law) else []
             bank = fixed_difference(fixed_difference(bank, strips), _areal(shapely.union_all(
-                [knife.intersection(here), *near])).buffer(
+                [_knife_in(here), *near])).buffer(
                     least, join_style="mitre", mitre_limit=2.0))
         bank = _areal(bank)
         if bank.is_empty:

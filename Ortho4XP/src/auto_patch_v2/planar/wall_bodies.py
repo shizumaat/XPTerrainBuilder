@@ -55,6 +55,11 @@ ONE_WALL_M, THICK_M = 1.0, 2.6
 SHEET_FROM_M, SHEET_M = 0.05, 0.5
 #: how far past a wall a plan may be drawn at the other side's level, and still be cut at it
 PAST_M = 3.0
+#: half the width of a pier or a door that interrupts a wall for a stretch (KPHX
+#: 33.436186,-111.997778: 2.6 m, and road level ran 22 m through it to the apron)
+OPENING_M = 2.0
+#: what is drawn narrower than this beside a wall is not what stands there (m)
+SLIVER_M = 0.1
 #: how far a wall whose face goes on is one wall where the levels on its two sides cross
 CROSS_M = 12.0
 #: how far behind a wall that spans a step low ground drawn on is looked for
@@ -658,8 +663,8 @@ def run_past(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface
                     [a - side, a + side, b + side, b - side]))
     # (whole between its stations: a pier or a door interrupts a wall for a stretch; a slit of
     # one station is nobody's: KPHX 33.436319,-111.994389, an apron ran down it onto a pad)
-    return [(low, _union(q).buffer(ONE_WALL_M, join_style="mitre").buffer(
-        -ONE_WALL_M - 0.5, join_style="mitre").buffer(0.5, join_style="mitre"))
+    return [(low, _union(q).buffer(OPENING_M, join_style="mitre").buffer(
+        -OPENING_M - 0.5, join_style="mitre").buffer(0.5, join_style="mitre"))
         for low, q in got.items()]
 
 
@@ -923,6 +928,9 @@ def _owners(walls: WallBodies, sides: _Sides, runs, back: bool, body: int
             if i == body and a <= 0.3:
                 continue
             role = _WALL_ROLE if i == body else sides.faces[i][1].role
+            if b - a < SLIVER_M and role not in _KEEPS:
+                free = b        # (KPHX 33.436290,-111.991851: a pad of the low side, 3 cm over)
+                continue
             xy = face[k] + (a + min(4.0, 0.8 * (b - a))) * way[k]
             if role != _WALL_ROLE and sides.low(i, xy) != back:
                 # (aircraft pavement comes to the wall beside it, never past another one)
@@ -1229,20 +1237,24 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
         if s is not None:
             most[s.ref] = max(most[s.ref], area[part[i]])
     out: dict[int, int] = {}
+    # (road level of ours with no street in it is cut off already where it was drawn)
     for c in np.unique([part[i] for i, s in enumerate(plan) if s is not None and not s.road
-                        and area[part[i]] < most[s.ref] - 1e-6]):
+                        and (s.ours and not s.pad or area[part[i]] < most[s.ref] - 1e-6)]):
         mine = set(np.flatnonzero(part == c).tolist())
         if max(mine) >= len(got) or any(
                 floor[i] or plan[i] is None and every[i][1].role in ROAD_ROLES for i in mine):
             continue
         round_: dict[int, float] = collections.defaultdict(float)
         alone = -1 if all(slot[i] for i in mine) else None
+        # (nor does it bring a plan of his to the pavement: KPHX 33.436337,-111.997792)
+        air = any((i in mine) != (j in mine) and every[j if i in mine else i][1].role in AIRCRAFT
+                  for i, j in met)
         for (i, j), size in met.items():
             if (i in mine) != (j in mine):
                 k = j if i in mine else i
                 if every[k][1].role in AIRCRAFT:
                     alone = plain
-                elif k < len(got) and got[k][0] >= 0:
+                elif k < len(got) and got[k][0] >= 0 and not (air and plan[k] is not None):
                     round_[got[k][0]] += size
         to = max(round_, key=round_.get) if round_ else alone
         if to is not None:

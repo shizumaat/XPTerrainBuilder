@@ -1107,27 +1107,28 @@ def _carried(walls: WallBodies, sides: _Sides, tree, polys, body: int, sight: fl
     return {i: _union(g) for i, g in give.items()}, bare
 
 
-def _contacts(faces, polys, surfaces: _t.Mapping[str, Surface]) -> dict[tuple[int, int], _t.Any]:
-    """``{(aircraft pavement, a face of a plan of the author's): where they touch}``, the
-    faces as ``polys`` has them."""
+def _contacts(faces, polys, surfaces: _t.Mapping[str, Surface], near: float = 1e-3
+              ) -> dict[tuple[int, int], _t.Any]:
+    """``{(aircraft pavement, a face of a plan of the author's): where they touch}`` (come
+    ``near``), the faces as ``polys`` has them."""
     air = [i for i, (_p, r) in enumerate(faces) if r.role in AIRCRAFT]
     his = [i for i, (_p, r) in enumerate(faces)
            if r.role not in AIRCRAFT and r.ref.split("#")[0] in surfaces]
     polys = np.array(polys, object)
     # (before they are cut on one set of points two edges on one line miss by the digits)
-    wide = shapely.buffer(polys[his], 1e-3, join_style="mitre")
+    wide = shapely.buffer(polys[his], near, join_style="mitre")
     i, j = shapely.STRtree(polys[air]).query(wide, predicate="intersects")
     at, on = np.array(air, int)[j], np.array(his, int)[i]
     return {(int(a), int(k)): g for a, k, g in zip(
         at, on, shapely.intersection(polys[at], wide[i]), strict=True)}
 
 
-def _new_contacts(faces, polys, sides: _Sides, known: _t.Mapping[tuple, _t.Any]
-                  ) -> dict[tuple[int, int], _t.Any]:
+def _new_contacts(faces, polys, sides: _Sides, known: _t.Mapping[tuple, _t.Any],
+                  near: float = 1e-3) -> dict[tuple[int, int], _t.Any]:
     """Of :func:`_contacts` what is over :data:`PAST_M` from where the same two touched
     before (``known``, by name)."""
     out = {}
-    for (a, k), g in _contacts(faces, polys, sides.surfaces).items():
+    for (a, k), g in _contacts(faces, polys, sides.surfaces, near).items():
         was = known.get((faces[a][1].role, faces[a][1].ref, faces[k][1].ref.split("#")[0]))
         g = g if was is None else g.difference(was)
         if not g.is_empty:
@@ -1143,24 +1144,29 @@ def _known_contacts(faces, sides: _Sides) -> dict[tuple, _t.Any]:
 
 
 def _kept_apart(new: dict, faces: list[tuple], sides: _Sides, known: _t.Mapping[tuple, _t.Any]
-                ) -> None:
+                ) -> list:
     """Aircraft pavement and a plan of the author's touch nowhere after the walls were cut
     where they did not before (coordinator 2026-12-29).  MEASURED KMRY 36.591119,-121.857347:
     an apron carried past the end of a wall took the height of the yard below it, 4.1 m down,
     and 1105 points of aircraft pavement with it.  An apron gives way with what was carried
-    over it, then the plan does."""
+    over it, then the plan does.  Two :data:`HAIR_M` apart they touch too: what is thinner
+    between them does not last (KBNA 36.12235,-86.66631: a taxiway's corner through the wall
+    to 1 cm of its front).  Returned: what they give, which is the wall's."""
+    was = dict(new)
     for _turn in range(3):                      # (what gives way can bare another edge)
         met = _new_contacts(faces, [new.get(i, p) for i, (p, _r) in enumerate(faces)], sides,
-                            known)
+                            known, 2.0 * HAIR_M)
         for (a, k), g in met.items():
             gap = g.buffer(APART_M)
             if a in new:
                 new[a] = areal_part(faces[a][0].intersection(new[a]).union(
                     new[a].difference(gap)))
-            if k in new and new.get(a, faces[a][0]).dwithin(new[k].intersection(gap), 5e-3):
+            if k in new and new.get(a, faces[a][0]).dwithin(
+                    new[k].intersection(gap), 3.0 * HAIR_M):
                 new[k] = areal_part(new[k].difference(gap))
         if not met:
             break
+    return [was[i].difference(p) for i, p in new.items() if p is not was[i]]
 
 
 def _slopes_cut(grounds: list, walls: WallBodies) -> list:
@@ -1271,7 +1277,9 @@ def _on_lines(segs: np.ndarray, edge, held: set, kept) -> list:
 def _unpinched(net, body, held: set, kept):
     """``net`` without the needles of the ground its last points leave.  Two points a wall's
     corner has 2 to 10 cm apart, seen edge on from across the face, are one (KPHX
-    33.434742,-112.006595); any other's middle point goes: off the line it bends, or, a corner,
+    33.434742,-112.006595), and so are two that ground runs through between (CYYZ
+    43.69088,-79.62384: 2 cm between the tips of two holes); any other's middle point goes:
+    off the line it bends, or, a corner,
     to the far side of the line its neighbours see past it (KPHX 33.434767,-112.004159: 8 mm of
     a connector before the notch of a pier).  A point ``held`` does not move, and one on a
     ``kept`` edge by no more than the needle is thin."""
@@ -1302,7 +1310,7 @@ def _unpinched(net, body, held: set, kept):
             k = int(size.argmin())
             a, b = sorted((n[k], n[(k + 1) % 3]),
                           key=lambda m: (fast[m], stays[m], len(beside[m])))
-            if size[k] < WELD_M and b in beside[a] and not (fast[a] or stays[a]):
+            if size[k] < WELD_M and not (fast[a] or stays[a]):
                 to[a] = b
                 continue
             k = int(size.argmax())
@@ -1590,7 +1598,8 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
             p = shapely.union_all([p, carried[i].difference(taken)])
         new[i] = areal_part(p)
     known = _known_contacts(faces, sides)
-    _kept_apart(new, faces, sides, known)
+    if (gaps := _kept_apart(new, faces, sides, known)):
+        body = areal_part(shapely.union_all([body, *gaps]).difference(keeps))
     others = shapely.union_all([body, moved, *polys[near]])
     grounds = _slopes_cut([q for b in bare for q in _parts(areal_part(b.difference(others)).buffer(
         -0.4, join_style="mitre").buffer(0.4, join_style="mitre"), 2.0)], walls)

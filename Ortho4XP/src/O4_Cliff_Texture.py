@@ -7,9 +7,7 @@ X-Plane's rock in the colours the photo has round the tile's own steep faces:
 * the faces' colours are sorted into at most :data:`CLASSES` classes
   (:func:`colour_classes`), each one copy of the rock picture with its CIE
   Lab mean and spread moved there (:func:`tinted`);
-* a face blends the classes near its own colour (:func:`class_opacity`);
-* rock with plants on it is drawn where enough of the faces are green
-  (:func:`is_planted`), bare rock elsewhere.
+* a face blends the classes near its own colour (:func:`class_opacity`).
 
 ``_srgb_to_lab`` / ``_lab_to_srgb`` are the D65 sRGB <-> CIE L*a*b*
 formulas.
@@ -19,7 +17,7 @@ from __future__ import annotations
 import numpy
 
 __all__ = ["CLASSES", "blend_ramp", "class_opacity", "colour_classes",
-           "face_colours", "is_planted", "tinted"]
+           "face_colours", "tinted"]
 
 #: Copies of the rock picture a tile may have.
 CLASSES = 3
@@ -34,9 +32,6 @@ SHADED = 32.0
 #: less than the least share is not drawn there.
 BLEND_LAB = 6.0
 LEAST_SHARE = 0.12
-#: A face is green below this a*; planted rock from this share of them.
-GREEN_A = -4.0
-PLANTED_SHARE = 0.2
 
 _M = numpy.array([[0.4124564, 0.3575761, 0.1804375],
                   [0.2126729, 0.7151522, 0.0721750],
@@ -140,14 +135,6 @@ def class_opacity(lab, centres):
     share = near / near.sum(axis=1, keepdims=True)
     share[share < LEAST_SHARE] = 0.0
     return share / numpy.cumsum(share, axis=1).clip(1e-9)
-
-
-def is_planted(lab):
-    """Are enough of the lit faces of colour ``lab`` green?  (All of them
-    when none is lit.)"""
-    lit = lab[:, 0] >= SHADED
-    faces = lab[lit] if lit.any() else lab
-    return bool((faces[:, 1] < GREEN_A).mean() >= PLANTED_SHARE)
 
 
 def tinted(rock, centre):

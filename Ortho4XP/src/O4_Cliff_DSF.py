@@ -5,9 +5,10 @@ smeared down it.  On top of the orthophoto base, such faces of the tile's mesh
 (``O4_Cliff_Faces``) are drawn again as OVERLAY terrain patches (flag 2)
 whose texture is unstretched on the face and fades into the photo:
 
-* the texture is X-Plane's picture of steep rock in the colours the photo has
-  there (``O4_Cliff_Texture``): one terrain and one texture per colour class,
-  ``cliff_rock_<class>``, blended on each face;
+* the texture is the cliff picture X-Plane has for the climate there (its
+  landclass's own, ``O4_Cliff_Library.region_cliff_textures``) in the colours
+  of the photo (``O4_Cliff_Texture``): one terrain and one texture per picture
+  and colour class, ``cliff_rock_<picture>_<class>``, blended on each face;
 * only near-vertical faces (:data:`SLOPES`), and never airport ground: the
   photo keeps every slope it still shows (owner 2026-12-24);
 * a cliff whose photo shadow lies on smooth ground is drawn in the
@@ -56,12 +57,12 @@ __all__ = ["BLEND_TEXTURE", "UV_RANGE", "add_cliff_band",
            "tile_arm", "emit_cliff_overlays", "patch_tris"]
 
 #: The rock's alpha ramp (degrees), the steep area (m2) a cliff needs, how
-#: near (m) steep ground belongs to the same cliff, and the metres of face one
-#: repeat of the picture covers.
+#: near (m) steep ground belongs to the same cliff, and the metres of wall the
+#: width of a cliff picture covers.
 SLOPES = (70.0, 78.0)
 MIN_AREA_M2 = 4000.0
 JOIN_M = 60.0
-REPEAT_M = 150.0
+REPEAT_M = 600.0
 #: The ramp of a landclass's own textures: where X-Plane's landclasses switch
 #: to their cliff texture (``AUTO_SLOPE_CLIFF .. 57 62``).
 LANDCLASS_SLOPES = (58.0, 68.0)
@@ -211,6 +212,20 @@ def emit_cliff_overlays(tile, nodes, tri_idx, tri_types, node_icoords,
     return bTERT
 
 
+def _region_textures(tile, lonlat_all, region_tris):
+    """Per region its landclass's ``_CliffTexture``, or None (left to the
+    photo).  Never raises: with an install that cannot be read, all None."""
+    try:
+        textures = LIBRARY.region_cliff_textures(tile, lonlat_all,
+                                                 region_tris)
+    except Exception as error:
+        UI.vprint(1, "-> Cliff faces: X-Plane's cliff textures could not "
+                     "be read (%s); the regions are left to the photo."
+                  % (error,))
+        textures = []
+    return list(textures) + [None] * (len(region_tris) - len(textures))
+
+
 def _landclass_params():
     return FACES.CliffParams(max_regions=10 ** 9,
                              slope_lo=LANDCLASS_SLOPES[0],
@@ -251,8 +266,8 @@ def _over_shadow(tile, xyz, nodes, tri_idx, land, dico_customzl):
 
 
 def _emit_rock(tile, layout, mesh, nodes, dico_customzl, terrains):
-    """The steep faces of ``layout`` in X-Plane's rock, coloured from the
-    photo; nothing when no photo or no rock picture can be read."""
+    """The steep faces of ``layout``, each cliff in the rock of its own
+    climate, coloured from the photo; nothing when no photo can be read."""
     (tri_idx, bTERT) = (mesh[1], b"")
     (dico_terrains, overlay_terrains, textured_tris) = terrains
     drawn = numpy.unique(tri_idx[layout.tris])
@@ -262,27 +277,35 @@ def _emit_rock(tile, layout, mesh, nodes, dico_customzl, terrains):
             PHOTOS.photo_reader(tile)).at(nodes[drawn, :2]))
         if lab is None:
             raise OSError("no photo of them")
-        planted = TEXTURE.is_planted(lab)
-        rock = LIBRARY.rock_picture(tile, planted)
     except OSError as error:
         UI.vprint(1, "-> Cliff faces: left to the photo (%s)." % (error,))
         return b""
     centres = TEXTURE.colour_classes(lab)
     opacity = numpy.zeros((len(nodes), len(centres)))
     opacity[drawn] = TEXTURE.class_opacity(lab, centres)
-    regions = len(layout.region_tris)
-    for (k, centre) in enumerate(centres):
-        name = "cliff_rock_%d" % k
-        _write_texture(tile, name, TEXTURE.tinted(rock, centre))
-        terrain_idx = len(dico_terrains)
-        dico_terrains[("cliff", name)] = terrain_idx
-        overlay_terrains.add(terrain_idx)
-        textured_tris[terrain_idx] = {}
-        bTERT += bytes("terrain/" + _terrain_file(tile, name) + "\0", "ascii")
-        _emit_charts(layout, *mesh, [terrain_idx] * regions, textured_tris,
-                     [REPEAT_M] * regions, alpha=layout.alpha * opacity[:, k])
-    UI.vprint(1, "-> Cliff faces: %s rock in %d colour(s) of the photo: %s."
-              % ("planted" if planted else "bare", len(centres), ", ".join(
+    pictures = [own and own.dds for own in _region_textures(
+        tile, nodes[:, :2][tri_idx], layout.region_tris)]
+    for (p, dds) in enumerate(sorted(set(filter(None, pictures)))):
+        rock = LIBRARY.picture(dds)
+        repeat = (REPEAT_M, REPEAT_M * rock.shape[0] / rock.shape[1])
+        for (k, centre) in enumerate(centres):
+            name = "cliff_rock_%d_%d" % (p, k)
+            _write_texture(tile, name, TEXTURE.tinted(rock, centre))
+            terrain_idx = len(dico_terrains)
+            dico_terrains[("cliff", name)] = terrain_idx
+            overlay_terrains.add(terrain_idx)
+            textured_tris[terrain_idx] = {}
+            bTERT += bytes("terrain/" + _terrain_file(tile, name) + "\0",
+                           "ascii")
+            _emit_charts(layout, *mesh, [terrain_idx if own == dds else None
+                                         for own in pictures], textured_tris,
+                         [repeat] * len(pictures),
+                         alpha=layout.alpha * opacity[:, k])
+    UI.vprint(1, "-> Cliff faces: %s, in %d colour(s) of the photo: %s."
+              % (", ".join("%s on %d region(s)" % (
+                  os.path.basename(dds) if dds else "the photo", count)
+                  for (dds, count) in Counter(pictures).most_common()),
+                 len(centres), ", ".join(
                   "Lab %.0f %.0f %.0f" % tuple(c) for c in centres)))
     return bTERT
 
@@ -485,15 +508,7 @@ def _placed_face_textures(tile, lonlat_all, region_tris):
     ``textures/_shared``: that region is left to the photo, as with the
     option off.  Also ``{dds: (relative path, how placed)}``.  Never
     raises: a failure to read the install leaves every region None."""
-    try:
-        textures = LIBRARY.region_cliff_textures(tile, lonlat_all,
-                                                 region_tris)
-    except Exception as error:
-        UI.vprint(1, "-> Cliff faces: X-Plane's cliff textures could not "
-                     "be read (%s); the regions are left to the photo."
-                  % (error,))
-        textures = []
-    textures = list(textures) + [None] * (len(region_tris) - len(textures))
+    textures = _region_textures(tile, lonlat_all, region_tris)
     placed = _place_textures(tile, [t for t in textures if t])
     return [t if t and t[0] in placed else None for t in textures], placed
 

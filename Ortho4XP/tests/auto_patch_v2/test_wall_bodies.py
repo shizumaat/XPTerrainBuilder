@@ -390,6 +390,19 @@ def test_an_apron_never_comes_past_a_wall_to_the_low_ground():
     assert stand.distance(shapely.union_all([p for p, r in faces if r.role == "object_pad"])) > 0.25
 
 
+@pytest.mark.parametrize("step, cut", [(1.2, False), (5.0, True)])
+def test_a_plan_beside_aircraft_pavement_keeps_its_contact_to_a_storey(monkeypatch, step, cut):
+    """KMRY 36.588797,-121.840810: a wall 3 m inside a pad along a taxiway cut a notch in it."""
+    monkeypatch.setitem(globals(), "HIGH", LOW + step)
+    t = np.array(solid(STRAIGHT, 0.4, LOW + step), float)
+    floor = shapely.box(-30, -40, 30, 3)
+    shape = Shape("pad", 0, 0, tuple(floor.exterior.coords)[:-1], (LOW,) * 4, cls="level pad")
+    got = wb.run_past((t, np.zeros(len(t), int)), [wb.Surface("a", 0, floor, shape.triangles(), 0.0)],
+                      Dem(shapely.box(-30, -40, 30, 0)), {}, shapely.Polygon(), storey_m(LAW),
+                      shapely.box(-30, 3, 30, 40))
+    assert (sum(q.area for _z, q in got) > 100.0) == cut
+
+
 def test_the_build_stops_on_a_point_on_both_sides():
     report = wb.CutReport(shared=[(1.0, 2.0)], folded=1, lost={"stub": 3.0},
                            met=[("stand", "yard", (1.0, 2.0))])

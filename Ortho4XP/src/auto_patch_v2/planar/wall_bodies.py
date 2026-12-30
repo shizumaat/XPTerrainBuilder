@@ -59,11 +59,11 @@ PAST_M = 3.0
 #: 33.436186,-111.997778: 2.6 m, and road level ran 22 m through it to the apron)
 OPENING_M = 2.0
 #: what is drawn narrower than this beside a wall is not what stands there (m)
-SLIVER_M = 0.1
+SLIVER_M = 0.2
 #: two points this near are one, a point this near a line is on it, and no triangle of the
 #: map is thinner
 HAIR_M = 0.01
-#: two points of the map this near are doubles, and a triangle this thin is none
+#: two points of the map this near are doubles
 SAME_M = 1e-3
 #: how far a wall whose face goes on is one wall where the levels on its two sides cross
 CROSS_M = 12.0
@@ -1124,6 +1124,7 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept, last: bool = F
         net = shapely.union_all(_on_lines(np.array([
             s for c in shapely.get_parts(net) for q in (shapely.get_coordinates(c),)
             for s in np.stack([q[:-1], q[1:]], 1)]), edge, held, kept), grid_size=1e-5)
+        net = _unpinched(net, body, held, kept)
     cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(net)))
     keys = [-1, *polys]
     i, j = shapely.STRtree([body, *polys.values()]).query(
@@ -1138,7 +1139,7 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept, last: bool = F
 
 
 def _on_lines(segs: np.ndarray, edge, held: set, kept) -> list:
-    """The lines ``segs`` with every point within :data:`HAIR_M` of a line made one of its own:
+    """The lines ``segs`` with every point within two :data:`HAIR_M` of a line made one of its own:
     beside it, it leaves a triangle that is no ground and that no height settles (KPHX
     33.434877,-111.994222: a point 0.01 mm off a wall's edge, and the ground solve ran 300 m
     down).  A point nothing holds moves onto a wall's ``edge`` and onto the ``kept`` ones."""
@@ -1151,7 +1152,7 @@ def _on_lines(segs: np.ndarray, edge, held: set, kept) -> list:
     for _turn in range(4):
         lines = shapely.linestrings(at[pair])
         n, k = shapely.STRtree(lines).query(shapely.points(at), predicate="dwithin",
-                                            distance=HAIR_M)
+                                            distance=2.0 * HAIR_M)
         t = shapely.line_locate_point(lines[k], shapely.points(at[n]))
         inside = (n != pair[k, 0]) & (n != pair[k, 1]) & (t > 1e-5) & (
             t < shapely.length(lines[k]) - 1e-5)
@@ -1172,6 +1173,40 @@ def _on_lines(segs: np.ndarray, edge, held: set, kept) -> list:
         pair = np.concatenate([pair[whole], *(np.stack([c[:-1], c[1:]], 1) for c in chains)])
         pair = np.unique(np.sort(pair[pair[:, 0] != pair[:, 1]], axis=1), axis=0)
     return shapely.linestrings(at[pair])
+
+
+def _unpinched(net, body, held: set, kept):
+    """``net`` with the short side of every needle of the ground made one point: a corner of
+    a wall 2 to 10 cm from its next, seen edge on from across the face (KPHX
+    33.434742,-112.006595).  A point ``held`` or on a ``kept`` edge does not move."""
+    for _turn in range(3):
+        cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(net)))
+        cells = cells[~shapely.intersects(body, shapely.point_on_surface(cells))]
+        c = _thin(cells)[1]
+        if not len(c):
+            break
+        side = np.linalg.norm(c[:, :3] - c[:, 1:], axis=2)
+        k, i = side.argmin(1), np.arange(len(c))
+        segs = np.array([q for g in shapely.get_parts(net)
+                         for w in (shapely.get_coordinates(g),)
+                         for q in np.stack([w[:-1], w[1:]], 1)])
+        at, of, lines = np.unique(segs.reshape(-1, 2), axis=0, return_inverse=True,
+                                  return_counts=True)
+        pair, ids = of.reshape(-1, 2), {tuple(p): n for n, p in enumerate(at.tolist())}
+        joined = {tuple(sorted(q)) for q in pair.tolist()}
+        stays = shapely.dwithin(kept, shapely.points(at), 1e-4) | np.array(
+            [tuple(p) in held for p in at.tolist()])
+        to = np.arange(len(at))
+        for p, q, d in zip(c[i, k], c[i, k + 1], side[i, k], strict=True):
+            a, b = sorted((ids[tuple(p.tolist())], ids[tuple(q.tolist())]),
+                          key=lambda n: (stays[n], lines[n]))
+            if d < WELD_M and not stays[a] and (min(a, b), max(a, b)) in joined and (
+                    to[a] == a and to[b] == b):
+                to[a] = b
+        pair = to[pair]
+        net = shapely.union_all(shapely.linestrings(at[pair[pair[:, 0] != pair[:, 1]]]),
+                                grid_size=1e-5)
+    return net
 
 
 def _straightened(net, held: set, kept) -> list:
@@ -1214,7 +1249,7 @@ def _welds(at: np.ndarray, edge, corners: np.ndarray, held: set, kept) -> np.nda
     # (a point the map beyond has, or on an edge that stays, and its double off the grid of
     # the cut are one)
     beyond = np.array([tuple(p) in held for p in at.tolist()])
-    for i, j in sorted(cKDTree(at).query_pairs(HAIR_M)):
+    for i, j in sorted(cKDTree(at).query_pairs(2.0 * HAIR_M)):
         if to[i] == i and to[j] == j:
             a, b = (i, j) if (beyond[i], stays[i]) >= (beyond[j], stays[j]) else (j, i)
             to[b], taken[b], stays[a] = a, True, True
@@ -1495,11 +1530,16 @@ def _doubles(polys) -> int:
 
 def _needles(polys: _t.Iterable) -> list[tuple]:
     """``(how thin, where)`` of the triangles of ``polys`` thinner than :data:`HAIR_M`."""
+    return [(float(h), tuple(c.mean(0))) for h, c in zip(*_thin(polys), strict=True)]
+
+
+def _thin(polys: _t.Iterable) -> tuple[np.ndarray, np.ndarray]:
+    """How thin, and their closed rings: the triangles of ``polys`` under :data:`HAIR_M`."""
     tris = shapely.get_parts(shapely.constrained_delaunay_triangles(list(polys)))
     c = shapely.get_coordinates(tris).reshape(-1, 4, 2)
     longest = np.linalg.norm(np.diff(c, axis=1), axis=2).max(1)
     thin = 2.0 * shapely.area(tris) / longest
-    return [(float(thin[i]), tuple(c[i].mean(0))) for i in np.flatnonzero(thin < HAIR_M)]
+    return thin[thin < HAIR_M], c[thin < HAIR_M]
 
 
 def _judge(report: CutReport, faces, out, here, near, walls: WallBodies, sides: _Sides,
@@ -1508,7 +1548,7 @@ def _judge(report: CutReport, faces, out, here, near, walls: WallBodies, sides: 
     report.shared = [p for p, _l, _h in _shared(here, sides, range(len(here)), walls.plan)]
     grounds = [p for p, r in here if r.role != _WALL_ROLE]
     report.doubles = _doubles(p for p, _r in out) - _doubles(p for p, _r in faces)
-    report.needles = _needles(p for p, _r in here)
+    report.needles = _needles(grounds)
     report.folded = sum(not p.is_valid for p, _r in here) + int(
         sum(p.area for p, _r in here) - shapely.union_all([p for p, _r in here]).area > 0.05)
     for role in _KEEPS:
@@ -1538,8 +1578,10 @@ def faults(report: CutReport) -> list[str]:
         out.append(f"{report.doubles} point(s) of the map doubled at a wall")
     if report.folded:
         out.append(f"{report.folded} face(s) of the map folded at a wall")
-    if (thin := [q for q in report.needles if q[0] < SAME_M]):
-        out.append(f"{len(thin)} triangle(s) of no width at a wall, first at {min(thin)[1]}")
+    if report.needles:
+        h, at = min(report.needles)
+        out.append(f"{len(report.needles)} triangle(s) of the ground under "
+                   f"{1000.0 * HAIR_M:.0f} mm wide at a wall, the thinnest {1000.0 * h:.2f} mm at {at}")
     out += [f"{pavement} and {plan} meet at {at}, apart before the walls were cut"
             for pavement, plan, at in report.met]
     out += [f"{gone:.1f} m2 of {role} lost at a wall" for role, gone in report.lost.items()]

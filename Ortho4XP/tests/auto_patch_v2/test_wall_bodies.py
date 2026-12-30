@@ -549,3 +549,32 @@ def _sides(w, low, high):
         a, b, c, d = (-10, low, z), (10, low, z), (10, high, z), (-10, high, z)
         out += [(a, b, c), (a, c, d)]
     return np.array(out, float)
+
+
+@pytest.mark.parametrize("point", [
+    pytest.param((20.0, 0.004), id="4 mm off the wall's edge"),
+    pytest.param((20.0, 0.00001), id="no distance off it")])
+def test_no_triangle_of_the_ground_at_a_wall_is_thinner_than_a_centimetre(point):
+    """KPHX 33.434877,-111.994222: 0.01 mm between a point and a wall's edge, and the ground
+    solve ran 300 m down."""
+    body = shapely.box(0, -1, 40, 0)
+    ground = {0: shapely.Polygon([(0, 0), point, (40, 0), (40, 10), (0, 10)]),
+              1: shapely.box(0, -10, 40, -1)}
+    assert wb._needles(ground.values())
+    got = wb._noded(ground, body, set(), shapely.LineString(), True)
+    assert not wb._needles([p for _k, p in got])
+    assert sum(p.area for _k, p in got) == pytest.approx(800.0 + 40.0, abs=0.2)
+
+
+def test_a_wall_s_corner_a_few_centimetres_long_is_one_point():
+    """KPHX 33.434742,-112.006595: its short side seen edge on from across a road."""
+    body = shapely.Polygon([(0, 0), (0.06, 0.0), (0.06, -1), (0, -1)]).union(
+        shapely.box(-1, -1, 0, 0))
+    ground = {0: shapely.Polygon([(0, 0), (0.06, 0), (9, 0.004), (9, 0.4), (0, 8)])}
+    assert wb._needles(ground.values())
+    got = wb._noded(ground, body, set(), shapely.LineString(), True)
+    assert not wb._needles([p for k, p in got if k == 0])
+    report = wb.CutReport()
+    assert wb.faults(report) == []
+    report.needles = wb._needles(ground.values())
+    assert "under 10 mm wide at a wall" in wb.faults(report)[0]

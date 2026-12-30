@@ -849,11 +849,14 @@ def _joined(b: WallBodies) -> WallBodies:
             gone[j] = True
     bare = np.flatnonzero(~b.drawn)
     if b.drawn.any() and len(bare):
-        # (a step a model stands at is that wall's)
-        held = b.take(np.flatnonzero(b.drawn))
-        d, k = held._tree.query((b.front[bare] + b.back[bare]) / 2.0)
-        gone[bare[(d < THICK_M) & (np.abs(np.einsum(
-            "ij,ij->i", held.toward[k % len(held)], b.toward[bare])) > 0.7)]] = True
+        # (a step a model stands at is that wall's, one past its end is not: KMSO
+        # 46.920122,-114.085037, 2.7 m of a ramp's wall with none)
+        held, at = b.take(np.flatnonzero(b.drawn)), (b.front[bare] + b.back[bare]) / 2.0
+        d, k = held._tree.query(at)
+        k %= len(held)
+        off, way = at - held.front[k], held.toward[k]
+        gone[bare[(d < THICK_M) & (np.abs(np.einsum("ij,ij->i", way, b.toward[bare])) > 0.7) & (
+            np.abs(off[:, 0] * way[:, 1] - off[:, 1] * way[:, 0]) < STATION_M)]] = True
     b = b.take(np.flatnonzero(~gone))
     pairs = cKDTree(b.front).query_pairs(2.0, output_type="ndarray").reshape(-1, 2)
     i, j = pairs.T

@@ -187,31 +187,6 @@ def test_the_edge_of_a_wall_reads_the_ground_and_an_aircraft_s_edge_does_not():
     assert _airside_vertices(faces, {0: {1, 2, 3}, 1: {3, 4}, 2: {1, 2}}) == {3, 4}
 
 
-def test_only_the_groundsides_ground_stands_at_what_it_reads_at_a_wall():
-    """KMRY 36.582675,-121.838831: a lot in the ring a house's wall cuts sank 7.1 m."""
-    from auto_patch_v2.model.lot_ground import wall_edge_vertices
-
-    def held(role):
-        walls, faces, _r = case(STRAIGHT, solid(STRAIGHT, 0.5, HIGH), [lot(STRAIGHT, role=role)])
-        pm = planar(walls, faces)
-        return {pm.vertices[v].xy for v in wall_edge_vertices(pm, LAW)}
-    back = held("groundside_pavement")
-    assert back and all(y > 0.4 for _x, y in back)
-    assert not any(y > 0.4 for _x, y in held("apron"))
-
-
-def test_open_ground_at_an_end_slopes_no_lower_than_what_he_drew_before_it():
-    """KMRY 36.587006,-121.851073: at the head of his stair a ditch behind the wall ran down
-    to the stair's foot."""
-    from auto_patch_v2.geom.authored_ground import Shape
-    head = LOW + 3.0
-    stair = Shape("pad", 0, 0, ((-31, -9), (31, -9), (31, 0), (-31, 0)), (head,) * 4, cls="plan")
-    his = types.SimpleNamespace(ground=lambda: [stair], limits=lambda: ())
-    behind = [min(z for (_x, y), z in rows(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0), ground=g)[
-        0].items() if 0.1 < y < 0.3) for g in (None, his)]
-    assert behind[0] < head - 1.0 and behind[1] >= head - 0.01
-
-
 @pytest.mark.parametrize("street, far, drawn, follows", [
     (HIGH, True, False, True), (HIGH, True, True, False), (LOW, True, False, False),
     (HIGH, False, False, False)])
@@ -246,3 +221,28 @@ def test_a_strip_between_a_wall_and_a_road_as_high_has_the_roads_level(
     assert bool(front) == far and tied == (front if follows else set())
     pinned = [r.z for r in got if isinstance(r, Pin) and r.v in front]
     assert np.allclose(pinned, LOW) and (far and not follows) == bool(pinned)
+
+
+def test_only_the_groundsides_ground_stands_at_what_it_reads_at_a_wall():
+    """KMRY 36.582675,-121.838831: a lot in the ring a house's wall cuts sank 7.1 m."""
+    from auto_patch_v2.model.lot_ground import wall_edge_vertices
+
+    def held(role):
+        walls, faces, _r = case(STRAIGHT, solid(STRAIGHT, 0.5, HIGH), [lot(STRAIGHT, role=role)])
+        pm = planar(walls, faces)
+        return {pm.vertices[v].xy for v in wall_edge_vertices(pm, LAW)}
+    back = held("groundside_pavement")
+    assert back and all(y > 0.4 for _x, y in back)
+    assert not any(y > 0.4 for _x, y in held("apron"))
+
+
+def test_open_ground_at_an_end_slopes_no_lower_than_what_he_drew_before_it():
+    """KMRY 36.587006,-121.851073: at the head of his stair a ditch behind the wall ran down
+    to the stair's foot."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    head = LOW + 3.0
+    stair = Shape("pad", 0, 0, ((-31, -9), (31, -9), (31, 0), (-31, 0)), (head,) * 4, cls="plan")
+    his = types.SimpleNamespace(ground=lambda: [stair], limits=lambda: ())
+    behind = [min(z for (_x, y), z in rows(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0), ground=g)[
+        0].items() if 0.1 < y < 0.3) for g in (None, his)]
+    assert behind[0] < head - 1.0 and behind[1] >= head - 0.01

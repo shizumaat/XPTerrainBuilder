@@ -671,11 +671,15 @@ def test_piers_on_the_higher_ground_are_no_wall_of_it():
     assert w.back[:, 1].max() < 1.0
 
 
-@pytest.mark.parametrize("across, wall", [(2.4, False), (20.0, True)])
-def test_a_post_that_stands_alone_is_no_wall(across, wall):
+@pytest.mark.parametrize("across, boxes, wall", [
+    (2.4, False, False), (20.0, False, True), (2.4, True, True)])
+def test_a_post_that_stands_alone_is_no_wall(across, boxes, wall):
     """KPHX 33.434367,-111.989082: a road and a pad were carried 9 m out to the round posts
     of an elevated track, and a taxiway 300 m off came down with them."""
     way = np.linspace(0.0, 2.0 * np.pi, 17)
     ring = np.c_[across / 2.0 * np.cos(way), 0.2 + 1.2 * np.sin(way)]
     post = upright(ring, LOW - 5.0, HIGH + 9.0, True)
+    if boxes:                       # (KMRY 36.582480,-121.838645: each its own height)
+        post = [t for k in range(-10, 11) for t in solid(
+            [(2.4 * k, 0), (2.4 * k + 2.4, 0)], 1.6, HIGH + 2.0 + 0.3 * (k % 3))]
     assert (_walls_of((np.array(post), np.zeros(len(post), int))) is not None) == wall

@@ -25,6 +25,7 @@ import O4_Airport_Index as APT
 import O4_Airport_Rank as RANK
 import O4_Airport_Search as SEARCH
 import O4_Build_Info
+import O4_Cliff_Geology
 import O4_Coordinate_Query as COORDQ
 import O4_Engine_Stderr_Log as STDLOG
 import O4_File_Names as FNAMES
@@ -317,7 +318,7 @@ def _zoom_level(value, fallback):
 
 def write_default_preset_if_unset():
     """While the global config sets none of the preset keys, write the
-    default preset's (Sharper airports, #937; owner 2026-10-22, "what I
+    default preset's (Sharper, #937; owner 2026-10-22, "what I
     want the default to be") and return its zoom; else None.  The Mac app
     does the same (BuildModel.applyDefaultPresetIfUnset)."""
     import O4_Settings_Model as SM
@@ -2084,7 +2085,7 @@ class MainWindow(QMainWindow):
         off the title bar cannot tell us which build broke.  In a dev tree
         the components with no artifact behind them read "dev".
         """
-        return "%s\n\n%s\n%s" % (
+        return "%s\n\n%s\n%s\n%s" % (
             O4_Build_Info.build_info().as_lines(),
             # GPL v3 §7(b) attribution for ported code (RULINGS 2026-10-17c
             # (i)); the Mac app's About carries the same line.
@@ -2093,6 +2094,7 @@ class MainWindow(QMainWindow):
             # app's About carries the same line.
             "Elevation: FABDEM, Hawker et al. (2022), University of "
             "Bristol, CC BY-NC-SA 4.0.",
+            O4_Cliff_Geology.CREDIT,
         )
 
     def show_about(self):

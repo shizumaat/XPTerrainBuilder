@@ -10,7 +10,8 @@ ones, so a tiling texture drawn there is not stretched:
   around it, ramping (smoothstep) from 0 at ``slope_lo`` to 1 at
   ``slope_hi`` degrees.  The overlay is the land triangles with a node
   above 0, so the cliff texture fades into the orthophoto across the first
-  ring of triangles at the cliff's top and bottom: the soft blend band.
+  ring of triangles at the cliff's top and bottom: the soft blend band
+  (drawn on the carried cliffs only: ``O4_Cliff_DSF._emit_charts``).
 * **charts** -- the overlay is cut into charts, each with ONE projection.
   Steep triangles (``>= face_min``) grow into charts of similar normal
   (within ``chart_angle`` of the seed's) projected along the chart's mean

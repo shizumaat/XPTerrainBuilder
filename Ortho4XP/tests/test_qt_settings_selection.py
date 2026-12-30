@@ -32,7 +32,7 @@ from O4_Qt_Settings import SettingsWindow  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 A, B = (48, -6), (49, -6)
-#: Sharper airports' config keys (its Detail ICAO keys included, #1985).
+#: Sharper' config keys (its Detail ICAO keys included, #1985).
 SHARPER = PRESETS.cfg_values(PRESETS.preset("sharper_airports"))
 
 

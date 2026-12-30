@@ -58,6 +58,7 @@
    "cover_airports_with_highres",
    "cover_extent",
    "cover_approach_ft",
+   "steep_imagery",
    "cover_zl",
    "water_tech",
    "dsf_bathymetry",
@@ -116,6 +117,7 @@
    "modify_custom_airports",
    "elevation_level",
    "approach_rings",
+   "steep_elevation",
    "elevation_coastline_band_km",
    "coastline_elevation_level",
    "coastline_detail_near_m",
@@ -1486,6 +1488,18 @@
    "name": "global_shallow_water_opacity",
    "type": "float"
   },
+  "global_steep_elevation": {
+   "default": true,
+   "hint": "Fetches 1 m elevation for the tile's cliffs and rock features, where a source has it, and draws them with more mesh triangles: a rough elevation finds the steep places, and only those are downloaded. Used with elevation_level auto, coastline or 90; a finer level covers the whole tile, and a custom elevation file is used as it is. Off keeps the tile's own elevation there, with a smaller download and a lighter mesh.",
+   "name": "global_steep_elevation",
+   "type": "bool"
+  },
+  "global_steep_imagery": {
+   "default": false,
+   "hint": "Textures the cliffs and rock features that get detailed elevation (steep_elevation) at the airport imagery's zoom level (cover_zl). Needs steep_elevation on. More download and disk: about 50 to 170 more textures on a mountainous tile at ZL18.",
+   "name": "global_steep_imagery",
+   "type": "bool"
+  },
   "global_terrain_casts_shadows": {
    "default": true,
    "hint": "If unset, the terrain itself will not cast (but still receive!) shadows. This option is only meaningful if scenery shadows are opted for in the X-Plane graphics settings.",
@@ -2034,6 +2048,18 @@
     "0",
     "5"
    ]
+  },
+  "steep_elevation": {
+   "default": true,
+   "hint": "Fetches 1 m elevation for the tile's cliffs and rock features, where a source has it, and draws them with more mesh triangles: a rough elevation finds the steep places, and only those are downloaded. Used with elevation_level auto, coastline or 90; a finer level covers the whole tile, and a custom elevation file is used as it is. Off keeps the tile's own elevation there, with a smaller download and a lighter mesh.",
+   "name": "steep_elevation",
+   "type": "bool"
+  },
+  "steep_imagery": {
+   "default": false,
+   "hint": "Textures the cliffs and rock features that get detailed elevation (steep_elevation) at the airport imagery's zoom level (cover_zl). Needs steep_elevation on. More download and disk: about 50 to 170 more textures on a mountainous tile at ZL18.",
+   "name": "steep_imagery",
+   "type": "bool"
   },
   "storage_auto_clean_days": {
    "default": 0,

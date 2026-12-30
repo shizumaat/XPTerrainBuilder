@@ -74,6 +74,11 @@ MIN_BOX_KM2 = 17.0
 #: ... and of the sharp ground, all its boxes together: a budget for each left
 #: the roughest cliff the loosest fit, up to 9 m off its lidar.
 SHARP_POINTS_PER_KM2 = 6750.0
+#: ... of which one range (sharp ground with no wider gap than this) takes this
+#: many, or :data:`POINTS_PER_KM2` when that is more: the rim of Crater Lake
+#: took half of its tile's.  Smith Rock and the walls round it take 120,000.
+RANGE_POINTS = 140_000
+RANGE_GAP_M = 500.0
 #: Ground beside a held edge eases from its height to the lidar over this.
 EASE_M = 15.0
 #: ... at this grade at most (1:4).
@@ -732,6 +737,35 @@ def _tolerance_for(boxes, most):
             box.tolerance *= max(1.03, count / (share * most))
 
 
+def _ranges(sharp):
+    """``sharp`` (``[(box, its held lines)]``) by range."""
+    import shapely
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    areas = [shapely.transform(box.area, lambda xy, scale=box.scale: xy * scale)
+             for (box, _lines) in sharp]
+    (a, b) = shapely.STRtree(areas).query(areas, "dwithin", RANGE_GAP_M)
+    (count, of) = connected_components(coo_matrix(
+        (numpy.ones(len(a)), (a, b)), shape=(len(sharp), len(sharp))))
+    return [[sharp[i] for i in numpy.flatnonzero(of == k)]
+            for k in range(count)]
+
+
+def _fit_sharp(sharp):
+    """Fit the sharp ground to its shared budget, then again each range that
+    takes more of it than its own."""
+    most = sum(box.most for (box, _lines) in sharp)
+    _tolerance_for(sharp, most)
+    _fit_boxes(sharp, 1.1 * most)
+    for boxes in _ranges(sharp):
+        most = max(RANGE_POINTS, POINTS_PER_KM2 / SHARP_POINTS_PER_KM2
+                   * sum(box.most for (box, _lines) in boxes))
+        if sum(int(box.chosen.sum()) for (box, _lines) in boxes) > 1.1 * most:
+            _tolerance_for(boxes, most)
+            _fit_boxes(boxes, 1.1 * most)
+
+
 def _choose(boxes, alt_file, poly_file, node_path, ele_path, given):
     """Pick every box's points from the first run's ``.node`` / ``.ele``;
     the rest of the tile takes at most its share of the vertices that run
@@ -780,9 +814,7 @@ def _choose(boxes, alt_file, poly_file, node_path, ele_path, given):
         if box.lidar is not None and box.area is None:
             _fit_boxes([(box, lines)], box.most)
     if sharp:
-        most = sum(box.most for (box, _lines) in sharp)
-        _tolerance_for(sharp, most)
-        _fit_boxes(sharp, 1.1 * most)
+        _fit_sharp(sharp)
     if rest:
         # the start points are at most half of it, on a flat tile too
         most = max(TILE_SHARE * (len(nodes) - given), 100.0 * len(rest))

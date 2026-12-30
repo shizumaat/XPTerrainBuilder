@@ -288,7 +288,8 @@ def _step_settings(step: str) -> tuple:
 
 #: Settings added after step records existed, keyed only off this value
 #: so every record written before them stays valid.
-_KEYED_WHEN_SET = {"detail_airports": ""}
+_KEYED_WHEN_SET = {"detail_airports": "", "steep_elevation": True,
+                   "steep_imagery": ""}
 
 
 def live_settings(tile, step: str) -> dict:

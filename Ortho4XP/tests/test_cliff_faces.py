@@ -9,6 +9,7 @@ import struct
 import numpy
 import O4_Cliff_DSF as CLIFF
 import O4_Cliff_Faces as FACES
+import O4_Cliff_Geology as GEOLOGY  # noqa: E402
 import O4_Cliff_Photos as PHOTOS
 import O4_Cliff_Texture as TEX
 import O4_DSF_Pools as POOLS
@@ -164,7 +165,8 @@ class _OnePhoto(dict):
         return (0, 0, 17, "BI")
 
 
-def _emit(tmp_path, monkeypatch, colour, patch=None, climates=("dry.dds",)):
+def _emit(tmp_path, monkeypatch, colour, patch=None, climates=("dry.dds",),
+          kind=GEOLOGY.OTHER):
     """The wall's overlay over a photo of one ``colour`` (None: no photo),
     a wall for each of ``climates`` (none: a landclass without a cliff)."""
     import O4_Cliff_Library as LIBRARY
@@ -188,6 +190,8 @@ def _emit(tmp_path, monkeypatch, colour, patch=None, climates=("dry.dds",)):
         lambda tile, lonlat, regions: [LIBRARY._CliffTexture(
             climates[i % len(climates)], 1.0, 1.0) if climates else None
             for i in range(len(regions))]))
+    monkeypatch.setattr(GEOLOGY, "rock_kinds", lambda tile, lonlat:
+                        numpy.full(len(lonlat), kind))
     monkeypatch.setattr(LIBRARY, "picture",
                         lambda dds: asked.append(dds) or rock)
     monkeypatch.setattr(CLIFF.LIDAR_SHORE, "_load_product", lambda tile: None)
@@ -226,6 +230,18 @@ def test_a_wall_is_drawn_in_rock_of_the_photos_colour(tmp_path, monkeypatch):
     assert drawn[0] > drawn[1] > drawn[2]              # brown, as the photo
 
 
+def test_the_flat_top_and_the_foot_are_not_rock(tmp_path, monkeypatch):
+    """Table Rock: a flat triangle that meets the rim stays photo."""
+    (xyz, tris) = _wall_mesh()
+    (_tert, pools, base, textured, *_rest) = _emit(
+        tmp_path, monkeypatch, (150, 100, 70))
+    drawn = sum(len(part) // (6 if key == "cross-pool" else 3)
+                for (key, part) in textured[1].items())
+    assert drawn == len(_steep(xyz, tris)) > 0
+    pts = numpy.frombuffer(pools.points[base], numpy.uint16).reshape(-1, 9)
+    assert (pts[:, 8] == 32768).all()     # full rock up to the rim
+
+
 def test_each_cliff_takes_the_rock_of_its_own_climate(tmp_path, monkeypatch):
     """Smith Rock: the trees of the tile put moss on a dry wall."""
     (tert, _pools, _base, textured, _overlays, asked, _params) = _emit(
@@ -234,6 +250,51 @@ def test_each_cliff_takes_the_rock_of_its_own_climate(tmp_path, monkeypatch):
     assert tert == (b"terrain/cliff_rock_0_0.ter\0"
                     b"terrain/cliff_rock_1_0.ter\0")
     assert textured[1] and textured[2]
+
+
+def test_a_lava_cliff_is_drawn_in_columns(tmp_path, monkeypatch):
+    from PIL import Image
+    monkeypatch.setattr(GEOLOGY, "relief", lambda kind: numpy.sin(
+        numpy.arange(64) * numpy.pi / 8) * numpy.ones((64, 1)))
+    (tert, _pools, _base, textured, _overlays, asked, _params) = _emit(
+        tmp_path, monkeypatch, (190, 170, 165), kind=GEOLOGY.COLUMNS,
+        climates=())
+    assert tert == b"terrain/cliff_rock_0_0.ter\0" and textured[1]
+    assert asked == []                     # X-Plane's picture is not read
+    with Image.open(tmp_path / "textures" / "cliff_rock_0_0.dds") as image:
+        drawn = numpy.asarray(image.convert("L"))
+    assert drawn.mean() < 135               # lava is darker than its dust
+    assert drawn.std(axis=1).mean() > 4 * drawn.std(axis=0).mean()
+
+
+def _bare(kind, colour, monkeypatch, tilt=1.0, asked=None):
+    """The opacity of bare rock by slope on a wall whose photo is
+    ``colour``, ``tilt`` of its height."""
+    (xyz, tris) = _wall_mesh()
+    xyz = xyz * (1.0, 1.0, tilt)
+    monkeypatch.setattr(GEOLOGY, "rock_kinds", lambda tile, lonlat: (
+        asked.append(len(lonlat)) if asked is not None else None,
+        numpy.full(len(lonlat), kind))[1])
+    land = numpy.ones(len(tris), bool)
+    return CLIFF._bare_rock(None, xyz, _wall_nodes(xyz), tris, land,
+                            lambda ids: numpy.tile(
+                                numpy.array(colour, float), (len(ids), 1)))[1]
+
+
+def test_bare_rock_of_a_named_kind_only(monkeypatch):
+    brown = (150, 120, 100)
+    for kind in (GEOLOGY.COLUMNS, GEOLOGY.BEDS, GEOLOGY.BROKEN):
+        assert _bare(kind, brown, monkeypatch).max() == 1.0
+        assert _bare(kind, (60, 95, 50), monkeypatch).max() == 0.0   # plants
+        assert _bare(kind, (numpy.nan,) * 3, monkeypatch).max() == 0.0
+    assert _bare(GEOLOGY.OTHER, brown, monkeypatch).max() == 0.0
+
+
+def test_a_tile_without_a_wall_never_asks_the_map(monkeypatch):
+    asked = []
+    assert _bare(GEOLOGY.COLUMNS, (150, 120, 100), monkeypatch, 0.02,
+                 asked) is None
+    assert asked == []
 
 
 def test_a_cliff_without_a_climates_rock_stays_photo(tmp_path, monkeypatch):

@@ -13,7 +13,7 @@ that meet the airport's COVER REGION:
   ``cover_approach_ft`` above the threshold (1,000 ft ~ 5.8 km, 500 ft ~
   2.9 km, 0 = no corridor), widening from the runway width at the
   threshold to :data:`CORRIDOR_FAR_WIDTH_M` at its far end.
-  ``cover_approach_ft`` = :data:`EYE_RULE_FT` (-1, the Sharper airports
+  ``cover_approach_ft`` = :data:`EYE_RULE_FT` (-1, the Sharper
   preset, RULINGS 2026-11-17u) sets the length by THE EYE RULE instead.
 
 THE EYE RULE (RULINGS 2026-11-17u, the in-flight loader's rule of
@@ -35,18 +35,20 @@ airport it is reading.  Coordinates leave this module tile-local
 from __future__ import annotations
 
 import math
+from concurrent.futures import ThreadPoolExecutor
 from typing import Iterable, Optional, Sequence
 
 import O4_Airport_Elevation_Insets as INSETS
 import O4_Geo_Utils as GEO
 import O4_Imagery_Tier_Plan as TIER_PLAN
+import O4_UI_Utils as UI
 from auto_patch_v2.airport import apt_dat as APT_DAT
 from shapely import affinity, ops
 from shapely.geometry import Polygon, box
 from shapely.prepared import prep
 
 __all__ = ["GLIDE_PATH_DEG", "CORRIDOR_FAR_WIDTH_M", "EYE_RULE_FT",
-           "HALF_EYE_RULE_FT",
+           "HALF_EYE_RULE_FT", "cliff_squares",
            "eye_corridor_length_m", "region_squares", "square_bounds",
            "tile_cover_squares"]
 
@@ -62,6 +64,13 @@ HALF_EYE_RULE_FT = -2
 #: each eye-rule sentinel's fraction of the eye rule's length.
 _EYE_FRACTION = {EYE_RULE_FT: 1.0, HALF_EYE_RULE_FT: 0.5}
 _FT_TO_M = 0.3048
+#: Sharper photos go to a texture square with this much cliff (m2 of face over
+#: 50 degrees, read every so many metres) in it or around it: a square
+#: is 900 m wide at ZL19, a block's 450 m touch up to four (owner 2026-12-30:
+#: "just higher imagery on the feature itself, and maybe 100m along the base").
+CLIFF_M2 = 10000.0
+CLIFF_POSTING_M = 6.0
+_CLIFFS: dict = {}               # the last tile's answer, by what it was read from
 
 
 def eye_corridor_length_m(lat: float, base_zl: int = 16) -> float:
@@ -178,6 +187,37 @@ def region_squares(region, tile_lat: int, tile_lon: int, zl: int) -> set:
                                                  tile_lat, tile_lon))):
                 out.add((til_x, til_y))
     return out
+
+
+def cliff_squares(tile, zl: int) -> set:
+    """The ``zl`` texture squares whose photos are as sharp as an airport's
+    for the cliff in them (:data:`CLIFF_M2`); none with ``steep_imagery``
+    off or no 1 m elevation."""
+    import O4_Sharp_Ground as SHARP
+
+    read = (SHARP.cliff_reader(tile)
+            if getattr(tile, "steep_imagery", False) else None)
+    if read is None:
+        return set()
+    (key, area, faces) = read
+    key = (tile.lat, tile.lon, zl, key)
+    found = _CLIFFS.get(key)
+    if found is None:
+        squares = sorted(region_squares(
+            affinity.translate(area, -tile.lon, -tile.lat), tile.lat, tile.lon, zl))
+        boxes = [square_bounds(*square, zl, tile.lat, tile.lon)
+                 for square in squares]
+        with ThreadPoolExecutor(4) as pool:
+            held = list(pool.map(lambda b: faces(
+                (b[0] + tile.lon, b[1] + tile.lat, b[2] + tile.lon,
+                 b[3] + tile.lat), CLIFF_POSTING_M), boxes))
+        found = {square for (square, face) in zip(squares, held, strict=True)
+                 if face >= CLIFF_M2}
+        _CLIFFS.clear()
+        _CLIFFS[key] = found
+        UI.vprint(1, "   Cliff photos: %d of the %d squares around the sharp"
+                     " ground, at ZL%d." % (len(found), len(squares), zl))
+    return set(found)
 
 
 def _airport_runways(code, xplane_root: Optional[str]) -> tuple:

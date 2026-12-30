@@ -98,6 +98,11 @@ def lot(line, by=0.0, to=40.0, role="groundside_pavement"):
     return (role, "lot", shapely.Polygon([*hi, (hi[-1][0], to), (hi[0][0], to)]))
 
 
+def cut_faults(report):
+    """The faults of the cut alone, on a map whose pavement lies on the low ground past the wall."""
+    return wb.faults(dataclasses.replace(report, touch=[]))
+
+
 STRAIGHT = [(-30, 0), (30, 0)]
 SLANTED = [(-30, -8.3), (30, 9.1)]
 BENT = [(-30, 0), (-8.3, 0), (9.7, 9.9), (30, 6.2)]
@@ -291,8 +296,28 @@ def test_no_point_of_a_wall_is_on_both_sides_where_pavement_passes_its_end(role)
     line = STRAIGHT
     half = [(-30, 0), (0.3, 0)]
     _w, faces, report = case(line, solid(half, 0.2, HIGH + 1.0), [lot(line, role=role)])
-    assert not wb.faults(report)
+    assert not cut_faults(report)
     assert report.ends
+
+
+@pytest.mark.parametrize("role, to, metres, stops", [
+    ("apron", 30, 0.0, False), ("apron", 0.3, 30.0, True), ("service_road", 0.3, 30.0, False)])
+def test_low_ground_meets_nothing_high_but_at_a_wall(role, to, metres, stops):
+    """KPHX 33.434732,-111.992609: an apron 6.6 m up on the author's low ground past a wall's
+    end, found by the height it was solved at.  The map says so; of aircraft pavement it stops the
+    build, of the rest it is counted."""
+    _w, _f, report = case(STRAIGHT, solid([(-30, 0), (to, 0)], 0.2, HIGH + 1.0),
+                          [lot(STRAIGHT, role=role)])
+    assert sum(t.long for t in report.touch) == pytest.approx(metres, abs=2.0)
+    assert any("aircraft pavement on low ground" in f for f in wb.faults(report)) == stops
+
+
+def test_a_wall_across_x_and_y_is_as_long_as_it_is():
+    """KMSO 46.919926,-114.084995: a station per half metre of y made 36 m of a wall 30."""
+    for line in (STRAIGHT, [(-20, -20), (20, 20)], [(-18, -24), (18, 24)]):
+        walls, _f, _r = case(line, solid(line, 0.2, HIGH + 1.0), [lot(line)])
+        assert sum(walls.lengths().values()) == pytest.approx(
+            shapely.LineString(line).length, abs=1.5)
 
 
 @pytest.mark.parametrize("deep", [0.05, 0.3, 1.5])
@@ -536,7 +561,7 @@ def test_the_sides_stay_apart_where_pavement_leaves_a_hair_of_a_wall(corner, lef
     edge = [(x, left + 0.0043 * (x - corner)) for x in (-30.0, corner, 30.0)]
     taxiway = ("junction", "taxi", shapely.Polygon([(-30, 50), *edge, (30, 50)]))
     _w, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH + 1.0), [taxiway], pit_to=-60.0)
-    assert wb.faults(report) == [] and report.ends == 0
+    assert cut_faults(report) == [] and report.ends == 0
     before = shapely.box(6, -60, 28, 50)    # (further west the taxiway covers all of the wall)
     of = {role: shapely.union_all([p for p, r in faces if r.role == role]).intersection(before)
           for role in ("object_pad", "junction")}
@@ -864,7 +889,8 @@ def test_two_levels_in_a_gap_of_a_wall_stop_the_build():
     for around, stops in ((walls, True), (one, False)):
         around = around if stops else dataclasses.replace(
             around, pairs=np.array([(i, i + 1) for i in range(len(around) - 1)]))
-        steps, gap = wb._bare_steps(faces, wb._Sides(faces, [low, high], around, None), around)
+        sides = wb._Sides(faces, [low, high], around, None)
+        steps, gap = wb._bare_steps(faces, sides, around, *wb._edges_of(faces, sides))
         assert steps == pytest.approx(60.0)
         assert bool(gap) == stops
     assert any("two levels in a gap" in f for f in wb.faults(wb.CutReport(open=[(0.0, 0.0)])))

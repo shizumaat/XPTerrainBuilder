@@ -341,10 +341,20 @@ class WallBodies:
         return out
 
     @_ft.cached_property
+    def metres(self) -> np.ndarray:
+        """How much of its wall each station stands for: they are :data:`STATION_M` apart in x or
+        in y, up to 1.41 times as far along a wall that runs across both."""
+        return STATION_M / np.maximum(np.abs(self.toward).max(1), 0.5)
+
+    def long(self) -> np.ndarray:
+        """Per station the length of its wall."""
+        return np.bincount(self.wall, self.metres)[self.wall] if len(self) else np.zeros(0)
+
+    @_ft.cached_property
     def slopes(self) -> np.ndarray:
         """How far before a wall's end the high ground may start down, at most (4B): a third
         of the wall, so that what is between the two slopes of a short one stands whole."""
-        return STATION_M * np.bincount(self.wall)[self.wall] / 3.0
+        return self.long() / 3.0
 
     def smear(self) -> np.ndarray:
         """How far behind each station the survey is ground again: twice the wall's height."""
@@ -376,8 +386,9 @@ class WallBodies:
         """The metres of each wall."""
         out = {}
         for w in np.unique(self.wall):
-            at = self.front[self.wall == w]
-            out[int(w)] = STATION_M * len(np.unique(np.round(at / STATION_M), axis=0))
+            k = np.flatnonzero(self.wall == w)
+            one = np.unique(np.round(self.front[k] / STATION_M), axis=0, return_index=True)[1]
+            out[int(w)] = float(self.metres[k[one]].sum())
         return out
 
 
@@ -792,7 +803,8 @@ def _joined(b: WallBodies) -> WallBodies:
         | (turn > -0.2) & (turn <= 0.94) & (dist < 1.0))]
     _n, wall = connected_components(coo_matrix(
         (np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(len(b),) * 2), directed=False)
-    good = STATION_M * np.bincount(wall)[wall] >= SHORT_M if len(b) else np.zeros(0, bool)
+    b = _dc.replace(b, wall=wall)
+    good = b.long() >= SHORT_M
     new = np.cumsum(good) - 1
     return _dc.replace(b.take(np.flatnonzero(good)), pairs=new[pairs[good[pairs].all(1)]],
                        wall=np.unique(wall[good], return_inverse=True)[1])
@@ -868,8 +880,7 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
     # the ground between them down: KPHX 33.431605,-112.037542)
     # (a building's front is one over most of its length: a pier of the storey on the wall
     # beside a ramp left 3 m open in it, KPHX 33.434602,-111.998121)
-    gone = levels.both_air(b) | _most(b, b.not_ours) | b.alone & (
-        STATION_M * np.bincount(b.wall)[b.wall] < ALONE_M)
+    gone = levels.both_air(b) | _most(b, b.not_ours) | b.alone & (b.long() < ALONE_M)
     b = _joined(b.take(np.flatnonzero(~gone)))
     b = _joined(b.take(np.flatnonzero(~_most(b, levels.behind_another(b)))))
     return _dc.replace(b, beyond=np.asarray(dem.z_many(

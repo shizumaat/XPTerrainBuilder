@@ -51,6 +51,20 @@ def test_lot_vertices_are_the_lots_own():
     assert lot_datum_vertices(pm, LAW) == {0, 1}
 
 
+def test_a_wall_of_the_models_holds_none_of_the_lot_behind_it():
+    """KBIL 45.802239,-108.539402: the wall's own face held the lot's edge at its body's
+    plane, 1.2 m under the survey."""
+    wall = _face(3, "retaining_wall", [2, 3, 6, 7])
+    wall.ref = "wall_body"
+    pm = _map([_face(1, "parking_lot", [0, 1, 2, 3]), _face(2, "apron", [7, 8, 9]), wall],
+              [10.0] * 10)
+    assert lot_follower_vertices(pm, LAW) == {0, 1}       # a pack that states its heights
+    pm.authored_ground = types.SimpleNamespace(stated=False)
+    assert lot_follower_vertices(pm, LAW) == {0, 1, 2, 3}     # its front is not
+    wall.ref = "tunnel_wall"
+    assert lot_follower_vertices(pm, LAW) == {0, 1}
+
+
 def test_a_car_lot_is_its_own_stage():
     """A last-stage car lot already takes its ground in its own stage
     (``constraints/car_lot_follow``): it carries no datum here."""

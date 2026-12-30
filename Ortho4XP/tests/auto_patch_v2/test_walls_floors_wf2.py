@@ -94,8 +94,30 @@ def test_the_lot_pairs_its_own_side_never_a_collar_or_across_a_wall():
     assert RR._same_side_pad(pm, 1, [22], tree, tree_polys) is None
 
 
-# ── F3 / F5 / W3: the frame's lower level ───────────────────────────────
+@pytest.fixture(scope="module")
+def law():
+    from auto_patch_v2.law import Law
+    return Law.for_airport("ZZZZ")
 
-# ── W2: a foot on a wall's fill ─────────────────────────────────────────
 
 # ── a pad never fronts an apron across a retaining wall ─────────────────
+
+def test_a_pad_never_fronts_an_apron_across_a_wall(law):
+    """``constraints/pad_fronting``: the fronting twin's gap holds a
+    retaining wall's body -- the wall is the step between two levels,
+    never bare ground (KATL ``building44`` took ``pav4``'s level 10.6 m over
+    its own ground across ``katl126_wall``'s fill)."""
+    import dataclasses as dc
+
+    from auto_patch_v2.constraints import pad_fronting
+    from auto_patch_v2.model.structures import WALL_BODY_REF
+    from test_hecaroad_fronting import _built, _cells, _fid
+    pm, _a = _built(law, _cells(blocker=True))
+    lot = _fid(pm, "lotG")
+    pm.faces[lot] = dc.replace(pm.faces[lot], role="retaining_wall",
+                               ref=WALL_BODY_REF)
+    assert pad_fronting.facing(pm, law) == {}
+    pm2, _a = _built(law, _cells(blocker=True))
+    lot2 = _fid(pm2, "lotG")
+    pm2.faces[lot2] = dc.replace(pm2.faces[lot2], role="graded_strip")
+    assert pad_fronting.facing(pm2, law) != {}          # bare ground: faced

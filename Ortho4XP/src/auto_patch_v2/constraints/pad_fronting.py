@@ -71,6 +71,7 @@ from ..law.tables import design as design_law, pavement_roles
 from ..model.airport import Airport
 from ..model.constraints import Row, Source
 from ..model.planar import PlanarMap, is_late_ref
+from ..model.structures import WALL_BODY_REF
 from .precedence import view
 
 __all__ = ["reach_m", "facing", "analysis", "pad_fronting_level",
@@ -113,6 +114,13 @@ def _polys(planar: PlanarMap, law: Law, roles: _t.Collection[str]
     return out
 
 
+def _wall_faces(planar: PlanarMap, law: Law) -> list[tuple[int, str, set[int], Polygon]]:
+    """Every wall of the models in the map (``planar/wall_bodies``), as :func:`_polys` lists
+    a face."""
+    return [b for b in _polys(planar, law, ("retaining_wall",))
+            if planar.faces[b[0]].ref.startswith(WALL_BODY_REF)]
+
+
 def facing(planar: PlanarMap, law: Law, airport: Airport | None = None
            ) -> dict[int, dict[int, list[int]]]:
     """THE RELATION AS DATA: pad face id -> ``{apron face id: the pad's
@@ -138,6 +146,12 @@ def facing(planar: PlanarMap, law: Law, airport: Airport | None = None
     # ``dsf:objpav115`` and the pad fell to its DEM datum, 3.67 m
     blockers = [b for b in _polys(planar, law, tuple(pavement_roles(law)))
                 if not is_late_ref(planar.faces[b[0]].ref)]
+    # A RETAINING WALL IS THE STEP BETWEEN TWO LEVELS, never bare ground a
+    # pad fronts across (2120-WF2, W1's "never across a wall"): its body
+    # blocks the facing segment.  MEASURED KATL (WF2 arm 2):
+    # ``building44`` 40.9 m from ``pav4`` across ``katl126_wall``'s fill
+    # took the apron's 300.78 m, 10.6 m over its own ground
+    blockers += _wall_faces(planar, law)
     a_tree = STRtree([a[3] for a in aprons])
     b_tree = STRtree([b[3] for b in blockers])
     xy = {v: vx.xy for v, vx in planar.vertices.items()}

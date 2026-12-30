@@ -12,6 +12,7 @@ import typing as _t
 from ..law import Law
 from ..law.tables import family, role_side
 from .planar import PlanarMap, face_vertex_set, is_car_lot_ref
+from .structures import WALL_BODY_REF, WALL_GROUND_REF
 
 __all__ = ["LOT_DATUM_ROLE", "is_datum_lot", "lot_datum_vertices", "lot_follower_vertices",
            "lot_road_faces"]
@@ -108,10 +109,23 @@ def lot_follower_vertices(planar: PlanarMap, law: Law) -> frozenset[int]:
     instead, they were the constants that kept the lot in its cut (MEASURED
     EKVG ``dsf:pol23`` vertex 62.06916, -7.27929: profile 91.21 m, DEM
     91.66, stage 2 88.74, and every lot vertex north of it chained to it at
-    5 %)."""
+    5 %).  A wall of the models and the open ground behind it (``planar/wall_bodies``)
+    hold none of it where the pack states no heights (``Ground.stated``; MEASURED KBIL
+    45.802239,-108.539402: the lot's edge at a wall 1.2 m under its survey, and the lot with
+    it)."""
     lots = _lot_faces(planar, law)
     lot_v: set[int] = set()
     held: set[int] = set()
+    walls, roads = set(), set()
+    stated = getattr(getattr(planar, "authored_ground", None), "stated", True)
     for f in planar.faces.values():
-        (lot_v if f.id in lots else held).update(face_vertex_set(planar, f))
-    return frozenset(v for v in lot_v - held if planar.vertices[v].dem_z is not None)
+        vs = face_vertex_set(planar, f)
+        if f.id in lots:
+            (lot_v if _follows_ground(f) else roads).update(vs)
+        elif not stated and f.ref.startswith((WALL_BODY_REF, WALL_GROUND_REF)):
+            walls |= vs
+        else:
+            held |= vs
+    # (a road's own vertex at a wall stays: its ramp is ruled from the ground there)
+    held |= roads & walls
+    return frozenset(v for v in (lot_v | roads) - held if planar.vertices[v].dem_z is not None)

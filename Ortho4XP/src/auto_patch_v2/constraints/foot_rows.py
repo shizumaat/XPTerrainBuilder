@@ -266,8 +266,7 @@ def foot_targets(planar: PlanarMap, law: Law, airport: Airport
     groups = getattr(airport, "groups", None)
     dem = getattr(airport, "dem", None)
     counts = {"bodies": 0, "bare": 0, "off_sheet": 0, "infeasible": 0,
-              "basin": 0, "cut": 0, "cut_feet": 0, "carried": 0,
-              "pavement": 0,
+              "basin": 0, "cut": 0, "cut_feet": 0, "carried": 0, "pavement": 0,
               "padded": 0, "no_dem": 0,
               "rows": 0, "feet_off_sheet": 0, "partial": 0}
     if groups is None or not getattr(groups, "groups", ()) or dem is None:

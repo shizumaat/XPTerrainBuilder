@@ -32,7 +32,7 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "DECK_APRON_REF", "is_deck_apron_ref",
            "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "AUTHOR_WITNESS", "is_generated", "is_carved",
            "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
-           "OBJECT_FLOOR_WALL_REF", "WALL_BODY_REF", "WALL_GROUND_REF", "AUTHORED_MARK",
+           "OBJECT_FLOOR_WALL_REF", "WALL_BODY_REF", "WALL_GROUND_REF", "slopes_as_stated", "AUTHORED_MARK",
            "AUTHORED", "UNDER_ROAD",
            "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BRIDGE_GEN", "MODELS_CONTACT",
            "authored_floor_of", "on_pack_ground"]
@@ -229,6 +229,13 @@ def with_structures_moved(rows: _t.Iterable, by: _t.Mapping[int, float]) -> tupl
 def authored_floor_of(ref: str) -> "str | None":
     """The floor the authored face ``ref`` is of; ``None`` for any other."""
     return ref.split("#")[0] if ref.startswith(OBJECT_FLOOR_REF + AUTHORED_MARK) else None
+
+
+def slopes_as_stated(ref: str) -> bool:
+    """Do no grades of ours rule the face ``ref``: the author's own (:func:`authored_floor_of`),
+    and the open ground behind a wall, whose level the wall states (``constraints/
+    wall_heights``) and which is no pavement."""
+    return authored_floor_of(ref) is not None or ref.startswith(WALL_GROUND_REF)
 
 
 def on_pack_ground(ref: str) -> bool:

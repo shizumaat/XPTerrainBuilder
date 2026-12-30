@@ -66,7 +66,7 @@ from ..model.constraints import ConstraintSet, Linear, Source
 from ..model.lot_ground import LOT_DATUM_ROLE, lot_follower_vertices
 from ..model.planar import PlanarMap, face_vertex_set
 from ..model.platform import stage_air_vertices
-from ..model.structures import structure_said, with_structures_moved
+from ..model.structures import WALL_BODY_REF, structure_said, with_structures_moved
 
 __all__ = ["LOT_FOLLOW_RULING", "lot_follow_rewrite", "with_buildings"]
 
@@ -178,14 +178,23 @@ def _on_survey(pm: PlanarMap, cs: ConstraintSet, fixed: _t.Mapping[int, float],
     (``airport/dem.InsetSurvey``) covers: its height there within its cap window, a cap
     of the lot's or more at the service road's (the ground is real, the window only keeps
     it from tearing off what is fixed.  MEASURED KBIL 45.803758,-108.535071: it climbs
-    10.3 % from the apron to the lot over the wall, which 5 % held half a metre low)."""
+    10.3 % from the apron to the lot over the wall, which 5 % held half a metre low).  On a
+    wall of the models it is what the map read there, past the survey's slope through the
+    wall, and never over the wall's top (the row's own bounds)."""
     lot, road = (role_cap(law, r).longitudinal for r in (LOT_DATUM_ROLE, "service_road"))
     win = _cap_windows(_dc.replace(cs, diffs=tuple(
         _dc.replace(d, cap=road) if lot <= d.cap < road else d for d in cs.diffs)), fixed, free)
     ids = sorted(ground)
     own = survey.z_many(*np.array([pm.vertices[v].xy for v in ids], float).reshape(-1, 2).T)
-    at = {v: float(s) for v, s in zip(ids, own, strict=True) if np.isfinite(s)}
+    walls = {v for f in pm.faces.values() if f.ref.startswith(WALL_BODY_REF)
+             for v in face_vertex_set(pm, f)}
+    at = {v: float(pm.vertices[v].dem_z if v in walls else s)
+          for v, s in zip(ids, own, strict=True) if np.isfinite(s)}
     out = {v: min(max(s, win[v][0]), win[v][1]) for v, s in at.items()}
+    for b in cs.bands:
+        if b.v in walls and b.v in out:
+            out[b.v] = min(max(out[b.v], -np.inf if b.lo is None else b.lo),
+                           np.inf if b.hi is None else b.hi)
     off = sorted((v for v in out if out[v] != at[v]), key=lambda v: (-abs(out[v] - at[v]), v))
     return out, {"on_survey": len(out), "clipped_by_caps": len(off), "worst_clipped": [
         (*pm.vertices[v].key, round(out[v] - at[v], 2)) for v in off[:5]]}

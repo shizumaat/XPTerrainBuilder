@@ -219,6 +219,7 @@ def test_a_lot_behind_a_wall_is_not_tied_to_the_street_before_it_at_the_wall_s_e
 
     from auto_patch_v2.model.structures import WALL_BODY_REF
     from auto_patch_v2.pipeline.connected_pavement import BEHIND_STEP
+    from auto_patch_v2.planar.wall_bodies import WallBodies
     coords = [(0.0, -5.0), (40.0, -5.0), (40.0, 0.0), (0.0, 0.0),
               (0.0, 0.5), (40.0, 0.5), (40.0, 20.0), (0.0, 20.0)]
     pm = _pm(coords, [("service_road", "small_roads:-7", (0, 1, 2, 3)),
@@ -228,10 +229,13 @@ def test_a_lot_behind_a_wall_is_not_tied_to_the_street_before_it_at_the_wall_s_e
     def met():
         return {(c.v, c.other) for c in _rows(pm, {}, behind_step=BEHIND_STEP)[1]["meets"]}
     assert met()
-    pm.walls = types.SimpleNamespace(thick=np.array([0.5]),
-                                     toward=np.array([[0.0, 1.0]]), nearest=lambda xy: (
-        np.zeros(len(xy), int), xy[:, 1], xy[:, 1]))
+    pm.walls = types.SimpleNamespace(toward=np.array([[0.0, 1.0]]), behind=lambda xy: (
+        np.zeros(len(xy), int), xy[:, 1] > 0.25),
+        end_bars=lambda pm: WallBodies.end_bars(pm.walls, pm))
     assert not met()
+    # nor does the bending reach through it (45.802239,-108.539402)
+    from auto_patch_v2.solve.wall_cut import wall_cut_edges
+    assert wall_cut_edges(pm, [(0, 1, 2), (3, 2, 5), (3, 5, 4), (4, 5, 6)]) == {(2, 5), (3, 5), (3, 4)}
 
 
 def test_a_piece_beside_a_basin_follows_the_rim_never_the_floor_or_the_wall_foot():

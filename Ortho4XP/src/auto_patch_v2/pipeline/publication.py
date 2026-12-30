@@ -1703,12 +1703,12 @@ def retaining_walls(airport: Airport, planar: PlanarMap) -> list[dict[str, _t.An
     (``tools/harness/drawn_roads.wall_rings``: the gate reads no road inside
     it).  They state no level: no reader measures a pair across one
     (``AuthorWalls``)."""
-    from ..constraints.structure_wall_step import author_wall_bands, wall_ends
+    from ..constraints.structure_wall_step import author_wall_bands
     bands = author_wall_bands(planar)
     if not bands or getattr(airport, "frame", None) is None:
         return []
     to_ll = airport.frame.transformers()[1]
-    ends = wall_ends(planar)
+    ends = planar.walls.end_bars(planar) if planar.walls is not None else ()
     return [{"resource": ref, "outline_ll": _outline_ll(p, to_ll), **_outline_holes(p, to_ll),
              "ends_ll": [[[round(float(q), 8) for q in to_ll(x, y)[:2]] for x, y in e.coords]
                          for e in ends if e.dwithin(p, 0.2)]}

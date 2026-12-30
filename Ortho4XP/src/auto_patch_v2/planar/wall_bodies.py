@@ -663,7 +663,7 @@ class _Levels:
 
         ok = np.isfinite(low) & (begins < FAR_M) & (
             high - low >= np.where(alone, SAME_LEVEL_M, RIM_M)) & (
-            (rise > -RIM_M) | ~(surveyed[0] | surveyed[1]))    # (no step up where the survey falls)
+            (rise > -RIM_M) | ~surveyed[0])   # (no step up off the survey where that falls)
         # (nor on a hump of the survey no wider than the track or the deck that made it)
         ok &= ~surveyed[1] | (self.survey(at, way, np.full(n, 2.0 * REACH_M)) >= (low + high) / 2.0)
         seen, k = np.full(n, np.inf), np.flatnonzero(ok & (past > SMEAR_M))

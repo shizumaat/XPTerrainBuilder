@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import types
 
+import numpy as np
+
 from auto_patch_v2.constraints import road_ramp as RR
 from auto_patch_v2.law import Law
 
@@ -34,10 +36,11 @@ def _strip_map(columns, dem=10.0):
     return pm, levels, pins
 
 
-def _strip(columns, bands=(), linears=(), dem=10.0):
+def _strip(columns, bands=(), linears=(), dem=10.0, walls=None):
     """``({(x, y): level pinned}, the counts, the set)`` of :func:`RR._level_to_walls`."""
     from auto_patch_v2.model.constraints import ConstraintSet
     pm, levels, pins = _strip_map(columns, dem)
+    pm.walls = walls
     at = {vx.xy: v for v, vx in pm.vertices.items()}
     cs, rep = RR._level_to_walls(pm, LAW, ConstraintSet(
         pins=tuple(pins), bands=tuple(b(at) for b in bands),
@@ -69,6 +72,12 @@ def test_a_road_and_a_lot_up_to_a_wall_lie_level_with_the_apron():
 def test_the_strip_carries_the_aprons_slope_to_the_wall():
     got, _rep, _cs = _strip({**STRIP, "apron": (0.0, 45.0, "apron", lambda p: 6.0 + 0.02 * p[1])})
     assert got == {(x, y): 6.0 + 0.02 * y for x in (53.0, 60.0) for y in (0.0, 40.0)}
+
+
+def test_a_lot_behind_a_wall_takes_no_level_seen_round_its_end():
+    """KMSO 46.920063,-114.085147: a lot was pinned 1.5 m down to the ramp before the wall."""
+    behind = types.SimpleNamespace(half_way=lambda _pm, xy: np.where(xy[:, 1] > 20.0, 8.0, np.nan))
+    assert _strip(STRIP, walls=behind)[0] == {(x, 0.0): 6.0 for x in (53.0, 60.0)}
 
 
 def test_a_pad_at_the_same_level_hides_no_wall_and_no_reach_ends_the_strip():

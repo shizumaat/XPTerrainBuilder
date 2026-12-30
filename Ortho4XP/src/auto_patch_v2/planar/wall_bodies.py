@@ -684,9 +684,12 @@ def _hidden(c: _Columns, w: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         order = np.argsort(off[on], kind="stable")
         js, off, turn = js[on][order], off[on][order], turn[on][order]
         me = int(np.flatnonzero(js == w["col"][q])[0])
-        gap = np.flatnonzero((np.diff(off) >= ONE_WALL_M) & ~_inside(turn > 0.0, c.top[js]))
-        a = gap[gap < me].max() + 1 if (gap < me).any() else 0
-        b = gap[gap >= me].min() if (gap >= me).any() else len(off) - 1
+        apart = np.diff(off) >= ONE_WALL_M
+        for gap in (np.flatnonzero(apart & ~_inside(turn > 0.0, c.top[js])), np.flatnonzero(apart)):
+            a = gap[gap < me].max() + 1 if (gap < me).any() else 0
+            b = gap[gap >= me].min() if (gap >= me).any() else len(off) - 1
+            if off[b] - off[a] < THICK_M + 0.05:    # (else a block, KMRY 36.591480,-121.857350)
+                break
         near[q], far[q], top[q] = off[a], off[b], c.top[js[a:b + 1]].max()
         # (low ground that ends well behind it lies before it too, and not behind a building's
         # back; and the high ground goes on behind it)

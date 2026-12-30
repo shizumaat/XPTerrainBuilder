@@ -2888,6 +2888,7 @@ def build_mesh(tile):
                 INSETS.densify_tile_dem_for_insets(tile)
                 # Mirror the step-1 bake order: tile-wide elevation-level
                 # overlay first (base terrain), airport insets last.
+                SHARP.bake_under_band(tile)
                 ELEVATION_LEVEL.bake_tile_overlay_into_alt_dem(tile)
                 ELEVATION_LEVEL.bake_approach_rings_into_alt_dem(
                     tile, getattr(tile, "dico_airports", None) or {})

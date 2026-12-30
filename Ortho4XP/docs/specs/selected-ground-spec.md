@@ -46,7 +46,7 @@ great now, implement this in the app so it works everywhere".
   not where they go.
 - Airport boundaries and inset boxes are closed to it, and an airport's own
   weight cells keep their weight: finished airport ground is not touched.
-- Knife-edge ridges are weathered 13 m round where the ground falls away 20 to 32
+- Knife-edge ridges are weathered one lattice step round where the ground falls away 20 to 32
   degrees or more on both sides, only where the data is 12 m or finer, fading
   out over 45 m beside roads, held lines and closed ground. The lidar is right
   there, but a photo and plants cannot carry an edge that sharp (Na Pali).
@@ -105,7 +105,7 @@ rock should get it around those cliff edges".
 - Laid into the working raster over the rings, and fitted inside the area like
   an airport's lidar, 4,500 points a km2 at most. Not inside an airport's own
   lidar.
-- Its knife-edge ridges are weathered too, 3 m round, not 13 (owner, 2026-12-29,
+- Its knife-edge ridges are weathered too, one 3 m step round (owner, 2026-12-29,
   Smith Rock: "a bit more erosion applied to steep ridges"). Until then only the
   rest of the tile was rounded. The strength is set by photos (owner, same day):
   the skyline from two geotagged photos, camera fitted, is missed by a median
@@ -114,10 +114,14 @@ rock should get it around those cliff edges".
 - Weathered (`_weathered`; owner, same day: "an erosion model so they more
   accurately represent how the rock would have been eroded by weather"): rock is
   lost where it stands out into the air, the surface drawing back along its
-  normal at its own curvature (mean curvature flow, losses only). It replaced a
-  blur of the heights, which for the same crest height left a sharper crest, took
-  more of the wall and filled gullies. Na Pali, blur 11 m against weather 13 m:
-  crests 8.1 and 8.7 m lower, steep wall left 61 and 67 %.
+  normal at its own curvature (mean curvature flow, losses only).
+- Until then the rest of the tile was smoothed four times as strongly, set on Na
+  Pali. What that hid was the lidar's holes: 24 % of the land there, 37 % of the
+  steep land, has no 1 m return, and a hole was a smooth sheet or the bare 10 m
+  data, a median 15 m off at its edge. A hole now takes the shape of the ground
+  underneath, moved to meet the lidar (`O4_Layer_Shore_Fill`), and is fitted like
+  the rest. Holes cut where the lidar is known: off by a median 5 to 6 m, the
+  sheet by 17 to 21 m.
 - Off with `approach_rings` off, a custom elevation file or a finer level for
   the whole tile.
 
@@ -132,9 +136,12 @@ for the steepest, near vertical walls".
   gullies and ledges cut Billings' rim into 110 pieces, and only one was large
   enough alone (owner, 2026-12-25: "we would want cliff textures because
   there's steep cliffs"). Na Pali and Palermo gain 4 % and 0.03 %.
-- X-Plane's picture of steep rock, 150 m a repeat, in at most three colours
-  taken from the tile's own photo round those faces, blended on each face.
-  Planted rock where a fifth of the faces are green, bare rock elsewhere.
+- X-Plane's own picture of steep rock for the climate of the ground under each
+  face (its landclass names one: bare cracked rock at Smith Rock and Billings,
+  wet crags at Na Pali), 600 m a repeat, in at most three colours taken from
+  the tile's own photo round those faces, blended on each face. Until
+  2026-12-29 it was one picture a tile, chosen by how green the faces were:
+  the trees round Redmond gave Smith Rock's dry walls a mossy rock.
   A face in shadow is drawn grey, without the sky's blue.
 - Rocks in the sea the photo does not show (#2358) are drawn as before.
 

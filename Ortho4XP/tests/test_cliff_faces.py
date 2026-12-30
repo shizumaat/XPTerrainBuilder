@@ -151,10 +151,14 @@ class _OnePhoto(dict):
         return (0, 0, 17, "BI")
 
 
-def _emit(tmp_path, monkeypatch, colour, patch=None):
-    """The wall's overlay over a photo of one ``colour`` (None: no photo)."""
+def _emit(tmp_path, monkeypatch, colour, patch=None, climates=("dry.dds",)):
+    """The wall's overlay over a photo of one ``colour`` (None: no photo),
+    a wall for each of ``climates`` (none: a landclass without a cliff)."""
     import O4_Cliff_Library as LIBRARY
     xyz, tris = _wall_mesh()
+    if len(climates) > 1:
+        tris = numpy.vstack((tris, tris + len(xyz)))
+        xyz = numpy.vstack((xyz, xyz + (3000.0, 0.0, 0.0)))
     planes, base = CLIFF.add_cliff_band(7 * numpy.ones(3, "int"), 1)
     assert base == 3 and planes[3] == 9
     pools = POOLS.DsfPointPools(1, planes)
@@ -167,8 +171,12 @@ def _emit(tmp_path, monkeypatch, colour, patch=None):
     rock = numpy.random.default_rng(1).integers(
         60, 140, (64, 64, 3)).astype(numpy.uint8)
     asked = []
-    monkeypatch.setattr(LIBRARY, "rock_picture", lambda tile, planted:
-                        asked.append(planted) or rock)
+    monkeypatch.setattr(LIBRARY, "region_cliff_textures", (
+        lambda tile, lonlat, regions: [LIBRARY._CliffTexture(
+            climates[i % len(climates)], 1.0, 1.0) if climates else None
+            for i in range(len(regions))]))
+    monkeypatch.setattr(LIBRARY, "picture",
+                        lambda dds: asked.append(dds) or rock)
     monkeypatch.setattr(CLIFF.LIDAR_SHORE, "_load_product", lambda tile: None)
     monkeypatch.setattr(PHOTOS, "photo_reader", lambda tile, fetch=True: (
         lambda attrs: None if colour is None
@@ -186,24 +194,36 @@ def test_a_wall_is_drawn_in_rock_of_the_photos_colour(tmp_path, monkeypatch):
     from PIL import Image
     (tert, pools, base, textured, overlays, asked, pool_param) = _emit(
         tmp_path, monkeypatch, (150, 100, 70))
-    assert tert == b"terrain/cliff_rock_0.ter\0"      # one colour, one class
-    assert overlays == {1} and textured[1] and asked == [False]
+    assert tert == b"terrain/cliff_rock_0_0.ter\0"    # one colour, one class
+    assert overlays == {1} and textured[1] and asked == ["dry.dds"]
     assert pool_param[pools.geometric[base]][10:14] == (
         CLIFF.UV_RANGE, 0, CLIFF.UV_RANGE, 0)
     pts = numpy.frombuffer(pools.points[base], numpy.uint16).reshape(-1, 9)
     assert (pts[:, 7] == 32768).all()
     assert pts[:, 8].max() == 32768       # alpha 1 -> t2 = 0.5
-    ter = (tmp_path / "cliff_rock_0.ter").read_text(encoding="utf-8")
-    assert "BASE_TEX ../textures/cliff_rock_0.dds" in ter
+    ter = (tmp_path / "cliff_rock_0_0.ter").read_text(encoding="utf-8")
+    assert "BASE_TEX ../textures/cliff_rock_0_0.dds" in ter
     assert "BORDER_TEX ../textures/_shared/cliff_blend.png" in ter
     assert (tmp_path / "textures" / "_shared" / "cliff_blend.png").is_file()
-    with Image.open(tmp_path / "textures" / "cliff_rock_0.dds") as image:
+    with Image.open(tmp_path / "textures" / "cliff_rock_0_0.dds") as image:
         drawn = numpy.asarray(image.convert("RGB")).reshape(-1, 3).mean(0)
     assert drawn[0] > drawn[1] > drawn[2]              # brown, as the photo
 
 
-def test_a_green_wall_takes_planted_rock(tmp_path, monkeypatch):
-    assert _emit(tmp_path, monkeypatch, (70, 110, 50))[5] == [True]
+def test_each_cliff_takes_the_rock_of_its_own_climate(tmp_path, monkeypatch):
+    """Smith Rock: the trees of the tile put moss on a dry wall."""
+    (tert, _pools, _base, textured, _overlays, asked, _params) = _emit(
+        tmp_path, monkeypatch, (70, 110, 50), climates=("dry.dds", "wet.dds"))
+    assert asked == ["dry.dds", "wet.dds"]
+    assert tert == (b"terrain/cliff_rock_0_0.ter\0"
+                    b"terrain/cliff_rock_1_0.ter\0")
+    assert textured[1] and textured[2]
+
+
+def test_a_cliff_without_a_climates_rock_stays_photo(tmp_path, monkeypatch):
+    (tert, pools, base, *_rest) = _emit(tmp_path, monkeypatch, (150, 100, 70),
+                                        climates=())
+    assert tert == b"" and not len(pools.points[base])
 
 
 def test_a_wall_without_a_photo_is_left_alone(tmp_path, monkeypatch):
@@ -228,11 +248,10 @@ def test_each_colour_class_shows_on_its_own_faces():
     assert numpy.allclose(middle, [0] * 50 + [1] * 50 + [0] * 50, atol=1e-6)
 
 
-def test_a_few_lit_green_faces_keep_their_class_and_plant_the_rock():
+def test_a_few_lit_faces_keep_their_class():
     lab = numpy.array([(22.0, 0, 0)] * 90 + [(36.0, -12, 12)] * 4
                       + [(40.0, 4, 10)] * 6)
     assert numpy.allclose(TEX.colour_classes(lab), lab[[0, 90, 94]])
-    assert TEX.is_planted(lab)
 
 
 def test_a_face_in_shadow_loses_the_skys_blue():

@@ -36,8 +36,9 @@ import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 from elevation_access.downloads import _write_refused_by_armed_guard
 
-__all__ = ["bake", "ensure", "index_path", "look_cells", "looked_layer", "ridges",
-           "score_blocks", "sharp_layer", "unanswered"]
+__all__ = ["bake", "bake_under_band", "ensure", "index_path", "look_cells",
+           "looked_layer", "ridges", "score_blocks", "sharp_layer",
+           "unanswered"]
 
 #: A cell of the base elevation is read at 10 m when this much of it (m2)
 #: is steeper than this (degrees).  Low on purpose: 90 m data flattens a
@@ -446,15 +447,34 @@ def sharp_layer(tile):
                   "cells", "area")
 
 
-def looked_layer(tile):
-    """The 10 m data around every steep block, taken or not (:func:`_layer`),
-    off a finer coastline band; the airports' own elevation is laid later."""
+def _looked(tile):
+    """``(layer, finer)``: the 10 m data around every steep block, taken or
+    not (:func:`_layer`), and the area of a finer coastline band, or None."""
     layer = _layer(tile, LOOK, FNAMES.approach_ring_directory,
                    "look_cells", "looked")
-    finer = layer and LEVEL.is_coastline_mode(
+    return layer, layer and LEVEL.is_coastline_mode(
         getattr(tile, "elevation_level", "auto")
     ) and LEVEL._coastline_band_finer_footprint(tile, LOOK.resolution_m)
+
+
+def looked_layer(tile):
+    """The 10 m data around the steep blocks, off a finer coastline band; the
+    airports' own elevation is laid later."""
+    (layer, finer) = _looked(tile)
     return (layer[0], layer[1].difference(finer)) if finer else layer
+
+
+def bake_under_band(tile):
+    """Lay the 10 m data where a finer coastline band comes to lie over it:
+    the band's holes take its shape, not the base raster's."""
+    (layer, finer) = _looked(tile)
+    if not finer or tile.dem is None or tile.dem.alt_dem is None:
+        return False
+    area = layer[1].intersection(finer)
+    return not area.is_empty and LEVEL.bake_overlay_layer_into_alt_dem(
+        tile, layer[0], region=area,
+        label="steep ground under the coastline band",
+        feather_m=LOOK_FEATHER_M)["blended"]
 
 
 def bake(tile):
@@ -464,11 +484,12 @@ def bake(tile):
         return False
     feather_m = float(getattr(tile, "airport_elevation_inset_feather_m", 60.0))
     done = False
-    for (layer, label, hand_back_m) in (
-            (looked_layer(tile), "steep ground", LOOK_FEATHER_M),
-            (sharp_layer(tile), "sharp ground", feather_m)):
+    # steep faces are where a 1 m lidar has its holes
+    for (layer, label, hand_back_m, holes) in (
+            (looked_layer(tile), "steep ground", LOOK_FEATHER_M, False),
+            (sharp_layer(tile), "sharp ground", feather_m, True)):
         if layer is not None:
             done |= LEVEL.bake_overlay_layer_into_alt_dem(
                 tile, layer[0], region=layer[1], label=label,
-                feather_m=hand_back_m)["blended"]
+                feather_m=hand_back_m, shore=holes)["blended"]
     return done

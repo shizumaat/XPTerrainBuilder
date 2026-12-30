@@ -91,7 +91,7 @@ from ..airport.network_pages import taxi_lines
 from ..airport.underside_grid import one_level, sight_m, with_lead
 from ..geom.fixed_overlay import canonical_union
 from ..airport.bridge_ground import BridgeGround, bridge_ground, bridge_runs
-from ..airport.dem import dem_z_at, on_survey
+from ..airport.dem import by_walls, dem_z_at, on_survey
 from ..airport.road_bridge_ground import clearance_ground, clearance_ribbons
 from .road_yield import road_cut_ground, road_cut_outlines, road_yield_records
 from .structure_approach import wall_field
@@ -750,8 +750,8 @@ def _cut_at_walls(arr, walls, airport: Airport, law: Law):
     stops where the cut has a fault no solve can mend."""
     def region(role: str, ref: str, polygon) -> Region:
         return Region(role, ref, polygon, None, None, role_side(law, role), "structure")
-    faces, report = wall_bodies.cut(arr.faces, walls.bodies, walls.surfaces, airport.dem, region,
-                                    sight_m(law))
+    faces, report = wall_bodies.cut(arr.faces, walls.bodies, walls.surfaces,
+                                    by_walls(airport).dem, region, sight_m(law))
     print(f"[{airport.icao}] walls: {report.points} points on their edges, "
           f"{len(report.off_face)} over 1 cm off a face, {report.ends} ends parted, "
           f"{report.given:.0f} m2 of ground carried to a wall, {report.cut_off:.0f} m2 of low "
@@ -1042,8 +1042,8 @@ def _structure_ground(airport: Airport, law: Law, xs: np.ndarray, ys: np.ndarray
                                 lambda x, y: _sample(fine, x, y))(xs[own], ys[own])
     if bodies is not None:
         own = np.array(sorted(set(range(len(zs))) - set(airside) - set(seam)), int)
-        zs = zs.copy()
-        zs[own] = bodies.past_smear(lambda x, y: _sample(airport, x, y), zs[own])(
+        fine, zs = by_walls(airport), zs.copy()
+        zs[own] = bodies.past_smear(lambda x, y: _sample(fine, x, y), zs[own])(
             xs[own], ys[own])
     # #1935: under a mapped bridge the DEM's deck is not the ground — the
     # vertices no airside face carries read the ground beside the deck

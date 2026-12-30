@@ -39,6 +39,7 @@ import numpy as np
 import shapely
 from shapely.ops import substring, unary_union
 
+from ..airport.dem import by_walls
 from ..airport.object_floor import (
     FLOOR_REF,
     FLOOR_WALL_REF,
@@ -230,7 +231,8 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     faces = _wall_faces(g)
     crossings = _crossings(airport, g, law)
     plans = _up_to_walls(airport, g, faces, plans, unary_union(
-        [crossings, decks, *(s.polygon for s in g.of("deck"))]), lies, notes, to_ll)
+        [crossings, decks, *(s.polygon for s in g.of("deck"))]), lies, notes, to_ll,
+        storey_m(law))
     plans, through = _roads_through(airport, plans, lies, law, band, notes, to_ll)
     own = unary_union([q for _s, _k, q in plans])
     # (nothing of ours is under his bridges, and the pavement on a deck he states is its)
@@ -340,10 +342,12 @@ def _crossings(airport, g, law):
         *(c.line.buffer(2.0 * _SAME_M) for c in g.of("contact"))])
 
 
-def _up_to_walls(airport, g, faces, plans, spared, lies, notes: list[str], to_ll) -> list[tuple]:
+def _up_to_walls(airport, g, faces, plans, spared, lies, notes: list[str], to_ll,
+                 storey: float) -> list[tuple]:
     """``plans`` without what is drawn on behind the wall that holds the step up from them
     (``wall_bodies.run_past``)."""
-    past = run_past(faces, _surfaces(g, plans, (), (), lies), airport.dem, lies, spared)
+    past = run_past(faces, _surfaces(g, plans, (), (), lies), by_walls(airport).dem, lies,
+                    spared, storey)
     out: list[tuple] = []
     for s, _k, q in plans:
         near = []
@@ -370,7 +374,7 @@ def _walls(airport, faces, crossings, surfaces, cells, his, lies, law, notes: li
     beside = unary_union([p for p, role in cells if role == "groundside_pavement"
                           or role in ROAD_ROLES or role_side(law, role) == "airside"]
                          ).difference(his)
-    bodies = read(faces, surfaces, beside, street, crossings, airport.dem, lies, law,
+    bodies = read(faces, surfaces, beside, street, crossings, by_walls(airport).dem, lies, law,
                   sight_m(law))
     if bodies is None:
         return None

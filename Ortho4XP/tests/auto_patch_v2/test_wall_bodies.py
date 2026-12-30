@@ -834,6 +834,29 @@ def test_ground_under_a_deck_of_his_is_no_open_ground():
         assert (got is not None) == wall
 
 
+@pytest.mark.parametrize("role, tilt, wall", [
+    ("apron", 0.0, False), ("service_road", 0.0, False), ("apron", 2.5, True)])
+def test_pavement_comes_to_a_level_pad_of_ours_whatever_stands_there(role, tilt, wall):
+    """KPHX 33.436312,-111.993698 and KMRY 36.587302,-121.849923: a screen, and a terminal's
+    front, on our floor beside a model, the apron's survey 1.9 m over it; the floor is what
+    the apron is held to.  A ramp's floor (``tilt``) is not at grade: its walls hold."""
+    floor = level(shapely.box(-30, -40, 30, 0), LOW + 1.9)._replace(pad=True, ours=True)
+    faces = floor.faces.copy()
+    faces[..., 2] += tilt * (faces[..., 0] < 0)
+    got = stand(solid([(0, 0), (30, 0)], 0.2, HIGH - 1.0, foot=LOW + 1.5),
+                [floor._replace(faces=faces)], [(shapely.box(-30, 0, 30, 40), role)],
+                dem=Slope(LOW + 1.9, LOW + 3.8))
+    assert (got > 20.0) == wall
+
+
+@pytest.mark.parametrize("gap, wall", [(0.0, False), (0.5, True)])
+def test_a_wall_between_two_aprons_stands_where_the_map_parts_them(gap, wall):
+    """KBIL 45.803846,-108.542063: without it the lower apron rose 0.3 m to the other, and the
+    ramp beside it with it.  Through one apron there is none."""
+    two = [(shapely.box(-30, -40, 30, 0), "apron"), (shapely.box(-30, gap, 30, 40), "apron")]
+    assert (stand(solid(STRAIGHT, 0.3, HIGH), [], two, dem=Slope(LOW + 3.4, HIGH)) > 50.0) == wall
+
+
 def slab(line, at, to, z):
     """Two flat faces ``at`` to ``to`` behind ``line``: what a model draws there."""
     a, b = offset(line, at), offset(line, to)

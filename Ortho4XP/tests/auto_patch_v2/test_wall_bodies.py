@@ -939,9 +939,27 @@ def test_a_step_off_the_survey_is_no_slope_and_no_fall():
     assert stand(house, ours=[(BACK, "apron")], dem=Slope(LOW, LOW + 2.0, 14.0)) == 0.0
     assert stand(house, ours=[(BACK, "apron")], dem=Slope(LOW, LOW + 2.0)) > 55.0
     kerb = solid([(-30, 0), (30, 0)], 0.5, HIGH + 1.0)
-    his = [level(shapely.box(-30, -40, 30, 0), LOW)]
-    assert stand(kerb, his, dem=Slope(LOW + 1.0, LOW + 2.0)) > 55.0
-    assert stand(kerb, his, dem=Slope(LOW + 3.0, LOW + 2.0)) == 0.0
+    road, his = [(shapely.box(-30, -40, 30, 0), "apron")], [level(BACK, LOW + 4.0)]
+    assert stand(kerb, his, road, dem=Slope(LOW + 1.0, LOW + 2.0)) > 55.0
+    assert stand(kerb, his, road, dem=Slope(LOW + 3.0, LOW + 2.0)) == 0.0
+    # (unless the author states the low ground: the survey may have a train box in it)
+    assert stand(kerb, [level(shapely.box(-30, -40, 30, 0), LOW)],
+                 dem=Slope(LOW + 3.0, LOW + 2.0)) > 55.0
+
+
+def test_a_wall_runs_on_where_the_survey_draws_the_step_as_a_slope():
+    """Over most of it the survey has the step, over the last 20 m only a bank of 28 m (KPHX
+    33.437311,-112.010912, one wall in Google 3D)."""
+    class Bank(Slope):
+        def z_many(self, x, y):
+            self.wide = np.where(np.asarray(x, float) > at, 14.0, 4.0)
+            return super().z_many(x, y)
+
+    house = solid([(-30, 0), (30, 0)], 0.5, HIGH + 9.0)
+    at = 10.0
+    assert stand(house, ours=[(BACK, "apron")], dem=Bank(LOW, LOW + 2.0)) > 55.0
+    at = -10.0
+    assert stand(house, ours=[(BACK, "apron")], dem=Bank(LOW, LOW + 2.0)) == 0.0
 
 
 def test_a_hump_of_the_survey_as_wide_as_a_track_is_no_high_ground():

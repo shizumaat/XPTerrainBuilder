@@ -55,7 +55,7 @@ NEAR_M = 5.0
 #: a level that ends no further than this from a wall ends at it
 APART_AT_M = 1.5
 #: how long a stretch of a wall may be behind which no step is seen, between two where one is
-GAP_M = 25.0
+GAP_M = 30.0
 #: with nothing drawn on one side: how much its survey differs, and how long the wall is
 ALONE_RIM_M, ALONE_M = 1.5, 10.0
 #: a wall is no shorter
@@ -549,7 +549,8 @@ def _grounds(i: np.ndarray, x: np.ndarray, z: np.ndarray) -> tuple[np.ndarray, .
     first, of = np.flatnonzero(new), np.cumsum(new) - 1
     last = np.r_[first[1:], len(i)] - 1
     a, b = last[:-1], first[1:]
-    turn = np.where(i[a] == i[b], level[b, 0] - level[a, 1], 0.0)
+    turn = np.where((i[a] == i[b]) & (x[b, 0] - x[a, 1] <= ONE_WALL_M + 0.2),
+                    level[b, 0] - level[a, 1], 0.0)
     return of, np.stack([x[first, 0], np.maximum.reduceat(x[:, 1], first)], 1), np.stack(
         [np.r_[0.0, -turn], np.r_[turn, 0.0]], 1)
 
@@ -591,6 +592,7 @@ def _steps(c: _Columns, drawn: _Drawn, storey: float) -> dict[str, np.ndarray]:
         ok &= ~(no_low & (no_high | (begins < 0.0)))
         since = np.where(turn[of[lo], 1 - a] < 0.0, -np.inf, sign * ground[of[lo], 1 - a])
         until = np.where(turn[of[hi], 1 - b] < -RIM_M, sign * ground[of[hi], 1 - b], np.inf)
+        ok &= (ends < APART_AT_M) | (since < 0.0)
         way = sign * c.normal[col]
         low = np.where(no_low, np.nan, z[lo, a, 0])
         high = np.where(no_high, np.nan, z[hi, b, 1])
@@ -716,10 +718,10 @@ def _over_gaps(c: _Columns, w: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         way, js = w["toward"][k], np.asarray(js)
         d = mid[js] - mid[k]
         on = (w["toward"][js] @ way > 0.98) & (np.abs(d @ way) < 0.5) & (
-            np.abs(w["low"][js] - w["low"][k]) < RIM_M)
+            np.abs(w["low"][js] - w["low"][k]) < SAME_LEVEL_M)
         along = np.array([-way[1], way[0]])
         t = (d @ along)[on]
-        if not (t > 0.2).any() or t[t > 0.2].min() < SHORT_M:
+        if not (t > 0.2).any() or t[t > 0.2].min() < 2.5 * STATION_M:
             continue
         m, far = js[on][np.where(t > 0.2, t, np.inf).argmin()], t[t > 0.2].min()
         share = np.arange(STATION_M, far - 0.25, STATION_M)[:, None] / far
@@ -845,7 +847,7 @@ def _joined(b: WallBodies) -> WallBodies:
 
 #: how far behind a wall what its model draws there is read (``Ground.treads``), and how
 #: far apart two walls of one hillside stand
-_TREAD_M, _TIER_M = 1.2, 8.0
+_TREAD_M, _TIER_M = 1.2, 12.0
 
 
 def _hillsides(b: WallBodies, treads: tuple[np.ndarray, np.ndarray], levels: _Levels, taken,
@@ -882,7 +884,7 @@ def _hillsides(b: WallBodies, treads: tuple[np.ndarray, np.ndarray], levels: _Le
     out = np.zeros(len(b), bool)
     out[drawn] = ((end > 0.5 * all_) & (3.0 * open_ > end))[of]
     if out.any():       # (a step no model stands at in the midst of it is as much its)
-        out |= ~b.drawn & (cKDTree(b.front[out]).query(b.front)[0] < _TIER_M)
+        out |= ~b.drawn & (cKDTree(b.front[out]).query(b.front)[0] < NEAR_M)
     return out
 
 

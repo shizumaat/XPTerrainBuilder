@@ -213,6 +213,27 @@ def test_no_contact_crosses_a_walls_own_face():
     assert walled <= open_ and {(3, 1), (6, 0), (12, 0)} <= walled
 
 
+def test_a_lot_behind_a_wall_is_not_tied_to_the_street_before_it_at_the_wall_s_end():
+    """KBIL 45.802252,-108.539331: across the end face of a wall 0.35 m thick."""
+    import numpy as np
+
+    from auto_patch_v2.model.structures import WALL_BODY_REF
+    from auto_patch_v2.pipeline.connected_pavement import BEHIND_STEP
+    coords = [(0.0, -5.0), (40.0, -5.0), (40.0, 0.0), (0.0, 0.0),
+              (0.0, 0.5), (40.0, 0.5), (40.0, 20.0), (0.0, 20.0)]
+    pm = _pm(coords, [("service_road", "small_roads:-7", (0, 1, 2, 3)),
+                      ("parking_lot", "lot", (4, 5, 6, 7)),
+                      ("retaining_wall", WALL_BODY_REF, (3, 2, 5, 4))])
+
+    def met():
+        return {(c.v, c.other) for c in _rows(pm, {}, behind_step=BEHIND_STEP)[1]["meets"]}
+    assert met()
+    pm.walls = types.SimpleNamespace(thick=np.array([0.5]),
+                                     toward=np.array([[0.0, 1.0]]), nearest=lambda xy: (
+        np.zeros(len(xy), int), xy[:, 1], xy[:, 1]))
+    assert not met()
+
+
 def test_a_piece_beside_a_basin_follows_the_rim_never_the_floor_or_the_wall_foot():
     """Spec §60 (9) R1: the cells behind a declared step (the floor / ramp
     roles and the wall void) are never follow neighbours; the wall void's rim

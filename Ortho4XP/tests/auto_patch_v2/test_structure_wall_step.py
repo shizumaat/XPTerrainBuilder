@@ -100,3 +100,10 @@ def test_no_row_is_held_across_the_authors_wall():
     planar.faces, planar.authored_ground = {0: band}, None
     assert sws.authored_wall_release([*across, *kept], planar, {}) == [
         r for r in kept if r is not kept[3]]
+    # and from its front to its back round its end face (KBIL 45.802252,-108.539331)
+    import numpy as np
+    planar.walls = SimpleNamespace(
+        thick=np.array([1.0]), toward=np.array([[1.0, 0.0]]),
+        nearest=lambda q: (np.zeros(len(q), int), q[:, 0], q[:, 0] - 9.5))
+    assert sws.authored_wall_release([*across, *kept], planar, {}) == [
+        r for r in kept if r not in (kept[2], kept[3])]

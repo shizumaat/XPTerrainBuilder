@@ -37,6 +37,7 @@ from ..model.frame import XY, Key
 from ..model import clocks as _clocks
 from ..model import pulse as _pulse
 from ..model.road_yield import is_band_zone_ref
+from ..model.structures import WALL_BODY_REF
 from ..model.platform import stage_air_of
 from ..model.planar import (Breakline, Edge, EdgeKind, Face, PlanarMap,
                             Vertex, validate)
@@ -1088,7 +1089,9 @@ def _face_vertices(edge_list) -> dict[int, set[int]]:
 
 
 def _airside_face(f) -> bool:
-    return getattr(f, "side", "airside") == "airside"
+    """Aircraft ground: never the body of a wall, whose edges are the ground's on either side
+    (MEASURED KBIL 45.802225,-108.540054: a lot at the lidar's smear along the whole wall)."""
+    return getattr(f, "side", "airside") == "airside" and not f.ref.startswith(WALL_BODY_REF)
 
 
 def _airside_vertices(faces, face_vs) -> set[int]:

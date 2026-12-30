@@ -140,3 +140,12 @@ def test_open_ground_at_an_end_the_street_comes_to_keeps_its_height():
         pm = planar(walls, faces, HIGH)
         his = wh._Behind(pm, walls, LAW, lambda _xy: None)
         assert his.at_ends(walls.low).any() == slopes
+
+
+def test_the_edge_of_a_wall_reads_the_ground_and_an_aircraft_s_edge_does_not():
+    """KBIL 45.802225,-108.540054: a lot along a wall took the survey's smear for its height."""
+    from auto_patch_v2.model.structures import WALL_BODY_REF
+    from auto_patch_v2.planar.build import _airside_vertices
+    faces = {n: types.SimpleNamespace(side=s, ref=r) for n, (s, r) in enumerate((
+        ("airside", WALL_BODY_REF), ("airside", "taxi"), ("groundside", "lot")))}
+    assert _airside_vertices(faces, {0: {1, 2, 3}, 1: {3, 4}, 2: {1, 2}}) == {3, 4}

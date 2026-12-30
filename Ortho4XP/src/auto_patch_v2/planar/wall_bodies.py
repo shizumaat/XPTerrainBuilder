@@ -1385,11 +1385,7 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
         if i in carried:
             p = shapely.union_all([p, carried[i].difference(taken)])
         new[i] = areal_part(p)
-    # (a level we inferred ends at the wall: open ground behind it is no hollow of ours, KPHX
-    # 33.436288,-111.997758, a pit of 71 m2 between a pier's wall and the apron)
-    ours = [i for i in near if (s := sides.surfaces.get(faces[i][1].ref.split("#")[0]))
-            and s.ours and not s.pad]
-    others = shapely.union_all([body, moved, *(polys[i] for i in near if i not in ours)])
+    others = shapely.union_all([body, moved, *polys[near]])
     grounds = _slopes_cut([q for b in bare for q in _parts(areal_part(b.difference(others)).buffer(
         -0.4, join_style="mitre").buffer(0.4, join_style="mitre"), 2.0)], walls)
     wall = region_of(_WALL_ROLE, WALL_BODY_REF, body)
@@ -1397,8 +1393,6 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     regions = {**{i: faces[i][1] for i in near}, -1: wall}
     for n, g in enumerate(grounds, first):
         new[n] = areal_part(g.difference(others))
-        for i in ours:
-            new[i] = areal_part(new[i].difference(new[n]))
         regions[n] = region_of(_OPEN_ROLE, f"{WALL_GROUND_REF}{n - first}", new[n])
     rest = [f for i, f in enumerate(faces) if i not in new]
     ring = np.unique(shapely.STRtree([p for p, _r in rest]).query(

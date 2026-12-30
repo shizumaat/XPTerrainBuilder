@@ -160,19 +160,14 @@ def test_one_step_has_one_wall_the_one_that_spans_it(by, more):
     assert street.bounds[1] == pytest.approx(0.6, abs=0.01)
 
 
-@pytest.mark.parametrize("ours", [False, True])
-def test_road_level_ends_at_a_closed_wall_a_road_is_mapped_through(ours):
-    """KPHX 33.436148,-111.999673: a road drawn through Terminal 4's back wall, and our road
-    level ran on behind it to the apron, 11 m with a slanted end.  A floor of the author's
-    stays where the road runs."""
+def test_a_floor_of_the_author_s_a_road_is_mapped_through_a_wall_on_stays():
+    """KPHX 33.436148,-111.999673: a floor of the author's stays where the road runs."""
     tris = solid(STRAIGHT, 0.5, HIGH + 0.3)
     edge = [(-30, 0), (-12, 0), (-8, 5), (-4, 11), (6, 11), (10, 3), (12, 0), (30, 0)]
-    _w, faces, report = case(STRAIGHT, tris, [("apron", "pav", shapely.box(-30, 0, 30, 40))],
-                             edge=edge, ours=ours)
+    _w, faces, _report = case(STRAIGHT, tris, [("apron", "pav", shapely.box(-30, 0, 30, 40))],
+                              edge=edge)
     low = shapely.union_all([p for p, r in faces if r.role == "object_pad"])
-    behind = low.intersection(shapely.box(-30, 0.6, 30, 40)).area
-    assert behind < 1.0 if ours else behind > 100.0
-    assert not ours or wb.faults(report) == []
+    assert low.intersection(shapely.box(-30, 0.6, 30, 40)).area > 100.0
 
 
 def test_a_level_of_ours_under_a_road_ends_at_the_front_of_the_wall():
@@ -418,17 +413,6 @@ def test_an_apron_is_as_drawn_and_ends_at_the_wall_it_comes_to():
     assert wb.faults(report) == [] and walls.front[:, 1].max() < -3.5
     stand = shapely.union_all([p for p, r in faces if r.role == "apron"])
     assert stand.bounds[1] == pytest.approx(-3.6, abs=0.05) and stand.area > 2590.0
-
-
-def test_road_level_left_beside_an_apron_is_plain_ground():
-    """KPHX 33.436293,-111.997778: road level of ours, cut off by a pier's wall and with an
-    apron beside it, stood there as a pit of 20 m2."""
-    walls, faces, _report = case(
-        STRAIGHT, solid(STRAIGHT, 0.4, HIGH + 1.0),
-        [("apron", "stand", shapely.box(-30, 3, 30, 40))],
-        edge=[(-30, 0), (-4, 0), (-4, 9), (4, 9), (4, 0), (30, 0)], ours=True)
-    pit = shapely.union_all([p for p, r in faces if r.role == "object_pad"])
-    assert pit.intersection(shapely.box(-30, 0.5, 30, 40)).area < 2.5       # (of 72)
 
 
 def test_a_taxiway_s_edge_beside_a_wall_keeps_its_own_corners_and_no_other_points():

@@ -53,6 +53,8 @@ FOOT_M, TOP_M = 1.2, 0.6
 ONE_WALL_M, THICK_M = 1.0, 2.6
 #: under this thick a wall is one sheet, and its back is set this far behind its front
 SHEET_FROM_M, SHEET_M = 0.05, 0.5
+#: what stands alone, no longer than this and about as wide, is a post: ground lies round it
+POST_M = 3.0
 #: how far past a wall a plan may be drawn at the other side's level, and still be cut at it
 PAST_M = 3.0
 #: half the width of a pier or a door that interrupts a wall for a stretch (KPHX
@@ -60,6 +62,8 @@ PAST_M = 3.0
 OPENING_M = 2.0
 #: what is narrower leads nowhere (m)
 WAY_IN_M = 2.0
+#: a plan less than this under the survey is no hollow (m)
+HOLLOW_M = 2.0
 #: what is drawn narrower than this beside a wall is not what stands there (m)
 SLIVER_M = 0.2
 #: two points this near are one, a point this near a line is on it, and no triangle of the
@@ -419,6 +423,26 @@ class _Levels:
         return np.asarray(self.dem.z_many(*xy.reshape(-1, 2).T), float).reshape(xy.shape[:-1])
 
 
+def _posts(c: _Columns) -> np.ndarray:
+    """Per column, is it of a post (:data:`POST_M`): faces of one height that go round it.
+    MEASURED KPHX 33.434367,-111.989082: the round posts of an elevated track read as walls
+    1.5 m long; a road and a pad were carried 9 m out to them, the pad came down with the road,
+    the apron with the pad, and a connector 300 m off lay 0.33 m under the survey."""
+    i, j = cKDTree(np.c_[c.at, c.foot, c.top]).query_pairs(
+        2.0 * STATION_M, output_type="ndarray").reshape(-1, 2).T
+    n, of = connected_components(coo_matrix((np.ones(len(i)), (i, j)), shape=(len(c.at),) * 2),
+                                 directed=False)
+    # (as wide each way: its smallest width against its largest over eight ways)
+    way = np.arange(8) * np.pi / 8.0
+    wide = np.empty((n, 8))
+    for k, d in enumerate(np.c_[np.cos(way), np.sin(way)]):
+        s, lo, hi = c.at @ d, np.full(n, np.inf), np.full(n, -np.inf)
+        np.minimum.at(lo, of, s)
+        np.maximum.at(hi, of, s)
+        wide[:, k] = hi - lo
+    return ((wide.max(1) <= POST_M) & (wide.min(1) >= 0.5 * wide.max(1)))[of]
+
+
 def _parting(c: _Columns, levels: _Levels, sight: float) -> _Columns:
     """The columns with more than one level round them, as far as low ground is looked for:
     most faces are a building's front, the same ground on both sides."""
@@ -526,21 +550,33 @@ def _partings(c: _Columns, levels: _Levels, storey: float, sight: float) -> dict
         step = np.where(np.isfinite(low) & np.isfinite(high), high - low, -np.inf)
         # (it reaches into the higher ground: what stands on that holds none of it)
         ours = np.isin(low_on, pads) & (high_on < 0) | np.isin(high_on, pads) & (low_on < 0)
-        # (nor does a pier or a front that stands on it, a storey up from there: KPHX
-        # 33.436182,-112.000180, the road behind the wall came 2.5 m down to a row of piers)
-        stands = (high - c.foot < np.maximum(0.25 * step, FOOT_M)) & (
-            c.foot > low + 0.3) & (c.top > high + 0.5 * storey)
+        stands = (c.foot > 0.5 * (low + high)) & (c.top > high + 0.5 * storey)
         ok = ~(ours & _a_front(c.top, high, step, storey)) & (step >= RIM_M) & (
-            c.foot <= high - RIM_M) & ~stands & np.isfinite(low_at) & np.isfinite(
+            c.foot <= high - RIM_M) & np.isfinite(low_at) & np.isfinite(
             high_at) & ((low_on < 0) | (low_on != high_on))
         cost = np.where(ok, low_at + high_at - 0.3 * np.minimum(step, 3.0), np.inf)
         got = dict(toward=toward, low=low, high=high, read=read_, low_at=low_at, high_at=high_at,
-                   low_from=low_from, ours=ours,
+                   low_from=low_from, ours=ours, stands=stands,
                    high_on=high_on, cost=cost)
         better = got["cost"] < best["cost"] if best else np.ones(len(cost), bool)
         best = {k: np.where(better[:, None] if v.ndim == 2 else better, v, best.get(k, v))
                 for k, v in got.items()}
-    best["ok"] = np.isfinite(best.pop("cost"))
+    ok, stands = np.isfinite(best.pop("cost")), best.pop("stands")
+    # (nor does a pier or a front that stands on it, a storey up from there, behind the wall
+    # that holds the step: KPHX 33.436182,-112.000180, the road behind the wall came 2.5 m
+    # down to a row of piers.  With none before it that is the wall: KMRY
+    # 36.582431,-121.832119, a parapet over a tunnel's mouth)
+    piers, held = np.flatnonzero(ok & stands), np.flatnonzero(ok & ~stands)
+    if len(piers) and len(held):
+        tree = cKDTree(c.at[held])
+        for i in piers:
+            js = held[tree.query_ball_point(c.at[i], sight)]
+            t, d = best["toward"][i], c.at[i] - c.at[js]
+            ok[i] = not ((d @ t > 0.3) & (np.abs(d @ (-t[1], t[0])) < 0.5)
+                         & (best["toward"][js] @ t > 0.7)
+                         & (best["low"][js] < best["low"][i] + 1.0)
+                         & (np.abs(best["high"][js] - best["high"][i]) < 1.0)).any()
+    best["ok"] = ok
     return best
 
 
@@ -690,8 +726,11 @@ def run_past(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface
             spans = ((np.abs(d[:, 0] * across[:, 1] - d[:, 1] * across[:, 0]) < 0.36)
                      & (c.foot[js] <= low + FOOT_M) & (c.top[js] >= high - TOP_M)
                      & (off > -ONE_WALL_M))
-            if s.pad and on[k] < 0:
-                spans &= ~_a_front(c.top[js], high, high - low, storey)
+            # (a house or a hall holds none of it, whoever drew the ground in it: its lower
+            # rooms are his.  MEASURED KBIL 45.803733,-108.536065, KMRY 36.582693,-121.838779)
+            if not below:
+                spans &= ~((_a_front(c.top[js], high, high - low, storey)) if s.pad and on[k] < 0
+                           else (high - low < storey) & (c.top[js] > high + 0.5 * storey))
             if not spans.any():
                 continue
             if (off[spans & (np.abs(turn) > 0.94)] <= ONE_WALL_M).any():
@@ -825,6 +864,7 @@ def _goes_on(b: WallBodies, c: _Columns) -> "WallBodies | None":
         near = [i for i in near if abs(b.toward[i] @ b.toward[k]) > 0.7]
         t = (mid[near] - mid[k]) @ along[k]
         beyond[k] = (t > 0.2).any(), (t < -0.2).any()
+    made = set()
     for k, w in np.argwhere(~beyond):
         if not b.drawn[k]:
             continue
@@ -837,18 +877,25 @@ def _goes_on(b: WallBodies, c: _Columns) -> "WallBodies | None":
         if not ok.any():
             continue
         j, far = js[ok][t[ok].argmin()], t[ok].min()
+        if (j, k) in made:          # (from its other end, where the levels cross turned round)
+            continue
         n = max(int(np.ceil(far / STATION_M)), 2)
         share = np.arange(1, n + 1)[:, None] / n
         at = mid[k] + share * (mid[j] - mid[k])
         same = b.toward[j] @ b.toward[k] > 0.0
         side = np.array([b.low[j], b.high[j]] if same else [b.high[j], b.low[j]])
         level = np.sort([b.low[k], b.high[k]] + share * (side - [b.low[k], b.high[k]]), axis=1)
+        # (on the wall's own faces: KPHX 33.436270,-111.996080, a fence went across a yard to
+        # the next one 2.5 m beside it)
+        on = 0.5 * max(b.thick[k], b.thick[j]) + 0.3
         stands = [any(abs((c.at[i] - p) @ way) < 0.36 and abs(c.normal[i] @ b.toward[k]) > 0.94
+                      and abs((c.at[i] - p) @ b.toward[k]) < on
                       and c.foot[i] <= z[0] + FOOT_M and c.top[i] >= z[1] - TOP_M
                       for i in faces.query_ball_point(p, 0.5 * THICK_M))
                   for p, z in zip(at, level, strict=True)]
         if np.mean(stands) < 0.9:
             continue
+        made.add((k, j))
         half = 0.5 * (b.thick[k] + share[:, 0] * (b.thick[j] - b.thick[k]))[:, None]
         got = b.take(np.full(n, k))
         new.append(_dc.replace(got, front=at - half * b.toward[k], back=at + half * b.toward[k],
@@ -885,8 +932,9 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], b
     rows = []
     if len(c.at):
         # (every face counts for how a wall stands, only some for where one parts levels)
-        rows.append((_one_wall(c, _partings(c, levels, storey_m(law), sight), levels,
-                               storey_m(law)), True))
+        p = _partings(c, levels, storey_m(law), sight)
+        p["ok"] &= ~_posts(c)
+        rows.append((_one_wall(c, p, levels, storey_m(law)), True))
     if surfaces:
         rows.append((_bare_steps(levels, beside, streets, crossings, law), False))
     made = []
@@ -940,6 +988,12 @@ class _Sides:
     def on(self, faces) -> "_Sides":
         """The same of other ``faces``."""
         return _Sides(faces, self.surfaces.values(), self.walls, self.dem)
+
+    def under(self, i: int) -> float:
+        """How far the plan of the face ``i`` lies under the survey."""
+        at = np.array(self.faces[i][0].representative_point().coords)
+        surface = self.surfaces[self.faces[i][1].ref.split("#")[0]]
+        return float(self.dem.z_many(*at.T)[0] - surface.at(at)[0])
 
     def low(self, i: int, xy) -> bool:
         """Is the face ``i`` low ground at ``xy``, a point of it."""
@@ -1354,7 +1408,8 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
     ran on under a ramp and came out as a notch 4 m deep between ramp and wall).  It never
     becomes aircraft pavement (KPHX 33.436319,-111.994389: an apron came to the author's pad
     there, a contact that moved the whole complex 0.23 m): with nothing else beside it,
-    ``plain`` ground (its key).  ``got``: ``(key, polygon)``; ``beside``: the faces of the map round them."""
+    ``plain`` ground (its key).  ``got``: ``(key, polygon)``; ``beside``: the faces of the
+    map round them."""
     every = [*((p, regions[k]) for k, p in got), *beside]
     sides = sides.on(every)
     plan = [sides.surfaces.get(r.ref.split("#")[0]) for _p, r in every]
@@ -1389,13 +1444,15 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
         if same:
             joined[i, j] += size
     # (nor is a way in narrower than a car: KPHX 33.435986,-112.006522, a hollow between a ramp
-    # and its wall, 1.6 m wide where it left the yard)
-    pairs = np.array([k for k, size in joined.items() if size > WAY_IN_M], int).reshape(-1, 2)
+    # and its wall, 1.6 m wide where it left the yard.  What he drew is no hollow of ours:
+    # KMRY 36.591100,-121.857337, his 1.6 m between two walls)
+    ours = [s is not None and s.ours and not s.pad for s in plan]
+    pairs = np.array([k for k, size in joined.items() if size > (
+        WAY_IN_M if ours[k[0]] or ours[k[1]] else 0.4)], int).reshape(-1, 2)
     _n, part = connected_components(coo_matrix(
         (np.ones(len(pairs)), tuple(pairs.T)), shape=(len(every),) * 2), directed=False)
     area = np.bincount(part, [p.area for p, _r in every])
     # (road level is drawn by us round what stands there: all of a structure's is one plan)
-    ours = [s is not None and s.ours and not s.pad for s in plan]
     # (what he drew keeps his height, but for a sliver beside a wall.  MEASURED KMRY
     # 36.582273,-121.832921: his terraces between the walls of a tunnel's mouth, 3000 m2, came
     # 25 m up to the plateau behind them, and the road below with them)
@@ -1417,8 +1474,13 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
         round_: dict[int, float] = collections.defaultdict(float)
         alone = -1 if all(slot[i] for i in mine) else None
         # (nor does it bring a plan of his to the pavement: KPHX 33.436337,-111.997792)
-        air = any((i in mine) != (j in mine) and every[j if i in mine else i][1].role in AIRCRAFT
-                  for i, j in met)
+        air = sum(size for (i, j), size in met.items() if (i in mine) != (j in mine)
+                  and every[j if i in mine else i][1].role in AIRCRAFT)
+        # (and what aircraft pavement leads to at its level is no hollow: KPHX
+        # 33.436310,-111.995744, a model's floor in an apron, 1.3 m under the survey, became
+        # the road beside it, and the apron rose 1 m)
+        if air > WAY_IN_M and all(plan[i] is None or sides.under(i) < HOLLOW_M for i in mine):
+            continue
         for (i, j), size in met.items():
             if (i in mine) != (j in mine):
                 k = j if i in mine else i

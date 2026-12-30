@@ -4801,3 +4801,7 @@ for _stages, _names in (("planar solve late_cut late_solve", "planar.wall_bodies
         "constraints.wall_heights")):
     for _stage in _stages.split():
         CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_names)}))
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.constraints.wall_heights" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
+            "geom.authored_ground geom.exact geom.fixed_overlay geom.parts")}))

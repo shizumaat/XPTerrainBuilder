@@ -1,5 +1,6 @@
 """The heights on either side of a wall (``constraints/wall_heights``): owner's answers 1B,
 2A, 3B, 4B of 2026-12-29/30, on the maps ``test_wall_bodies`` cuts."""
+import dataclasses
 import types
 
 import numpy as np
@@ -7,7 +8,21 @@ import pytest
 import shapely
 from auto_patch_v2.constraints import wall_heights as wh
 from auto_patch_v2.model.constraints import Band, Linear, Pin
-from test_wall_bodies import HIGH, LAW, LOW, STRAIGHT, case, lot, offset, solid
+from auto_patch_v2.planar import wall_bodies as wb
+from test_wall_bodies import (
+    HIGH,
+    LAW,
+    LOW,
+    SIGHT,
+    STRAIGHT,
+    Dem,
+    Shape,
+    case,
+    lot,
+    offset,
+    region,
+    solid,
+)
 
 
 def planar(walls, faces, dem_z=HIGH):
@@ -16,8 +31,8 @@ def planar(walls, faces, dem_z=HIGH):
 
     def ring(r):
         return tuple(ids.setdefault(p, len(ids)) for p in list(r.coords)[:-1])
-    for n, (p, region) in enumerate(faces):
-        out[n] = types.SimpleNamespace(role=region.role, ref=region.ref, ring=ring(p.exterior),
+    for n, (p, at) in enumerate(faces):
+        out[n] = types.SimpleNamespace(role=at.role, ref=at.ref, ring=ring(p.exterior),
                                        holes=[ring(h) for h in p.interiors])
     on = {v: set() for v in ids.values()}
     for n, f in out.items():
@@ -30,9 +45,12 @@ def planar(walls, faces, dem_z=HIGH):
         faces=out, ring_vertices=lambda r: r, walls=walls, authored_shift=None)
 
 
-def rows(line, *args, ground=None, **kw):
+def rows(line, *args, ground=None, as_high=False, **kw):
     """``{point: its height}, {point: its ceiling}, the map``."""
     walls, faces, _report = case(line, *args, **kw)
+    if as_high:
+        walls = dataclasses.replace(walls, top=np.full(len(walls), walls.top.max()),
+                                    high=np.full(len(walls), walls.high.max()))
     pm = planar(walls, faces)
     got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=ground))
     at = {v: x.xy for v, x in pm.vertices.items()}
@@ -73,11 +91,11 @@ def test_open_ground_slopes_down_before_the_walls_end():
 
 
 def test_pavement_behind_a_wall_comes_down_to_its_top():
-    """2A: no height, a ceiling half a metre over the top at the wall alone."""
+    """2A: no height, a ceiling at the top, at the wall alone."""
     pins, ceilings, _pm = rows(STRAIGHT, solid(STRAIGHT, 0.2, HIGH - 1.0), [lot(STRAIGHT)])
     assert not pins
     assert ceilings and all(abs(y - 0.2) < 0.01 for _x, y in ceilings)
-    assert np.allclose(list(ceilings.values()), HIGH - 0.5)
+    assert np.allclose(list(ceilings.values()), HIGH - 1.0)
 
 
 def test_an_apron_behind_a_wall_takes_no_height_from_it():
@@ -94,15 +112,22 @@ def test_a_shelf_between_two_walls_is_at_the_front_ones_top():
     assert shelf and np.allclose(shelf, LOW + 2.5)
 
 
-def test_his_ground_between_two_walls_is_no_shelf():
-    """KPHX 33.434665,-112.003938: he drew 338.9 between them; 3B is for ground nobody drew."""
+def his(low, high, z):
+    return types.SimpleNamespace(structure=0, polygon=shapely.box(-40, low, 40, high),
+                                 at=lambda xy: np.full(len(xy), z))
+
+
+@pytest.mark.parametrize("as_high, ramp", [(False, False), (True, False), (True, True)])
+def test_his_ground_between_two_walls_is_no_shelf(as_high, ramp):
+    """KPHX 33.434665,-112.003938: he drew 338.9 between them; 3B is for ground nobody drew;
+    there both walls are as high as each other.  Not so with a ramp of his between them (KPHX
+    33.436045,-112.007413: the strip behind the ramp fell 4 m)."""
     tris = solid(STRAIGHT, 0.2, LOW + 2.5) + solid(offset(STRAIGHT, 2.2), 0.2, HIGH + 1.0)
-    his = types.SimpleNamespace(structure=0, polygon=shapely.box(-40, 0, 40, 3),
-                                at=lambda xy: np.full(len(xy), LOW + 0.4))
-    pins, _c, _pm = rows(STRAIGHT, tris, [lot(STRAIGHT, 2.6)],
-                         ground=types.SimpleNamespace(stated=True, ground=lambda: [his]))
+    ground = [his(0, 3, LOW + 0.4), *([his(0.5, 1.7, LOW + 3.0)] if ramp else [])]
+    pins, _c, _pm = rows(STRAIGHT, tris, [lot(STRAIGHT, 2.6)], as_high=as_high,
+                         ground=types.SimpleNamespace(stated=True, ground=lambda: ground))
     shelf = [z for (_x, y), z in pins.items() if 0.1 < y < 2.3]
-    assert shelf and np.allclose(shelf, LOW + 0.4)
+    assert shelf and np.allclose(shelf, LOW + 0.4) != ramp
 
 
 def test_pavement_past_a_walls_end_keeps_its_height_there():
@@ -160,3 +185,64 @@ def test_the_edge_of_a_wall_reads_the_ground_and_an_aircraft_s_edge_does_not():
     faces = {n: types.SimpleNamespace(side=s, ref=r) for n, (s, r) in enumerate((
         ("airside", WALL_BODY_REF), ("airside", "taxi"), ("groundside", "lot")))}
     assert _airside_vertices(faces, {0: {1, 2, 3}, 1: {3, 4}, 2: {1, 2}}) == {3, 4}
+
+
+def test_only_the_groundsides_ground_stands_at_what_it_reads_at_a_wall():
+    """KMRY 36.582675,-121.838831: a lot in the ring a house's wall cuts sank 7.1 m."""
+    from auto_patch_v2.model.lot_ground import wall_edge_vertices
+
+    def held(role):
+        walls, faces, _r = case(STRAIGHT, solid(STRAIGHT, 0.5, HIGH), [lot(STRAIGHT, role=role)])
+        pm = planar(walls, faces)
+        return {pm.vertices[v].xy for v in wall_edge_vertices(pm, LAW)}
+    back = held("groundside_pavement")
+    assert back and all(y > 0.4 for _x, y in back)
+    assert not any(y > 0.4 for _x, y in held("apron"))
+
+
+def test_open_ground_at_an_end_slopes_no_lower_than_what_he_drew_before_it():
+    """KMRY 36.587006,-121.851073: at the head of his stair a ditch behind the wall ran down
+    to the stair's foot."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    head = LOW + 3.0
+    stair = Shape("pad", 0, 0, ((-31, -9), (31, -9), (31, 0), (-31, 0)), (head,) * 4, cls="plan")
+    his = types.SimpleNamespace(ground=lambda: [stair], limits=lambda: ())
+    behind = [min(z for (_x, y), z in rows(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0), ground=g)[
+        0].items() if 0.1 < y < 0.3) for g in (None, his)]
+    assert behind[0] < head - 1.0 and behind[1] >= head - 0.01
+
+
+@pytest.mark.parametrize("street, far, drawn, follows", [
+    (HIGH, True, False, True), (HIGH, True, True, False), (LOW, True, False, False),
+    (HIGH, False, False, False)])
+def test_a_strip_between_a_wall_and_a_road_as_high_has_the_roads_level(
+        street, far, drawn, follows):
+    """KPHX 33.434594,-112.006700: road and ramp at 342.5 on both sides of a parapet, and a
+    notch 2.7 m deep between.  Not where he drew the strip; nor before a yard's wall (KPHX
+    33.436145,-111.998400; KMRY 36.582557,-121.832008): there the street in front lies in the
+    yard, or none is near."""
+    edge = -12.0 if far else 0.0
+    yard = [(-30, -40), (30, -40), (30, edge), (-30, edge)]
+    tris = np.array(solid(STRAIGHT, 0.2, HIGH + 1.0), float)
+    dem, none = Dem(shapely.Polygon(yard)), shapely.Polygon()
+    low = wb.Surface("object_floor:ag0.0", 0, shapely.Polygon(yard), Shape(
+        "pad", 0, 0, tuple(map(tuple, np.array(yard, float))), (LOW,) * 4,
+        cls="level pad").triangles(), 0.0)
+    road, strip = shapely.box(-30, -10, 30, -2), shapely.box(-30, -2, 30, 0)
+    walls = wb.read((tris, np.zeros(len(tris), int)), [low], road, none, none, dem, {}, LAW,
+                    SIGHT)
+    faces = [(q, region(role, ref, q)) for role, ref, q in (
+        ("object_pad", low.ref, low.polygon), *((
+            ("service_road", "road", road), *(("graded_strip", f"zone{x}", shapely.box(
+                x, -2, x + 6, 0)) for x in range(-30, 30, 6))) if far else ()),
+        lot(STRAIGHT))]
+    out, _r = wb.cut(faces, walls, [low], dem, region, SIGHT)
+    pm = planar(walls, out, street)
+    his = types.SimpleNamespace(structure=0, polygon=strip, at=lambda xy: np.full(len(xy), LOW))
+    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=types.SimpleNamespace(
+        stated=True, ground=lambda: [his] if drawn else [])))
+    front = {v for v, x in pm.vertices.items() if abs(x.xy[0]) < 20 and abs(x.xy[1]) < 0.05}
+    tied = {r.follows for r in got if isinstance(r, Linear)} & front
+    assert bool(front) == far and tied == (front if follows else set())
+    pinned = [r.z for r in got if isinstance(r, Pin) and r.v in front]
+    assert np.allclose(pinned, LOW) and (far and not follows) == bool(pinned)

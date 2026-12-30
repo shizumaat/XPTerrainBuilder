@@ -1,5 +1,6 @@
 """The walls of the models and the map cut along them (``planar/wall_bodies``): Noah's rules
 of 2026-12-29/30, each on a pit with one wall, in seconds."""
+import dataclasses
 import types
 
 import numpy as np
@@ -243,6 +244,13 @@ def test_low_ground_cut_off_beside_an_apron_never_becomes_it():
     that moved the whole complex 0.23 m."""
     slot = shapely.box(-10, 1, 10, 1.6)
     assert cut_off(slot, "apron", []) == {1: 9}
+    assert cut_off(shapely.box(-10, 1, 10, 6), "apron", []) == {1: 9}
+
+
+def test_a_model_s_floor_an_apron_leads_to_stays(monkeypatch):
+    """KPHX 33.436310,-111.995744: it became the road beside it, and the apron rose 1 m."""
+    monkeypatch.setattr(wb, "HOLLOW_M", HIGH - LOW + 0.1)
+    assert cut_off(shapely.box(-10, 1, 10, 6), "apron", []) == {}
 
 
 def test_a_yard_a_street_leads_to_stays():
@@ -486,6 +494,20 @@ def test_a_plan_beside_aircraft_pavement_keeps_its_contact_to_a_storey(monkeypat
     assert (sum(q.area for _z, q in got) > 100.0) == cut
 
 
+@pytest.mark.parametrize("over, cut", [(0.0, True), (1.0, True), (4.0, False)])
+def test_a_houses_front_holds_no_step_under_a_storey(monkeypatch, over, cut):
+    """KMRY 36.582693,-121.838779, KBIL 45.803733,-108.536065: the lower rooms of a house were
+    filled to the ground at its door.  A parapet of a metre is a wall's."""
+    monkeypatch.setitem(globals(), "HIGH", LOW + 1.2)
+    t = np.array(solid(STRAIGHT, 0.4, LOW + 1.2 + over), float)
+    floor = shapely.box(-30, -40, 30, 3)
+    shape = Shape("pad", 0, 0, tuple(floor.exterior.coords)[:-1], (LOW,) * 4, cls="level pad")
+    got = wb.run_past((t, np.zeros(len(t), int)),
+                      [wb.Surface("a", 0, floor, shape.triangles(), 0.0)],
+                      Dem(shapely.box(-30, -40, 30, 0)), {}, NOTHING, NOTHING, storey_m(LAW))
+    assert (sum(q.area for _z, q in got) > 100.0) == cut
+
+
 def test_the_build_stops_on_a_point_on_both_sides():
     report = wb.CutReport(shared=[(1.0, 2.0)], folded=1, lost={"stub": 3.0},
                            met=[("stand", "yard", (1.0, 2.0))])
@@ -601,8 +623,59 @@ def test_a_wall_goes_on_along_a_hollow_behind_it():
     assert low.intersection(shapely.box(-30, 0.7, 30, 40)).area < 1.0
 
 
+def _walls_of(faces):
+    """The walls of ``faces`` with a yard at ``LOW`` before y = 0."""
+    return wb.read(faces, [wb.Surface(
+        "a", 0, shapely.box(-30, -40, 30, 0), Shape("pad", 0, 0, (
+            (-30.0, -40.0), (30.0, -40.0), (30.0, 0.0), (-30.0, 0.0)), (LOW,) * 4,
+            cls="level pad").triangles(), 0.0)], shapely.Polygon(), shapely.Polygon(),
+        shapely.Polygon(), Dem(shapely.box(-30, -40, 30, 0)), {}, LAW, SIGHT)
+
+
+def test_a_wall_goes_on_along_its_own_faces_alone():
+    """KPHX 33.436270,-111.996080: a fence went on across a yard to the one 2.5 m beside it."""
+    near, far = solid([(-30, 0), (0, 0)], 0.1, HIGH), solid([(4, 0.4), (30, 0.4)], 0.1, HIGH)
+    beside = solid([(-3, 1.3), (7, 1.3)], 0.1, HIGH)
+    for tris, on in ((near + far + beside, False),
+                     (solid([(-30, 0), (30, 0)], 0.1, HIGH), True)):
+        faces = (np.array(tris), np.zeros(len(tris), int))
+        b = _walls_of(faces)
+        x = (b.front[:, 0] + b.back[:, 0]) / 2.0
+        ends = b.take(np.flatnonzero((x < 0.1) | (x > 3.9)))
+        more = wb._goes_on(ends, wb._lifted(faces, {}))
+        assert (more is not None) == on
+
+
+def test_a_stretch_whose_levels_cross_is_one_wall_not_two():
+    """KMRY 36.586845,-121.850490: both ends of a wall went on along it, each its own way
+    round, and the ground behind came in between the two at the level of the yard."""
+    tris = solid(STRAIGHT, 0.4, HIGH + 1.0)
+    got = _walls_of((np.array(tris), np.zeros(len(tris), int)))
+    x = got.front[:, 0]
+    ends = got.take(np.flatnonzero((x < -5) | (x > 5)))
+    turned = np.where(ends.front[:, 0] > 5)[0]
+    toward = ends.toward.copy()
+    toward[turned] *= -1.0
+    front, back = ends.front.copy(), ends.back.copy()
+    front[turned], back[turned] = ends.back[turned], ends.front[turned]
+    ends = dataclasses.replace(ends, toward=toward, front=front, back=back)
+    more = wb._goes_on(ends, wb._lifted((np.array(tris), np.zeros(len(tris), int)), {}))
+    between = more.front[np.abs(more.front[:, 0]) < 4.5]
+    assert len(between) and len(np.unique(np.round(between[:, 0], 2))) == len(between)
+
+
 def test_piers_on_the_higher_ground_are_no_wall_of_it():
     """KPHX 33.436182,-112.000180: 1.5 m of pier on the road behind the terminal's back wall."""
     pier = solid([(-1, 3), (1, 3)], 1.3, HIGH + 5.0, foot=HIGH - 0.6)
     w, _f, _r = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH + 1.0) + pier, [lot(STRAIGHT)])
     assert w.back[:, 1].max() < 1.0
+
+
+@pytest.mark.parametrize("across, wall", [(2.4, False), (20.0, True)])
+def test_a_post_that_stands_alone_is_no_wall(across, wall):
+    """KPHX 33.434367,-111.989082: a road and a pad were carried 9 m out to the round posts
+    of an elevated track, and a taxiway 300 m off came down with them."""
+    way = np.linspace(0.0, 2.0 * np.pi, 17)
+    ring = np.c_[across / 2.0 * np.cos(way), 0.2 + 1.2 * np.sin(way)]
+    post = upright(ring, LOW - 5.0, HIGH + 9.0, True)
+    assert (_walls_of((np.array(post), np.zeros(len(post), int))) is not None) == wall

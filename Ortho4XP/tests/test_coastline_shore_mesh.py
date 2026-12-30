@@ -54,9 +54,23 @@ def test_speckle_holes_fill_to_the_surface_they_interrupt():
     # fill is the plane (harmonic interpolation is plane-exact)
     assert numpy.abs(out[inner] - surface[inner]).max() > 0.1
     relaxed, covered = SHORE_FILL.reconcile(
-        values, valid, numpy.ones_like(valid), None, reach_cells=4)
+        values, valid, numpy.ones_like(valid), None, 4, 0.0 * surface)
     assert covered[inner].all()
     assert numpy.abs(relaxed[inner] - surface[inner]).max() < 0.01
+
+
+def test_a_hole_over_a_peak_keeps_the_peak():
+    """Na Pali: the 1 m lidar has no return on the peak, the coarser ground
+    under it stands 15 m too low and has its shape."""
+    (rows, cols) = numpy.mgrid[-30:31, -30:31]
+    peak = (100.0 - 2.0 * numpy.hypot(rows, cols)).astype(numpy.float32)
+    valid = numpy.hypot(rows, cols) > 20
+    # ... in the middle of a hole wider than one reach too
+    out, covered = SHORE_FILL.reconcile(
+        numpy.where(valid, peak, NODATA), valid, numpy.ones_like(valid),
+        None, 8, peak - 15.0)
+    assert covered.all()
+    assert numpy.abs(out - peak).max() < 0.01
 
 
 def test_a_hole_wider_than_the_reach_stays_open_in_its_middle():
@@ -86,7 +100,7 @@ def test_reconcile_carries_the_land_to_the_osm_shore_and_levels_the_sea():
     values, valid, sea, inside = _cliff_strip()
     out, covered = SHORE_FILL.reconcile(
         numpy.where(valid, values, NODATA), valid, inside, sea,
-        reach_cells=10)
+        10, 0.0 * values)
     # land between the lidar edge and the OSM coast: covered, from lidar
     assert covered[:, 56:60].all()
     assert (out[:, 56:60] > 0).all() and (out[:, 56:60] < 55).all()
@@ -100,7 +114,8 @@ def test_reconcile_never_fills_outside_the_footprint():
     values, valid, sea, inside = _cliff_strip()
     inside[:, 50:] = False
     _out, covered = SHORE_FILL.reconcile(
-        numpy.where(valid, values, NODATA), valid, inside, sea, 10)
+        numpy.where(valid, values, NODATA), valid, inside, sea, 10,
+        0.0 * values)
     assert not covered[:, 56:].any()
 
 

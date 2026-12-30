@@ -200,7 +200,7 @@ def test_every_steep_block_gets_its_10_m_data_under_the_sharp_ground(
     laid = []
     monkeypatch.setattr(
         LEVEL, "bake_overlay_layer_into_alt_dem",
-        lambda tile, raster, *, region, label, feather_m:
+        lambda tile, raster, *, region, label, feather_m, shore:
         laid.append((raster, region, feather_m)) or {"blended": True})
     tile.dem = types.SimpleNamespace(alt_dem=numpy.zeros((2, 2)))
     assert SHARP.bake(tile)
@@ -230,6 +230,15 @@ def test_the_10_m_data_never_covers_finer_or_the_users_own_ground(
     tile.elevation_level = "coastline"
     area = SHARP.looked_layer(tile)[1]
     assert area.contains(middle) and not area.intersects(corner)
+    # ... it lies under the band, whose holes take its shape
+    under = []
+    monkeypatch.setattr(
+        LEVEL, "bake_overlay_layer_into_alt_dem",
+        lambda tile, raster, **how: under.append(how["region"])
+        or {"blended": True})
+    tile.dem = types.SimpleNamespace(alt_dem=numpy.zeros((2, 2)))
+    assert SHARP.bake_under_band(tile)
+    assert under[0].contains(corner) and not under[0].intersects(middle)
     assert SHARP.sharp_layer(tile)[1].contains(corner)
     monkeypatch.setattr(CUSTOM_GROUND, "left_out",
                         lambda tile: {"XXXX": middle.buffer(0.001)})

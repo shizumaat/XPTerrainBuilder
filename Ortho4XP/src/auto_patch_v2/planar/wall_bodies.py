@@ -1232,16 +1232,19 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
     _n, part = connected_components(coo_matrix(
         (np.ones(len(pairs)), tuple(pairs.T)), shape=(len(every),) * 2), directed=False)
     area = np.bincount(part, [p.area for p, _r in every])
-    most: dict[str, float] = collections.defaultdict(float)
+    # (road level is drawn by us round what stands there: all of a structure's is one plan)
+    ours = [s is not None and s.ours and not s.pad for s in plan]
+    name = [s and (("ours", s.structure) if o else s.ref)
+            for s, o in zip(plan, ours, strict=True)]
+    most: dict[_t.Any, float] = collections.defaultdict(float)
     for i, s in enumerate(plan):
         if s is not None:
-            most[s.ref] = max(most[s.ref], area[part[i]])
+            most[name[i]] = max(most[name[i]], area[part[i]])
     out: dict[int, int] = {}
-    # (road level of ours with no street in it is cut off already where it was drawn)
     for c in np.unique([part[i] for i, s in enumerate(plan) if s is not None and not s.road
-                        and (s.ours and not s.pad or area[part[i]] < most[s.ref] - 1e-6)]):
+                        and area[part[i]] < most[name[i]] - 1e-6]):
         mine = set(np.flatnonzero(part == c).tolist())
-        if max(mine) >= len(got) or any(
+        if max(mine) >= len(got) or not all(ours[i] for i in mine) and any(
                 floor[i] or plan[i] is None and every[i][1].role in ROAD_ROLES for i in mine):
             continue
         round_: dict[int, float] = collections.defaultdict(float)
@@ -1259,7 +1262,30 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
         to = max(round_, key=round_.get) if round_ else alone
         if to is not None:
             out.update(dict.fromkeys(mine, to))
-    return out
+    return {**out, **_apron_ends(got, every, met, plan, sides, plain)}
+
+
+def _apron_ends(got: list[tuple], every: list[tuple], met: _t.Mapping[tuple, float], plan,
+                sides: _Sides, plain: int) -> dict[int, int]:
+    """``{piece: the key of what it becomes}`` of the low pieces of an apron that no edge
+    joins to aircraft pavement any more: an apron ends at the wall it was drawn past, and what lies
+    beyond is the ground around it, never a plan of his (KMRY 36.591884,-121.856893: 41 m2
+    between two walls stayed apron, 3.7 m under it)."""
+    apron = [i for i in range(len(got)) if every[i][1].role == "apron"]
+    most: dict[str, float] = collections.defaultdict(float)
+    for i in apron:
+        most[every[i][1].ref] = max(most[every[i][1].ref], every[i][0].area)
+    round_ = {i: collections.defaultdict(float) for i in apron
+              if every[i][0].area < most[every[i][1].ref] - 1e-6
+              and sides.low(i, np.asarray(every[i][0].representative_point().coords[0]))}
+    for pair, size in met.items():
+        for i, k in (pair, pair[::-1]):
+            if i in round_:
+                if every[k][1].role in AIRCRAFT:
+                    del round_[i]
+                elif k < len(got) and got[k][0] >= 0 and plan[k] is None:
+                    round_[i][got[k][0]] += size
+    return {i: max(r, key=r.get) if r else plain for i, r in round_.items()}
 
 
 def _parted_ends(faces, sides: _Sides, near: list[int], body) -> tuple[dict[int, _t.Any], list]:

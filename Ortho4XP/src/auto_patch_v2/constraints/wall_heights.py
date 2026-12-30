@@ -1,7 +1,8 @@
 """THE GROUND ON EITHER SIDE OF A WALL (``planar/wall_bodies``: the map is cut along them,
 and the two sides share no point of one).
 
-Low ground is its own floor to the wall's front face.  Behind the back face, by owner
+Low ground is its own floor to the wall's front face; a strip nobody drew between it and a
+road or pavement as high as the ground behind has that one's level.  Behind the back face, by owner
 2026-12-29/30 ("1B, 2A, 3B, 4B"):
 
 * 2A: pavement, a road or the author's ground behind a wall carries its own height to it, and
@@ -43,6 +44,8 @@ _AT_M = 0.2
 _SHELF_M = 9.0
 #: ground this much over the low side is the high side's
 _STEP_M = 0.7
+#: how far before a wall a road or pavement gives the strip between them its level
+_BEFORE_M = 3.0
 #: ground this far behind a wall is seen: a road the pack draws there is not covered
 _SEEN_M = 0.5
 # Two walls whose tops differ by less are as high as each other
@@ -227,6 +230,8 @@ class _Behind:
         paved = {*pavement_roles(law), *road_family_roles(law)}
         self.ends, self.edges = edges_of(planar, self.xy, lambda f: not _open(f) and (
             f.role in paved or _is_floor(f)))
+        self.streets = edges_of(planar, self.xy, lambda f: not (
+            _open(f) or _is_floor(f)) and f.role in paved)
         self.across = shapely.STRtree([w.core for w in walls.footprints()])
         self.z = {}
         for v in {v for e in self.ends for v in e}:
@@ -234,10 +239,10 @@ class _Behind:
             z = planar.vertices[v].dem_z if his is None else his
             self.z[v] = np.nan if z is None else z
 
-    def row(self, v: int, reach: float, src) -> tuple[Linear | None, float]:
-        """The row of the point ``v`` to what of it it sees that near without looking through
-        a wall, and about how high that is."""
-        got = _carry(v, self.xy[v], self.across, self.ends, self.edges, reach, src)
+    def row(self, v: int, reach: float, src, of=None) -> tuple[Linear | None, float]:
+        """The row of the point ``v`` to what of it (``of``: its ``streets``) it sees that near
+        without looking through a wall, and about how high that is."""
+        got = _carry(v, self.xy[v], self.across, *(of or (self.ends, self.edges)), reach, src)
         return got, np.nan if got is None else sum(
             -c * self.z[u] for u, c in got.terms if u != v)
 
@@ -276,6 +281,11 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     behind = _Behind(planar, walls, law, his_level)
     thick, high_side = walls.thick[k], off > 0.5 * walls.thick[k]
     top, low = walls.top[k] + moved[k], walls.low[k] + moved[k]
+    high = walls.high[k] + moved[k]
+    # (a road straight before the wall, across nothing but the strip)
+    ray = shapely.linestrings(np.stack([xy, xy - _BEFORE_M * walls.toward[k]], 1))
+    before = np.bincount(behind.streets[1].query(ray, predicate="intersects")[0],
+                         minlength=len(ids)) > 0
     open_ = np.array([all(map(_open, _faces(planar, v))) for v in ids])
     # 1B, 4B
     smear, survey = walls.smear()[k], walls.beyond[k]
@@ -301,6 +311,13 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
                 to, z = behind.row(v, smear[i], src)
                 if low[i] + _STEP_M < z < top[i]:
                     rows += [to, Band(v, None, float(top[i]), src)]
+                    continue
+            elif not high_side[i] and before[i] and his_level(xy[i]) is None:
+                # (KPHX 33.434594,-112.006700: the level of a yard beyond the road, 18 m off,
+                # was a notch 2.7 m deep between the road and a ramp's parapet)
+                to, z = behind.row(v, _BEFORE_M, src, behind.streets)
+                if z > high[i] - _AS_HIGH_M:
+                    rows.append(to)
                     continue
             z = level[i] if high_side[i] else low[i]
             if np.isfinite(z):

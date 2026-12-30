@@ -32,7 +32,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import on_triangles
+from ..geom.authored_ground import fields_of, on_triangles
 from ..geom.parts import areal_part
 from ..law.tables import storey_m
 from ..model.planar import ROAD_ROLES
@@ -164,8 +164,8 @@ class WallBodies:
     def __len__(self) -> int:
         return len(self.front)
 
-    def __getstate__(self) -> dict:     # (what was worked out of them is no part of a record)
-        return {f.name: getattr(self, f.name) for f in _dc.fields(self)}
+    def __getstate__(self) -> dict:
+        return fields_of(self)
 
     def take(self, k) -> "WallBodies":
         """The stations ``k``, without what joins them."""

@@ -501,7 +501,6 @@ class _Grounds(_t.NamedTuple):
     alone: np.ndarray           #: nothing is drawn on one side
     roof: np.ndarray            #: a floor under a storey over the ground outside is a building's
                                 #: own, and its front no wall, where that rises above this
-    his: np.ndarray             #: the author's low ground ends at the face
     read: np.ndarray            #: the high ground is at the survey
     on: np.ndarray              #: the highest stated level as low that lies right behind the face
 
@@ -667,11 +666,8 @@ class _Levels:
                               for f in (0.3, 0.45, 0.6, 0.75, 0.9)], axis=0)
         roof = np.where(np.r_[~self.low, False][thing[b]] & (high - low < self.storey),
                         high + self.storey, np.inf)
-        his = (a >= 0) & (thing[a] < self.stated) & ~np.r_[self.inferred, True][thing[a]] & (
-            np.abs(np.r_[x[:, 1], np.inf][a]) <= APART_AT_M)
         return _Grounds(ok, low, high, low + np.minimum(FOOT_M, 0.5 * (high - low)), slope,
-                        since, begins, past, under, seen, alone, roof, his,
-                        surveyed[1], on)
+                        since, begins, past, under, seen, alone, roof, surveyed[1], on)
 
     def drawn_by_a_model(self, xy, low, level, top, bare) -> np.ndarray:
         """Where behind walls that end at ``top`` a model draws the ground itself (its treads are
@@ -716,7 +712,7 @@ class _Levels:
             stands=low + np.minimum(FOOT_M, 0.5 * (high - low)),
             since=np.where(held, none, g.since), begins=np.where(held, none, g.begins),
             past=np.where(over, none, g.past), under=np.where(over, none, g.under),
-            alone=g.alone & ~held, roof=np.where(held, np.inf, g.roof), his=none > 0, read=none > 0)
+            alone=g.alone & ~held, roof=np.where(held, np.inf, g.roof), read=none > 0)
 
     def wrong_way(self, b: WallBodies) -> np.ndarray:
         """The stations that read a body from the back: it holds one step, the greater of the two
@@ -804,18 +800,17 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
     if len(before) and one(before.max(), 0.0):
         return None                             # (the face before it is this wall's front)
     back, holds, shelf = 0.0, low + 0.75 * (high - low), False
-    if c.normal[col] @ way > 0:
-        for f in fronts[(fronts > 0.02) & (fronts <= begins + 0.3)]:
-            if not one(back, f):
-                shelf = g.past[q] <= max(back, closed(back)) + SLIVER_M
-                if not shelf and not holds <= g.seen[q] < np.inf:
-                    return None
-                break                           # (else the survey stands high between the two)
-            back = f
-        back = max(back, closed(back))
-        if len(ends := backs[backs >= back - 0.02]) and ends.min() <= min(
-                begins + APART_AT_M, BLOCK_M):
-            back = ends.min()
+    for f in fronts[(fronts > 0.02) & (fronts <= begins + 0.3)]:
+        if not one(back, f):
+            shelf = g.past[q] <= max(back, closed(back)) + SLIVER_M
+            if not shelf and not holds <= g.seen[q] < np.inf:
+                return None
+            break                           # (else the survey stands high between the two)
+        back = f
+    back = max(back, closed(back))
+    if len(ends := backs[backs >= back - 0.02]) and ends.min() <= min(
+            begins + APART_AT_M, BLOCK_M):
+        back = ends.min()
     own = near[stands & (x >= -0.02) & (x <= back + 0.02)]
     foot, top = c.foot[own].min(), c.top[own].max()
     over = near[(x >= -0.3) & (x <= back + 0.3)]
@@ -904,10 +899,9 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
         g = levels.beside(at, way, back, seen)
         t = levels.terraced(at, way, foot, top, g)
         for g, drawn in ((g, False), (t, True)):
-            # (the face that looks at the low ground; and the back of a sheet his ground ends at)
+            # (the face that looks at the low ground)
             k = np.flatnonzero(g.ok[of] & (c.foot <= g.stands[of]) & (
-                c.top >= g.low[of] + RIM_M) & (
-                (np.einsum("ij,ij->i", c.normal, way[of]) > 0) | g.his[of]))
+                c.top >= g.low[of] + RIM_M) & (np.einsum("ij,ij->i", c.normal, way[of]) > 0))
             reach = np.minimum(g.begins[of[k]], FAR_M) + PAST_M
             for col, near in zip(k, tree.query_ball_point(c.at[k], reach), strict=True):
                 q = of[col]

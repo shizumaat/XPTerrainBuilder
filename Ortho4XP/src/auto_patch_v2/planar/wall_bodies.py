@@ -366,6 +366,7 @@ def _low_across(c: _Columns, levels: _Levels, toward, far: float) -> tuple:
     d = shapely.distance(shapely.points(c.at[i]), shapely.intersection(
         ray[i], levels._tree.geometries[j]))
     order = np.lexsort((d, i))
+    order = order[np.isfinite(d[order])]            # (it only touches the plan)
     i, j, d = i[order], j[order], d[order]
     first = np.unique(i, return_index=True)[1]
     i, j, d = i[first], j[first], d[first]

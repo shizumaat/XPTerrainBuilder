@@ -67,7 +67,15 @@ from .cell_knife import knife_cells
 from .deck_carve import end_walls
 from .floor_decks import floor_decks
 from .structure_approach import approach
-from .wall_bodies import SAME_LEVEL_M, Surface, WallBodies, read, run_past, stated_faces
+from .wall_bodies import (
+    ONE_WALL_M,
+    SAME_LEVEL_M,
+    Surface,
+    WallBodies,
+    read,
+    run_past,
+    stated_faces,
+)
 
 __all__ = ["add_object_floor_cells", "aircraft_pavement", "authored_ground_cells",
            "decks_frame_off", "floor_mouths", "lies_over", "not_floors",
@@ -345,7 +353,10 @@ def _up_to_walls(airport, g, faces, plans, spared, lies, notes: list[str], to_ll
             if not r.is_empty and abs(float(s.at(shapely.get_coordinates(
                     r.representative_point()))[0]) + lies.get(s.structure, 0.0) - low) < SAME_LEVEL_M:
                 near.append(r)
-        rest = [q] if not near else _parts(areal_part(q.difference(unary_union(near))))
+        # (a strip thinner than a wall is no ground of its own)
+        rest = [q] if not near else [
+            r for r in _parts(areal_part(q.difference(unary_union(near))))
+            if not r.buffer(-0.5 * ONE_WALL_M).is_empty]
         out += [(s, r) for r in rest]
         if near:
             off = unary_union(near)

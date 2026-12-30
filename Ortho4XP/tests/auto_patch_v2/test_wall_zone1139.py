@@ -109,7 +109,7 @@ def test_the_ground_beside_a_wall_goes_on_to_its_face():
     edges = shapely.STRtree(shapely.linestrings([[(-4.0, 0.0), (-4.0, 40.0)],
                                                  [(7.0, 0.0), (7.0, 40.0)]]))
     up = carried(9, (0.0, 10.0), wall, ends, edges, 20.0, "src")
-    assert dict(up.terms) == {9: 1.0, 1: -0.75, 2: -0.25} and (up.lo, up.hi) == (0.0, 0.0)
+    assert dict(up.terms) == {9: 1.0, 1: -0.75, 2: -0.25} and up.lo == -up.hi == -0.005
     low = carried(9, (1.2, 40.0 - 1e-3), wall, ends, edges, 20.0, "src")
     assert dict(low.terms)[4] == pytest.approx(-1.0, abs=1e-3) and low.follows == 9
     # (off the wall's very end it is the point in the vertex's own strip that sees its side)

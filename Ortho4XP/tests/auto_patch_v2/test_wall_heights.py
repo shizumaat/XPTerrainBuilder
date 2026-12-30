@@ -1,5 +1,6 @@
 """The heights on either side of a wall (``constraints/wall_heights``): owner's answers 1B,
 2A, 3B, 4B of 2026-12-29/30, on the maps ``test_wall_bodies`` cuts."""
+import dataclasses
 import types
 
 import numpy as np
@@ -30,9 +31,12 @@ def planar(walls, faces, dem_z=HIGH):
         faces=out, ring_vertices=lambda r: r, walls=walls, authored_shift=None)
 
 
-def rows(line, *args, ground=None, **kw):
+def rows(line, *args, ground=None, as_high=False, **kw):
     """``{point: its height}, {point: its ceiling}, the map``."""
     walls, faces, _report = case(line, *args, **kw)
+    if as_high:
+        walls = dataclasses.replace(walls, top=np.full(len(walls), walls.top.max()),
+                                    high=np.full(len(walls), walls.high.max()))
     pm = planar(walls, faces)
     got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=ground))
     at = {v: x.xy for v, x in pm.vertices.items()}
@@ -94,13 +98,16 @@ def test_a_shelf_between_two_walls_is_at_the_front_ones_top():
     assert shelf and np.allclose(shelf, LOW + 2.5)
 
 
-def test_his_ground_between_two_walls_is_no_shelf():
-    """KPHX 33.434665,-112.003938: he drew 338.9 between them; 3B is for ground nobody drew."""
+@pytest.mark.parametrize("as_high", [False, True])
+def test_his_ground_between_two_walls_is_no_shelf(as_high):
+    """KPHX 33.434665,-112.003938: he drew 338.9 between them; 3B is for ground nobody drew;
+    there both walls are as high as each other."""
     tris = solid(STRAIGHT, 0.2, LOW + 2.5) + solid(offset(STRAIGHT, 2.2), 0.2, HIGH + 1.0)
     his = types.SimpleNamespace(structure=0, polygon=shapely.box(-40, 0, 40, 3),
                                 at=lambda xy: np.full(len(xy), LOW + 0.4))
     pins, _c, _pm = rows(STRAIGHT, tris, [lot(STRAIGHT, 2.6)],
-                         ground=types.SimpleNamespace(stated=True, ground=lambda: [his]))
+                         ground=types.SimpleNamespace(stated=True, ground=lambda: [his]),
+                         as_high=as_high)
     shelf = [z for (_x, y), z in pins.items() if 0.1 < y < 2.3]
     assert shelf and np.allclose(shelf, LOW + 0.4)
 

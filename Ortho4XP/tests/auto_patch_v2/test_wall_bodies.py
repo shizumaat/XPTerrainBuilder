@@ -1,5 +1,6 @@
 """The walls of the models and the map cut along them (``planar/wall_bodies``): Noah's rules
 of 2026-12-29/30, each on a pit with one wall, in seconds."""
+import dataclasses
 import types
 
 import numpy as np
@@ -599,6 +600,28 @@ def test_a_wall_goes_on_along_a_hollow_behind_it():
     assert body.intersection(shapely.LineString([(-29, 0.3), (29, 0.3)])).length > 57.9
     low = shapely.union_all([p for p, r in faces if r.role == "object_pad"])
     assert low.intersection(shapely.box(-30, 0.7, 30, 40)).area < 1.0
+
+
+def test_a_stretch_whose_levels_cross_is_one_wall_not_two():
+    """KMRY 36.586845,-121.850490: both ends of a wall went on along it, each its own way
+    round, and the ground behind came in between the two at the level of the yard."""
+    tris = solid(STRAIGHT, 0.4, HIGH + 1.0)
+    got = wb.read((np.array(tris), np.zeros(len(tris), int)), [wb.Surface(
+        "a", 0, shapely.box(-30, -40, 30, 0), Shape("pad", 0, 0, (
+            (-30.0, -40.0), (30.0, -40.0), (30.0, 0.0), (-30.0, 0.0)), (LOW,) * 4,
+            cls="level pad").triangles(), 0.0)], shapely.Polygon(), shapely.Polygon(),
+        shapely.Polygon(), Dem(shapely.box(-30, -40, 30, 0)), {}, LAW, SIGHT)
+    x = got.front[:, 0]
+    ends = got.take(np.flatnonzero((x < -5) | (x > 5)))
+    turned = np.where(ends.front[:, 0] > 5)[0]
+    toward = ends.toward.copy()
+    toward[turned] *= -1.0
+    front, back = ends.front.copy(), ends.back.copy()
+    front[turned], back[turned] = ends.back[turned], ends.front[turned]
+    ends = dataclasses.replace(ends, toward=toward, front=front, back=back)
+    more = wb._goes_on(ends, wb._lifted((np.array(tris), np.zeros(len(tris), int)), {}))
+    between = more.front[np.abs(more.front[:, 0]) < 4.5]
+    assert len(between) and len(np.unique(np.round(between[:, 0], 2))) == len(between)
 
 
 def test_piers_on_the_higher_ground_are_no_wall_of_it():

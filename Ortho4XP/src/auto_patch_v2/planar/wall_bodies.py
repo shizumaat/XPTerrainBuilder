@@ -526,21 +526,33 @@ def _partings(c: _Columns, levels: _Levels, storey: float, sight: float) -> dict
         step = np.where(np.isfinite(low) & np.isfinite(high), high - low, -np.inf)
         # (it reaches into the higher ground: what stands on that holds none of it)
         ours = np.isin(low_on, pads) & (high_on < 0) | np.isin(high_on, pads) & (low_on < 0)
-        # (nor does a pier or a front that stands on it, a storey up from there: KPHX
-        # 33.436182,-112.000180, the road behind the wall came 2.5 m down to a row of piers)
-        stands = (high - c.foot < np.maximum(0.25 * step, FOOT_M)) & (
-            c.foot > low + 0.3) & (c.top > high + 0.5 * storey)
+        stands = (c.foot > 0.5 * (low + high)) & (c.top > high + 0.5 * storey)
         ok = ~(ours & _a_front(c.top, high, step, storey)) & (step >= RIM_M) & (
-            c.foot <= high - RIM_M) & ~stands & np.isfinite(low_at) & np.isfinite(
+            c.foot <= high - RIM_M) & np.isfinite(low_at) & np.isfinite(
             high_at) & ((low_on < 0) | (low_on != high_on))
         cost = np.where(ok, low_at + high_at - 0.3 * np.minimum(step, 3.0), np.inf)
         got = dict(toward=toward, low=low, high=high, read=read_, low_at=low_at, high_at=high_at,
-                   low_from=low_from, ours=ours,
+                   low_from=low_from, ours=ours, stands=stands,
                    high_on=high_on, cost=cost)
         better = got["cost"] < best["cost"] if best else np.ones(len(cost), bool)
         best = {k: np.where(better[:, None] if v.ndim == 2 else better, v, best.get(k, v))
                 for k, v in got.items()}
-    best["ok"] = np.isfinite(best.pop("cost"))
+    ok, stands = np.isfinite(best.pop("cost")), best.pop("stands")
+    # (nor does a pier or a front that stands on it, a storey up from there, behind the wall
+    # that holds the step: KPHX 33.436182,-112.000180, the road behind the wall came 2.5 m
+    # down to a row of piers.  With none before it that is the wall: KMRY
+    # 36.582431,-121.832119, a parapet over a tunnel's mouth)
+    piers, held = np.flatnonzero(ok & stands), np.flatnonzero(ok & ~stands)
+    if len(piers) and len(held):
+        tree = cKDTree(c.at[held])
+        for i in piers:
+            js = held[tree.query_ball_point(c.at[i], sight)]
+            t, d = best["toward"][i], c.at[i] - c.at[js]
+            ok[i] = not ((d @ t > 0.3) & (np.abs(d @ (-t[1], t[0])) < 0.5)
+                         & (best["toward"][js] @ t > 0.7)
+                         & (best["low"][js] < best["low"][i] + 1.0)
+                         & (np.abs(best["high"][js] - best["high"][i]) < 1.0)).any()
+    best["ok"] = ok
     return best
 
 
@@ -825,6 +837,7 @@ def _goes_on(b: WallBodies, c: _Columns) -> "WallBodies | None":
         near = [i for i in near if abs(b.toward[i] @ b.toward[k]) > 0.7]
         t = (mid[near] - mid[k]) @ along[k]
         beyond[k] = (t > 0.2).any(), (t < -0.2).any()
+    made = set()
     for k, w in np.argwhere(~beyond):
         if not b.drawn[k]:
             continue
@@ -837,6 +850,8 @@ def _goes_on(b: WallBodies, c: _Columns) -> "WallBodies | None":
         if not ok.any():
             continue
         j, far = js[ok][t[ok].argmin()], t[ok].min()
+        if (j, k) in made:          # (from its other end, where the levels cross turned round)
+            continue
         n = max(int(np.ceil(far / STATION_M)), 2)
         share = np.arange(1, n + 1)[:, None] / n
         at = mid[k] + share * (mid[j] - mid[k])
@@ -849,6 +864,7 @@ def _goes_on(b: WallBodies, c: _Columns) -> "WallBodies | None":
                   for p, z in zip(at, level, strict=True)]
         if np.mean(stands) < 0.9:
             continue
+        made.add((k, j))
         half = 0.5 * (b.thick[k] + share[:, 0] * (b.thick[j] - b.thick[k]))[:, None]
         got = b.take(np.full(n, k))
         new.append(_dc.replace(got, front=at - half * b.toward[k], back=at + half * b.toward[k],
@@ -1354,7 +1370,8 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
     ran on under a ramp and came out as a notch 4 m deep between ramp and wall).  It never
     becomes aircraft pavement (KPHX 33.436319,-111.994389: an apron came to the author's pad
     there, a contact that moved the whole complex 0.23 m): with nothing else beside it,
-    ``plain`` ground (its key).  ``got``: ``(key, polygon)``; ``beside``: the faces of the map round them."""
+    ``plain`` ground (its key).  ``got``: ``(key, polygon)``; ``beside``: the faces of the
+    map round them."""
     every = [*((p, regions[k]) for k, p in got), *beside]
     sides = sides.on(every)
     plan = [sides.surfaces.get(r.ref.split("#")[0]) for _p, r in every]
@@ -1389,13 +1406,15 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
         if same:
             joined[i, j] += size
     # (nor is a way in narrower than a car: KPHX 33.435986,-112.006522, a hollow between a ramp
-    # and its wall, 1.6 m wide where it left the yard)
-    pairs = np.array([k for k, size in joined.items() if size > WAY_IN_M], int).reshape(-1, 2)
+    # and its wall, 1.6 m wide where it left the yard.  What he drew is no hollow of ours:
+    # KMRY 36.591100,-121.857337, his 1.6 m between two walls)
+    ours = [s is not None and s.ours and not s.pad for s in plan]
+    pairs = np.array([k for k, size in joined.items() if size > (
+        WAY_IN_M if ours[k[0]] or ours[k[1]] else 0.4)], int).reshape(-1, 2)
     _n, part = connected_components(coo_matrix(
         (np.ones(len(pairs)), tuple(pairs.T)), shape=(len(every),) * 2), directed=False)
     area = np.bincount(part, [p.area for p, _r in every])
     # (road level is drawn by us round what stands there: all of a structure's is one plan)
-    ours = [s is not None and s.ours and not s.pad for s in plan]
     # (what he drew keeps his height, but for a sliver beside a wall.  MEASURED KMRY
     # 36.582273,-121.832921: his terraces between the walls of a tunnel's mouth, 3000 m2, came
     # 25 m up to the plateau behind them, and the road below with them)

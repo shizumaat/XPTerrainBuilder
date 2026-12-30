@@ -46,6 +46,8 @@ _SHELF_M = 9.0
 _STEP_M = 0.7
 #: ground this far behind a wall is seen: a road the pack draws there is not covered
 _SEEN_M = 0.5
+# Two walls whose tops differ by less are as high as each other
+_AS_HIGH_M = 0.3
 #: what a shelf may be of
 _SHELF_ROLES = frozenset({"groundside_pavement", "graded_strip", "retaining_wall"})
 
@@ -99,8 +101,8 @@ def kept_at_ends(planar: PlanarMap, law) -> set[int]:
 
 
 def _shelves(walls) -> tuple[np.ndarray, np.ndarray]:
-    """Per station how far behind it a wall it does not reach the top of stands (inf: none),
-    and a station of that wall (3B)."""
+    """Per station how far behind it a wall as high or higher stands (inf: none), and a
+    station of that wall (3B)."""
     reach = np.minimum(walls.smear(), _SHELF_M)
     ray = shapely.linestrings(np.stack([walls.back + 0.8 * walls.toward,
                                         walls.back + reach[:, None] * walls.toward], 1))
@@ -108,7 +110,7 @@ def _shelves(walls) -> tuple[np.ndarray, np.ndarray]:
     a, k = shapely.STRtree(quads).query(ray, predicate="intersects")
     of = on[k, 0]
     good = (np.einsum("ij,ij->i", walls.toward[of], walls.toward[a]) > 0.7) & (
-        walls.high[of] > walls.top[a] + 0.3)
+        walls.top[of] > walls.top[a] - _AS_HIGH_M)
     a, k, of = a[good], k[good], of[good]
     d = shapely.distance(shapely.points(walls.back[a]), shapely.intersection(ray[a], quads[k]))
     wide, which = np.full(len(walls), np.inf), np.full(len(walls), -1)
@@ -139,6 +141,7 @@ def _shelf_levels(planar: PlanarMap, walls, moved, his_level) -> dict[int, float
         f.role in _SHELF_ROLES and not _is_floor(f) for f in _faces(planar, v))]
     xy = np.array([planar.vertices[v].xy for v in ids]).reshape(-1, 2)
     d, near = cKDTree(walls.back[front]).query(xy, distance_upper_bound=_SHELF_M)
+    at, _d, off_at = walls.nearest(xy)
     out = {}
     for i in np.flatnonzero(np.isfinite(d)):
         k = int(front[near[i]])
@@ -148,10 +151,16 @@ def _shelf_levels(planar: PlanarMap, walls, moved, his_level) -> dict[int, float
         if along <= 1.0 and -0.1 < behind < wide[k] + 0.1:
             # (his plan may end a hand short of the walls: KPHX 33.434684,-112.003938)
             b, his = which[k], his_level(xy[i])
+            # (what stands on the wall's far face is behind both: KPHX 33.436034,-112.008052)
+            if walls.wall[at[i]] == walls.wall[b] and off_at[i] > 0.5 * walls.thick[at[i]]:
+                continue
             if his is None:
                 his = his_level(xy[i] + (0.5 * wide[k] - behind) * walls.toward[k])
-            out[ids[i]] = his if his is not None else float(
-                min(walls.top[k] + moved[k], walls.high[b] + moved[b]))
+            top = float(min(walls.top[k] + moved[k], walls.high[b] + moved[b]))
+            if walls.high[b] < walls.top[k] + _AS_HIGH_M and (
+                    his is None or his > top - _AS_HIGH_M):
+                continue            # (one step's two walls: open ground, 1B)
+            out[ids[i]] = top if his is None else his
     return out
 
 

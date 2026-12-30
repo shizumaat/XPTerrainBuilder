@@ -53,7 +53,7 @@ def test_settings_shows_the_three_cards_and_custom(window):
     # off): Custom, every card usable.
     cards = window.preset_cards
     assert _titles(cards) == ["Light on disk", "Balanced",
-                              "Sharper airports"]
+                              "Sharper"]
     assert cards.current_key is None
     assert cards.status_label.text() == "Current: Custom"
     assert all(button.isEnabled() for button in cards.buttons.values())
@@ -122,9 +122,9 @@ def test_first_run_shows_the_cards_and_hands_back_the_pick(
         wizard._set_step(WIZ.STEPS.index("Imagery"))
         cards = wizard.preset_cards
         assert _titles(cards) == ["Light on disk", "Balanced",
-                                  "Sharper airports"]
+                                  "Sharper"]
         # A new user starts from the default preset (#937).
-        assert cards.status_label.text() == "Current: Sharper airports"
+        assert cards.status_label.text() == "Current: Sharper"
         cards.buttons["light_on_disk"].click()
         assert wizard.zl_combo.currentText() == "15"
         assert cards.current_key == "light_on_disk"

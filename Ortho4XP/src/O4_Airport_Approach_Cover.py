@@ -13,7 +13,7 @@ that meet the airport's COVER REGION:
   ``cover_approach_ft`` above the threshold (1,000 ft ~ 5.8 km, 500 ft ~
   2.9 km, 0 = no corridor), widening from the runway width at the
   threshold to :data:`CORRIDOR_FAR_WIDTH_M` at its far end.
-  ``cover_approach_ft`` = :data:`EYE_RULE_FT` (-1, the Sharper airports
+  ``cover_approach_ft`` = :data:`EYE_RULE_FT` (-1, the Sharper
   preset, RULINGS 2026-11-17u) sets the length by THE EYE RULE instead.
 
 THE EYE RULE (RULINGS 2026-11-17u, the in-flight loader's rule of

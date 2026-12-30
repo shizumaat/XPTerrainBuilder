@@ -389,7 +389,7 @@ DEM_FRAME_KEYS = (
     # The ring gate (approach-graded-elevation-rings-spec §7): with it on
     # in one frame and off in the other, the two builds grade against
     # different surfaces from the inset box edge outwards.
-    "approach_rings",
+    "approach_rings", "steep_elevation",
 ) + XPLANE_FRAME_PATH_KEYS
 
 

@@ -12024,3 +12024,23 @@ RULE. The app's grading code is the base. A new piece joins it alone, and stays 
 Owner (Noah), verbatim, 2026-12-31T03:11Z: "We definitely don't want to ignore the height map for airports that have one, just the parts that were undefined, or MSFS defaults seemed like they might not be helpful."
 
 RULE. The author's heights are used wherever the author's file defines them; parts the file leaves undefined, and MSFS default terrain the author did not shape, stay ours.
+## 2026-12-29a/30a — OWNER: WALLS
+
+Recorded 2026-12-30 by the wall lane on the master's order: the owner's words of 2026-12-29 and 12-30, one plain rule each. The code is `planar/wall_bodies.py`; the checks are in SEATING-CONTRACT.md "Bridges, cuts and walls".
+
+1. 2026-12-29T17:51Z: "I simply created a polygon with the low side that is either welded to or slightly inside the wall, then a gap with no shapes, and then the high side polygon, again welded to the wall edge or just inside it."
+   RULE. Low ground ends at the wall's front face, high ground at its back face, and no shape of ours lies in the gap between.
+2. 2026-12-29T19:57Z: "identify ramps that include the ramp floor, and cut well below it so we don't obscure any of the object with terrain".
+   RULE. Where a model has its own ramp or yard floor, our ground is 0.5 m under it.
+3. 2026-12-29T22:24Z: "1B, 2A, 3B, 4B, 5A".
+   RULE. (1B) With nothing paved behind a wall the ground there is the survey read past its blur, never over the wall's top. (2A) Pavement behind that is higher than the top slopes down to the top. (3B) Between two walls close together lies a shelf at the front wall's top. (4B) High ground slopes down before the wall's end. (5A) A wall as thin as a sheet has a notch half a metre wide behind it.
+4. 2026-12-29T22:59Z: "NO rounding on either side of the wall, we need exact "welding" to the wall shape. For walls that are a single plane with essentially no width, then the "back" of the wall should trace the front edge, set back 0.5m", and "Yes, to the strip becoming low ground".
+   RULE. Both sides follow the model's own faces exactly. The half metre behind a sheet is the only setback he approved.
+5. 2026-12-29T23:28Z, on two walls under 1 m apart: one "only if they're the same height"; else each side grades to its own wall "unless terrain or pavement clearly show a different level". 23:51Z: "most likely explanation for any "double" wall is a misread of the object".
+   RULE. Two faces under 1 m apart are one wall where their tops are as high as each other, or where they are two faces of one solid; else they are two walls.
+6. 2026-12-30T01:13Z: "There can never be shared points on both sides of a wall". 2026-12-30T23:36Z: "Ground can never touch across a wall".
+   RULE. Low and high ground share no point and no edge at a wall. The old wall code is deleted, not kept beside the new.
+7. 2026-12-30T19:51Z, approved.
+   RULE. Low ground always ends at the wall or the modelled slope it meets; under a modelled slope our ground follows its underside; a track slab is never part of a wall; the map is checked before each full run.
+8. 2026-12-30.
+   RULE. A wall never moves aircraft pavement.

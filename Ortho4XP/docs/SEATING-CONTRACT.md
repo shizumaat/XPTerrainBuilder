@@ -43,6 +43,7 @@ The anchors are the edges of every model that touches the airside: walls, bridge
 - The cut is as wide as the whole bridge. Bridges too close for a ramp between them share one cut at full depth. (Nov 19)
 - At an edge: a bank where it fits, a wall where it doesn't or where the pack has one. Ground that meets at the same level just joins. (Nov 16, 17, Dec 23)
 - A wall never stands across a place where aircraft cross. (Dec 23)
+- Walls: his eight rules of Dec 29 and 30 are RULINGS 2026-12-29a/30a.
 
 ### Roads and rails
 

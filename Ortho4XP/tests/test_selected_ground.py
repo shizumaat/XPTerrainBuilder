@@ -188,6 +188,25 @@ def test_the_sharp_ground_is_fitted_inside_its_area_only(monkeypatch):
                     ) ** 2 == pytest.approx(area.area, rel=0.01)
 
 
+def test_a_long_range_takes_no_more_than_its_own(monkeypatch):
+    """Boxes near each other are one range: only the one that takes more
+    points than a range may is fitted again; a lone rock keeps its own."""
+    def sharp(west, east, points):
+        return (types.SimpleNamespace(
+            area=shapely.box(west, 0, east, 1), scale=(1000.0, 1000.0),
+            most=10.0, chosen=numpy.ones(points, dtype=bool)), None)
+    (rock, one, two) = (sharp(0, 1, 90), sharp(5, 6, 90), sharp(6.4, 7, 90))
+    fitted = []
+    monkeypatch.setattr(SELECTED, "RANGE_POINTS", 100)
+    monkeypatch.setattr(SELECTED, "_tolerance_for", lambda boxes, most: None)
+    monkeypatch.setattr(SELECTED, "_fit_boxes", lambda boxes, most:
+                        fitted.append((boxes, most)))
+    SELECTED._fit_sharp([rock, one, two])
+    assert [boxes for (boxes, _most) in fitted] == [
+        [rock, one, two], [one, two]]
+    assert [most for (_boxes, most) in fitted] == pytest.approx([33, 110])
+
+
 def test_the_points_follow_the_given_vertices(tmp_path, monkeypatch):
     """``fit`` runs the mesher twice more, the given vertices first and
     unchanged, and says so when a run fails."""
@@ -314,7 +333,7 @@ def test_only_the_holes_of_the_lidar_have_their_ridges_rounded(
         ridge, numpy.zeros(box.shape, int)))
     monkeypatch.setattr(SELECTED, "_held_lines",
                         lambda *a: numpy.zeros((0, 3)))
-    monkeypatch.setattr(SELECTED, "_tolerance_for", lambda boxes, most: None)
+    monkeypatch.setattr(SELECTED, "_fit_sharp", lambda sharp: None)
     seen = []
     monkeypatch.setattr(SELECTED, "_set_target",
                         lambda box, raster, lidar, *rest: seen.append(lidar))

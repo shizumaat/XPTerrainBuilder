@@ -115,6 +115,12 @@ rock should get it around those cliff edges".
   the loosest fit, up to 9 m off on the Redmond tile. Built, that tile's steep
   rock at Smith Rock is off its lidar by 0.54 m (median; before 1.36) and has
   1.69 M triangles (1.46), the mesh step 133 s (129).
+- One range (sharp ground with no gap over 500 m) takes at most 140,000 points of
+  that budget, or 4,500 a km2 when that is more. The rim of Crater Lake had taken
+  275,000 of the Medford tile's 513,000; at 150,000 its walls are off by 0.64 m
+  (median; 0.35) and look the same from 700 m. Pilot Rock and Smith Rock (120,000
+  with the walls round it) keep every point; the canyons of north Kauai go from
+  352,000 to 263,000.
 - What the lidar measured is not weathered: "we don't want any erosion, since the
   lidar already captures that. We just need to smooth the knife edge ridges ...
   that are lost in the elevation resolution" (owner, 2026-12-30). Only its

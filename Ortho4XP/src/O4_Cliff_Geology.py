@@ -19,7 +19,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy
-import O4_File_Names as FNAMES
+import O4_Sharp_Ground as SHARP
 import O4_UI_Utils as UI
 
 __all__ = ["BEDS", "BROKEN", "COLUMNS", "CREDIT", "OTHER", "WALL_M", "names_path",
@@ -52,7 +52,7 @@ _SAND = re.compile(r"sandstone|arenite")
 
 def names_path(tile):
     """The tile's kept answer."""
-    return os.path.join(FNAMES.coastline_band_directory(tile.lat, tile.lon),
+    return os.path.join(os.path.dirname(SHARP.index_path(tile)),
                         "rock_types.npz")
 
 

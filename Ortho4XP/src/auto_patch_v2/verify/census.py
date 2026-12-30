@@ -16,7 +16,7 @@ import typing as _t
 from ..constraints.structure_wall_step import AuthorWalls
 from ..emit.surface import GradedSurface
 from ..law import Law
-from ..model.structures import authored_floor_of
+from ..model.structures import slopes_as_stated
 from .frame import Patch, Row
 from .no_step import no_step_direct, no_step_rate
 from .pads import pad_flat
@@ -283,7 +283,7 @@ def census_patch(p: Patch, *, say: _t.Callable[[str], None] = print,
                     if not o or "building" in r["roles"].split("|")]
     # inside the author's ground his heights are the law (RULINGS 2026-12-22b):
     # the row is read and counted in its family, never against the surface
-    his = {sh.key for sh in p.shapes if authored_floor_of(sh.ref) is not None}
+    his = {sh.key for sh in p.shapes if slopes_as_stated(sh.ref)}
     for r in (r for rows in out.values() for r in rows) if his else ():
         if r["way_a"] in his and (r["way_b"] is None or r["way_b"] in his):
             r["out_of_scope"] = r["out_of_scope"] or AUTHOR_GROUND_KEY

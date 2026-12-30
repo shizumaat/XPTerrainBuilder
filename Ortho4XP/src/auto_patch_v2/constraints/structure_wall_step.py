@@ -40,7 +40,7 @@ from ..geom import exact
 from ..law import Law
 from ..model.constraints import ConstraintSet, Diff, Linear, Pin, Row, row_vertices
 from ..model.planar import PlanarMap
-from ..model.structures import WALL_BODY_REF, authored_floor_of
+from ..model.structures import WALL_BODY_REF, slopes_as_stated
 
 __all__ = ["structure_wall_step", "authored_wall_release", "GENERATORS"]
 
@@ -157,27 +157,6 @@ def author_wall_bands(planar: PlanarMap) -> list[tuple[str, _t.Any]]:
     return [(f.ref, p) for f, p in zip(faces, plans, strict=True) if not p.is_empty]
 
 
-def wall_ends(planar: PlanarMap) -> list[shapely.LineString]:
-    """A bar across the middle of each end face of the walls of the models, in line with
-    the wall: from the front of one to its back round its end leads over it (MEASURED KBIL
-    45.802252,-108.539331: a lot tied to the street 2.7 m under it at both ends of a wall,
-    and low all along it; the pavement behind a wall keeps its height there)."""
-    walls, xy, out = getattr(planar, "walls", None), planar.vertices, []
-    for f in planar.faces.values() if walls is not None else ():
-        for ring in (f.ring, *f.holes) if f.ref.startswith(WALL_BODY_REF) else ():
-            p = np.array([xy[v].xy for v in planar.ring_vertices(ring)])
-            k, behind = walls.behind(p)
-            for i in np.flatnonzero(behind != np.roll(behind, -1)):
-                mid = 0.5 * (p[i] + p[(i + 1) % len(p)])
-                along = _END_BAR_M * walls.toward[k[i]][::-1] * (-1.0, 1.0)
-                out.append(shapely.LineString([mid - along, mid + along]))
-    return out
-
-
-#: how far the bar over a wall's end face reaches to either side of it
-_END_BAR_M = 0.1
-
-
 class AuthorWalls:
     """THE AUTHOR'S WALL IS THE STEP (RULINGS 2026-12-18c; master 2026-12-20:
     contacts on opposite sides of a wall "must not be tied by one road's or
@@ -218,10 +197,10 @@ class AuthorWalls:
         return out
 
 
-def _of_his(inputs: _t.Sequence[str]) -> bool:
-    """Is every face a row's ``inputs`` name the author's?"""
+def _as_stated(inputs: _t.Sequence[str]) -> bool:
+    """Does no grade of ours rule any face a row's ``inputs`` name?"""
     refs = [i for i in inputs if not i.startswith(("face:", "vertex:"))]
-    return bool(refs) and all(authored_floor_of(i) is not None for i in refs)
+    return bool(refs) and all(map(slopes_as_stated, refs))
 
 
 def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, int],
@@ -229,18 +208,19 @@ def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, 
     """At an airport whose pack ships its ground, every row whose vertices are
     ALL pinned to the author's heights (``his``) is withdrawn, and every row
     of a face of his: his ramp is his, however steep (owner RULINGS
-    2026-12-22b).  And everywhere every pair row measured straight across a
+    2026-12-22b), and so is the open ground behind a wall.  And everywhere every pair row measured straight across a
     wall of the models (:class:`AuthorWalls`) is, airside pavement's too.  MEASURED: an
     apron that runs round the end of a wall held its two sides within 6 cm of
     each other over the wall, 3.7 m high (KPHX)."""
     if getattr(planar, "authored_ground", None) is not None:
         n = len(rows)
         rows = [r for r in rows if isinstance(r, Pin) or not (
-            his.issuperset(row_vertices(r)) or _of_his(r.source.inputs))]
+            his.issuperset(row_vertices(r)) or _as_stated(r.source.inputs))]
         counts["authored_pair_withdrawn"] = n - len(rows)
     bands = author_wall_bands(planar)
     if not bands:
         return rows
+    bars = planar.walls.end_bars(planar) if getattr(planar, "walls", None) is not None else ()
     xy = {v: vx.xy for v, vx in planar.vertices.items()}
     at, ends, spans = [], [], []
     for i, r in enumerate(rows):
@@ -259,7 +239,7 @@ def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, 
             spans.append(r.d if isinstance(r, Diff) else 0.0)
     if not at:
         return rows
-    over = AuthorWalls([p for _ref, p in bands], wall_ends(planar)).across(ends, spans)
+    over = AuthorWalls([p for _ref, p in bands], bars).across(ends, spans)
     gone = {at[k] for k in np.flatnonzero(over).tolist()}
     counts["authored_wall_released"] = len(gone)
     return [r for i, r in enumerate(rows) if i not in gone]

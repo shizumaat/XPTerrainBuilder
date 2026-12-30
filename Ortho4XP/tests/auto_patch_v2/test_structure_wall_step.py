@@ -102,7 +102,9 @@ def test_no_row_is_held_across_the_authors_wall():
         r for r in kept if r is not kept[3]]
     # and from its front to its back round its end face (KBIL 45.802252,-108.539331)
     import numpy as np
+    from auto_patch_v2.planar.wall_bodies import WallBodies
     planar.walls = SimpleNamespace(toward=np.array([[1.0, 0.0]]), behind=lambda q: (
-        np.zeros(len(q), int), q[:, 0] > 10.0))
+        np.zeros(len(q), int), q[:, 0] > 10.0),
+        end_bars=lambda pm: WallBodies.end_bars(pm.walls, pm))
     assert sws.authored_wall_release([*across, *kept], planar, {}) == [
         r for r in kept if r not in (kept[2], kept[3])]

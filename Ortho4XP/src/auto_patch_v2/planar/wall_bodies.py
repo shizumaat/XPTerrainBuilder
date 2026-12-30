@@ -77,6 +77,8 @@ ROUNDS = 8
 WELD_M, SAME_M = 0.2, 1e-3
 #: a straight edge at a wall has a point at least this often
 STRAIGHT_M = 5.0
+#: how far the bar over a wall's end face reaches to either side of it
+_END_BAR_M = 0.1
 
 _PLAN_AT = np.round(np.arange(0.1, PAST_M + 1e-9, 0.2), 2)
 _SURVEY_AT = np.round(np.arange(0.5, SMEAR_M + 1e-9, 0.5), 2)
@@ -239,6 +241,22 @@ class WallBodies:
         """``(station, is it at the wall's back)`` of points on the walls' faces."""
         k, _d, off = self.nearest(xy)
         return k, off > 0.5 * self.thick[k]
+
+    def end_bars(self, planar) -> list[shapely.LineString]:
+        """A bar across the middle of each end face of the walls in the map ``planar``, in
+        line with the wall: from the front of one to its back round its end leads over it
+        (MEASURED KBIL 45.802252,-108.539331: a lot tied to the street 2.7 m under it at both
+        ends of a wall; the pavement behind a wall keeps its height there)."""
+        xy, out = planar.vertices, []
+        for f in planar.faces.values():
+            for ring in (f.ring, *f.holes) if f.ref.startswith(WALL_BODY_REF) else ():
+                p = np.array([xy[v].xy for v in planar.ring_vertices(ring)])
+                k, behind = self.behind(p)
+                for i in np.flatnonzero(behind != np.roll(behind, -1)):
+                    mid = 0.5 * (p[i] + p[(i + 1) % len(p)])
+                    along = _END_BAR_M * self.toward[k[i]][::-1] * (-1.0, 1.0)
+                    out.append(shapely.LineString([mid - along, mid + along]))
+        return out
 
     @_ft.cached_property
     def thick(self) -> np.ndarray:
@@ -1113,12 +1131,15 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept, last: bool = F
 def _straightened(net, held: set, kept) -> list:
     """The lines of ``net`` between the places where more than two meet, without the points
     that bend them by nothing, one every :data:`STRAIGHT_M` left for the ground's own
-    shape; the points ``held`` and those on ``kept`` edges stay."""
-    out = []
+    shape; the points ``held`` and the ``kept`` edges' own corners stay.  (Not the others on
+    those edges, so none every few metres either: 0.2 m beside its corner one cost a taxiway the corner in the emission,
+    KBIL 45.801681,-108.522210.)"""
+    out, corners = [], cKDTree(shapely.get_coordinates(kept))
     for line in shapely.get_parts(shapely.line_merge(net)):
         c = shapely.get_coordinates(line)
         if len(c) > 2:
-            stays = shapely.dwithin(kept, shapely.points(c), 1e-4)
+            stays = corners.query(c)[0] < 1e-4
+            free = ~shapely.dwithin(kept, shapely.points(c), 1e-4)
             stays |= np.array([tuple(p) in held for p in c.tolist()])
             keep, a = [0], 0
             for b in range(1, len(c) - 1):
@@ -1126,7 +1147,7 @@ def _straightened(net, held: set, kept) -> list:
                 d = run[-1] - run[0]
                 size = np.hypot(*d)
                 off = np.abs((run - run[0]) @ (-d[1], d[0])).max() / max(size, 1e-9)
-                if stays[b] or size > STRAIGHT_M or off > 2e-3:
+                if stays[b] or size > STRAIGHT_M and free[b] or off > 2e-3:
                     keep.append(b)
                     a = b
             line = shapely.LineString(c[[*keep, len(c) - 1]])

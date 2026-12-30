@@ -529,3 +529,13 @@ def test_road_level_left_beside_an_apron_is_plain_ground():
         edge=[(-30, 0), (-4, 0), (-4, 3), (4, 3), (4, 0), (30, 0)], ours=True)
     pit = shapely.union_all([p for p, r in faces if r.role == "object_pad"])
     assert pit.intersection(shapely.box(-30, 0.5, 30, 40)).area < 0.1
+
+
+def test_a_taxiway_s_edge_beside_a_wall_keeps_its_own_corners_and_no_other_points():
+    """KBIL 45.801681,-108.522210: points the ground beside it left on its straight edge."""
+    ring = [(0, 0), (6, 0), (9.8, 0), (10, 0), (20, -1), (20, 10), (0, 10)]
+    own = shapely.Polygon([ring[0], *ring[3:]])
+    body = shapely.box(5, -1.6, 15, -1.2)
+    ground = shapely.box(-5, -5, 25, 12).difference(shapely.Polygon(ring)).difference(body)
+    got = wb._noded({0: shapely.Polygon(ring), 1: ground}, body, set(), own.boundary, True)
+    assert [set(p.exterior.coords) for k, p in got if k == 0] == [set(own.exterior.coords)]

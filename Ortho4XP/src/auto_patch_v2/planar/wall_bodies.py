@@ -463,6 +463,7 @@ class _Grounds(_t.NamedTuple):
     slope: np.ndarray           #: ``high``, brought to the face down the slope behind it
     since: np.ndarray           #: how far in front of the face the high ground is drawn
     begins: np.ndarray          #: where it begins behind it
+    strip: np.ndarray           #: and where it ends, the low ground going on past it (inf: not)
     past: np.ndarray            #: how far behind the face low ground is drawn
     under: np.ndarray           #: the same of what is no inferred level (``Levels.inferred``)
     seen: np.ndarray            #: the highest the survey stands over it (``past``)
@@ -599,6 +600,13 @@ class _Levels:
         high, over = np.r_[z, np.nan][b], np.r_[off, 0.0][b]
         begins = np.r_[starts, np.inf][b]
         since = np.maximum(-np.r_[x[:, 0], np.inf][b], 0.0)
+        strip = np.r_[x[:, 1], np.inf][b]
+        for _turn in range(4):                  # (all the high ground that is one there)
+            k = np.flatnonzero(up & (x[:, 0] <= strip[i] + SLIVER_M))
+            np.maximum.at(strip, i[k], x[k, 1])
+        k = np.flatnonzero(there & ~up & self.low[j] & (x[:, 0] <= strip[i] + SLIVER_M)
+                           & (x[:, 1] > strip[i] + ONE_WALL_M))
+        strip[np.setdiff1d(np.arange(n), i[k])] = np.inf
         past, under = np.zeros(n), np.zeros(n)
         ends = np.minimum(x[:, 1], begins[i])
         for far, on in ((past, True), (under, ~self.inferred[j])):
@@ -632,7 +640,7 @@ class _Levels:
         his = (a >= 0) & (thing[a] < self.stated) & ~np.r_[self.inferred, True][thing[a]] & (
             np.abs(np.r_[x[:, 1], np.inf][a]) <= APART_AT_M)
         return _Grounds(ok, low, high, low + np.minimum(FOOT_M, 0.5 * (high - low)), slope,
-                        since, begins, past, under, seen, alone, roof, his)
+                        since, begins, strip, past, under, seen, alone, roof, his)
 
     def _drawn_by_a_model(self, level: np.ndarray, xy: np.ndarray, on: np.ndarray) -> None:
         """Takes the surveyed ``level`` away where a model draws the ground at another (its
@@ -673,7 +681,8 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
     further apart than :data:`ONE_WALL_M` of open, its courses on one another, and it holds at
     least half of the step (KPHX 33.436200,-112.000876: its top is under a deck).  Where another
     wall stands behind it and nobody drew the ground between, that is a shelf at its top (3B,
-    2026-12-29).  None: that ground is low ground, or low ground runs on behind it."""
+    2026-12-29).  None: that ground is low ground, or low ground runs on behind it, or all the
+    high ground is under the solid itself and the low ground goes on past that."""
     low, high, begins = g.low[q], g.high[q], g.begins[q]
     d = c.at[near] - c.at[col]
     x, turn = d @ way, c.normal[near] @ way
@@ -717,6 +726,7 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
             top = max(top, c.top[k])
     if (top - foot < TALL_M or top < low + max(0.5 * (g.slope[q] - low), RIM_M)
             or top > g.roof[q]
+            or g.strip[q] <= back + SLIVER_M    # (KPHX 33.434818,-111.997943: a pad in the wall)
             or g.under[q] > back + THICK_M
             or g.past[q] > back + SMEAR_M and g.seen[q] < holds):
         return None

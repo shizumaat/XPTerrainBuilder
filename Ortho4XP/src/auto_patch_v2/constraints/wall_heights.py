@@ -1,12 +1,12 @@
 """THE GROUND ON EITHER SIDE OF A WALL (``planar/wall_bodies``: the map is cut along them,
 and the two sides share no point of one).
 
-Low ground is its own floor to the wall's front face.  Behind the back face, by owner
+Low ground is its own floor to the wall's front face; a strip nobody drew between it and a
+road or pavement as high as the ground behind has that one's level.  Behind the back face, by owner
 2026-12-29/30 ("1B, 2A, 3B, 4B"):
 
 * 2A: pavement, a road or the author's ground behind a wall carries its own height to it, and
-  comes down to the wall's top where it is higher: the top is a ceiling there, half a metre
-  (``shell_rim_ground_m``) over it where there is ground of a height of its own.
+  comes down to the wall's top where it is higher: the top is a ceiling there.
 * 1B: open ground there is level with the pavement, road or author's ground behind it, as far
   as the survey is smeared, and with none at the survey read past its smear, twice the wall's
   height back; never over the top; from there it goes on to the survey.
@@ -44,6 +44,8 @@ _AT_M = 0.2
 _SHELF_M = 9.0
 #: ground this much over the low side is the high side's
 _STEP_M = 0.7
+#: how far before a wall a road or pavement gives the strip between them its level
+_BEFORE_M = 3.0
 #: ground this far behind a wall is seen: a road the pack draws there is not covered
 _SEEN_M = 0.5
 # Two walls whose tops differ by less are as high as each other
@@ -120,13 +122,14 @@ def _shelves(walls) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _his_levels(ground, shift) -> _t.Callable[[_t.Any], float | None]:
-    """The height of the author's own ground at a point (``None``: he drew none)."""
+    """The height of the author's own ground at a point, the lowest (``pick``) of what he drew
+    there (``None``: nothing)."""
     shapes = [] if ground is None else list(ground.ground())
     tree = shapely.STRtree([s.polygon for s in shapes])
 
-    def at(xy) -> float | None:
+    def at(xy, pick=min) -> float | None:
         on = tree.query(shapely.Point(xy), predicate="dwithin", distance=1e-3)
-        return min((float(shapes[i].at(np.array([xy]))[0]) + shift.get(shapes[i].structure, 0.0)
+        return pick((float(shapes[i].at(np.array([xy]))[0]) + shift.get(shapes[i].structure, 0.0)
                     for i in on), default=None)
     return at
 
@@ -158,8 +161,12 @@ def _shelf_levels(planar: PlanarMap, walls, moved, his_level) -> dict[int, float
                 his = his_level(xy[i] + (0.5 * wide[k] - behind) * walls.toward[k])
             top = float(min(walls.top[k] + moved[k], walls.high[b] + moved[b]))
             if walls.high[b] < walls.top[k] + _AS_HIGH_M and (
-                    his is None or his > top - _AS_HIGH_M):
-                continue            # (one step's two walls: open ground, 1B)
+                    his is None or his > top - _AS_HIGH_M or max(
+                        his_level(walls.back[k] + s * wide[k] * walls.toward[k], max) or his
+                        for s in (0.25, 0.5, 0.75)) > his + _STEP_M):
+                # (one step's two walls: open ground, 1B; nor is it a shelf with a ramp of his
+                # on it: KPHX 33.436045,-112.007413, the strip behind the ramp fell 4 m)
+                continue
             out[ids[i]] = top if his is None else his
     return out
 
@@ -223,6 +230,8 @@ class _Behind:
         paved = {*pavement_roles(law), *road_family_roles(law)}
         self.ends, self.edges = edges_of(planar, self.xy, lambda f: not _open(f) and (
             f.role in paved or _is_floor(f)))
+        self.streets = edges_of(planar, self.xy, lambda f: not (
+            _open(f) or _is_floor(f)) and f.role in paved)
         self.across = shapely.STRtree([w.core for w in walls.footprints()])
         self.z = {}
         for v in {v for e in self.ends for v in e}:
@@ -230,10 +239,10 @@ class _Behind:
             z = planar.vertices[v].dem_z if his is None else his
             self.z[v] = np.nan if z is None else z
 
-    def row(self, v: int, reach: float, src) -> tuple[Linear | None, float]:
-        """The row of the point ``v`` to what of it it sees that near without looking through
-        a wall, and about how high that is."""
-        got = _carry(v, self.xy[v], self.across, self.ends, self.edges, reach, src)
+    def row(self, v: int, reach: float, src, of=None) -> tuple[Linear | None, float]:
+        """The row of the point ``v`` to what of it (``of``: its ``streets``) it sees that near
+        without looking through a wall, and about how high that is."""
+        got = _carry(v, self.xy[v], self.across, *(of or (self.ends, self.edges)), reach, src)
         return got, np.nan if got is None else sum(
             -c * self.z[u] for u, c in got.terms if u != v)
 
@@ -272,6 +281,11 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     behind = _Behind(planar, walls, law, his_level)
     thick, high_side = walls.thick[k], off > 0.5 * walls.thick[k]
     top, low = walls.top[k] + moved[k], walls.low[k] + moved[k]
+    high = walls.high[k] + moved[k]
+    # (a road straight before the wall, across nothing but the strip)
+    ray = shapely.linestrings(np.stack([xy, xy - _BEFORE_M * walls.toward[k]], 1))
+    before = np.bincount(behind.streets[1].query(ray, predicate="intersects")[0],
+                         minlength=len(ids)) > 0
     open_ = np.array([all(map(_open, _faces(planar, v))) for v in ids])
     # 1B, 4B
     smear, survey = walls.smear()[k], walls.beyond[k]
@@ -294,19 +308,25 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
             law.tables.emit.identity.min_distinct_spacing_m)) - STEP_M)
     shelf = _shelf_levels(planar, walls, moved, his_level)
     rows: list[Row] = [Pin(v, z, src) for v, z in shelf.items()]
-    slack = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     for i, v in enumerate(ids):
         if v in shelf:
             continue
         if open_[i]:
             if high_side[i] and whole[i]:
                 to, z = behind.row(v, smear[i], src)
-                if low[i] + _STEP_M < z < top[i] + slack:
-                    rows += [to, Band(v, None, float(top[i]) + slack, src)]
+                if low[i] + _STEP_M < z < top[i]:
+                    rows += [to, Band(v, None, float(top[i]), src)]
+                    continue
+            elif not high_side[i] and before[i] and his_level(xy[i]) is None:
+                # (KPHX 33.434594,-112.006700: the level of a yard beyond the road, 18 m off,
+                # was a notch 2.7 m deep between the road and a ramp's parapet)
+                to, z = behind.row(v, _BEFORE_M, src, behind.streets)
+                if z > high[i] - _AS_HIGH_M:
+                    rows.append(to)
                     continue
             z = level[i] if high_side[i] else low[i]
             if np.isfinite(z):
                 rows.append(Pin(v, float(z), src))
         elif high_side[i] and off[i] - thick[i] < _AT_M:        # 2A
-            rows.append(Band(v, None, float(top[i]) + slack, src))
+            rows.append(Band(v, None, float(top[i]), src))
     return rows

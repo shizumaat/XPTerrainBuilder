@@ -48,7 +48,7 @@ ROLE_OF = {"cut": "tunnel_trench", "road strip": "service_road",
            "ramp": "service_road", "sloped lot": "groundside_pavement"}
 PAD_ROLE = "object_pad"
 #: his surfaces no aircraft stands on (:meth:`Ground.on_road`)
-_ROAD_CLASSES = frozenset({*ROLE_OF, "bank"})
+_ROAD_CLASSES = frozenset({*ROLE_OF, "bank", "slope"})
 #: the grid his pieces are joined on, and the step his outlines are read at (m)
 _GRID_M = 0.01
 _RIM_STEP_M = 2.0
@@ -496,7 +496,8 @@ class Ground:
     #: height of his is set (``constraints/authored_ground.with_shift``), then none
     cut_off: _t.Any = None
     #: the banks his models draw and the walls at their foot (``airport/authored_ground.
-    #: on_banks``): ground of his on the full map alone (:meth:`banked`)
+    #: on_banks``): ground of his on the full map alone, but for its slopes, which come
+    #: first (:meth:`banked`)
     banks: tuple[Shape, ...] = ()
     #: where the package records bare soil or a decal and no pavement (``None``:
     #: a file that lists no records)
@@ -654,14 +655,16 @@ class Ground:
         own = [s for s in self.ground() if s.n not in self.added]
         return own, shapely.STRtree([s.polygon for s in own])
 
-    def banked(self) -> "Ground":
-        """With :attr:`banks` among the shapes, the first of them: the ground there.  Laid
+    def banked(self, slopes_only: bool = False) -> "Ground":
+        """With :attr:`banks` among the shapes, the first of them: the ground there; on stage
+        1's map the slopes up from his low ground alone (``slopes_only``).  Laid
         when all else is (``planar/build``): none holds the airside or meets a road, so no
         mapped way takes a level from one.  The pavement ends at them (:attr:`ours`): no
         aircraft stands on the side of a cut (MEASURED KPHX 33.436296,-111.991742: an apron
         outlined 3 m onto the plate he draws there stood 0.6 m over it)."""
         n = max((s.n for s in self.shapes), default=-1)
-        banks = tuple(_dc.replace(s, n=n + i) for i, s in enumerate(self.banks, 1))
+        banks = tuple(_dc.replace(s, n=n + i) for i, s in enumerate(self.banks, 1)
+                      if s.cls == "slope" or not slopes_only)
         ours = None if self.ours is None else self.ours.difference(
             shapely.union_all([s.polygon for s in banks if s.kind == "floor"]))
         return _dc.replace(self, shapes=(*banks, *self.shapes), banks=banks, ours=ours)

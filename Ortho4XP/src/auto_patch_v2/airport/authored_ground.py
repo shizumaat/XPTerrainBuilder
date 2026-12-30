@@ -365,6 +365,8 @@ _WHOLE = ("ramp", "road strip", "bank", "cut")
 #: they are level; its least plan (m2); how near two heights are one edge (m); and the
 #: share of a plan a surface covers that is drawn over it, its kerbs aside
 _RAMP, _EVEN, _RAMP_M2, _EDGE_M, _COVER = 0.97, 0.9998, 100.0, 0.15, 0.9
+#: a slope that climbs less than this from his ground is part of it (m)
+_CLIMB_M = 1.5
 
 
 def named(ground: Ground, survey, ways: _t.Iterable, law) -> Ground:
@@ -1403,7 +1405,11 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
     (``road_terrain_cap``; MEASURED KPHX 33.435120,-111.991720: the 47 % side of a cut
     west of the east bridge was one, our ground up to 2 m over it). MEASURED KPHX
     33.435580,-112.026070: with no ground of his under it, the lot ran down over the bank
-    to the road in the trench, 3.26 m under it."""
+    to the road in the trench, 3.26 m under it.
+
+    Up a slope from his own low ground to the ground above where NO wall stands between (cls
+    ``slope``, :func:`_unwalled`) our ground follows it too, on both maps (:meth:`Ground.banked`):
+    his floor ran on under it to the apron (KPHX 33.434757,-111.992609)."""
     his = [s for s in ground.ground() if s.n not in ground.added]
     fit = {k: d for k, (d, spread) in ground_fit(ground, dem, **ground_fit_figures(
         law)).items() if k in {s.structure for s in his} and np.isfinite(spread)}
@@ -1413,16 +1419,28 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
     ob = law.tables.structures.tunnel.object
     level, band = float(ob.shell_rim_ground_m), 0.5 * float(ob.wall_face_max_thickness_m)
     tall = float(law.tables.structures.outline_groups.wall_min_h_m)
+    steep = float(law.tables.structures.walled_plate.wall_normal_y_max)
     models.read((p.dsf, p.rows) for p in ground.placed)
     new: list[Shape] = []
     for p in (p for p in ground.placed if p.group in fit):
         def survey(xy, up=fit[p.group]):
             return dem.z_many(*xy.T) - up
         t, up = _drawn(models, p)
-        for q in _joined(t[(up > SQUARE) & (up < _EVEN)]):
-            if np.ptp(q[..., 0]) * np.ptp(q[..., 1]) < _RAMP_M2 or not _is_bank(
-                    q, plan := _plan_of(q), t[abs(up) > SQUARE], up[abs(up) > SQUARE],
-                    survey, level) or 2.0 * _plan_of(
+        flat = abs(up) > SQUARE
+
+        def open_solids(least):
+            for q in _joined(t[(up > least) & (up < _EVEN)]):
+                if np.ptp(q[..., 0]) * np.ptp(q[..., 1]) >= _RAMP_M2 and (
+                        plan := _plan_of(q)).area >= _RAMP_M2 and _is_open(
+                            q, plan, t[flat], up[flat]):
+                    yield q, plan
+        # (a slope is steep up to where the law calls a face a wall's)
+        for q, plan in open_solids(steep):
+            climb = _unwalled(q, plan, his, ground.walls, survey, level, band)
+            new += [_on_faces(Shape("floor", p.group, 0, (), cls="slope"), part, q, law)
+                    for part in hole_free_parts(climb, 1.0)]
+        for q, plan in open_solids(SQUARE):
+            if not _is_bank(q, plan, survey, level) or 2.0 * _plan_of(
                         q[abs(_normals(q)[:, 2]) >= gentle]).intersection(roads).area > plan.area:
                 continue
             # (his ground no farther in than a wall is wide runs on under its foot alone)
@@ -1452,11 +1470,15 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
             laid = canonical_union([laid, plan])
     if not new:
         return ground, ""
-    floors, foot = ([s for s in new if s.kind == k] for k in ("floor", "wall"))
+    new.sort(key=lambda s: s.cls != "slope")
+    slopes = [s for s in new if s.cls == "slope"]
+    floors, foot = ([s for s in new if s.kind == k and s.cls != "slope"] for k in ("floor", "wall"))
     return _dc.replace(ground, banks=tuple(new)), (
         f"authored_bank: {sum(s.polygon.area for s in floors):.0f} m2 of our ground lie under "
         f"the banks his models draw, in {len(floors)} piece(s), "
-        f"{sum(s.line.length for s in foot):.0f} m of their foot at a wall of his")
+        f"{sum(s.line.length for s in foot):.0f} m of their foot at a wall of his; "
+        f"{sum(s.polygon.area for s in slopes):.0f} m2 under {len(slopes)} slope(s) up from his "
+        "low ground where no wall stands")
 
 
 def _foot_walls(bank: Shape, q: np.ndarray, walls: np.ndarray, own, survey: _t.Callable,
@@ -1486,21 +1508,21 @@ def _foot_walls(bank: Shape, q: np.ndarray, walls: np.ndarray, own, survey: _t.C
     return new
 
 
-def _is_bank(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray, survey: _t.Callable,
-             level: float) -> bool:
-    """Whether the joined faces ``q`` (their ``plan``) are a bank of :func:`on_banks`: of
-    the ``faces`` of their model (how far each looks ``up``) none over the most of them and
-    none seen from below under it (MEASURED KPHX 33.436179,-111.991890: the end of the east
-    bridge covers 12 % of the bank beside it), an upper edge along the most of their length
-    within ``level`` of the ``survey``, and a foot that is not."""
-    if plan.area < _RAMP_M2:
-        return False
+def _is_open(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray) -> bool:
+    """Whether of the ``faces`` of their model (how far each looks ``up``) none is over the most of
+    the joined faces ``q`` (their ``plan``) and none seen from below under it (MEASURED KPHX
+    33.436179,-111.991890: the end of the east bridge covers 12 % of the bank beside it)."""
     near = shapely.intersects(plan, shapely.polygons(faces[:, :, :2]))
     faces, up = faces[near], up[near]
     over = faces[:, :, 2].mean(1) - on_triangles(q, faces[:, :, :2].mean(1))
     hides = faces[(over > _EDGE_M) | (up < 0.0) & (over <= STEP_M)]
-    if 2.0 * _plan_of(hides).intersection(plan).area > plan.area:
-        return False
+    return bool(2.0 * _plan_of(hides).intersection(plan).area <= plan.area)
+
+
+def _is_bank(q: np.ndarray, plan, survey: _t.Callable, level: float) -> bool:
+    """Whether the joined faces ``q`` (their ``plan``) are a bank of :func:`on_banks`: an upper
+    edge along the most of their length within ``level`` of the ``survey``, and a foot that is
+    not."""
     a, b, out = _rim(plan)
     mid, long = 0.5 * (a + b), np.hypot(*(b - a).T)
     rises = _climbs(q, mid, out)
@@ -1509,6 +1531,41 @@ def _is_bank(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray, survey: _t.
     return bool(2.0 * long[top].sum() > rectangle_axes(plan)[1]
                 and 2.0 * long[top & on].sum() > long[top].sum()
                 and 2.0 * long[foot & on].sum() < long[foot].sum())
+
+
+def _unwalled(q: np.ndarray, plan, his: _t.Sequence[Shape], walls, survey: _t.Callable,
+              level: float, band: float):
+    """The strip of the ``plan`` of the faces ``q`` that climbs from ground of ``his`` to the
+    ``survey``, down from the stretches of its upper edge no upright face of the ``walls`` holds
+    within ``band``, one that goes down to that ground: there his ground is flat to the wall
+    (owner RULINGS 2026-12-24b), here nothing but the slope is between the two levels."""
+    none = shapely.Polygon()
+    a, b, out = _rim(plan)
+    mid = 0.5 * (a + b)
+    z, low = on_triangles(q, mid), np.full(len(mid), np.inf)
+    top = (_climbs(q, mid, out) > SQUARE) & (abs(survey(mid) - z) <= level)
+    if walls is None or not top.any():
+        return none
+    under = [s for s in his if s.polygon.intersects(plan) and min(s.z) < z[top].max() - _CLIMB_M]
+    for s in under:
+        inside = mid - 0.5 * band * out
+        on = shapely.intersects_xy(s.polygon, *inside.T)
+        # (a bank of his is flat at its foot by a wall: ``planar/author_pads._banks_flat``)
+        low[on] = np.fmin(low[on], min(s.z) if s.cls == "bank" else s.at(inside[on]))
+    top &= z - low > _CLIMB_M
+    if not top.any() or q[..., 2].min() > low[top].min() + level:       # (its foot is not on it)
+        return none
+    t = walls[0][(walls[0][..., :2] > np.array(plan.bounds[:2]) - band).all(2).any(1)
+                 & (walls[0][..., :2] < np.array(plan.bounds[2:]) + band).all(2).any(1)]
+    i, k = shapely.STRtree(shapely.linestrings(t[:, [0, 1, 2, 0], :2].astype(float))).query(
+        shapely.points(mid), "dwithin", distance=band)
+    top[i[(t[k, :, 2].min(1) <= low[i] + 2.0 * level) & (t[k, :, 2].max(1) >= z[i] - level)]] = False
+    far = np.hypot(*(np.array(plan.bounds[2:]) - plan.bounds[:2]))
+    down = shapely.polygons(np.stack([a, b, b - far * out, a - far * out], axis=1)[top])
+    strip = areal_part(shapely.union_all(down).intersection(plan).intersection(
+        shapely.union_all([s.polygon for s in under])))
+    return shapely.union_all([p for p in shapely.get_parts(strip)
+                              if p.dwithin(shapely.multipoints(mid[top]), band)])
 
 
 def _climbs(q: np.ndarray, xy: np.ndarray, way: np.ndarray) -> np.ndarray:

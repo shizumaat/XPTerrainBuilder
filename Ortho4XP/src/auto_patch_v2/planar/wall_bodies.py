@@ -711,14 +711,17 @@ def _first(line: np.ndarray, n: int, key: np.ndarray, ok: np.ndarray) -> np.ndar
 
 
 def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds, q: int
-          ) -> tuple[float, float, float, bool] | None:
-    """``(how thick, its top, the ground behind, is it a building's front)`` of the one solid that
+          ) -> tuple[float, float, float, bool, bool] | None:
+    """``(how thick, its top, the ground behind, is it a building's front, is it one only where a
+    wall goes on through it)`` of the one solid that
     parts the two grounds at the face ``col``, of the columns ``near`` it: it stands on the low
     ground, its faces no further apart than :data:`ONE_WALL_M` of open, its courses on one another,
     and it holds at least half of the step (KPHX 33.436200,-112.000876: its top is under a deck).
     Where another wall stands behind it and nobody drew the ground between, that is a shelf at its
     top (3B, 2026-12-29). None: that ground is low ground, or low ground runs on behind it, or all
-    the high ground is under the solid itself and the low ground goes on past that."""
+    the high ground is under the solid itself and the low ground goes on past that.  Where that low
+    ground is a level we inferred, it is a wall between two stretches of the same (:func:`_joined`:
+    KPHX 33.436141,-111.996240 and 33.434837,-111.996416, 8 and 17 m of a terminal's street wall)."""
     low, high, begins = g.low[q], g.high[q], g.begins[q]
     d = c.at[near] - c.at[col]
     x, turn = d @ way, c.normal[near] @ way
@@ -761,41 +764,68 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
         if c.foot[k] <= top + COURSE_M:
             top = max(top, c.top[k])
     if (top - foot < TALL_M or top < low + max(0.5 * (g.slope[q] - low), RIM_M)
-            or g.strip[q] <= back + SLIVER_M    # (KPHX 33.434818,-111.997943: a pad in the wall)
-            or g.under[q] > back + THICK_M
-            or g.past[q] > back + SMEAR_M and g.seen[q] < holds):
+            or g.strip[q] <= back + SLIVER_M and not g.read[q]  # (KPHX 33.434818,-111.997943: a pad
+            or g.under[q] > back + THICK_M):                    # in the wall)
         return None
+    doubt = bool(g.strip[q] <= back + SLIVER_M
+                 or g.past[q] > back + SMEAR_M and g.seen[q] < holds)
     housed = bool(top > g.roof[q])
     if top < high:                              # (never over the top where nothing is drawn: 1B)
         high = min(g.slope[q], top) if shelf or g.alone[q] else g.slope[q]
-    return (back, top, high, housed) if high - low >= RIM_M else None
+    return (back, top, high, housed, doubt) if high - low >= RIM_M else None
 
 
-def _joined(b: WallBodies) -> WallBodies:
+def _joined(b: WallBodies, doubt: "np.ndarray | None" = None) -> WallBodies:
     """One station per place (a front and a back face give the same one), those next to one
-    another joined into walls; what is no wall is dropped."""
-    b = b.take(np.argsort(-b.thick, kind="stable"))
+    another joined into walls; what is no wall is dropped, and of the stations in ``doubt`` each run
+    that does not lie between two others of its wall."""
+    doubt = np.zeros(len(b), bool) if doubt is None else doubt
+    first = np.lexsort((-b.thick, doubt))
+    b, doubt = b.take(first), doubt[first]
     gone = np.zeros(len(b), bool)
     for i, j in sorted(cKDTree(b.front).query_pairs(0.2)):
         if not gone[i] and b.toward[i] @ b.toward[j] > 0.9:
             gone[j] = True
-    b = b.take(np.flatnonzero(~gone))
+    b, doubt = b.take(np.flatnonzero(~gone)), doubt[~gone]
     pairs = cKDTree(b.front).query_pairs(2.0, output_type="ndarray").reshape(-1, 2)
     i, j = pairs.T
     d = b.front[j] - b.front[i]
     dist, turn = np.hypot(*d.T), np.einsum("ij,ij->i", b.toward[i], b.toward[j])
     off = np.abs(np.einsum("ij,ij->i", d, b.toward[i]))
-    level = (np.abs(b.low[i] - b.low[j]) < 1.0) & (np.abs(b.high[i] - b.high[j]) < 1.2)
-    pairs = pairs[level & (
-        (turn > 0.94) & (dist < 0.8) & (off < 0.45)
-        | (turn > 0.98) & (dist < 2.0) & (off < 0.15)
+    level = np.abs(b.low[i] - b.low[j]) < SAME_LEVEL_M
+    line = level & (turn > 0.94) & (dist < 0.8) & (off < 0.45)
+    level &= np.abs(b.high[i] - b.high[j]) < 1.2
+    pairs = pairs[line | level & (
+        (turn > 0.98) & (dist < 2.0) & (off < 0.15)
         | (turn > -0.2) & (turn <= 0.94) & (dist < 1.0))]
+    if doubt.any():
+        keep = _between(b, pairs, doubt)
+        new = np.cumsum(keep) - 1
+        b, pairs = b.take(np.flatnonzero(keep)), new[pairs[keep[pairs].all(1)]]
     _n, wall = connected_components(coo_matrix(
         (np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(len(b),) * 2), directed=False)
     good = STATION_M * np.bincount(wall)[wall] >= SHORT_M if len(b) else np.zeros(0, bool)
     new = np.cumsum(good) - 1
     return _dc.replace(b.take(np.flatnonzero(good)), pairs=new[pairs[good[pairs].all(1)]],
                        wall=np.unique(wall[good], return_inverse=True)[1])
+
+
+def _between(b: WallBodies, pairs: np.ndarray, doubt: np.ndarray) -> np.ndarray:
+    """The stations that stand: those not in ``doubt``, and of the others each run with some of
+    those next to it on either side."""
+    mine = doubt[pairs]
+    _n, run = connected_components(coo_matrix((np.ones(mine.all(1).sum()), tuple(
+        pairs[mine.all(1)].T)), shape=(len(b),) * 2), directed=False)
+    beside = collections.defaultdict(list)
+    for i, j in pairs[mine.sum(1) == 1]:
+        beside[run[i if doubt[i] else j]].append(j if doubt[i] else i)
+    keep = ~doubt
+    for r, ends in beside.items():
+        on = np.flatnonzero(run == r)
+        along = np.array([-b.toward[on[0], 1], b.toward[on[0], 0]])
+        t, e = b.front[on] @ along, b.front[ends] @ along
+        keep[on] |= e.min() < t.mean() < e.max()
+    return keep
 
 
 def _most(b: WallBodies, on: np.ndarray) -> np.ndarray:
@@ -845,14 +875,15 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
         for col, near in zip(k, tree.query_ball_point(c.at[k], reach), strict=True):
             q = of[col]
             if got := _body(c, np.asarray(near), col, way[q], g, q):
-                thick, top, high, housed = got
+                thick, top, high, housed, doubt = got
                 rows.append((col, *way[q], g.low[q], high,
                              thick if thick >= SHEET_FROM_M else SHEET_M, top, g.since[q],
-                             g.past[q], g.alone[q], housed, g.begins[q] if g.read[q] else -1.0))
+                             g.past[q], g.alone[q], housed, doubt,
+                             g.begins[q] if g.read[q] else -1.0))
     if not rows:
         return None
     r = np.array(rows, float)
-    k, toward, (low, high, thick, top, since, past, alone, housed, begins) = (
+    k, toward, (low, high, thick, top, since, past, alone, housed, doubt, begins) = (
         r[:, 0].astype(int), r[:, 1:3], r[:, 3:].T)
     # (a tread lies TREAD_M behind its face; on a body as thick it is the wall's own top, KPHX
     # 33.434772,-112.002148, and the ground is behind the back face)
@@ -863,7 +894,7 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
     b = _joined(WallBodies(
         front, front + thick[:, None] * toward, toward, low, high, c.foot[k], top, c.group[k],
         _lies_at(c.group[k], lies), np.zeros((0, 2), int), none.astype(int), none, since,
-        np.maximum(past - thick, 0.0), alone > 0, (housed > 0) | drawn))
+        np.maximum(past - thick, 0.0), alone > 0, (housed > 0) | drawn), doubt > 0)
     # (with nothing drawn on one side a short face is no wall, its two end slopes would take
     # the ground between them down: KPHX 33.431605,-112.037542)
     # (a building's front is one over most of its length: a pier of the storey on the wall

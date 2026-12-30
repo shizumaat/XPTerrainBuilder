@@ -350,13 +350,15 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
     """``(airport, classification, floors, walls, notes)`` of a pack that
     ships its ground (``airport/authored_ground``, owner 2026-12-20): the file's
     floors, pads and walls, none under his ``bridges``; its walls, and the banks his
-    models draw, act on the full map alone, and so do the one level of the pads of ours
+    models draw (but a slope that alone parts two levels), act on the full map alone, and so do the one level of the pads of ours
     under one model (``airport/underside_grid.one_level``) and the pads past our ground
     that follow another (``with_lead``)."""
     from ..model.stage_one import deriving
     notes: list[str] = []
     ground = at_objects(airport, classification.cells, law, notes)
-    if not deriving():
+    if deriving():
+        ground = ground.banked(slopes_only=True)
+    else:
         plans = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes)))
                  for c in classification.cells]
         ground, line = one_level(ground.banked(), canonical_union([

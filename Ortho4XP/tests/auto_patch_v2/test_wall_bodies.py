@@ -1,5 +1,6 @@
 """The walls of the models and the map cut along them (``planar/wall_bodies``): Noah's rules
 of 2026-12-29/30, each on a pit with one wall, in seconds."""
+import dataclasses
 import types
 
 import numpy as np
@@ -782,6 +783,55 @@ def test_a_picket_fence_on_a_wall_is_the_same_wall():
         level(YARD, LOW), level(shapely.box(-30, 1.0, 30, 40), HIGH)], [], NOTHING,
                 Slope(LOW, HIGH), {}, LAW)
     assert len(w.lengths()) == 1 and np.allclose(w.front[:, 1], 0.0)
+
+
+def test_a_wall_in_panels_has_no_gaps():
+    """KMSO 46.919956,-114.084857: every other panel's foot was 0.9 m over our ground, half a
+    metre under his floor, and the ramp's floor stood 3.3 m up in the gaps between."""
+    tris = [t for k in range(-10, 10) for t in solid(
+        [(3 * k, 0), (3 * k + 3, 0)], 0.3, HIGH, foot=LOW + (0.5 if k % 2 else 0.95))]
+    assert stand(tris, [level(YARD, LOW), level(BACK, HIGH)]) == pytest.approx(60.0, abs=1.0)
+
+
+def test_a_point_at_two_levels_in_a_gap_of_a_wall_stops_the_build():
+    """The same with a gap left in it: the map may not pass."""
+    tris, two = solid(STRAIGHT, 0.2, HIGH), [level(YARD, LOW), level(shapely.box(
+        -30, 0, 30, 40), HIGH)]
+    faces, t = [(s.polygon, region("object_pad", s.ref, s.polygon)) for s in two], np.array(tris)
+    w = wb.read((t, np.zeros(len(t), int)), two, [], NOTHING, Slope(LOW, HIGH), {}, LAW)
+    some = wb._joined(w.take(np.flatnonzero(np.abs(w.front[:, 0]) > 4.0)))
+    some = dataclasses.replace(some, gaps=wb._gaps(wb._lifted((t, np.zeros(len(t), int)), {}), some))
+    for walls, wrong in ((w, False), (some, True)):
+        _out, report = wb.cut(faces, walls, two, Slope(LOW, HIGH), region)
+        assert any("two levels" in f for f in wb.faults(report)) == wrong
+
+
+def test_the_outer_wall_of_a_ramp_is_its_own_and_not_the_next_ones():
+    """KMRY 36.591607,-121.857273: a road 11 m wide with open ground 4 m under it on one side
+    and a floor 2 m over it on the other; the step on the far side was taken for the outer
+    wall's, 124 m of it."""
+    tris = solid([(-30, 0), (30, 0)], 0.6, HIGH + 1.0) + solid(
+        [(-30, 11.5), (30, 11.5)], 0.6, HIGH + 7.0)
+    got = stand(tris, [level(shapely.box(-30, 0.6, 30, 11.5), HIGH, road=True),
+                       level(shapely.box(-30, 11.5, 30, 14), HIGH + 2.0),
+                       level(shapely.box(-30, 16, 30, 40), HIGH + 4.0)], dem=Slope(LOW, HIGH))
+    assert got > 110.0
+
+
+def test_two_floors_of_one_model_part_where_they_meet():
+    """KMSO 46.920212,-114.085131: the head of a ramp beside its hall, no face between."""
+    pads = [level(YARD, LOW)._replace(pad=True, ours=True),
+            level(shapely.box(-30, 0, 30, 40), LOW + 1.0)._replace(pad=True, ours=True)]
+    assert stand([], pads) > 30.0
+
+
+def test_ground_under_a_deck_of_his_is_no_open_ground():
+    """KPHX 33.434884,-111.992254: in a cut between two bridges the survey is the bridge's."""
+    face, road = np.array(solid(STRAIGHT, 0.2, HIGH), float), level(YARD, LOW, road=True)
+    for deck, wall in ((NOTHING, True), (shapely.box(-30, 0, 30, 10), False)):
+        got = wb.read((face, np.zeros(len(face), int)), [road], [], NOTHING, Slope(LOW, HIGH), {},
+                      LAW, taken=deck)
+        assert (got is not None) == wall
 
 
 def slab(line, at, to, z):

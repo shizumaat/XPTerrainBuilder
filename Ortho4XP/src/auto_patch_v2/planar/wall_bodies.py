@@ -186,6 +186,8 @@ class WallBodies:
     past: np.ndarray            #: how far behind it the low ground is
     alone: np.ndarray           #: nothing is drawn on one of its sides
     weak: np.ndarray            #: its two levels cross there
+    #: (k, 2, 2) between two of its ends, where the model's face goes on (:func:`_gaps`)
+    gaps: np.ndarray = _dc.field(default_factory=lambda: np.zeros((0, 2, 2)))
 
     def __len__(self) -> int:
         return len(self.front)
@@ -196,7 +198,8 @@ class WallBodies:
     def take(self, k) -> "WallBodies":
         """The stations ``k``, without what joins them."""
         return _dc.replace(self, pairs=np.zeros((0, 2), int), **{
-            f.name: getattr(self, f.name)[k] for f in _dc.fields(self) if f.name != "pairs"})
+            f.name: getattr(self, f.name)[k] for f in _dc.fields(self)
+            if f.name not in ("pairs", "gaps")})
 
     def bands(self, before, behind, back: bool = False) -> tuple[np.ndarray, np.ndarray]:
         """``(quads, the stations of each)`` between two offsets from the front (``back``:
@@ -876,6 +879,29 @@ def _joined(b: WallBodies) -> WallBodies:
                        wall=np.unique(wall[good], return_inverse=True)[1])
 
 
+def _gaps(c: _Columns, b: WallBodies) -> np.ndarray:
+    """From one wall's end to the next one's on its line, where a model's face that crosses
+    the step stands all along: one wall, and the map may have no point there that is on both
+    levels (KMSO 46.919961,-114.084870: 3 m of a ramp's floor 3.3 m up)."""
+    mid, k = (b.front + b.back) / 2.0, np.flatnonzero(b.ends)
+    faces, out = cKDTree(c.at), [np.zeros((0, 2, 2))]
+    i, j = k[cKDTree(mid[k]).query_pairs(GAP_M, output_type="ndarray").reshape(-1, 2)].T
+    d = mid[j] - mid[i]
+    far, off = np.hypot(*d.T), np.abs(np.einsum("ij,ij->i", d, b.toward[i]))
+    on = (np.einsum("ij,ij->i", b.toward[i], b.toward[j]) > 0.94) & (far > 2.0 * STATION_M) & (
+        off < SHEET_M) & (np.abs(b.low[i] - b.low[j]) < SAME_LEVEL_M) & (
+        np.abs(b.high[i] - b.high[j]) < SAME_LEVEL_M) & (
+        cKDTree(mid).query((mid[i] + mid[j]) / 2.0)[0] > SHEET_M)
+    for i, j, far in zip(i[on], j[on], far[on], strict=True):
+        share = np.arange(STATION_M, far - 0.25, STATION_M)[:, None] / far
+        low, high = max(b.low[i], b.low[j]), min(b.high[i], b.high[j])
+        near = faces.query_ball_point(mid[i] + share * (mid[j] - mid[i]), 0.8)
+        if np.mean([any(abs(c.normal[q] @ b.toward[i]) > 0.94 and c.foot[q] < high - RIM_M
+                        and c.top[q] > low + RIM_M for q in on) for on in near]) > 0.9:
+            out.append(np.stack([mid[i], mid[j]])[None])
+    return np.concatenate(out)
+
+
 #: how far behind a wall what its model draws there is read (``Ground.treads``), and how
 #: far apart two walls of one hillside stand
 _TREAD_M, _TIER_M = 1.2, 12.0
@@ -976,7 +1002,7 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
         b = b if good.all() else _joined(b.take(np.flatnonzero(good)))
     if treads is not None and (own := _hillsides(b, treads, levels, taken, lies)).any():
         b = _joined(b.take(np.flatnonzero(~own)))
-    return _dc.replace(b, beyond=np.asarray(dem.z_many(
+    return _dc.replace(b, gaps=_gaps(c, b) if len(c.at) else b.gaps, beyond=np.asarray(dem.z_many(
         *(b.back + b.smear()[:, None] * b.toward).T), float)) if len(b) else None
 
 
@@ -988,6 +1014,8 @@ class CutReport:
 
     points: int = 0             #: of the walls' edges that ground of ours stands on
     shared: list = _dc.field(default_factory=list)      #: of them on a low and a high face
+    #: points of two plans at two levels in a gap of a wall (:func:`_gaps`)
+    open: list = _dc.field(default_factory=list)
     folded: int = 0
     lost: dict = _dc.field(default_factory=dict)        #: m2 a pavement that keeps all lost
     off_face: list = _dc.field(default_factory=list)    #: points over 1 cm off a wall's face
@@ -1710,6 +1738,20 @@ def _judge(report: CutReport, faces, out, here, near, walls: WallBodies, sides: 
     """The figures of ``report`` off the finished cut."""
     report.shared = [p for p, _l, _h in _shared(here, sides, range(len(here)), walls.plan)]
     grounds = [p for p, r in here if r.role != _WALL_ROLE]
+    between = shapely.linestrings(walls.gaps)
+    at = collections.defaultdict(list)
+    for p, r in here:
+        if (s := sides.surfaces.get(r.ref.split("#")[0])) and shapely.dwithin(
+                between, p, SHEET_M).any():
+            for ring in _rings(p):
+                xy = np.asarray(ring.coords)
+                for q, z in zip(map(tuple, xy.tolist()), s.at(xy).tolist(), strict=True):
+                    at[q].append(z)
+    k = walls.nearest(np.array([*at]).reshape(-1, 2))[0]
+    middle = 0.5 * (walls.low[k] + walls.high[k])
+    report.open = [q for (q, z), half in zip(at.items(), middle, strict=True) if
+                   min(z) < half < max(z) and max(z) - min(z) > RIM_M
+                   and shapely.dwithin(between, shapely.Point(q), SHEET_M).any()]
     report.doubles = _doubles(p for p, _r in out) - _doubles(p for p, _r in faces)
     report.needles = _needles(grounds)
     report.folded = sum(not p.is_valid for p, _r in here) + int(
@@ -1737,6 +1779,9 @@ def faults(report: CutReport) -> list[str]:
     if report.shared:
         out.append(f"{len(report.shared)} point(s) on both sides of a wall, first at "
                    f"{report.shared[0]}")
+    if report.open:
+        out.append(f"{len(report.open)} point(s) at two levels in a gap of a wall, first at "
+                   f"{report.open[0]}")
     if report.doubles > 0:
         out.append(f"{report.doubles} point(s) of the map doubled at a wall")
     if report.folded:

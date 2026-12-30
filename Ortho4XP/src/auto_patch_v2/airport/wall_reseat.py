@@ -6,7 +6,7 @@ An entrance face whose opening was misread and whose own read did not wall
 it is walled and SEATED by the re-read (``trench_objects.mouth_portals``,
 ``Portal.wall_reseat``): its zero on the ground its walls retain, the
 floor that zero plus its bottom.  The same placement may be a retaining
-wall of record (``airport/wall_class``: graded by ``planar/wall_slope``
+wall of record (``airport/wall_class``: graded as a wall
 and ``constraints/road_ramp``), whose seat is its DEM at the anchor -- two
 seats for one wall (MEASURED CYYZ ``Tx_E``: the wall read at 167.89, the
 mouth at 172.02).  ONE seat, at the derivation: where the pack's objects

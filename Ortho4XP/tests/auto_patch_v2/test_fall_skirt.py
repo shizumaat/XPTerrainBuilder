@@ -118,8 +118,7 @@ def test_a_road_or_rail_beside_the_crest_is_met_short_of_it_and_never_skirted_ov
     ("graded_strip", "adjacent_ground:taxi:F:zone2#0", True), ("stub", "pav1", True),
     ("apron", "pav2", True), ("service_road", "route3", True),
     ("groundside_pavement", "pav4", True), ("parking_lot", "pav5", False),
-    ("object_pad", "object_floor:1", False), ("building", "building6", False),
-    ("graded_strip", "adjacent_ground:wall:7", False)])
+    ("object_pad", "object_floor:1", False), ("building", "building6", False)])
 def test_every_taxiway_apron_and_road_edge_is_a_crest_and_no_pad(role, ref, falls):
     s = _square(5.0, role, ref)
     out = with_fall_skirt(s, _airport(lambda x, y: 0.0), LAW)

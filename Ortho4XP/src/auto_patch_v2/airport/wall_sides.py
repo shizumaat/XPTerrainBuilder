@@ -93,7 +93,7 @@ class WallSides:
     low_side: str = ""
     #: #2099 F2 P4c: a re-seated wall's RETAINED ground -- its upper face's
     #: band out to its reach (``model/wall_reach.wall_reach_m``), less its
-    #: lower band: what ``planar/wall_slope`` grades to its top; ``None``
+    #: lower band: what is held at its top; ``None``
     #: for every other wall (the slope reads :attr:`upper`)
     retained: _t.Any = None
     #: 2120-W3 F1: a retaining block's fill drop under its upper face

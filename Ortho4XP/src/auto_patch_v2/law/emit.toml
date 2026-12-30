@@ -1085,7 +1085,7 @@ level_ranks = [
   ["runway_profile", "runway_crossing_pin", "runway.threshold yields to the tile seam"],
   ["deck_anchor", "structures.deck anchor yields to a senior pin"],
   ["lock"],                                                            # what an earlier stage solved, the airside
-  ["object_floor", "authored_ground.level", "authored_ground.road under a drawn road"],         # the author's level + his structure's shift
+  ["object_floor", "wall_heights", "authored_ground.level", "authored_ground.road under a drawn road"],   # the author's level + his structure's shift
   ["fill_toe_pins"],                                                   # a walled pit's or a bridge's own bank and supports
   ["deck_floor_follow"],                                               # our banked cut
   ["structures", "channels"],                                          # a mapped tunnel, a channel

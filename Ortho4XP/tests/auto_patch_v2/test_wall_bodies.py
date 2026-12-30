@@ -186,7 +186,7 @@ def two_walls(gap, out_to, ours):
     low = shapely.union_all([pit, strip])
     ref = "object_floor:ag0.0"
     ground = wb.Surface(ref, 0, low, np.array([[(-99, -99, LOW), (99, -99, LOW), (0, 99, LOW)]]),
-                        0.0, pad=ours)
+                        0.0, pad=ours, ours=ours)
     high = wb.Surface("object_floor:ag0.1", 0, ramp, np.array(
         [[(-99, -99, HIGH), (99, -99, HIGH), (0, 99, HIGH)]]), 0.0, road=True)
     dem = Dem(pit)

@@ -3305,11 +3305,19 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
             "objects": _objs, "stage_cache": _fc, "late": {"sol": sol, "rep": lrep}}
 
 
-def say_levels(icao: str, levels: dict, z, law, pm, airport) -> int:
+def say_levels(icao: str, levels: dict, z, law, pm, airport, pins=(), exits=()) -> int:
     """THE ORDER'S BAR on a solved surface, said (``solve/design_stage.levels_off``:
     every level with its source and rank, docs/SEATING-CONTRACT.md); how many
-    faults.  ``levels``: the solve report's ``levels``, the solved pickle's."""
-    from auto_patch_v2.solve.design_stage import level_lines, levels_off
+    faults.  ``levels``: the solve report's ``levels``, the solved pickle's.  Before it,
+    did the solve settle (``settle_lines``: ``pins``, each stage's ``qp_exits``)."""
+    from auto_patch_v2.solve.design_stage import (
+        level_lines,
+        levels_off,
+        off_survey,
+        settle_lines,
+    )
+    for ln in settle_lines(exits, off_survey(pm, z, pins), pm, airport.frame.transformers()[1]):
+        print(f"[{icao}] {ln}")
     off = levels_off(levels["rows"], z, law, levels["gives"])
     for ln in level_lines(off, len(levels["rows"]), pm, airport.frame.transformers()[1],
                           on_fill=levels.get("on_fill", ())):
@@ -3552,7 +3560,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     if late_from is None and prob.get("stage1") is not None:
         print(f"[{icao}] stage 1 map (#100 (c)): {rep.stages.get('stage1_map')}")
     if late_from is None:
-        say_levels(icao, rep.levels, sol.z, law, pm, airport)
+        say_levels(icao, rep.levels, sol.z, law, pm, airport, cs.pins,
+                   [x.get("qp_exits", {}) for x in rep.stages.values()])
     if _tt2:
         print(f"[{icao}] taxi trend second pass (15i (3)): "
               f"{_tt2.get('extra_contacts', 0)} apron levels as contacts, "
@@ -4376,7 +4385,7 @@ def _dispatch(a, ap) -> int:
         law = Law.for_airport(sv["icao"])
         if a.judge:
             return int(say_levels(sv["icao"], sv["levels"], sv["z"], law, sv["pm"],
-                                  sv["airport"]) > 0)
+                                  sv["airport"], sv["cs"].pins) > 0)
         if a.why_hard is not None:
             res = why_hard(sv["icao"], sv["pm"], law, sv["cs"], sv["z"], a.why_hard,
                            stage=a.why_hard_stage)

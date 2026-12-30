@@ -60,6 +60,11 @@ PAST_M = 3.0
 OPENING_M = 2.0
 #: what is drawn narrower than this beside a wall is not what stands there (m)
 SLIVER_M = 0.1
+#: two points this near are one, a point this near a line is on it, and no triangle of the
+#: map is thinner
+HAIR_M = 0.01
+#: two points of the map this near are doubles, and a triangle this thin is none
+SAME_M = 1e-3
 #: how far a wall whose face goes on is one wall where the levels on its two sides cross
 CROSS_M = 12.0
 #: how far behind a wall that spans a step low ground drawn on is looked for
@@ -73,8 +78,8 @@ SMEAR_M = 5.0
 APART_M, MEET_M = 0.3, 1.0
 #: parting the two sides at one end can bring them together beside it: so often at most
 ROUNDS = 8
-#: two points of the map at a wall nearer than this are one, and anywhere two this near
-WELD_M, SAME_M = 0.2, 1e-3
+#: two points of the map at a wall nearer than this are one
+WELD_M = 0.2
 #: a straight edge at a wall has a point at least this often
 STRAIGHT_M = 5.0
 #: how far the bar over a wall's end face reaches to either side of it
@@ -891,6 +896,7 @@ class CutReport:
     given: float = 0.0          #: m2 carried to a wall
     cut_off: float = 0.0        #: m2 of low ground that became the level around it
     met: list = _dc.field(default_factory=list)     #: new contacts of aircraft pavement
+    needles: list = _dc.field(default_factory=list)     #: triangles thinner than ``HAIR_M``
 
 
 class _Sides:
@@ -1112,9 +1118,12 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept, last: bool = F
     pair = np.sort(to[of.reshape(-1, 2)], axis=1)
     pair = np.unique(pair[pair[:, 0] != pair[:, 1]], axis=0)
     # (cut again with the points put together, so nothing can fold)
-    net = shapely.union_all(shapely.linestrings(at[pair]), grid_size=1e-5)
+    net = shapely.union_all(_on_lines(at[pair], edge, held, kept), grid_size=1e-5)
     if last:
         net = shapely.union_all(_straightened(net, held, kept), grid_size=1e-5)
+        net = shapely.union_all(_on_lines(np.array([
+            s for c in shapely.get_parts(net) for q in (shapely.get_coordinates(c),)
+            for s in np.stack([q[:-1], q[1:]], 1)]), edge, held, kept), grid_size=1e-5)
     cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(net)))
     keys = [-1, *polys]
     i, j = shapely.STRtree([body, *polys.values()]).query(
@@ -1126,6 +1135,43 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept, last: bool = F
     for a, k in who.items():
         mine[keys[k]].append(cells[a])
     return [(k, p) for k, v in mine.items() for p in _parts(shapely.union_all(v))]
+
+
+def _on_lines(segs: np.ndarray, edge, held: set, kept) -> list:
+    """The lines ``segs`` with every point within :data:`HAIR_M` of a line made one of its own:
+    beside it, it leaves a triangle that is no ground and that no height settles (KPHX
+    33.434877,-111.994222: a point 0.01 mm off a wall's edge, and the ground solve ran 300 m
+    down).  A point nothing holds moves onto a wall's ``edge`` and onto the ``kept`` ones."""
+    at, of = np.unique(segs.reshape(-1, 2), axis=0, return_inverse=True)
+    pair = of.reshape(-1, 2)
+    fixed = shapely.union_all([edge, kept])
+    shapely.prepare(fixed)
+    stays = np.array([tuple(p) in held for p in at.tolist()]) | shapely.dwithin(
+        fixed, shapely.points(at), 1e-4)
+    for _turn in range(4):
+        lines = shapely.linestrings(at[pair])
+        n, k = shapely.STRtree(lines).query(shapely.points(at), predicate="dwithin",
+                                            distance=HAIR_M)
+        t = shapely.line_locate_point(lines[k], shapely.points(at[n]))
+        inside = (n != pair[k, 0]) & (n != pair[k, 1]) & (t > 1e-5) & (
+            t < shapely.length(lines[k]) - 1e-5)
+        n, k, t = n[inside], k[inside], t[inside]
+        if not len(n):
+            break
+        to = shapely.get_coordinates(shapely.line_interpolate_point(lines[k], t))
+        on = shapely.dwithin(fixed, shapely.points((at[pair[k, 0]] + at[pair[k, 1]]) / 2.0), 1e-4)
+        move = on & ~stays[n]
+        at[n[move]] = np.round(to[move], 5)
+        order = np.lexsort((t, k))
+        cuts: dict[int, list[int]] = collections.defaultdict(list)
+        for i in order.tolist():
+            cuts[int(k[i])].append(int(n[i]))
+        whole = np.ones(len(pair), bool)
+        whole[list(cuts)] = False
+        chains = [np.r_[pair[i, 0], c, pair[i, 1]] for i, c in cuts.items()]
+        pair = np.concatenate([pair[whole], *(np.stack([c[:-1], c[1:]], 1) for c in chains)])
+        pair = np.unique(np.sort(pair[pair[:, 0] != pair[:, 1]], axis=1), axis=0)
+    return shapely.linestrings(at[pair])
 
 
 def _straightened(net, held: set, kept) -> list:
@@ -1147,7 +1193,7 @@ def _straightened(net, held: set, kept) -> list:
                 d = run[-1] - run[0]
                 size = np.hypot(*d)
                 off = np.abs((run - run[0]) @ (-d[1], d[0])).max() / max(size, 1e-9)
-                if stays[b] or size > STRAIGHT_M and free[b] or off > 2e-3:
+                if stays[b] or size > STRAIGHT_M and free[b] or off > HAIR_M:
                     keep.append(b)
                     a = b
             line = shapely.LineString(c[[*keep, len(c) - 1]])
@@ -1168,7 +1214,7 @@ def _welds(at: np.ndarray, edge, corners: np.ndarray, held: set, kept) -> np.nda
     # (a point the map beyond has, or on an edge that stays, and its double off the grid of
     # the cut are one)
     beyond = np.array([tuple(p) in held for p in at.tolist()])
-    for i, j in sorted(cKDTree(at).query_pairs(SAME_M)):
+    for i, j in sorted(cKDTree(at).query_pairs(HAIR_M)):
         if to[i] == i and to[j] == j:
             a, b = (i, j) if (beyond[i], stays[i]) >= (beyond[j], stays[j]) else (j, i)
             to[b], taken[b], stays[a] = a, True, True
@@ -1219,8 +1265,8 @@ def _shared(faces, sides: _Sides, near: _t.Iterable[int], body) -> list[tuple]:
 def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plain: int
              ) -> dict[int, int]:
     """``{piece: the key of what it becomes}``: low ground that walls, ramps or high ground cut
-    off from the rest of its plan, and that no street and no floor of a model leads to, is the
-    level around it (KPHX 33.436031,-112.007249: the yard's floor ran on under a ramp and came
+    off from the rest of its plan, that the author did not draw and that no street and no floor
+    of a model leads to, is the level around it (KPHX 33.436031,-112.007249: the yard's floor ran on under a ramp and came
     out as a notch 4 m deep between ramp and wall).  It never becomes aircraft pavement (KPHX
     33.436319,-111.994389: an apron came to the author's pad there, a contact that moved the
     whole complex 0.23 m): with nothing else beside it, ``plain`` ground (its key).  ``got``:
@@ -1264,6 +1310,10 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
     area = np.bincount(part, [p.area for p, _r in every])
     # (road level is drawn by us round what stands there: all of a structure's is one plan)
     ours = [s is not None and s.ours and not s.pad for s in plan]
+    # (what he drew keeps his height, but for a sliver beside a wall.  MEASURED KMRY
+    # 36.582273,-121.832921: his terraces between the walls of a tunnel's mouth, 3000 m2, came
+    # 25 m up to the plateau behind them, and the road below with them)
+    his = [s is not None and not s.ours and not t for s, t in zip(plan, slot, strict=True)]
     name = [s and (("ours", s.structure) if o else s.ref)
             for s, o in zip(plan, ours, strict=True)]
     most: dict[_t.Any, float] = collections.defaultdict(float)
@@ -1275,7 +1325,8 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
                         and area[part[i]] < most[name[i]] - 1e-6]):
         mine = set(np.flatnonzero(part == c).tolist())
         if max(mine) >= len(got) or not all(ours[i] for i in mine) and any(
-                floor[i] or plan[i] is None and every[i][1].role in ROAD_ROLES for i in mine):
+                floor[i] or his[i] or plan[i] is None and every[i][1].role in ROAD_ROLES
+                for i in mine):
             continue
         round_: dict[int, float] = collections.defaultdict(float)
         alone = -1 if all(slot[i] for i in mine) else None
@@ -1442,12 +1493,22 @@ def _doubles(polys) -> int:
     return len(cKDTree(at).query_pairs(SAME_M))
 
 
+def _needles(polys: _t.Iterable) -> list[tuple]:
+    """``(how thin, where)`` of the triangles of ``polys`` thinner than :data:`HAIR_M`."""
+    tris = shapely.get_parts(shapely.constrained_delaunay_triangles(list(polys)))
+    c = shapely.get_coordinates(tris).reshape(-1, 4, 2)
+    longest = np.linalg.norm(np.diff(c, axis=1), axis=2).max(1)
+    thin = 2.0 * shapely.area(tris) / longest
+    return [(float(thin[i]), tuple(c[i].mean(0))) for i in np.flatnonzero(thin < HAIR_M)]
+
+
 def _judge(report: CutReport, faces, out, here, near, walls: WallBodies, sides: _Sides,
            body) -> None:
     """The figures of ``report`` off the finished cut."""
     report.shared = [p for p, _l, _h in _shared(here, sides, range(len(here)), walls.plan)]
     grounds = [p for p, r in here if r.role != _WALL_ROLE]
     report.doubles = _doubles(p for p, _r in out) - _doubles(p for p, _r in faces)
+    report.needles = _needles(p for p, _r in here)
     report.folded = sum(not p.is_valid for p, _r in here) + int(
         sum(p.area for p, _r in here) - shapely.union_all([p for p, _r in here]).area > 0.05)
     for role in _KEEPS:
@@ -1477,6 +1538,8 @@ def faults(report: CutReport) -> list[str]:
         out.append(f"{report.doubles} point(s) of the map doubled at a wall")
     if report.folded:
         out.append(f"{report.folded} face(s) of the map folded at a wall")
+    if (thin := [q for q in report.needles if q[0] < SAME_M]):
+        out.append(f"{len(thin)} triangle(s) of no width at a wall, first at {min(thin)[1]}")
     out += [f"{pavement} and {plan} meet at {at}, apart before the walls were cut"
             for pavement, plan, at in report.met]
     out += [f"{gone:.1f} m2 of {role} lost at a wall" for role, gone in report.lost.items()]

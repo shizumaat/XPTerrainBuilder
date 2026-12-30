@@ -15,21 +15,30 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
+import numpy as np
+from scipy.spatial import cKDTree
+
 from ..law import Law
 from ..law.tables import design as design_law, level_rank, standing_levels
 from ..model.constraints import Band, ConstraintSet, Pin, Source
 from ..model.deck_withheld import FILL_MARK
 from ..model.planar import PlanarMap
+from ..model.structures import OBJECT_FLOOR_REF, OBJECT_FLOOR_WALL_REF, WALL_GROUND_REF
 from .design_roles import (airside_stage_vertices, groundside_pin_rulings,
                            ruling_head)
 from .rows import _Reduction, _reduce
 
 __all__ = ["LOCK", "held_as", "level_lines", "level_rows",
-           "levels_off", "stage_one_entry", "stage_split", "stage_two_levels"]
+           "levels_off", "off_survey", "settle_lines", "stage_one_entry", "stage_split", "stage_two_levels"]
 
 
 #: the head of what an earlier stage solved (``[design] level_ranks``)
 LOCK = "lock"
+#: ground this far off the survey has a wall, a floor or a height of the author's within
+#: ``_NEAR_M``, and is no further off it than one of those puts it (``_DEEP_M``)
+_OFF_M, _NEAR_M, _DEEP_M = 5.0, 15.0, 15.0
+#: what puts the ground off the survey
+_CUTS = frozenset({"retaining_wall", "object_pad", "building", "tunnel_trench", "tunnel_ramp"})
 
 
 class _LevelOff(_t.NamedTuple):
@@ -184,6 +193,45 @@ def levels_off(rows: "_t.Iterable[Pin | Band]", z: _t.Sequence[float], law: Law,
                 out.append(_LevelOff(v, left if h > b else -left, tiers[k], _said(r), on, why,
                                     not why or left > max(bar[k], named.get(why, 0.0))))
     return sorted(out, key=lambda o: (not o.fault, -abs(o.off_m)))
+
+
+def off_survey(pm: PlanarMap, z: _t.Sequence[float], pins: _t.Iterable[Pin]) -> list[tuple]:
+    """``(metres off, vertex)`` of the ground over 5 m off the survey that no wall, floor or
+    stated height explains, the worst first: a solve that did not settle (KPHX 2026-12-29:
+    pavement 140 m down, 1 km from any wall)."""
+    def of(says: _t.Callable) -> set[int]:
+        return {v for f in pm.faces.values() if says(f) for r in (f.ring, *f.holes)
+                for v in pm.ring_vertices(r)}
+    his = {p.v for p in pins} | of(lambda f: f.ref.startswith(OBJECT_FLOOR_WALL_REF) or (
+        f.role in _CUTS and f.ref.startswith(OBJECT_FLOOR_REF)))
+    made = his | of(lambda f: f.role in _CUTS or f.ref.startswith(
+        (OBJECT_FLOOR_REF, WALL_GROUND_REF)))
+    ids = list(pm.vertices)
+    off = np.array([0.0 if x.dem_z is None else z[v] - x.dem_z
+                    for v, x in pm.vertices.items()])
+    k = np.array([i for i in np.flatnonzero(~(np.abs(off) <= _OFF_M)) if ids[i] not in his], int)
+    if not len(k):
+        return []
+    xy = np.array([x.xy for x in pm.vertices.values()])
+    by = np.array([v in made for v in ids])
+    near = cKDTree(xy[by]).query(xy[k])[0] if by.any() else np.full(len(k), np.inf)
+    k = k[(near > _NEAR_M) | ~(np.abs(off[k]) <= _DEEP_M)]
+    return sorted(((float(off[i]), ids[i]) for i in k), key=lambda t: -abs(t[0]))
+
+
+def settle_lines(exits: _t.Iterable[_t.Mapping[str, int]], off: _t.Sequence[tuple],
+                 pm: PlanarMap, to_ll: _t.Callable) -> list[str]:
+    """Did the solve settle, in words: the solves that reached their round limit (``exits``:
+    each stage's ``qp_exits``) and the ground :func:`off_survey`; both are 0 where it did."""
+    caps = sum(int(e.get("round_cap", 0)) for e in exits)
+    bad = "WARNING " if caps or off else ""
+    out = [f"{bad}SETTLED: {caps} solve(s) at the round limit, {len(off)} point(s) over "
+           f"{_OFF_M:.0f} m off the survey with no wall, floor or stated height to explain it"]
+    for d, v in off[:5]:
+        lat, lon = to_ll(*pm.vertices[v].xy)
+        out.append(f"    {d:+.1f} m at {lat:.6f},{lon:.6f} "
+                   + "/".join(sorted({pm.faces[f].ref for f in pm.vertices[v].incident_faces})))
+    return out
 
 
 def level_lines(off: _t.Sequence[_LevelOff], of: int, pm: PlanarMap, to_ll: _t.Callable,

@@ -291,8 +291,13 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     smear, survey = walls.smear()[k], walls.beyond[k]
     back = np.clip((off - thick) / smear, 0.0, 1.0)
     level = np.minimum(top, survey)
-    share = _to_end(walls, k, level - low, behind.at_ends(walls.low + moved))
-    level, whole = low + (level - low) * share, share > 0.99
+    # (down to what lies in front there: MEASURED KMRY 36.587006,-121.851073, the head of a
+    # stair at a wall 6 m high, and a ditch behind the wall down to the stair's foot)
+    drawn_there = {i: his_level(walls.front[i] - 0.3 * walls.toward[i]) for i in np.unique(k)}
+    foot = np.fmax(low, [np.nan if (z := drawn_there[i]) is None else z for i in k])
+    foot = np.where(foot < level, foot, np.minimum(low, level))
+    share = _to_end(walls, k, level - foot, behind.at_ends(walls.low + moved))
+    level, whole = foot + (level - foot) * share, share > 0.99
     level = level * (1.0 - back) + survey * back
     # (KPHX 33.434871,-112.002132: a road he draws 1.4 m behind a wall, 2.1 m under our ground.
     # Nearer the wall it is the wall that is seen, not the ground)

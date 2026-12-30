@@ -35,7 +35,7 @@ from .rows import (_law_sides, _plane_rows, _plane_targets, _reduce, _Reduction,
                    apply_level_belt)
 from .design_edge import cross_section_rows, membrane_rows
 from .design_junction import second_difference, through_junction_rows
-from ..model.lot_ground import lot_datum_vertices, lot_follower_vertices
+from ..model.lot_ground import lot_datum_vertices, lot_follower_vertices, wall_edge_vertices
 from .design_ground import (ground_datum_vertices, ground_rim_vertices,
                             riser_rim_vertices)
 from .design_stage import _groundside_minter, _welded_faces
@@ -658,6 +658,10 @@ def assemble(planar: PlanarMap, cs: ConstraintSet, law: Law,
     #     2: ``building4`` landing collars 0.41 m, ``pav0`` 0.02 m).
     lot_v = (lot_datum_vertices(planar, law) - pad_follow - hard_follow - datum_v
              if lot_datum else set())
+    #     Where the ground ends at a wall of the models nothing beyond holds it: it stands at
+    #     what the map read there (MEASURED KMRY 36.582675,-121.838831: the ring a house's
+    #     wall cuts out of a lot sank to 7.1 m under the survey)
+    lot_v |= wall_edge_vertices(planar, law) - pad_follow - hard_follow - datum_v
     lot_n = 0
     for vid in sorted(lot_v):
         if rows.add(((vid, 1.0),), float(planar.vertices[vid].dem_z),

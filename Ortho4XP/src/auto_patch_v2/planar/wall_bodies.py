@@ -33,6 +33,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import fields_of, on_triangles
+from ..geom.fixed_overlay import canonical_union
 from ..geom.parts import areal_part
 from ..geom.valid_area import minus
 from ..law.tables import storey_m
@@ -126,7 +127,13 @@ def _parts(g, least: float = 0.0) -> list:
 
 
 def _union(geoms: _t.Iterable):
-    return areal_part(shapely.union_all([g for g in geoms if not g.is_empty]))
+    """The area ``geoms`` cover; on the overlays' grid where GEOS joins them no other way
+    (CYYZ, 12 ground pieces round the walls: "found non-noded intersection")."""
+    geoms = [g for g in geoms if not g.is_empty]
+    try:
+        return areal_part(shapely.union_all(geoms))
+    except shapely.errors.GEOSException:
+        return areal_part(canonical_union(geoms))
 
 
 def _rings(p) -> list:
@@ -1617,11 +1624,11 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
                              sight)
     report.given = sum(g.area for g in carried.values())
     # every face loses the walls and what is carried over it, and has what it carries
-    touched = shapely.union_all([body, *carried.values(), *bare])
+    touched = _union([body, *carried.values(), *bare])
     near = np.unique(shapely.STRtree(polys).query(touched, predicate="dwithin", distance=1e-3))
     near = sorted({*near.tolist(), *carried})
     moved = _union(carried.values())
-    given, taken, new = shapely.union_all([moved, body]), shapely.union_all([body, keeps]), {}
+    given, taken, new = _union([moved, body]), _union([body, keeps]), {}
     for i in near:
         if faces[i][1].role in _FIXED:
             new[i] = faces[i][0]
@@ -1630,12 +1637,12 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
         if faces[i][1].role not in _KEEPS:
             p = p.difference(given)
         if i in carried:
-            p = shapely.union_all([p, carried[i].difference(taken)])
+            p = _union([p, carried[i].difference(taken)])
         new[i] = areal_part(p)
     known = _known_contacts(faces, sides)
     if (gaps := _kept_apart(new, faces, sides, known)):
-        body = areal_part(shapely.union_all([body, *gaps]).difference(keeps))
-    others = shapely.union_all([body, moved, *polys[near]])
+        body = areal_part(_union([body, *gaps]).difference(keeps))
+    others = _union([body, moved, *polys[near]])
     grounds = _slopes_cut([q for b in bare for q in _parts(areal_part(b.difference(others)).buffer(
         -0.4, join_style="mitre").buffer(0.4, join_style="mitre"), 2.0)], walls)
     wall = region_of(_WALL_ROLE, WALL_BODY_REF, body)
@@ -1673,7 +1680,7 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
         report.ends += len(wedges)
         # (the walls as they now stand in the map: beside their exact outline a sliver of
         # what gave way would stay)
-        body = areal_part(shapely.union_all([*(p for k, p in got if k < 0), *wedges]))
+        body = _union([*(p for k, p in got if k < 0), *wedges])
         keyed = collections.defaultdict(list)
         for n, (k, p) in enumerate(got):
             if k >= 0:

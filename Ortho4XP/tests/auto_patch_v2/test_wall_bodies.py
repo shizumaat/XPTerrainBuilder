@@ -693,6 +693,27 @@ def test_an_apron_s_edge_beside_a_floor_carried_to_it_is_no_part_of_it():
     assert of[0].distance(of[1]) > 0.1
 
 
+def test_ground_geos_joins_in_no_other_way_is_joined_on_the_grid():
+    """CYYZ -446.8,-410.5: valid pieces of ground round the walls, an edge of one along another's
+    by the last digits: "found non-noded intersection", and the airport stopped."""
+    pieces = [shapely.Polygon(q, h) for q, h in (
+        ([(-462.82948810661645, -398.779718244526), (-430.1706077539491, -421.8114046603921),
+          (-430.6025071274548, -422.393753551897)], ()),
+        ([(-434.86202488929786, -419.59585965440334), (-434.86202488929786, -419.2726295817189),
+          (-434.3620230357188, -419.6390015181)], ()),
+        ([(-430.0, -418.0), (-430.0, -419.0), (-430.03, -418.0)], ()),
+        ([(-436.0, -412.0), (-436.0, -413.0), (-435.6, -412.0)], ()),
+        ([(-435.0, -411.0), (-435.0, -411.1), (-435.2, -411.0)], ()),
+        ([(-435.0, -419.0), (-431.0, -422.0), (-435.0, -422.0)],
+         [[(-434.8620236535785, -419.27263048718135), (-434.6269194413723, -419.44490101948895),
+           (-434.86202488929786, -419.2726295817189)]]))]
+    assert all(p.is_valid for p in pieces)
+    got = wb._union(pieces)
+    assert got.is_valid
+    assert all(p.buffer(-1e-4).difference(got).area < 1e-9 for p in pieces)
+    assert got.area < sum(p.area for p in pieces)
+
+
 def test_two_corners_of_a_front_do_not_chase_each_other():
     """LPPT -9.12994,38.78602: two corners half a metre apart, each 8 mm off the line past the
     other: moved to it in turn they were never done.  Away from it is nearer, and enough."""

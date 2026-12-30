@@ -51,17 +51,17 @@ def test_lot_vertices_are_the_lots_own():
     assert lot_datum_vertices(pm, LAW) == {0, 1}
 
 
-def test_the_strip_up_to_a_wall_is_the_lots_ground_and_holds_none_of_it():
-    """KBIL 45.803672,-108.540528: the strip between a lot and a retaining wall held the
-    lot's edge at its body's plane, half a metre under the survey."""
-    strip = _face(3, "graded_strip", [2, 3, 6, 7])
-    strip.ref = "adjacent_ground:wall:w.obj#1"
-    pm = _map([_face(1, "parking_lot", [0, 1, 2, 3]), _face(2, "apron", [7, 8, 9]), strip],
+def test_a_wall_of_the_models_holds_none_of_the_lot_behind_it():
+    """KBIL 45.802239,-108.539402: the wall's own face held the lot's edge at its body's
+    plane, 1.2 m under the survey."""
+    wall = _face(3, "retaining_wall", [2, 3, 6, 7])
+    wall.ref = "wall_body"
+    pm = _map([_face(1, "parking_lot", [0, 1, 2, 3]), _face(2, "apron", [7, 8, 9]), wall],
               [10.0] * 10)
     assert lot_follower_vertices(pm, LAW) == {0, 1}       # a pack that states its heights
     pm.authored_ground = types.SimpleNamespace(stated=False)
-    assert lot_follower_vertices(pm, LAW) == {0, 1, 2, 3, 6}     # 7 is the apron's
-    strip.ref = "adjacent_ground:band"
+    assert lot_follower_vertices(pm, LAW) == {0, 1, 2, 3}     # its front is not
+    wall.ref = "tunnel_wall"
     assert lot_follower_vertices(pm, LAW) == {0, 1}
 
 

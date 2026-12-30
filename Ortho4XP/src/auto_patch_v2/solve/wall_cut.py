@@ -29,11 +29,8 @@ from __future__ import annotations
 import math
 import typing as _t
 
-import numpy as np
-import shapely
 
 from ..model.planar import PlanarMap
-from ..model.structures import WALL_BODY_REF
 
 __all__ = ["wall_cut_edges"]
 
@@ -82,8 +79,7 @@ def wall_cut_edges(planar: PlanarMap, tris: _t.Iterable[tuple[int, int, int]]
     """``(min, max)`` vertex pairs of the triangle edges across a declared
     wall terrace (module docstring); empty without one."""
     tris = list(tris)
-    out_r = (_riser_edges(planar, tris) | _plate_edges(planar, tris)
-             | _body_edges(planar, tris))
+    out_r = _riser_edges(planar, tris) | _plate_edges(planar, tris)
     walls = _walls(planar)
     if not walls:
         return out_r
@@ -110,35 +106,6 @@ def wall_cut_edges(planar: PlanarMap, tris: _t.Iterable[tuple[int, int, int]]
                     for k in map(int, hit)):
                 out.add(key)
     return frozenset(out) | out_r
-
-
-def _body_edges(planar: PlanarMap, tris) -> frozenset[tuple[int, int]]:
-    """A WALL OF THE MODELS IS THE STEP (``planar/wall_bodies``): the bending skips every
-    triangle edge through one from its front to its back.  MEASURED KBIL 45.802239,-108.539402:
-    bent through the wall, the street 2.7 m under it held a lot 1.2 m under its survey with
-    no row at its limit there."""
-    walls = getattr(planar, "walls", None)
-    if walls is None:
-        return frozenset()
-    xy, of, plans = {v: x.xy for v, x in planar.vertices.items()}, {}, []
-    for f in planar.faces.values():
-        if f.ref.startswith(WALL_BODY_REF):
-            rings = [planar.ring_vertices(r) for r in (f.ring, *f.holes)]
-            for v in {v for r in rings for v in r}:
-                of.setdefault(v, set()).add(len(plans))
-            plans.append(shapely.Polygon([xy[v] for v in rings[0]],
-                                         [[xy[v] for v in r] for r in rings[1:]]))
-    if not of:
-        return frozenset()
-    back = dict(zip(of, walls.behind(np.array([xy[v] for v in of]))[1].tolist(), strict=True))
-    out: set[tuple[int, int]] = set()
-    for a, b, c in tris:
-        for i, j in ((a, b), (b, c), (c, a)):
-            if i in of and j in of and back[i] != back[j]:
-                mid = shapely.Point((xy[i][0] + xy[j][0]) / 2.0, (xy[i][1] + xy[j][1]) / 2.0)
-                if any(plans[k].dwithin(mid, 1e-3) for k in of[i] & of[j]):
-                    out.add((min(i, j), max(i, j)))
-    return frozenset(out)
 
 
 def _plate_edges(planar: PlanarMap, tris) -> frozenset[tuple[int, int]]:

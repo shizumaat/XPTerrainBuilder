@@ -927,6 +927,48 @@ def _goes_on(b: WallBodies, c: _Columns) -> "WallBodies | None":
         for f in _dc.fields(b) if f.name != "pairs"})
 
 
+#: how far behind a wall what its model draws there is read (``Ground.treads``), and how
+#: far apart two walls of one hillside stand
+_TREAD_M, _TIER_M = 1.2, 8.0
+
+
+def _hillsides(b: WallBodies, treads: tuple[np.ndarray, np.ndarray], levels: _Levels, taken,
+               lies: _t.Mapping[int, float]) -> np.ndarray:
+    """The stations of hillsides a model terraces: of a structure's walls, joined where they
+    come within :data:`_TIER_M`, over half end at the ground they hold where the model draws
+    it itself (``Ground.treads``), and most of that over open ground.  The steps are the
+    model's: our ground under all of it is natural and has no wall, what is ``taken`` there
+    -- paved, or drawn by the author -- keeps its level as anywhere without a wall (owner
+    RULINGS 2026-12-22; KMRY 36.582611,-121.831465: levels and walls of ours under some of
+    the terraces were "a patchwork of tunnel trench shapes")."""
+    p, who = treads
+    # (more than a kerb, and no parapet: KPHX 33.438369,-111.986303)
+    holds = np.flatnonzero(b.drawn & (b.top - b.high < TOP_M) & (b.high - b.low > TALL_M))
+    drawn = np.flatnonzero(b.drawn)
+    if not len(p) or not len(holds):
+        return np.zeros(len(b), bool)
+    z = p[:, 2] + np.array([lies.get(int(g), 0.0) for g in who])
+    behind = b.back[:, None] + np.array([0.1, 0.6, _TREAD_M])[:, None] * b.toward[:, None]
+    bare = ((levels.at(behind)[1] < 0) & ~shapely.contains_xy(
+        taken, behind[..., 0], behind[..., 1])).all(1)
+    ends = np.zeros(len(b), bool)
+    for k, near in zip(holds, cKDTree(p[:, :2]).query_ball_point(behind[holds, 2], 0.7),
+                       strict=True):
+        near = np.asarray(near, int)
+        ends[k] = ((who[near] == b.group[k]) & (z[near] > b.low[k] + RIM_M)
+                   & (z[near] < b.high[k] + SAME_LEVEL_M)).any()
+    near = cKDTree(b.front[drawn]).query_pairs(_TIER_M, output_type="ndarray")
+    near = near[b.group[drawn][near[:, 0]] == b.group[drawn][near[:, 1]]]
+    _n, of = connected_components(coo_matrix(
+        (np.ones(len(near)), tuple(near.T)), shape=(len(drawn),) * 2), directed=False)
+    all_, end, open_ = (np.bincount(of, w[drawn]) for w in (b.drawn, ends, ends & bare))
+    out = np.zeros(len(b), bool)
+    out[drawn] = ((end > 0.5 * all_) & (open_ > 0.5 * end))[of]
+    if out.any():       # (a step no model stands at in the midst of it is as much its)
+        out |= ~b.drawn & (cKDTree(b.front[out]).query(b.front)[0] < _TIER_M)
+    return out
+
+
 def stated_faces(walls: _t.Iterable) -> tuple[np.ndarray, np.ndarray]:
     """``(triangles, structures)`` of the walls the author's file states (``Shape``: a line,
     its top and its foot), as the faces of a model that looks at their low side."""
@@ -942,12 +984,15 @@ def stated_faces(walls: _t.Iterable) -> tuple[np.ndarray, np.ndarray]:
 
 
 def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], beside, streets,
-         crossings, dem, lies: _t.Mapping[int, float], law, sight: float
+         crossings, dem, lies: _t.Mapping[int, float], law, sight: float,
+         treads: "tuple[np.ndarray, np.ndarray] | None" = None, taken=_NOTHING
          ) -> "WallBodies | None":
     """The walls among the upright ``faces`` (``Ground.walls``: triangles, the structure of
     each) that part two levels of the ground ``surfaces``, and the steps between two levels
     no model stands at (module doc).  ``beside``: our pavement and roads, ``streets`` the
-    roads alone; ``sight``: how far low ground runs on to a wall over open ground."""
+    roads alone; ``sight``: how far low ground runs on to a wall over open ground; ``treads``:
+    where a model draws the ground behind its wall, and what is ``taken`` there
+    (:func:`_hillsides`)."""
     levels, c = _Levels(surfaces, dem), _lifted(faces, lies)
     rows = []
     if len(c.at):
@@ -974,6 +1019,8 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], b
                              for f in _dc.fields(WallBodies))))
     more = _goes_on(b, c) if len(b) and len(c.at) else None
     b = b if more is None else _joined(more)
+    if treads is not None and (own := _hillsides(b, treads, levels, taken, lies)).any():
+        b = _joined(b.take(np.flatnonzero(~own)))
     return _dc.replace(b, beyond=np.asarray(dem.z_many(
         *(b.back + b.smear()[:, None] * b.toward).T), float)) if len(b) else None
 
@@ -1563,14 +1610,20 @@ def _parted_ends(faces, sides: _Sides, near: list[int], body) -> tuple[dict[int,
     for p, low, high in _shared(faces, sides, near, body):
         here = shapely.Point(p)
         disc = here.buffer(MEET_M)
-        line = shapely.intersection(shapely.union_all([faces[i][0].boundary for i in low]),
-                                    shapely.union_all([faces[i][0].boundary for i in high]))
-        line = [q for q in shapely.get_parts(shapely.line_merge(shapely.union_all([
-            g for g in shapely.get_parts(line.intersection(disc)) if g.length > 0.0])))
-            if q.length > 1e-6 and q.dwithin(here, 1e-4)] if not line.is_empty else []
+        met = shapely.intersection(shapely.union_all([faces[i][0].boundary for i in low]),
+                                   shapely.union_all([faces[i][0].boundary for i in high]))
+
+        def from_here(within, met=met, here=here):
+            return [q for q in shapely.get_parts(shapely.line_merge(shapely.union_all([
+                g for g in shapely.get_parts(met.intersection(within)) if g.length > 0.0])))
+                if q.length > 1e-6 and q.dwithin(here, 1e-4)] if not met.is_empty else []
+        line = from_here(disc)
         ends = [shapely.Point(q.coords[k]) for q in line for k in (0, -1)]
         tip = max(ends, key=here.distance, default=here)
         if tip.dwithin(body, APART_M) and line:     # (it runs along the wall, or to the next)
+            # (all of its way there: a hair of a road down the back of a wall went by 1.3 m a
+            # turn and outlasted them, KMRY 36.591339,-121.857266)
+            line = from_here(disc.union(body.buffer(APART_M))) or line
             wedge = shapely.union_all(line).buffer(APART_M, cap_style="square", join_style="mitre")
         else:
             wedge = shapely.convex_hull(shapely.union_all(

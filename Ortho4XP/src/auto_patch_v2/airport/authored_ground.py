@@ -283,6 +283,9 @@ _PATH_M = 15.0
 _FLAT = 0.9
 #: how far a coping laps over its wall, and how close the two are where they touch
 _LAP_M, _SEAM_M = 0.2, 0.03
+#: how far behind an upright face what its model draws there is ground and no coping, and how
+#: far under the face's top it is still the ground behind it (m)
+_TREAD_AT, _TREAD_DOWN_M = (1.2, 1.7), 1.0
 #: a piece of a page smaller than this is none (m2)
 _PIECE_M2 = 25.0
 #: the kinds of recorded path aircraft use
@@ -835,19 +838,27 @@ def with_walls(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]
     rows += models.over_ground({q[:2] for q in rows}, dem)
     models.read(((dsf, (row,)) for dsf, row, _z, _g in rows),
                 _ft.partial(_opaque_upright, steep), faces)
-    tris, who = [np.zeros((0, 3, 3))], [np.zeros(0, int)]
+    placed: tuple[dict[int, list], ...] = {}, {}
+    n_models = 0
     for dsf, row, zero, group in rows:
         at = models._at(dsf, row)
-        t = None if at is None else faces.get(at[0])
-        if t is None:
+        got = None if at is None else faces.get(at[0])
+        if got is None:
             continue
+        n_models += len(got[0]) > 0
         _obj, xy, heading, _t0 = at
-        e, n = place(xy, heading, t[..., 0].ravel(), t[..., 2].ravel())
-        tris.append(np.c_[e, n, zero + t[..., 1].ravel()].reshape(-1, 3, 3))
-        who.append(np.full(len(t), group))
-    walls = np.concatenate(tris).astype(np.float32), np.concatenate(who)
-    return _dc.replace(ground, walls=walls), (
-        f"{len(walls[0])} upright solid faces of {len(tris) - 1} model(s)")
+        for t, into in zip(got, placed, strict=True):
+            e, n = place(xy, heading, t[..., 0].ravel(), t[..., 2].ravel())
+            into.setdefault(group, []).append(
+                np.c_[e, n, zero + t[..., 1].ravel()].reshape(-1, 3, 3))
+    tris, flats = ({g: np.concatenate(q) for g, q in of.items()} for of in placed)
+    treads = {g: _treads(t, flats[g]) for g, t in tris.items()}
+    walls, behind = ((np.concatenate([np.zeros((0, *shape)), *of.values()]).astype(np.float32),
+                      np.concatenate([np.zeros(0, int), *(
+                          np.full(len(t), g) for g, t in of.items())]))
+                     for of, shape in ((tris, (3, 3)), (treads, (3,))))
+    return _dc.replace(ground, walls=walls, treads=behind), (
+        f"{len(walls[0])} upright solid faces of {n_models} model(s)")
 
 
 def deck_ends(models: "Models", routes: _t.Iterable, law) -> _t.Callable:
@@ -1143,8 +1154,9 @@ def _solid(_state, path: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | No
     return (g.vertices, f, g.solid[over & (g.hardness > 0)]) if len(f) else None
 
 
-def _opaque_upright(steep: float, _state, path: str) -> "np.ndarray | None":
-    """``(n, 3, 3)`` in a model's own axes: its upright solid faces, each no higher and no
+def _opaque_upright(steep: float, _state, path: str) -> "tuple[np.ndarray, np.ndarray] | None":
+    """``((n, 3, 3), (m, 3, 3))`` in a model's own axes: its upright solid faces and its flat
+    ones.  The upright ones are each no higher and no
     lower than it is opaque (``line_solidity.solid_bands``), with the coping on them: the
     rim of a slab that lies on a wall's top is the wall's own (MEASURED KBIL
     45.803677,-108.540953: slabs 0.16 m thick, the ground behind held that much too low)."""
@@ -1155,15 +1167,59 @@ def _opaque_upright(steep: float, _state, path: str) -> "np.ndarray | None":
     v, f, _hard = got
     t = v[f]
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-    k = np.abs(n[:, 1]) < steep * np.linalg.norm(n, axis=1)
-    t, f = t[k], f[k]
+    size = np.linalg.norm(n, axis=1)
+    k = np.abs(n[:, 1]) < steep * size
+    flat, t, f = t[np.abs(n[:, 1]) > _FLAT * size], t[k], f[k]
     uv, alpha = drawn_on(path)
     if len(t) and len(uv) >= len(v):
         band = solid_bands(t[..., 1], uv[f], alpha)
         t[..., 1] = np.clip(t[..., 1], band[:, :1], band[:, 1:])
     tall = np.ptp(t[..., 1], axis=1) > NEAR_M
     t, rim = t[tall], t[~tall]
-    return _coped(t, rim) if len(t) else None
+    return (_coped(t, rim) if len(t) else t), flat
+
+
+def _treads(t: np.ndarray, flat: np.ndarray) -> np.ndarray:
+    """``(m, 3)``: where the models of a structure draw ground behind one of its upright faces
+    ``t``, a metre apart along its top edge: faces of ``flat`` near that height further back
+    than a wall is thick or its coping laps over it (``_TREAD_AT``), and on, up or gently
+    down, to twice the wall's height, where the ground is natural again: past a walk along
+    the wall's top it would be seen to fall to the wall's foot.  Not under a face over it: a
+    storey is no terrace (KPHX 33.431600,-112.037408)."""
+    got = [np.zeros((0, 3))]
+    if not len(t) or not len(flat):
+        return got[0]
+    a, b = t, np.roll(t, -1, axis=1)
+    long = np.hypot(*(b - a)[..., :2].transpose(2, 0, 1))
+    side = np.where(long > 0.3, (a + b)[..., 2], -np.inf).argmax(1)
+    of = np.arange(len(t))
+    a, b, long = a[of, side], b[of, side], long[of, side]
+    n = np.ceil(long).astype(int)
+    k = np.repeat(of, n)
+    share = (np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n) + 0.5) / n[k]
+    p, along = a[k] + share[:, None] * (b - a)[k], (b - a)[k] / long[k][:, None]
+    reach = 2.0 * np.clip(np.ptp(t[..., 2], axis=1), 1.5, 8.0)[k]
+    tree = shapely.STRtree(shapely.polygons(flat[..., :2]))
+    normal = np.cross(flat[:, 1] - flat[:, 0], flat[:, 2] - flat[:, 0])
+    for way in (np.c_[along[:, 1], -along[:, 0]], np.c_[-along[:, 1], along[:, 0]]):
+        left, z = np.arange(len(p)), None
+        for off, down, up in ((_TREAD_AT[0], 0.0, 0.0), (_TREAD_AT[1], 0.0, 0.0),
+                              *((q, 0.2, 1.0) for q in (0.4, 0.6, 0.8, 1.0))):
+            d = off if not up else np.maximum(off * reach[left], _TREAD_AT[1])
+            q, d = p[left, :2] + np.reshape(d, (-1, 1)) * way[left], np.broadcast_to(d, len(left))
+            at, on = tree.query(shapely.points(q), predicate="intersects")
+            there = flat[on, 0, 2] - np.einsum(
+                "ij,ij->i", normal[on, :2], q[at] - flat[on, 0, :2]) / normal[on, 2]
+            rise = there - p[left[at], 2]
+            near = (rise > -_TREAD_DOWN_M - down * d[at]) & (rise < STEP_M + up * d[at])
+            top = np.full(len(q), np.nan)
+            np.fmax.at(top, at[near], there[near])
+            held = np.isfinite(top)
+            if not up:
+                held[at[rise > _TREAD_DOWN_M]] = False
+            left, z = left[held], (top if z is None else z)[held]
+        got.append(np.c_[p[left, :2] + _TREAD_AT[0] * way[left], z])
+    return np.concatenate(got)
 
 
 def _coped(t: np.ndarray, rim: np.ndarray) -> np.ndarray:

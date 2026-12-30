@@ -833,14 +833,13 @@ def test_a_hair_of_low_ground_down_the_back_of_a_wall_goes_at_once():
     assert hair.difference(lose[1]).area < 1e-6
 
 
-def test_high_ground_that_ends_in_the_wall_is_no_wall():
-    """KPHX 33.434818,-111.997943: a strip of a pad 1.2 m wide in a wall 2.2 m thick, the yard
-    low on both sides of it; as wide as a street it is one."""
-    for wide, wall in ((1.2, False), (12.0, True)):
-        his = [level(shapely.box(-30, -40, 30, 0.5), LOW),
-               level(shapely.box(-30, 0.5, 30, 0.5 + wide), HIGH)._replace(pad=True),
-               level(shapely.box(-30, 0.5 + wide, 30, 60), LOW)]
-        assert (stand(solid([(-30, 0), (30, 0)], 2.2, HIGH + 1.0), his) > 0.0) == wall
+def test_high_ground_that_ends_in_the_wall_is_held_by_it():
+    """KPHX 33.434839,-111.998042: of the pad behind the wall along a street there is a strip 1.2 m
+    wide, in the wall's own 2.2 m, and a floor at the street's level behind that."""
+    his = [level(shapely.box(-30, -40, 30, 0.5), LOW),
+           level(shapely.box(-30, 0.5, 30, 1.7), HIGH)._replace(pad=True),
+           level(shapely.box(-30, 1.7, 30, 60), LOW)]
+    assert stand(solid([(-30, 0), (30, 0)], 2.2, HIGH + 1.0), his) > 55.0
 
 
 def test_a_pier_of_the_storey_above_leaves_no_gap_in_a_wall():

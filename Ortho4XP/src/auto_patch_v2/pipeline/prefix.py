@@ -294,8 +294,6 @@ def authored_shifts(pm, law, airport, mod_cache_root: "str | None",
     recorded.  ``kept(fn)``: ``fn(law)`` through the build's record of the
     shifts, looked up before they are solved (``None``: solved)."""
     full = full_map()
-    # (the walls the map was cut at; none in stage 1's: ``planar/build``)
-    airport = _dc.replace(airport, retaining_walls=pm.authored_ground.retaining)
     if full is not None:
         # (the airport too: a run ahead started before the main pass corrected it)
         pm, airport = (_corrected(x, full.authored_ground.corrected) for x in (pm, airport))
@@ -450,10 +448,6 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
             airport, cl, law, cache=pack.resources, objects=pack.objects,
             object_report=pack.report), None
     wall["planar"] = time.perf_counter() - t
-    if full_map() is not None and pm.authored_ground is not None:
-        # the roads of stage 1's map read the walls of the full map: the main
-        # pass's airport brings them, a run ahead started before they were read
-        airport = _dc.replace(airport, retaining_walls=full_map().authored_ground.retaining)
     planar_pm = pm
     if out is not None:
         say_planar(icao, pm, pstats, airport, lrep, wall["planar"], out)

@@ -39,10 +39,8 @@ from ..law.reference_code import runway_status
 from ..law.tables import (authority_rank, chord_cap_m, input_quantum_m, is_rigid_role,
                           role_side, snap_margin_m)
 from ..airport.road_ways import low_roads
-from ..airport.wall_sides import band_setbacks
 from ..model.airport import Airport
 from ..model.registries import Registries
-from ..model.wall_reach import is_wall_slope_ref
 from .chords import abeam_stations, densify, densify_within, ring_lines, stations
 from .lidar_road import survey_road_trenches
 from .mouth_strip import mouth_strips
@@ -54,7 +52,6 @@ from .upper_level import off_floor, past_wall
 from .pad_cut import (_drop_rim_midpoints, _renode_counts, _SHARED_TIE_DP,
                       airside_clip, airside_union, apron_cut_to_pads,
                       build_rim)
-from .wall_slope import wall_slopes
 from .weld import WeldStats, weld_cells
 from .ridge_reach import reach_pavement_edge
 from .shore import pack_shore_walls
@@ -437,8 +434,6 @@ def build_arrangement(airport: Airport, classification: Classification,
                           tuple(getattr(airport, "walled_plates", ()) or ()),
                           lambda region: survey_road_trenches(
                               airport, law, carriageways, region),
-                          band_setbacks(tuple(getattr(airport, "retaining_walls", ())
-                                              or ())),
                           _end_barriers(airport)):
         regions.append(Region("graded_strip", z.ref, z.polygon, z.code_number,
                               z.code_letter, role_side(law, "graded_strip"),
@@ -446,23 +441,8 @@ def build_arrangement(airport: Airport, classification: Classification,
                               z.natural_shore, z.shore_wedge, z.shore,
                               runway_ref=z.runway_ref))
         edge_lines.extend(z.edge_lines)
-    # #1661 (Q299 (a)): the hill over a retaining wall's upper face is
-    # graded ground of its own, held at the wall's top (``wall_slope``)
     air_cells = [r.polygon for r in regions
                  if r.source != "zone" and r.side == "airside"]
-    for ref, g in wall_slopes(tuple(getattr(airport, "retaining_walls", ()) or ()),
-                              [r.polygon for r in regions if r.source == "zone"],
-                              [r.polygon for r in regions if r.source != "zone"]
-                              + [Polygon(c.ring, c.holes) for c in ribbon_cells]
-                              + [Polygon(k) for k in classification.keepouts
-                                 # (a pack's own ground: cells, its rings hold no holes)
-                                 if len(k) >= 3
-                                 and getattr(airport, "authored_ground", None) is None],
-                              law.tables.zones.adjacent_ground.groundside_cutback_m
-                              + snap_margin_m(law), 2.0 * input_quantum_m(law),
-                              weld=air_cells):
-        regions.append(Region("graded_strip", ref, g, None, None,
-                              role_side(law, "graded_strip"), "zone"))
     # #1915 (RULINGS 2026-11-06a (2)): the old-DEM fill's bank, crest to
     # toe, is graded ground of its own (``planar/fill_bank``)
     _bank = fill_bank_pieces(
@@ -1162,14 +1142,11 @@ def dissolve_sliver_zones(faces: list[tuple[Polygon, Region]],
     keep: list[tuple[Polygon, Region] | None] = list(faces)
     hosts = set(host_roles)
     refused = set(refuse_roles)
-    # a wall's slope and fill are held at the wall's top or foot, narrow by
-    # construction (#1600; the bands of a 2 m wall are 3 m wide, KBIL);
-    # so is a deck end's apron beside the road it carries off the deck (#1971
+    # narrow by construction: a deck end's apron beside the road it carries off the deck (#1971
     # v2 §3.2: dissolved into the bank, the bank's triangles reached a D3
     # station from a toe vertex 13 m out, 0.63 m under the plate)
     order = sorted((i for i, (_p, r) in enumerate(faces)
-                    if r.source == "zone" and not is_wall_slope_ref(r.ref)
-                    and not is_stack_apron_ref(r.ref)),
+                    if r.source == "zone" and not is_stack_apron_ref(r.ref)),
                    key=lambda i: faces[i][0].area)
 
     def _thawed(poly) -> bool:

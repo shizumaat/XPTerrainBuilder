@@ -1221,7 +1221,6 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.planar.viaduct_road",
     "auto_patch_v2.planar.wall_bodies",
     "auto_patch_v2.planar.wall_corridor_ramps",
-    "auto_patch_v2.planar.wall_slope",
     "auto_patch_v2.planar.walled_cut",
     "auto_patch_v2.planar.walled_cuts",
     "auto_patch_v2.planar.water_deck",

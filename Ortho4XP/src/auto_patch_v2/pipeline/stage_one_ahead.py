@@ -71,9 +71,7 @@ class FullView:
     vertices: dict
     #: the shifts of a pack's authored ground (``PlanarMap.authored_shift``)
     authored_shift: "_t.Mapping[int, float] | None" = None
-    #: of its authored ground: the walls that hold ground, and the contacts
-    #: its shifts corrected (``pipeline/prefix``, both)
-    retaining: tuple = ()
+    #: of its authored ground: the contacts its shifts corrected (``pipeline/prefix``)
     corrected: tuple = ()
 
     @property
@@ -88,7 +86,7 @@ def full_view(pm) -> FullView:
     return FullView(tuple(getattr(pm, "decks", ()) or ()), anchors,
                     {a.v: pm.vertices[a.v] for a in anchors},
                     getattr(pm, "authored_shift", None),
-                    getattr(ground, "retaining", ()), getattr(ground, "corrected", ()))
+                    getattr(ground, "corrected", ()))
 
 
 def start(cl, derive, pm_channels, out: _t.Callable[[str], None]) -> "Ahead | None":
@@ -221,10 +219,6 @@ class _LazyFull:
         return self
 
     @property
-    def retaining(self) -> tuple:
-        return self._wait("decks")["retaining"]
-
-    @property
     def corrected(self) -> tuple:
         return self._wait("anchors")["corrected"]
 
@@ -266,7 +260,7 @@ class Ahead:
         #: ``"hit"``, ``"miss"`` or ``"no answer"`` once called
         self.outcome = ""
         #: :func:`start_early`'s hand-over folder, and the decks handed
-        self.folder, self._decks, self._retaining = folder, None, ()
+        self.folder, self._decks = folder, None
         #: the DEM tiles the worker's payload carried (:meth:`hand_decks`
         #: hands the rest, #2321)
         self._dem_tiles = _dem.composed_keys(derive.airport.dem)
@@ -281,15 +275,15 @@ class Ahead:
             pickle.dump(obj, f, protocol=5)
         os.replace(tmp, os.path.join(self.folder, _hand_name(name)))
 
-    def hand_decks(self, decks, retaining=()) -> None:
-        """The full map's decks and the walls of its authored ground, final
+    def hand_decks(self, decks) -> None:
+        """The full map's decks, final
         (``model.stage_one.full_decks``), and the pack readings made so
         far — once; a no-op for :func:`start`'s."""
         if self.folder is None or self._decks is not None or self.pending is None:
             return
-        self._decks, self._retaining = tuple(decks), tuple(retaining)
+        self._decks = tuple(decks)
         try:
-            self._hand("decks", {"decks": self._decks, "retaining": self._retaining,
+            self._hand("decks", {"decks": self._decks,
                                  "tiles": _dem.hand_over(
                                      self.derive.airport.dem, self.folder,
                                      _hand_name("tile_"), self._dem_tiles),
@@ -304,8 +298,8 @@ class Ahead:
         if self.folder is None or self.pending is None:
             return
         view = full_view(pm_channels)
-        self.hand_decks(view.decks, view.retaining)
-        view = _dc.replace(view, decks=self._decks, retaining=self._retaining)
+        self.hand_decks(view.decks)
+        view = _dc.replace(view, decks=self._decks)
         try:
             self._hand("anchors", {"deck_anchors": view.deck_anchors,
                                    "vertices": view.vertices,
@@ -321,8 +315,8 @@ class Ahead:
         it.  The worker started without that verdict, and the planar stage
         reads it only through ``law.inset_class.ground_class``, so a verdict
         naming another ground class, or any other field changed, refuses the
-        worker's answer.  The walls of the full map's authored ground and the
-        contacts it corrected are handed (:class:`FullView`), and no planar
+        worker's answer.  The contacts the full map's
+        authored ground corrected are handed (:class:`FullView`), and no planar
         stage reads them.  A threshold that ground moved refuses."""
         from ..law.inset_class import ground_class
         a, law = self.derive.airport, self.derive.law
@@ -330,7 +324,7 @@ class Ahead:
             return
         g, now = a.authored_ground, airport.authored_ground
         changed = [f.name for f in _dc.fields(airport)
-                   if f.name not in ("flat_site", "retaining_walls", "authored_ground")
+                   if f.name not in ("flat_site", "authored_ground")
                    and getattr(a, f.name) is not getattr(airport, f.name)]
         if g is not now and (None in (g, now) or any(
                 getattr(g, f.name) is not getattr(now, f.name) for f in _dc.fields(now)

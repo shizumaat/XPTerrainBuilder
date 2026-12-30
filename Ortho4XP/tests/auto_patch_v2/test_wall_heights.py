@@ -8,10 +8,10 @@ import shapely
 from test_wall_bodies import HIGH, LAW, LOW, STRAIGHT, Dem, case, lot, offset, solid
 
 from auto_patch_v2.constraints import wall_heights as wh
-from auto_patch_v2.model.constraints import Band, Pin
+from auto_patch_v2.model.constraints import Band, Linear, Pin
 
 
-def planar(walls, faces):
+def planar(walls, faces, dem_z=HIGH):
     """The map of ``faces``, as far as the rows read one."""
     ids, out = {}, {}
 
@@ -26,7 +26,8 @@ def planar(walls, faces):
             for v in r:
                 on[v].add(n)
     return types.SimpleNamespace(
-        vertices={v: types.SimpleNamespace(xy=p, incident_faces=on[v]) for p, v in ids.items()},
+        vertices={v: types.SimpleNamespace(xy=p, incident_faces=on[v], dem_z=dem_z)
+                  for p, v in ids.items()},
         faces=out, ring_vertices=lambda r: r, walls=walls, authored_shift=None)
 
 
@@ -100,3 +101,42 @@ def test_pavement_past_a_walls_end_keeps_its_height_there():
     pm = planar(walls, faces)
     kept = [pm.vertices[v].xy for v in wh.kept_at_ends(pm, LAW)]
     assert kept and all(0.0 < x < 4.0 and abs(y) < 0.1 for x, y in kept)
+
+
+def ends_of(walls):
+    return sorted(round(float(x), 1) for x in walls.front[walls.ends][:, 0])
+
+
+def test_a_walls_corner_into_another_is_no_end():
+    """KPHX: where two walls meet, the ground behind them sloped down to the yard."""
+    line = [(-30, 0), (0, 0), (0, 12), (30, 12)]
+    tris = [t for a, b in zip(line, line[1:], strict=False) for t in solid([a, b], 0.2, HIGH + 1.0)]
+    walls, _f, _r = case(line, tris)
+    assert ends_of(walls) == pytest.approx([-30.0, 30.0], abs=0.6)
+
+
+@pytest.mark.parametrize("role", ["service_road", "groundside_pavement"])
+def test_the_road_behind_a_wall_carries_its_level_to_it(role):
+    """KPHX 33.436148,-111.999673: the street lay at 344.5, the ground at the wall 0.6 m under
+    it; the strip between them follows the street."""
+    walls, faces, _r = case(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0), [
+        lot(STRAIGHT, 6.0, role=role),
+        *(("graded_strip", f"zone{x}", shapely.box(x, 0, x + 6, 6)) for x in range(-30, 30, 6))])
+    pm = planar(walls, faces, HIGH + 0.4)
+    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(
+        dem=Dem(shapely.box(-30, -40, 30, 0)), authored_ground=None))
+    tied = {r.follows[0] if isinstance(r.follows, tuple) else r.follows: r for r in got
+            if isinstance(r, Linear)}
+    at = [v for v, x in pm.vertices.items() if abs(x.xy[0]) < 15.0 and 0.1 < x.xy[1] < 0.3]
+    assert len(at) > 3 and all(v in tied for v in at)
+    assert not {r.v for r in got if isinstance(r, Pin)} & set(at)
+
+
+def test_open_ground_at_an_end_the_street_comes_to_keeps_its_height():
+    """4B: the slope is past the end there, not before it."""
+    street = ("service_road", "lot", shapely.box(-30, 0, 30, 3).union(shapely.box(27, 0, 36, 40)))
+    for by, slopes in ((street, True), (("graded_strip", "zone", street[2]), False)):
+        walls, faces, _r = case(STRAIGHT, solid(STRAIGHT, 0.2, HIGH + 1.0), [by])
+        pm = planar(walls, faces, HIGH)
+        his = wh._Behind(pm, walls, LAW, lambda _xy: None)
+        assert his.at_ends(walls.low).any() == slopes

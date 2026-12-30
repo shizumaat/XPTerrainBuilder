@@ -1022,7 +1022,6 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.planar.unit_levels_read",
         "auto_patch_v2.planar.viaduct_road",
         "auto_patch_v2.planar.wall_corridor_ramps",
-        "auto_patch_v2.planar.wall_slope",
         "auto_patch_v2.planar.weld",
         "auto_patch_v2.planar.whole_tunnel",
         "auto_patch_v2.planar.wing_cut",
@@ -1984,6 +1983,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.constraints.transverse",
         "auto_patch_v2.constraints.unrouted_pavement",
         "auto_patch_v2.constraints.viaduct_floor",
+        "auto_patch_v2.constraints.wall_heights",
         "auto_patch_v2.constraints.wall_zone",
         "auto_patch_v2.constraints.walled_plate",
         "auto_patch_v2.constraints.water",
@@ -2233,12 +2233,12 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         constraints.channel constraints.geometry constraints.precedence model.airport
     """),
     "object_floor": _mods(_GENERATOR_CORE + """
-        constraints.object_floor geom.containment geom.lowest_face model.airport model.islands
+        airport airport.dem geom.trend constraints.object_floor geom.containment geom.lowest_face model.airport model.islands
         model.map_memo
         model.platform
     """),
     "wall_heights": _mods(_GENERATOR_CORE + """
-        constraints.wall_heights model.airport
+        airport airport.dem geom.trend constraints.wall_heights model.airport
     """),
     "wing_cut": _mods(_GENERATOR_CORE + """
         constraints.wing_cut constraints.edge_floor constraints.geometry geom.exact geom.containment
@@ -2475,7 +2475,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
         geom.deck_ground constraints.deck_runout
     constraints.deck_runout constraints.agp_level model.level_pads model.agp_group
         geom.exact
-        constraints.wall_zone model.wall_reach constraints.airside_top constraints.edge_floor
+        airport.dem constraints.wall_heights constraints.wall_zone model.wall_reach constraints.airside_top constraints.edge_floor
         constraints.apron constraints.apron_shelf constraints.cut_kerb constraints.cluster_pad
         constraints.geometry constraints.pad_relief
         constraints.pad_warning constraints.pads constraints.platform
@@ -2496,7 +2496,7 @@ _GENERATOR_CLOSURES: dict[str, tuple[str, ...]] = {
     "road_ramp": _mods(_GENERATOR_CORE + """
     constraints.deck_runout geom.deck_ground constraints.agp_level model.level_pads model.agp_group
         geom.exact
-        constraints.wall_zone model.wall_reach constraints.airside_top constraints.edge_floor
+        airport.dem constraints.wall_heights constraints.wall_zone model.wall_reach constraints.airside_top constraints.edge_floor
         constraints.apron constraints.apron_shelf constraints.cut_kerb constraints.cluster_pad
         constraints.geometry constraints.pad_relief constraints.pad_warning
         constraints.pads constraints.platform constraints.precedence
@@ -2874,7 +2874,7 @@ CODE_MODULES["constraints.assembly"] = _mods("""
     classify.reachability
     constraints.door_pad
     geom.slope_pad
-    constraints.wall_zone
+    airport.dem constraints.wall_heights constraints.wall_zone
     geom.foot_planes constraints.face_index
     model.stage_one
     airport.pavement_end_plate
@@ -3208,7 +3208,7 @@ CODE_MODULES["solve"] = _mods("""
     planar.structure_underpass planar.structures planar.entrance_skirt planar.terrain_edge
     planar.mouth_behind planar.mouth_opening
     planar.unframed_ramp planar.viaduct_road
-    planar.wall_corridor_ramps planar.wall_slope planar.weld planar.zones solve.api
+    planar.wall_corridor_ramps planar.weld planar.zones solve.api
     solve.assembly_memo
     geom.memo_scope
     solve.design solve.design_assemble solve.design_edge solve.design_ground
@@ -3224,7 +3224,7 @@ CODE_MODULES["solve"] = _mods("""
     geom.slope_pad
     planar.fill_road planar.fill_riser
     model.road_yield planar.road_shadow
-    constraints.wall_zone
+    airport.dem constraints.wall_heights constraints.wall_zone
     geom.foot_planes constraints.face_index planar.group_up
     airport.pavement_end_plate
     airport.walled_plate law.walled_plate_schema model.stage_one model.walled_plate
@@ -3472,7 +3472,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     planar.structure_underpass planar.structures planar.entrance_skirt planar.terrain_edge
     planar.mouth_behind planar.mouth_opening pipeline.neck_release
     planar.unframed_ramp planar.viaduct_road
-    planar.wall_corridor_ramps planar.wall_slope planar.weld planar.zones solve.api
+    planar.wall_corridor_ramps planar.weld planar.zones solve.api
     solve.assembly_memo
     geom.memo_scope
     solve.design solve.design_assemble solve.design_edge solve.design_ground
@@ -3488,7 +3488,7 @@ CODE_MODULES["late_cut"] = CODE_MODULES["late_solve"] = _mods("""
     geom.slope_pad
     planar.fill_road planar.fill_riser
     model.road_yield planar.road_shadow
-    constraints.wall_zone
+    airport.dem constraints.wall_heights constraints.wall_zone
     geom.foot_planes constraints.face_index planar.group_up
     airport.pavement_end_plate
     airport.walled_plate constraints.walled_plate constraints.terrain_shaped law.walled_plate_schema
@@ -3696,7 +3696,7 @@ CODE_MODULES["emit"] = _mods("""
     airport.riser_wall
     model.road_yield pipeline.band_road_wall pipeline.wing_wall_joints
     constraints.wing_cut model.wing_cut
-    constraints.wall_zone
+    airport.dem constraints.wall_heights constraints.wall_zone
     geom.foot_planes constraints.face_index
     airport.pavement_end_plate
     airport.walled_plate law.walled_plate_schema model.walled_plate
@@ -3759,10 +3759,10 @@ CODE_MODULES["verify"] = _mods("""
     airport.hung_wall_seat airport.wall_top
     constraints.airside_top
     constraints.apron_shelf constraints.cut_kerb constraints.road_ramp
-    constraints.wall_zone geom.ramp_grade
+    airport.dem constraints.wall_heights constraints.wall_zone geom.ramp_grade
     geom.agp_plate
     constraints.apron_shelf constraints.cut_kerb constraints.road_ramp
-    constraints.wall_zone geom.ramp_grade
+    airport.dem constraints.wall_heights constraints.wall_zone geom.ramp_grade
     constraints.deck_runout constraints.agp_level model.level_pads law.agp_schema model.agp_group
     geom.deck_ground model.deck_stack
     airport.split_level airport.split_level_wings
@@ -3944,7 +3944,7 @@ _GENERATOR_CLOSURES["kerb_frontage"] = _mods(_GENERATOR_CORE + """
     constraints.roads constraints.route_work
     constraints.routes constraints.stretches constraints.strips
     airport airport.frame_entry airport.pool airport.pool_memory airport.pool_slots model.pulse
-    constraints.taxi constraints.taxi_route_yield constraints.wall_zone geom.base_slab
+    constraints.taxi constraints.taxi_route_yield airport.dem constraints.wall_heights constraints.wall_zone geom.base_slab
     geom.cluster_outline geom.containment geom.deck_ground geom.deg_metres geom.exact
     geom.pad_base_slope geom.pad_evidence geom.place_matrix geom.plate_bands geom.ramp_grade
     geom.route_over_pad geom.slope_pad geom.sunk_cluster geom.triangulate geom.union_find

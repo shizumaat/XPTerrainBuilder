@@ -285,7 +285,7 @@ def _tunnel_regions(pm, gen: _t.AbstractSet[str]):
 def _behind_walls(pm, decks, banks) -> set[int]:
     """Of ``banks`` -- per vertex on a cut's bank ``(vertex, path, frame, its
     station, the edge of the floor)`` -- those a WALL stands before: the
-    author's or a model's (``constraints/wall_zone.retaining_lines``) between the
+    author's or a model's (``PlanarMap.walls``) between the
     floor and the vertex.  Under a deck with structure below, the ground stands
     at each side's own level up to its walls (owner 2026-12-23T20:53Z: "if the
     bridge has a wall or structure below it, we have to see and grade to that");
@@ -294,14 +294,10 @@ def _behind_walls(pm, decks, banks) -> set[int]:
     from shapely.geometry import LineString
 
     from ..geom.exact import dist as _dist
-    from .wall_zone import retaining_lines
     stated = {d.object_id for d in decks if d.stated}
-    his = getattr(pm, "authored_ground", None)
-    walls = [w.line for w in (his.of("wall") if his is not None else ())] + [
-        w.poly for w in retaining_lines((getattr(pm, "road_terrace", None) or {}).get("wall", {}))]
-    if not stated or not walls:
+    if not stated or getattr(pm, "walls", None) is None:
         return set()
-    tree, out = STRtree(walls), set()
+    tree, out = STRtree([w.poly for w in pm.walls.footprints()]), set()
     for v, p, frame, s, edge in banks:
         if any(oid in stated for _a, _b, oid in p.stretches):
             (x, y), (ux, uy) = frame.at(s)

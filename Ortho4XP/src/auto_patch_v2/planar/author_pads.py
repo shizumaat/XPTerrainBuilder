@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import itertools
-import typing as _t
 
 import numpy as np
 import shapely
@@ -27,22 +26,18 @@ from shapely.ops import substring, unary_union
 
 from ..airport.authored_ground import road_onward
 from ..airport.deck_signature import is_bridge_way
-from ..airport.dem import by_walls
 from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
 from ..airport.underside_grid import ON_LEVEL_M
-from ..airport.wall_sides import SideGround, sides_on_ground
 from ..classify.rules import load_rules
 from ..classify.sources import taxi_routes
 from ..geom.authored_ground import NEAR_M, SQUARE, Shape, outward
 from ..geom.carve_profile import merged
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
 from ..geom.rotated_rect import rectangle_axes
-from ..geom.union_find import find_root
 from ..geom.valid_area import valid_area
 from ..law import Law
 from ..law.tables import groundside_ramp_max, is_rigid_role, role_side, storey_m
 from ..model.planar import ROAD_ROLES
-from ..model.wall_reach import wall_reach_m
 from .object_floor_cells import aircraft_pavement, lies_over
 from .reach_after_pads import cut_off_at_decks
 
@@ -52,67 +47,6 @@ __all__ = ["at_objects"]
 _SAME_M = 0.1
 #: our pavement drawn on under the end of a bridge reaches no further than this (m)
 _LAP_M = 15.0
-
-
-def _on_one_level(plans: list, z: _t.Sequence[float], level: float) -> list[list[int]]:
-    """The groups of ``plans``, by number, that lie one against the other within ``level``
-    in height: one ground, in however many pieces our reading drew it."""
-    parent, geoms = list(range(len(plans))), np.array(plans, object)
-    for i, j in shapely.STRtree(geoms).query(geoms, "dwithin", distance=NEAR_M).T.tolist():
-        if abs(z[i] - z[j]) <= level:
-            parent[find_root(parent, i)] = find_root(parent, j)
-    out: dict[int, list[int]] = {}
-    for i in range(len(plans)):
-        out.setdefault(find_root(parent, i), []).append(i)
-    return list(out.values())
-
-
-def _sides(g, level: float) -> list[SideGround]:
-    """The ground of ``g`` as walls read it: his piece by piece, ours a level at a time
-    (:func:`_on_one_level`).  Where two of our pads meet inside a wall, each alone is the
-    ground of the side it is drawn on, and the wall seems to stand on level ground
-    (MEASURED KPHX 33.436200,-112.000876: road level on both sides of nine walls,
-    drawn 1.5 to 9 m on behind them, a pit along the apron)."""
-    his, ours = ([s for s in g.ground() if (s.n in g.added) == own] for own in (False, True))
-    plans, z = [s.polygon for s in ours], [float(np.mean(s.z)) for s in ours]
-
-    def at(k: list[int]):
-        tree = shapely.STRtree([plans[i] for i in k])
-        return lambda xy: np.array([ours[k[i]].at(p[None])[0] for p, i in zip(
-            np.atleast_2d(xy), tree.nearest(shapely.points(np.atleast_2d(xy))), strict=True)])
-    return [SideGround("author", s.polygon, s.at) for s in his] + [
-        SideGround("author", unary_union([plans[i] for i in k]), at(k), True)
-        for k in _on_one_level(plans, z, level)]
-
-
-def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
-    """The stretches of ``g``'s walls that hold ground (``Ground.retaining``).
-    Each is counted by its case, and the ones nothing beside them decides are
-    listed by place."""
-    own = unary_union([s.polygon for s in g.ground()])
-    lane = float(law.tables.emit.road_profile.lane_width_m)
-    rails = road_ways(airport.osm_ways, load_rules().osm_roads.railways)
-    at = shapely.STRtree([p for w in g.stood for p in w.pieces])
-    roads = [(ln, ln.buffer(half, cap_style="flat").difference(own)) for ln, half in (
-        *low_roads(airport.osm_ways, law), *((ln, 0.5 * lane) for _w, ln in rails))
-        if len(at.query(ln, predicate="dwithin", distance=max(
-            wall_reach_m(w.height_m) for w in g.stood)))]
-    ground = _sides(g, level) + [
-        SideGround("airside", p) for p in aircraft_pavement(airport, cells, law, own)[0]] + [
-        SideGround("road", p, line=ln) for ln, p in roads if p.area > 0.0]
-    dem = by_walls(airport).dem
-    walls, rows = sides_on_ground(g.stood, ground, dem, level)
-    to_ll = airport.frame.transformers()[1]
-    total: dict[str, float] = {}
-    for case, m, xy, top, hi, lo in rows:
-        total[case] = total.get(case, 0.0) + m
-        if case in ("undecided", "crossed"):
-            notes.append(f"authored_wall_{case}: {m:.1f} m at " + "{:.6f},{:.6f}".format(
-                *to_ll(*xy)) + f", its top at {top:.2f}, the ground beside it at {hi:.2f} and "
-                f"{lo:.2f}: no step there")
-    notes.append("authored_walls: " + ", ".join(
-        f"{case} {m:.0f} m" for case, m in sorted(total.items())))
-    return walls
 
 
 def _banks_flat(g, airport, law: Law, level: float, notes: list[str]):
@@ -246,7 +180,6 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     if g.stood:
         g = _banks_flat(g, airport, law, level, notes)
-        g = _dc.replace(g, retaining=_at_walls(g, airport, cells, law, level, notes))
     thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     # (the ends of a road's bridge no aircraft reaches: laid last, once all else is as it

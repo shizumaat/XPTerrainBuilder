@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace as NS
 
-import numpy as np
 import pytest
 from shapely.geometry import box
 from tests.auto_patch_v2.test_sunk_frame2120 import CFG, _airport, _retaining
@@ -62,9 +61,8 @@ def test_wa_a_low_strip_narrower_than_the_smear_stays_fill():
 
 def test_wb_a_way_mapped_into_a_piece_is_two_parts_ending_on_its_faces():
     """W-B: the way loses its run inside the piece (one helper for the cut
-    lines and the mapped ways), and a station on the piece's face reads the
-    ground a smear out on that face's side"""
-    from auto_patch_v2.airport.wall_sides import smear_sampler, split_at_walls, wall_sides
+    lines and the mapped ways)"""
+    from auto_patch_v2.airport.wall_sides import split_at_walls, wall_sides
     ap = _airport(-19.81, 20.0, 10.0)
     (c,) = _retaining(ap)
     (w,) = wall_sides(ap, CFG, [c])
@@ -75,21 +73,6 @@ def test_wb_a_way_mapped_into_a_piece_is_two_parts_ending_on_its_faces():
     assert parts[0][-1][1] == pytest.approx(y0, abs=0.01)
     assert parts[1][0][1] == pytest.approx(y1, abs=0.01)
     assert split_at_walls([(x0 - 50.0, y0 - 30.0), (x1 + 50.0, y0 - 30.0)], [w.poly]) is None
-    # a station ON the low face reads the low ground smear out, never the bank
-    ap.dem = _StepDem(y0 + 0.5, 300.0, 290.0)                     # the bank right at the face
-    sample = smear_sampler(ap.dem.z_many, [w])
-    lo = w.lower_face.interpolate(0.5 * w.lower_face.length)
-    up = w.upper_face.interpolate(0.5 * w.upper_face.length)
-    assert float(sample([lo.x], [lo.y])[0]) == pytest.approx(290.0)
-    assert float(sample([up.x], [up.y])[0]) == pytest.approx(300.0)
-    # a coarse grid that draws half the step: near the wall the survey is read,
-    # and one the map's half-metre grid put just inside the face as one on it
-    half = smear_sampler(lambda x, y: np.full(len(x), 295.0), [w], ap.dem.z_many)
-    for p, z in ((lo, 290.0), (up, 300.0)):
-        assert float(half([p.x], [p.y + 0.3 * (0.5 * (y0 + y1) > p.y or -1)])[0]) == \
-            pytest.approx(z)
-    assert float(half([lo.x], [y1 + 200.0])[0]) == pytest.approx(295.0)
-
 
 def test_wb_the_cut_lines_keep_their_split():
     import dataclasses as dc

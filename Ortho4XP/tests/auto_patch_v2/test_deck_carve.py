@@ -10,8 +10,10 @@ import types
 
 import numpy as np
 import pytest
+import shapely
 from auto_patch_v2.geom.authored_ground import Ground, Shape
 from auto_patch_v2.geom.carve_profile import PathFrame, floor_profile, lateral, ramp_lengths
+from auto_patch_v2.planar.wall_bodies import Footprint
 from shapely.geometry import LineString
 
 CAP, RATE = 0.10, 0.01 / 3.0
@@ -346,10 +348,9 @@ def test_a_bore_past_the_ramp_keeps_the_floor_not_its_corridors_level():
 
 @pytest.mark.parametrize("below, wall, banked", [
     (False, None, True),            # a deck alone, ours or the pack's: the bank
-    (False, "his", True),           # ... whatever stands beside it
+    (False, True, True),            # ... whatever stands beside it
     (True, None, True),             # structure below, no wall on this side: the bank
-    (True, "his", False),           # his wing wall: no bank behind it
-    (True, "model", False),         # a wall model of the pack's: the same
+    (True, True, False),            # a wing wall: no bank behind it
 ])
 def test_a_bank_never_runs_on_behind_a_wall_at_a_bridge_with_structure_below(below, wall, banked):
     """Owner 2026-12-23T20:53Z: "if the bridge has a wall or structure below it, we
@@ -362,12 +363,9 @@ def test_a_bank_never_runs_on_behind_a_wall_at_a_bridge_with_structure_below(bel
     pm.faces[0] = types.SimpleNamespace(ref="open", role="graded_strip")
     deck = dataclasses.replace(_deck(), floor_min_m=0.0 if below else 6.0, foot_y=-6.0)
     assert deck.stated is below
-    if wall == "his":
-        line = Shape("wall", 0, 0, ((20.0, 6.0), (60.0, 6.0)))
-        pm.authored_ground = Ground("", "", "", (line,), {})
-    elif wall == "model":
-        pm.road_terrace = {"wall": {0: {"retains": True, "height_m": 6.0, "line": [
-            (20.0, 5.8), (60.0, 5.8), (60.0, 6.2), (20.0, 6.2)]}}}
+    if wall:
+        body = shapely.box(20.0, 5.8, 60.0, 6.2)
+        pm.walls = types.SimpleNamespace(footprints=lambda: [Footprint(body, body)])
     got = carve_levels(pm, [deck], {"o4gen_t": _Top()}, air, {v: 173.0 for v in air}, {},
                        Law.load())[0]
     at = {vx.xy: v for v, vx in pm.vertices.items()}

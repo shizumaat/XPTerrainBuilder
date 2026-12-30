@@ -7,16 +7,20 @@ Low ground is its own floor to the wall's front face.  Behind the back face, by 
 * 2A: pavement, a road or the author's ground behind a wall carries its own height to it, and
   comes down to the wall's top where it is higher: the top is a ceiling there, half a metre
   (``shell_rim_ground_m``) over it where there is ground of a height of its own.
-* 1B: open ground there is at the survey read past its smear, twice the wall's height back,
-  and never over the top; from there it goes on to the survey.
+* 1B: open ground there is level with the pavement, road or author's ground behind it, as far
+  as the survey is smeared, and with none at the survey read past its smear, twice the wall's
+  height back; never over the top; from there it goes on to the survey.
 * 3B: ground between two walls close together is a shelf at the front one's top, where the
   author drew none there; else it is his.
 * 4B: before a wall's end open ground slopes down to the low side, twice as long as it drops.
-  Where pavement or a road comes to the end it keeps its height (:func:`kept_at_ends`), and
+  Where pavement, a road or his ground comes to the end it keeps its height
+  (:func:`kept_at_ends`, :func:`_to_end`), and
   the low ground climbs to it past the end.
 
 Aircraft pavement takes no height from a wall."""
 from __future__ import annotations
+
+import typing as _t
 
 import numpy as np
 import shapely
@@ -25,11 +29,11 @@ from scipy.spatial import cKDTree
 from ..airport.dem import by_walls
 from ..law.tables import pavement_roles, road_family_roles, role_side
 from ..model.airport import Airport
-from ..model.constraints import Band, Pin, Row, Source
+from ..model.constraints import Band, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
 from ..model.structures import AUTHORED_LEVEL, OBJECT_FLOOR_REF, WALL_BODY_REF, WALL_GROUND_REF
 
-__all__ = ["kept_at_ends", "wall_rows"]
+__all__ = ["edges_of", "kept_at_ends", "wall_rows"]
 
 GEN = "wall_heights"
 #: how far past a wall's end the low ground still leaves a point to the pavement beside it
@@ -38,6 +42,8 @@ _PAST_END_M = 3.2
 _AT_M = 0.2
 #: how far behind a wall another one still makes a shelf of the ground between
 _SHELF_M = 9.0
+#: ground this much over the low side is the high side's
+_STEP_M = 0.7
 #: what a shelf may be of
 _SHELF_ROLES = frozenset({"groundside_pavement", "graded_strip", "retaining_wall"})
 
@@ -115,15 +121,19 @@ def _shelves(walls) -> tuple[np.ndarray, np.ndarray]:
     return wide, which
 
 
-def _his_level(ground, shift, xy) -> float | None:
-    """The height of the author's own ground at ``xy`` (``None``: he drew none)."""
-    got = [] if ground is None else [
-        float(s.at(np.array([xy]))[0]) + shift.get(s.structure, 0.0) for s in ground.ground()
-        if s.polygon.dwithin(shapely.Point(xy), 1e-3)]
-    return min(got, default=None)
+def _his_levels(ground, shift) -> _t.Callable[[_t.Any], float | None]:
+    """The height of the author's own ground at a point (``None``: he drew none)."""
+    shapes = [] if ground is None else list(ground.ground())
+    tree = shapely.STRtree([s.polygon for s in shapes])
+
+    def at(xy) -> float | None:
+        on = tree.query(shapely.Point(xy), predicate="dwithin", distance=1e-3)
+        return min((float(shapes[i].at(np.array([xy]))[0]) + shift.get(shapes[i].structure, 0.0)
+                    for i in on), default=None)
+    return at
 
 
-def _shelf_levels(planar: PlanarMap, walls, moved, ground) -> dict[int, float]:
+def _shelf_levels(planar: PlanarMap, walls, moved, his_level) -> dict[int, float]:
     """The heights of the points of a shelf between two walls (3B)."""
     wide, which = _shelves(walls)
     front = np.flatnonzero(np.isfinite(wide))
@@ -140,22 +150,99 @@ def _shelf_levels(planar: PlanarMap, walls, moved, ground) -> dict[int, float]:
         behind = off @ walls.toward[k]
         along = abs(off @ (-walls.toward[k][1], walls.toward[k][0]))
         if along <= 1.0 and -0.1 < behind < wide[k] + 0.1:
-            b, his = which[k], _his_level(ground, planar.authored_shift or {}, xy[i])
+            b, his = which[k], his_level(xy[i])
             out[ids[i]] = his if his is not None else float(
                 min(walls.top[k] + moved[k], walls.high[b] + moved[b]))
     return out
 
 
-def _to_end(walls, k: np.ndarray, drop: np.ndarray) -> np.ndarray:
+def _open(face) -> bool:
+    return face.role in ("retaining_wall", "graded_strip") or face.ref.startswith(WALL_GROUND_REF)
+
+
+def _to_end(walls, k: np.ndarray, drop: np.ndarray, kept: np.ndarray) -> np.ndarray:
     """Of the slope down to a wall's end (4B) the share that is left at the stations ``k``:
-    1 where the ground stands whole, 0 at the end."""
+    1 where the ground stands whole, 0 at the end; none at the ends ``kept``."""
     out = np.ones(len(k))
+    stops = np.flatnonzero(walls.ends & ~kept)
     for w in np.unique(walls.wall[k]):
-        mine, ends = walls.wall[k] == w, np.flatnonzero(walls.ends & (walls.wall == w))
+        mine, ends = walls.wall[k] == w, stops[walls.wall[stops] == w]
         if len(ends):
             far = cKDTree(walls.front[ends]).query(walls.front[k[mine]])[0]
             out[mine] = np.clip(far / np.maximum(2.0 * drop[mine], 0.6), 0.0, 1.0)
     return out
+
+
+def edges_of(planar: PlanarMap, xy: _t.Mapping[int, tuple], use: _t.Callable):
+    """``(their end vertices, a tree of them)`` of the edges in ``xy`` of the faces
+    ``use`` takes, as :func:`_carry` reads them."""
+    ends = sorted({(min(p), max(p)) for f in planar.faces.values() if use(f)
+                   for vs in (planar.ring_vertices(r) for r in (f.ring, *f.holes))
+                   for p in zip(vs, (*vs[1:], vs[0]), strict=True)
+                   if p[0] in xy and p[1] in xy and p[0] != p[1]})
+    return ends, shapely.STRtree(shapely.linestrings(
+        np.array([[xy[a], xy[b]] for a, b in ends], float).reshape(-1, 2, 2)))
+
+
+def _carry(v: int, xy: tuple[float, float], walls, ends: _t.Sequence[tuple], edges,
+            reach: float, source) -> Linear | None:
+    """THE GROUND BESIDE A WALL GOES ON TO ITS FACE (owner 2026-12-23: "airside
+    meets them at the top, then terrain is cut to their bottom"; the ground flush
+    at each level): ``z_v`` is the level of the nearest ground on ``v``'s side of
+    the ``walls`` (their footprints' tree) -- the point of ``edges`` (a tree of
+    ground's edges, their vertices in ``ends``) nearest to ``v`` that a straight
+    line reaches without crossing a wall.  A row on that ground's own vertices,
+    so it moves with them; ``None`` with none within ``reach``."""
+    p = shapely.points(xy)
+    near = edges.query(p, predicate="dwithin", distance=reach)
+    lines = edges.geometries[near]
+    for i in shapely.distance(lines, p).argsort(kind="stable"):
+        to = shapely.shortest_line(p, lines[i])
+        if v in ends[near[i]] or len(walls.query(to, predicate="crosses")):
+            continue
+        a, b = ends[near[i]]
+        t = float(shapely.line_locate_point(lines[i], shapely.get_point(to, 1), normalized=True))
+        return Linear(((v, 1.0), *((u, c) for u, c in ((a, t - 1.0), (b, -t)) if c)), 0.0, 0.0,
+                      source, follows=v)
+    return None
+
+
+class _Behind:
+    """The pavement, the roads and the author's ground that have a height of their own."""
+
+    def __init__(self, planar: PlanarMap, walls, law, his_level):
+        self.walls, self.xy = walls, {v: q.xy for v, q in planar.vertices.items()}
+        paved = {*pavement_roles(law), *road_family_roles(law)}
+        self.ends, self.edges = edges_of(planar, self.xy, lambda f: not _open(f) and (
+            f.role in paved or _is_floor(f)))
+        self.across = shapely.STRtree([w.core for w in walls.footprints()])
+        self.z = {}
+        for v in {v for e in self.ends for v in e}:
+            his = his_level(self.xy[v]) if any(map(_is_floor, _faces(planar, v))) else None
+            z = planar.vertices[v].dem_z if his is None else his
+            self.z[v] = np.nan if z is None else z
+
+    def row(self, v: int, reach: float, src) -> tuple[Linear | None, float]:
+        """The row of the point ``v`` to what of it it sees that near without looking through
+        a wall, and about how high that is."""
+        got = _carry(v, self.xy[v], self.across, self.ends, self.edges, reach, src)
+        return got, np.nan if got is None else sum(
+            -c * self.z[u] for u, c in got.terms if u != v)
+
+    def at_ends(self, low: np.ndarray) -> np.ndarray:
+        """The walls' ends it comes to on the high side (``low``: each station's low level)."""
+        w, out = self.walls, np.zeros(len(self.walls), bool)
+        k = np.flatnonzero(w.ends)
+        i, e = self.edges.query(shapely.points(w.back[k]), predicate="dwithin",
+                                distance=_PAST_END_M)
+        k = k[i]
+        near = shapely.get_coordinates(shapely.line_interpolate_point(
+            self.edges.geometries[e], shapely.line_locate_point(
+                self.edges.geometries[e], shapely.points(w.back[k] + w.toward[k]))))
+        z = np.array([[self.z[v] for v in self.ends[q]] for q in e]).reshape(-1, 2).min(1)
+        behind = np.einsum("ij,ij->i", near - w.back[k], w.toward[k])
+        out[k[(z > low[k] + _STEP_M) & (behind > -0.1)]] = True
+        return out
 
 
 def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
@@ -173,26 +260,32 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     moved = _shifts(planar, walls)
     xy = np.array([planar.vertices[v].xy for v in ids])
     k, _d, off = walls.nearest(xy)
+    his_level = _his_levels(airport.authored_ground, planar.authored_shift or {})
+    behind = _Behind(planar, walls, law, his_level)
     thick, high_side = walls.thick[k], off > 0.5 * walls.thick[k]
     top, low = walls.top[k] + moved[k], walls.low[k] + moved[k]
-    open_ = np.array([all(f.role in ("retaining_wall", "graded_strip")
-                          or f.ref.startswith(WALL_GROUND_REF) for f in _faces(planar, v))
-                      for v in ids])
+    open_ = np.array([all(map(_open, _faces(planar, v))) for v in ids])
     # 1B, 4B
     smear = walls.smear()[k]
     deep = walls.back[k] + smear[:, None] * walls.toward[k]
     survey = np.asarray(by_walls(airport).dem.z_many(*deep.T), float)
     back = np.clip((off - thick) / smear, 0.0, 1.0)
     level = np.minimum(top, survey)
-    level = low + (level - low) * _to_end(walls, k, level - low)
+    share = _to_end(walls, k, level - low, behind.at_ends(walls.low + moved))
+    level, whole = low + (level - low) * share, share > 0.99
     level = level * (1.0 - back) + survey * back
-    shelf = _shelf_levels(planar, walls, moved, airport.authored_ground)
+    shelf = _shelf_levels(planar, walls, moved, his_level)
     rows: list[Row] = [Pin(v, z, src) for v, z in shelf.items()]
     slack = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     for i, v in enumerate(ids):
         if v in shelf:
             continue
         if open_[i]:
+            if high_side[i] and whole[i]:
+                to, z = behind.row(v, smear[i], src)
+                if low[i] + _STEP_M < z < top[i] + slack:
+                    rows += [to, Band(v, None, float(top[i]) + slack, src)]
+                    continue
             z = level[i] if high_side[i] else low[i]
             if np.isfinite(z):
                 rows.append(Pin(v, float(z), src))

@@ -2640,7 +2640,9 @@ def with_road_ramp(pm: PlanarMap, law: Law, airport: Airport,
     # ... and a storey shell's kerbs (#2062 A2 (3)): the road on a kerb's
     # high side meets the wall, never the cut below it
     from .riser_wall import shell_kerbs
-    retaining = tuple(w.poly for w in walls if w.retains) + shell_kerbs(pm)
+    bodies = getattr(pm, "walls", None)
+    retaining = tuple(w.poly for w in walls if w.retains) + shell_kerbs(pm) + (
+        () if bodies is None else tuple(w.poly for w in bodies.footprints()))
     from .deck_ends import deck_end_seeds
     seed_stack: dict[int, str] = {}
     ends = deck_end_seeds(pm, law, airport, seed_stack)

@@ -35,6 +35,7 @@ from scipy.spatial import cKDTree
 from ..geom.authored_ground import on_triangles
 from ..geom.parts import areal_part
 from ..law.tables import storey_m
+from ..model.planar import ROAD_ROLES
 from ..model.structures import WALL_BODY_REF, WALL_GROUND_REF
 
 __all__ = ["AIRCRAFT", "CutReport", "Surface", "WallBodies", "WallCutError", "cut", "faults", "read",
@@ -127,6 +128,13 @@ class Surface(_t.NamedTuple):
 
 # ── the bodies ─────────────────────────────────────────────────────────
 
+class Footprint(_t.NamedTuple):
+    """A piece of the ground walls stand on, and what of it only a line across it meets."""
+
+    poly: _t.Any
+    core: _t.Any
+
+
 @_dc.dataclass(frozen=True)
 class WallBodies:
     """Every wall as stations along it (rows; metres in the airport's frame, heights as the
@@ -204,6 +212,11 @@ class WallBodies:
     def _tree(self) -> cKDTree:
         return cKDTree(np.r_[self.front, self.back])
 
+    def footprints(self) -> tuple["Footprint", ...]:
+        """The walls as pieces of ground nothing runs through."""
+        return tuple(Footprint(p, p.buffer(-min(0.5, p.area / (2.0 * p.length))))
+                     for p in _parts(self.plan))
+
     def nearest(self, xy) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(station, how far off, how far behind its front face)`` of points."""
         q = np.asarray(xy, float).reshape(-1, 2)
@@ -217,11 +230,17 @@ class WallBodies:
 
     @_ft.cached_property
     def ends(self) -> np.ndarray:
-        """The stations where a wall stops: none goes on within 1.5 m on one side."""
-        out = np.zeros(len(self), bool)
+        """The stations where a wall stops: none goes on within 1.5 m on one side, and it
+        turns no corner into another wall there (nobody walks round it, the ground neither)."""
+        n, out = len(self), np.zeros(len(self), bool)
         for k, near in enumerate(cKDTree(self.front).query_ball_point(self.front, 1.5)):
             along = (self.front[near] - self.front[k]) @ (-self.toward[k][1], self.toward[k][0])
             out[k] = not (along > 0.2).any() or not (along < -0.2).any()
+        k = np.flatnonzero(out)
+        for i, *near in zip(k, self._tree.query_ball_point(self.front[k], 1.5),
+                            self._tree.query_ball_point(self.back[k], 1.5), strict=True):
+            on = np.array([q for some in near for q in some]) % n
+            out[i] = not (np.abs(self.toward[on] @ self.toward[i]) < 0.7).any()
         return out
 
     def smear(self) -> np.ndarray:
@@ -1083,12 +1102,15 @@ def _shared(faces, sides: _Sides, near: _t.Iterable[int], body) -> list[tuple]:
     return out
 
 
-def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides) -> dict[int, int]:
+def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plain: int
+             ) -> dict[int, int]:
     """``{piece: the key of what it becomes}``: low ground that walls, ramps or high ground cut
-    off from the rest of its plan is the level around it where it is no wider than a wall
-    (KPHX 33.436031,-112.007249: the yard's floor ran on under a ramp and came out as a notch
-    4 m deep between ramp and wall).  ``got``: ``(key, polygon)``; ``beside``: the faces of the
-    map round them."""
+    off from the rest of its plan, and that no street and no floor of a model leads to, is the
+    level around it (KPHX 33.436031,-112.007249: the yard's floor ran on under a ramp and came
+    out as a notch 4 m deep between ramp and wall).  It never becomes aircraft pavement (KPHX
+    33.436319,-111.994389: an apron came to the author's pad there, a contact that moved the
+    whole complex 0.23 m): with nothing else beside it, ``plain`` ground (its key).  ``got``:
+    ``(key, polygon)``; ``beside``: the faces of the map round them."""
     every = [*((p, regions[k]) for k, p in got), *beside]
     sides = sides.on(every)
     plan = [sides.surfaces.get(r.ref.split("#")[0]) for _p, r in every]
@@ -1099,6 +1121,10 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides) -> d
             for a, b in zip(c[:-1], c[1:], strict=True):
                 edges[(a, b) if a < b else (b, a)].append(i)
     wall = [r.role == _WALL_ROLE for _p, r in every]
+    floor = [s is not None and not s.pad and not s.meets for s in plan]
+    ramp = [f and np.ptp(s.faces[..., 2]) >= SAME_LEVEL_M for f, s in zip(floor, plan, strict=True)]
+    slot = [s is not None and not f and p.buffer(-0.5 * THICK_M).is_empty
+            for (p, _r), s, f in zip(every, plan, floor, strict=True)]
     met: dict[tuple, float] = collections.defaultdict(float)
     joined: dict[tuple, float] = collections.defaultdict(float)
     for (a, b), on in edges.items():
@@ -1107,7 +1133,9 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides) -> d
         i, j = sorted(on)
         size = float(np.hypot(b[0] - a[0], b[1] - a[1]))
         met[i, j] += size
-        if wall[i] or wall[j] or plan[i] is None and plan[j] is None:
+        # (a slot along a ramp is not driven into from it)
+        if wall[i] or wall[j] or plan[i] is None and plan[j] is None \
+                or slot[i] and ramp[j] or slot[j] and ramp[i]:
             continue
         at = np.array([[(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]])
         if plan[i] is not None and plan[j] is not None:
@@ -1128,17 +1156,21 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides) -> d
     for c in np.unique([part[i] for i, s in enumerate(plan) if s is not None and not s.road
                         and area[part[i]] < most[s.ref] - 1e-6]):
         mine = set(np.flatnonzero(part == c).tolist())
-        if max(mine) >= len(got) or not _union([every[i][0] for i in mine]).buffer(
-                -0.5 * THICK_M).is_empty:
+        if max(mine) >= len(got) or any(
+                floor[i] or plan[i] is None and every[i][1].role in ROAD_ROLES for i in mine):
             continue
         round_: dict[int, float] = collections.defaultdict(float)
+        alone = -1 if all(slot[i] for i in mine) else None
         for (i, j), size in met.items():
             if (i in mine) != (j in mine):
                 k = j if i in mine else i
-                if k < len(got) and got[k][0] >= 0 and every[k][1].role not in _FIXED:
+                if every[k][1].role in _AIRCRAFT:
+                    alone = plain
+                elif k < len(got) and got[k][0] >= 0:
                     round_[got[k][0]] += size
-        to = max(round_, key=round_.get) if round_ else -1
-        out.update(dict.fromkeys(mine, to))
+        to = max(round_, key=round_.get) if round_ else alone
+        if to is not None:
+            out.update(dict.fromkeys(mine, to))
     return out
 
 
@@ -1216,6 +1248,8 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     for n, g in enumerate(grounds, first):
         new[n] = areal_part(g.difference(others))
         regions[n] = region_of(_OPEN_ROLE, f"{WALL_GROUND_REF}{n - first}", new[n])
+    plain = first + len(grounds)
+    regions[plain] = region_of(_OPEN_ROLE, f"{WALL_GROUND_REF}{len(grounds)}", None)
     rest = [f for i, f in enumerate(faces) if i not in new]
     ring = shapely.STRtree([p for p, _r in rest]).query(
         shapely.union_all(list(new.values())), predicate="dwithin", distance=1e-6)
@@ -1224,7 +1258,7 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     last = False
     for turn in range(ROUNDS):
         got = _noded(new, body, held, kept, last)
-        off = {} if last else _cut_off(got, regions, [rest[i] for i in ring], sides)
+        off = {} if last else _cut_off(got, regions, [rest[i] for i in ring], sides, plain)
         # (of two plans that would take each other's pieces one does: they swapped for ever)
         trade = {(got[n][0], k) for n, k in off.items()}
         off = {n: k for n, k in off.items() if (k, got[n][0]) not in trade or k < got[n][0]}

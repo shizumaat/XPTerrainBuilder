@@ -1065,6 +1065,16 @@ def test_a_strip_between_two_low_grounds_of_the_author_is_no_high_ground():
     assert stand(side, his, road, Slope(LOW, LOW + 3.0)) > 55.0
 
 
+def test_his_ground_a_little_under_a_level_survey_is_no_step():
+    """KPHX 33.434631,-111.993427: his strip 1.9 m under a survey that is level across it, no wall
+    in Google 3D.  3 m under it is a cut the survey does not know."""
+    side, his = solid([(-30, 0), (30, 0)], 0.5, HIGH), [level(YARD, LOW)]
+    apron = [(BACK, "apron")]
+    assert stand(side, his, apron, Slope(LOW + 1.9, LOW + 1.9)) == 0.0
+    assert stand(side, his, apron, Slope(LOW + 3.0, LOW + 3.0)) > 55.0
+    assert stand(side, his, apron, Slope(LOW, LOW + 1.9)) > 55.0
+
+
 def test_a_hump_of_the_survey_as_wide_as_a_track_is_no_high_ground():
     """The survey has the elevated track itself in it, 8 m wide and gone behind it (KPHX
     33.438207,-111.986224)."""

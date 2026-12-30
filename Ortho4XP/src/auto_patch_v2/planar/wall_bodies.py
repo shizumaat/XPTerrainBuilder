@@ -696,6 +696,10 @@ class _Levels:
         # survey does not rise to)
         m = there & ~up & (j < self.stated) & (starts > begins[i]) & (starts < begins[i] + REACH_M)
         ok &= ~surveyed[1] | (rise >= (high - low) / 2.0) | (np.bincount(i[m], minlength=n) == 0)
+        # (his low ground and our survey are each a metre off: less than two apart is no step where
+        # the survey has none, KPHX 33.434597,-111.997938)
+        ok &= wide | surveyed[0] | ~surveyed[1] | (rise >= RIM_M) | (
+            high - low >= 2.0 * SAME_LEVEL_M)
         seen, k = np.full(n, np.inf), np.flatnonzero(ok & (past > SMEAR_M))
         if len(k):
             seen[k] = np.max([self.survey(at[k], way[k], f * past[k])

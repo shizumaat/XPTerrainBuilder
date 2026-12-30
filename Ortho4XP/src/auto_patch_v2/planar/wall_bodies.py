@@ -780,8 +780,8 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
           ) -> tuple[float, float, float, bool] | None:
     """``(how thick, its top, the ground behind, is it a building's front)`` of the one solid that
     parts the two grounds at the face ``col``, of the columns ``near`` it: it stands on the low
-    ground, its faces no further apart than :data:`ONE_WALL_M` of open, its courses on one another,
-    and it holds at least half of the step (KPHX 33.436200,-112.000876: its top is under a deck).
+    ground, its faces no further apart than :data:`ONE_WALL_M` of open, or a wall's thickness where
+    they are as high as one another (KPHX 33.434710,-112.004731), its courses on one another, and it holds at least half of the step (KPHX 33.436200,-112.000876: its top is under a deck).
     Where another wall stands behind it and nobody drew the ground between, that is a shelf at its
     top (3B, 2026-12-29). None: that ground is low ground, or low ground runs on behind it, or all
     the high ground is under the solid itself and the low ground goes on past that."""
@@ -800,15 +800,19 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
     if len(tall) and 0.02 < tall[tall > -0.02].min(initial=np.inf) <= begins + 0.3:
         return None
 
+    def crown(a, b):
+        return c.top[near[front & (x >= a - 0.02) & (x <= b + 0.02)]].max()
+
     def closed(at):
         """Where the wall whose front stands ``at`` is closed, whatever faces are within it."""
-        top = c.top[near[front & (np.abs(x - at) <= 0.02)]].max()
+        top = crown(at, at)
         end = x[shut & (x >= at) & (np.abs(c.top[near] - top) < 0.1)].min(initial=np.inf)
         return end if end - at < THICK_M else at
 
     def one(a, b):
         between = backs[(backs >= a - 0.02) & (backs <= b + 0.02)]
-        return b - max(closed(a), between.max(initial=a)) < ONE_WALL_M
+        return b - max(closed(a), between.max(initial=a)) < (
+            THICK_M if abs(crown(min(a, 0.0), a) - crown(b, b)) < 0.1 else ONE_WALL_M)
 
     before = tall[tall < -0.02]
     if len(before) and one(before.max(), 0.0):
@@ -917,7 +921,7 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
             # (the face that looks at the low ground)
             k = np.flatnonzero(g.ok[of] & (c.foot <= g.stands[of]) & (
                 c.top >= g.low[of] + RIM_M) & (np.einsum("ij,ij->i", c.normal, way[of]) > 0))
-            reach = np.minimum(g.begins[of[k]], FAR_M) + PAST_M
+            reach = np.clip(g.begins[of[k]], 2.0 * THICK_M, FAR_M) + PAST_M
             for col, near in zip(k, tree.query_ball_point(c.at[k], reach), strict=True):
                 q = of[col]
                 if (got := _body(c, np.asarray(near), col, way[q], g, q)) and not (

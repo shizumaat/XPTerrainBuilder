@@ -962,6 +962,18 @@ def test_a_wall_runs_on_where_the_survey_draws_the_step_as_a_slope():
     assert stand(house, ours=[(BACK, "apron")], dem=Bank(LOW, LOW + 2.0)) == 0.0
 
 
+def test_two_faces_of_one_height_a_wall_apart_are_one_wall():
+    """An abutment under a deck: a block 2.2 m thick, 1.6 m of floor behind it and a sheet as high
+    (KPHX 33.434710,-112.004731).  A second wall 1.6 m behind a lower one is a terrace."""
+    def front(top):
+        tris = [*solid([(-30, 0), (30, 0)], 2.2, top), *solid([(-30, 3.8), (30, 3.8)], 0.5, HIGH)]
+        t = np.array(tris, float).reshape(-1, 3, 3)
+        b = wb.read((t, np.zeros(len(t), int)), [level(shapely.box(-30, -40, 30, 3.8), LOW),
+                    level(shapely.box(-30, 4.3, 30, 40), HIGH)], [], Dem(YARD), {}, LAW)
+        return np.median(b.front[:, 1])
+    assert abs(front(HIGH)) < 0.1 and front(HIGH - 1.5) > 3.0
+
+
 def test_a_hump_of_the_survey_as_wide_as_a_track_is_no_high_ground():
     """The survey has the elevated track itself in it, 8 m wide and gone behind it (KPHX
     33.438207,-111.986224)."""

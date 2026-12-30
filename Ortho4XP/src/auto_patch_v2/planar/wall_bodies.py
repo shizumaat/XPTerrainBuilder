@@ -633,7 +633,9 @@ class _Levels:
         z, off = self._heights(s, here & self.low[j], at, way, back, -1)
         away = np.maximum(-x[:, 1], 0.0)
         a = _first(i, n, away, np.isfinite(z))
-        his = _first(i, n, away, np.isfinite(z) & (j < self.stated))
+        # (what starts less than a tread before the face and runs on behind it is the ground there)
+        his = _first(i, n, away, np.isfinite(z) & (j < self.stated) & (
+            (x[:, 0] <= -TREAD_M) | (x[:, 1] <= TREAD_M)))
         lower = (his >= 0) & (np.r_[z, np.inf][his] < np.r_[z, np.inf][a])
         a = np.where(lower, his, a)
         low, read = np.r_[z, np.nan][a], -np.r_[off, 0.0][a]

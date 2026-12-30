@@ -991,6 +991,13 @@ def test_a_step_of_the_authors_mesh_is_drawn_as_a_slope():
     assert stand(side, [bank(1.0, 20.0, LOW, HIGH)]) == 0.0
 
 
+def test_the_high_ground_may_be_drawn_a_little_way_past_the_face():
+    """KMRY 36.586931,-121.849149: his step ends 0.6 m before the wall that holds it."""
+    side = solid([(-30, 0), (30, 0)], 0.5, HIGH)
+    assert stand(side, [bank(-3.0, -0.6, LOW, HIGH)]) > 55.0
+    assert stand(side, [bank(-6.0, -3.6, LOW, HIGH)]) == 0.0
+
+
 def test_a_wall_at_the_toe_of_a_bank_holds_its_own_part():
     """KMRY 36.586715,-121.850045: a brick wall 2 m high, the hillside behind it."""
     side = solid([(-30, 0), (30, 0)], 0.5, LOW + 1.7)

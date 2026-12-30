@@ -23,8 +23,9 @@ import typing as _t
 import numpy as np
 import shapely
 import shapely.affinity
-from shapely.ops import unary_union
+from shapely.ops import substring, unary_union
 
+from ..airport.authored_ground import road_onward
 from ..airport.deck_signature import is_bridge_way
 from ..airport.dem import on_survey
 from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
@@ -471,7 +472,8 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     was = g.added
     roads = unary_union([p for r, p in polys if r in ROAD_ROLES])
     aircraft = unary_union([p for r, p in polys if r not in ROAD_ROLES])
-    g = _landings(_abutments(g, aircraft, roads, law, notes), airport, aircraft, roads, law, notes)
+    g = _landings(_abutments(g, airport, aircraft, roads, law, notes),
+                  airport, aircraft, roads, law, notes)
     drive, g = family(law, "road_cross_section").roles, _own_walls(g, level, storey_m(law))
     g = _to_walls(g, airport, unary_union([p for r, p in polys if r in drive]),
                   unary_union([p for _r, p in polys]), law, level, notes)
@@ -561,7 +563,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
         # (on none of the ground laid by now; what of the page is left there is a line of
         # no width along the deck's end)
         was, g = g.added, _abutments(
-            _dc.replace(g, bridge_ends=small, added=frozenset(), cut_off=off),
+            _dc.replace(g, bridge_ends=small, added=frozenset(), cut_off=off), airport,
             aircraft.difference(unary_union([off, drawn]).buffer(_SAME_M)), roads, law, notes)
         g = _dc.replace(g, bridge_ends=ends, added=was | g.added, ours=g.ours.difference(
             unary_union([s.polygon for s in g.ground() if s.n in g.added])))
@@ -608,7 +610,40 @@ def _below(end: Shape, width: float, beside: float = 0.0):
         width if end.low == "left" else -width, single_sided=True, join_style="mitre")
 
 
-def _abutments(g, aircraft, roads, law: Law, notes: list[str]):
+def _onward(e: Shape, to, aircraft, ground, law: Law) -> tuple:
+    """``(plan, its height)`` of the ground from the end ``e`` of his deck along the road it
+    ends on ``to`` his own (``airport/authored_ground.Onward``): the deck's whole width out
+    to the road, and on as wide as his road is where it comes to it, off the ``aircraft``
+    pavement by a wall's width for the bank between, and up to the other ``ground`` where
+    no more than that is left; the deck's height as far as the bridge is mapped, then
+    evenly to his."""
+    line, end = to.line, np.array(to.line.coords[-1])
+    ahead = np.subtract(line.coords[-1], line.coords[-2])
+    ahead /= np.hypot(*ahead)
+    left, thick = np.array([-ahead[1], ahead[0]]), float(
+        law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    across = shapely.LineString([end + ahead + k * _LAP_M * left for k in (-1.0, 1.0)])
+    side = [float(q) for q in (shapely.get_coordinates(
+        across.intersection(to.of.polygon)) - end) @ left] or [0.0]
+    road = substring(line, to.tip, line.length)
+    beside = unary_union([road.buffer(w, single_sided=True, join_style="mitre")
+                          for w in (max(side), min(side)) if abs(w) > _SAME_M])
+    out = e.line.distance(shapely.Point(road.coords[0])) + max(map(abs, side))
+    plan = unary_union([_below(e, -out), beside])
+    near = ground.intersection(plan.buffer(2.0 * thick)).difference(plan)
+    both = unary_union([plan, near]).buffer(0.5 * thick, join_style="mitre").buffer(
+        -0.5 * thick, join_style="mitre")
+    plan = unary_union([plan, both.difference(near)]).difference(unary_union([
+        aircraft.buffer(thick), _below(e, _LAP_M, thick)]))
+    top = float(np.median(e.z))
+
+    def height(xy: np.ndarray) -> np.ndarray:
+        on = (shapely.line_locate_point(line, shapely.points(xy)) - to.tip) / road.length
+        return top + (to.z - top) * np.clip(on, 0.0, 1.0)
+    return plan, height
+
+
+def _abutments(g, airport, aircraft, roads, law: Law, notes: list[str]):
     """``g`` with the ground his bridges end on (:attr:`Ground.bridge_ends`;
     contract C4): along each end a face at the deck's height that falls away
     under the deck, so our pavement meets the deck there as it meets any ground
@@ -616,7 +651,9 @@ def _abutments(g, aircraft, roads, law: Law, notes: list[str]):
     It takes what of it runs on under the deck over no pad of ours (the face at the
     end keeps that one's level behind it), and outside it a gap to the pavement no
     wider than the object pad.  His own ground there stays (its height against the
-    deck's is noted)."""
+    deck's is noted).  Where the road goes on to his ground at the deck's height, the
+    ground between is laid with it (:func:`_onward`)."""
+    onward = road_onward(g, airport.osm_ways, airport.dem, law)
     deep = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     fall = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     reach = float(law.tables.structures.building_pad.author_object_pad_m)
@@ -640,7 +677,11 @@ def _abutments(g, aircraft, roads, law: Law, notes: list[str]):
             # which it keeps off, never: airside is solved first)
             gap = areal_part(unary_union([gap, _below(e, -landing).difference(paving)]).difference(
                 kinds[""].buffer(NEAR_M)))
-        for plan, drop in ((inside, fall), (gap, 0.0)):
+        to = onward(e.low, e.pts, e.z) if e.meets == "road" else None
+        height = e.at
+        if to is not None:
+            gap, height = _onward(e, to, aircraft, unary_union([his, ours]), law)
+        for plan, drop, level in ((inside, fall, e.at), (gap, 0.0, height)):
             plan = areal_part(plan)
             plain = plan.buffer(-_SAME_M, join_style="mitre").buffer(_SAME_M, join_style="mitre")
             for q in polygon_parts_with_area(areal_part(plain.intersection(plan)).difference(his)):
@@ -653,7 +694,7 @@ def _abutments(g, aircraft, roads, law: Law, notes: list[str]):
                 new.append(Shape("floor", e.structure,
                                  -1 - len(g.landings) - len(flat) if lands else n,
                                  tuple(map(tuple, xy.tolist())), tuple((
-                                     e.at(xy) - drop * np.minimum(far / deep, 1.0)
+                                     level(xy) - drop * np.minimum(far / deep, 1.0)
                                  ).round(3).tolist())))
                 if lands:
                     flat.add(new[-1].n)

@@ -504,6 +504,18 @@ class _Drawn:
             out &= on
         return out
 
+    def covered(self, b: WallBodies, taken) -> np.ndarray:
+        """The stations with nothing drawn on one side because a deck of his is over it (in
+        ``taken``): no open ground (KPHX 33.434884,-111.992254, a cut between two bridges)."""
+        out = np.zeros(len(b), bool)
+        for xy, way in ((b.front, -1.0), (b.back, 1.0)):
+            q = (xy[:, None] + way * np.array([0.5, 1.5, 3.0])[:, None] * b.toward[:, None])
+            bare = np.ones(q.shape[0] * 3, bool)
+            bare[self.tree.query(shapely.points(q.reshape(-1, 2)), predicate="within")[0]] = False
+            under = shapely.contains_xy(taken, q[..., 0], q[..., 1])
+            out |= (under & bare.reshape(-1, 3)).sum(1) >= 2
+        return out & b.alone
+
     def runs(self, at: np.ndarray, way: np.ndarray, reach: np.ndarray, back: np.ndarray
              ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """``(column, thing, from and to along way, its level at both ends: the lowest and the
@@ -569,8 +581,8 @@ def _steps(c: _Columns, drawn: _Drawn, storey: float) -> dict[str, np.ndarray]:
     nearest one.  Where nothing is drawn on one of the two sides its ground is the survey past
     what a wall smears there (owner 2026-12-29, 1B), and differs by :data:`ALONE_RIM_M`; with
     nothing on either there is none.  ``weak``: it differs by less, or two drawn levels cross on
-    their way along a wall: a wall only beside more of it that is one (:func:`read`).  Kept are the steps the column could hide: from about the low ground's level
-    up into the high one."""
+    their way along a wall, or the column's foot hangs over the low ground: a wall only beside
+    more of it that is one (:func:`read`).  Kept are the steps the column could hide."""
     back = 2.0 * np.clip(c.top - c.foot, 1.5, 8.0)
     i, j, x, z = drawn.runs(c.at, c.normal, NEAR_M + back, back)
     if not len(i):
@@ -600,7 +612,9 @@ def _steps(c: _Columns, drawn: _Drawn, storey: float) -> dict[str, np.ndarray]:
         ok &= ~(no_low & (no_high | (begins < 0.0)))
         since = np.where(turn[of[lo], 1 - a] < 0.0, -np.inf, sign * ground[of[lo], 1 - a])
         until = np.where(turn[of[hi], 1 - b] < -RIM_M, sign * ground[of[hi], 1 - b], np.inf)
-        ok &= (ends < APART_AT_M) | (since < 0.0)
+        # (open ground past low ground that goes on behind the wall is not what it holds: KPHX
+        # 33.435912,-111.992443, a cut between two bridges)
+        ok &= (ends < APART_AT_M) | (since < 0.0) & ~no_high
         way = sign * c.normal[col]
         low = np.where(no_low, np.nan, z[lo, a, 0])
         high = np.where(no_high, np.nan, z[hi, b, 1])
@@ -617,14 +631,16 @@ def _steps(c: _Columns, drawn: _Drawn, storey: float) -> dict[str, np.ndarray]:
                          begins=begins[ok], lo=lo[ok], hi=hi[ok], weak=weak[ok], since=since[ok],
                          until=until[ok],
                          sign=np.full(int(ok.sum()), sign), cost=(
-                             1e3 * (weak | one) + far)[ok]))
+                             1e3 * weak + NEAR_M * one + far)[ok]))
     w = {k: np.concatenate([r[k] for r in rows]) for k in rows[0]}
     order = np.lexsort((w["cost"], w["sign"], w["col"]))
     same = (w["col"][order][1:] == w["col"][order][:-1]) & (
         w["sign"][order][1:] == w["sign"][order][:-1])
     w = {k: v[order[np.r_[True, ~same][:len(order)]]] for k, v in w.items()}
     foot, top, rise = c.foot[w["col"]], c.top[w["col"]], w["high"] - w["low"]
-    ok = (foot <= w["low"] + FOOT_M) & (top >= w["low"] + RIM_M) & (
+    # (a wall in panels stands on steps: KMSO 46.919956,-114.084857, 0.9 m over our ground)
+    w["weak"] = w["weak"] | (foot > w["low"] + FOOT_M)
+    ok = (top >= w["low"] + RIM_M) & (
         foot <= w["high"] - np.minimum(RIM_M, rise))
     # (at the survey, or a pad of ours at grade beside what is: it comes to a building's front)
     low_read, high_read = ((k < 0) | (k >= drawn.stated) for k in (w["lo"], w["hi"]))
@@ -946,8 +962,9 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
     # the ground between them down: KPHX 33.431605,-112.037542; and two levels that only cross
     # are parted by one no further than on their way there)
     if len(b):
-        long, weak = (np.bincount(b.wall, w)[b.wall] for w in (np.ones(len(b)), b.weak))
-        good = (~b.alone | (STATION_M * long >= ALONE_M)) & (weak < 0.5 * long) & (
+        weak = b.weak | beside.covered(b, taken)
+        long, less = (np.bincount(b.wall, w)[b.wall] for w in (np.ones(len(b)), weak))
+        good = (~b.alone | (STATION_M * long >= ALONE_M)) & (~weak | (less < 0.5 * long)) & (
             ~beside.both_air(b))
         b = b if good.all() else _joined(b.take(np.flatnonzero(good)))
     if treads is not None and (own := _hillsides(b, treads, levels, taken, lies)).any():

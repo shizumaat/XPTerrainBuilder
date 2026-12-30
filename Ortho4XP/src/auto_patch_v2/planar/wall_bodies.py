@@ -182,6 +182,7 @@ class WallBodies:
     before: np.ndarray          #: how far in front of it the high ground is drawn on
     past: np.ndarray            #: how far behind it the low ground is
     alone: np.ndarray           #: nothing is drawn on one of its sides
+    housed: np.ndarray          #: it goes on up as a storey over the ground behind (``roof``)
 
     def __len__(self) -> int:
         return len(self.front)
@@ -659,6 +660,22 @@ class _Levels:
         return out
 
 
+    def behind_another(self, b: WallBodies) -> np.ndarray:
+        """The stations whose low ground is a level we inferred, past another wall that has high
+        ground there: the level is that wall's foot (KPHX 33.436257,-111.998056: a pit 1.3 m wide
+        and 45 m long between the terminal and a ramp)."""
+        mine, out = shapely.STRtree(self.polys[self.inferred & self.low]), np.zeros(len(b), bool)
+        at = shapely.points(b.front - (b.before + APART_M)[:, None] * b.toward)
+        out[mine.query(at, predicate="within")[0]] = True
+        k = np.flatnonzero(b.past > APART_AT_M)      # (nearer, it ends at the wall)
+        ends = b.back[k] + b.past[k, None] * b.toward[k]
+        behind = shapely.linestrings(np.stack([b.back[k], ends], 1))
+        i, j = shapely.STRtree(behind).query(at, predicate="dwithin", distance=APART_M)
+        out[np.setdiff1d(np.arange(len(b)), i[(b.wall[i] != b.wall[k[j]]) & (
+            b.high[k[j]] - b.low[i] >= RIM_M)])] = False
+        return out
+
+
 def _first(line: np.ndarray, n: int, key: np.ndarray, ok: np.ndarray) -> np.ndarray:
     """Per line the row of least ``key`` among those that are ``ok`` (-1: none)."""
     k = np.flatnonzero(ok)
@@ -670,14 +687,14 @@ def _first(line: np.ndarray, n: int, key: np.ndarray, ok: np.ndarray) -> np.ndar
 
 
 def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds, q: int
-          ) -> tuple[float, float, float] | None:
-    """``(how thick, its top, the ground behind)`` of the one solid that parts the two grounds
-    at the face ``col``, of the columns ``near`` it: it stands on the low ground, its faces no
-    further apart than :data:`ONE_WALL_M` of open, its courses on one another, and it holds at
-    least half of the step (KPHX 33.436200,-112.000876: its top is under a deck).  Where another
-    wall stands behind it and nobody drew the ground between, that is a shelf at its top (3B,
-    2026-12-29).  None: that ground is low ground, or low ground runs on behind it, or all the
-    high ground is under the solid itself and the low ground goes on past that."""
+          ) -> tuple[float, float, float, bool] | None:
+    """``(how thick, its top, the ground behind, is it a building's front)`` of the one solid that
+    parts the two grounds at the face ``col``, of the columns ``near`` it: it stands on the low
+    ground, its faces no further apart than :data:`ONE_WALL_M` of open, its courses on one another,
+    and it holds at least half of the step (KPHX 33.436200,-112.000876: its top is under a deck).
+    Where another wall stands behind it and nobody drew the ground between, that is a shelf at its
+    top (3B, 2026-12-29). None: that ground is low ground, or low ground runs on behind it, or all
+    the high ground is under the solid itself and the low ground goes on past that."""
     low, high, begins = g.low[q], g.high[q], g.begins[q]
     d = c.at[near] - c.at[col]
     x, turn = d @ way, c.normal[near] @ way
@@ -720,14 +737,14 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
         if c.foot[k] <= top + COURSE_M:
             top = max(top, c.top[k])
     if (top - foot < TALL_M or top < low + max(0.5 * (g.slope[q] - low), RIM_M)
-            or top > g.roof[q]
             or g.strip[q] <= back + SLIVER_M    # (KPHX 33.434818,-111.997943: a pad in the wall)
             or g.under[q] > back + THICK_M
             or g.past[q] > back + SMEAR_M and g.seen[q] < holds):
         return None
+    housed = bool(top > g.roof[q])
     if top < high:                              # (never over the top where nothing is drawn: 1B)
         high = min(g.slope[q], top) if shelf or g.alone[q] else g.slope[q]
-    return (back, top, high) if high - low >= RIM_M else None
+    return (back, top, high, housed) if high - low >= RIM_M else None
 
 
 def _joined(b: WallBodies) -> WallBodies:
@@ -755,6 +772,11 @@ def _joined(b: WallBodies) -> WallBodies:
     new = np.cumsum(good) - 1
     return _dc.replace(b.take(np.flatnonzero(good)), pairs=new[pairs[good[pairs].all(1)]],
                        wall=np.unique(wall[good], return_inverse=True)[1])
+
+
+def _most(b: WallBodies, on: np.ndarray) -> np.ndarray:
+    """The stations of the walls that are ``on`` over most of their length."""
+    return np.bincount(b.wall, on)[b.wall] > 0.5 * np.bincount(b.wall)[b.wall]
 
 
 def stated_faces(walls: _t.Iterable) -> tuple[np.ndarray, np.ndarray]:
@@ -799,25 +821,28 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
         for col, near in zip(k, tree.query_ball_point(c.at[k], reach), strict=True):
             q = of[col]
             if got := _body(c, np.asarray(near), col, way[q], g, q):
-                thick, top, high = got
+                thick, top, high, housed = got
                 rows.append((col, *way[q], g.low[q], high,
                              thick if thick >= SHEET_FROM_M else SHEET_M, top, g.since[q],
-                             g.past[q], g.alone[q]))
+                             g.past[q], g.alone[q], housed))
     if not rows:
         return None
     r = np.array(rows, float)
-    k, toward, (low, high, thick, top, since, past, alone) = (
+    k, toward, (low, high, thick, top, since, past, alone, housed) = (
         r[:, 0].astype(int), r[:, 1:3], r[:, 3:].T)
     front, none = c.at[k], np.zeros(len(k))
     b = _joined(WallBodies(
         front, front + thick[:, None] * toward, toward, low, high, c.foot[k], top, c.group[k],
         _lies_at(c.group[k], lies), np.zeros((0, 2), int), none.astype(int), none, since,
-        np.maximum(past - thick, 0.0), alone > 0))
+        np.maximum(past - thick, 0.0), alone > 0, housed > 0))
     # (with nothing drawn on one side a short face is no wall, its two end slopes would take
     # the ground between them down: KPHX 33.431605,-112.037542)
-    gone = levels.both_air(b) | b.alone & (STATION_M * np.bincount(b.wall)[b.wall] < ALONE_M)
-    if gone.any():
-        b = _joined(b.take(np.flatnonzero(~gone)))
+    # (a building's front is one over most of its length: a pier of the storey on the wall
+    # beside a ramp left 3 m open in it, KPHX 33.434602,-111.998121)
+    gone = levels.both_air(b) | _most(b, b.housed) | b.alone & (
+        STATION_M * np.bincount(b.wall)[b.wall] < ALONE_M)
+    b = _joined(b.take(np.flatnonzero(~gone)))
+    b = _joined(b.take(np.flatnonzero(~_most(b, levels.behind_another(b)))))
     return _dc.replace(b, beyond=np.asarray(dem.z_many(
         *(b.back + b.smear()[:, None] * b.toward).T), float)) if len(b) else None
 
@@ -829,7 +854,7 @@ class CutReport:
     """What the cut did, and what :func:`faults` judges."""
 
     points: int = 0             #: of the walls' edges that ground of ours stands on
-    steps: float = 0.0          #: m of the ground's own steps, no model at them (:func:`_bare_steps`)
+    steps: float = 0.0          #: m of the ground's own, no model there (:func:`_bare_steps`)
     open: list = _dc.field(default_factory=list)        #: of them in a gap of a wall
     shared: list = _dc.field(default_factory=list)      #: of them on a low and a high face
     folded: int = 0
@@ -1349,7 +1374,11 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
         if i in carried:
             p = shapely.union_all([p, carried[i].difference(taken)])
         new[i] = areal_part(p)
-    others = shapely.union_all([body, moved, *polys[near]])
+    # (a level we inferred ends at the wall: open ground behind it is no hollow of ours, KPHX
+    # 33.436288,-111.997758, a pit of 71 m2 between a pier's wall and the apron)
+    ours = [i for i in near if (s := sides.surfaces.get(faces[i][1].ref.split("#")[0]))
+            and s.ours and not s.pad]
+    others = shapely.union_all([body, moved, *(polys[i] for i in near if i not in ours)])
     grounds = _slopes_cut([q for b in bare for q in _parts(areal_part(b.difference(others)).buffer(
         -0.4, join_style="mitre").buffer(0.4, join_style="mitre"), 2.0)], walls)
     wall = region_of(_WALL_ROLE, WALL_BODY_REF, body)
@@ -1357,6 +1386,8 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     regions = {**{i: faces[i][1] for i in near}, -1: wall}
     for n, g in enumerate(grounds, first):
         new[n] = areal_part(g.difference(others))
+        for i in ours:
+            new[i] = areal_part(new[i].difference(new[n]))
         regions[n] = region_of(_OPEN_ROLE, f"{WALL_GROUND_REF}{n - first}", new[n])
     rest = [f for i, f in enumerate(faces) if i not in new]
     ring = np.unique(shapely.STRtree([p for p, _r in rest]).query(
@@ -1439,7 +1470,8 @@ def _bare_steps(faces, sides: _Sides, walls: WallBodies) -> tuple[float, list]:
         cKDTree(mid).query((mid[i] + mid[j]) / 2.0)[0] > SHEET_M)
     gaps = shapely.linestrings(np.stack([mid[i[one]], mid[j[one]]], 1))
     here = step.mean(1)
-    gap = [tuple(q) for q in here.tolist() if shapely.dwithin(gaps, shapely.Point(q), SHEET_M).any()]
+    gap = [tuple(q) for q in here.tolist()
+           if shapely.dwithin(gaps, shapely.Point(q), SHEET_M).any()]
     return float(np.hypot(*(step[:, 1] - step[:, 0]).T).sum()), gap
 
 

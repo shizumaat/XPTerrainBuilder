@@ -307,7 +307,8 @@ def _surfaces(g, plans, through, roads, lies) -> tuple[Surface, ...]:
                    s.kind == "pad" and s.n not in g.roads) for s, k, q in plans]
     for fl in roads:
         k = of.get(int(fl.id.rsplit(".", 1)[1]), 0)
-        out.append(Surface(fl.id, k, fl.footprint, fl.faces, lies.get(k, 0.0) - fl.clearance_m))
+        out.append(Surface(fl.id, k, fl.footprint, fl.faces, lies.get(k, 0.0) - fl.clearance_m,
+                           road=True))
     return (*out, *through)
 
 
@@ -638,7 +639,7 @@ def _roads_through(airport, plans, lies, law, band: float, notes: list[str], to_
                 (b0, run[1]) if rise > 0.0 else (a1, run[0])))
             through.append(Surface("", s.structure, areal_part(corridor.intersection(
                 plans[face][2])), _climb(foot, up_there, min(z(i, a1), z(j, b0)), abs(rise)),
-                lies.get(s.structure, 0.0)))
+                lies.get(s.structure, 0.0), road=True))
             notes.append(f"authored_road_through: {run[1] - run[0]:.1f} m of road through "
                          f"{_named(plans[face][0])} at {_ll(to_ll, way)}, {abs(rise):.2f} m "
                          f"over {_named(plans[i if rise > 0.0 else j][0])}")

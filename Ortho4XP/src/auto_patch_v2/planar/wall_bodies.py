@@ -67,6 +67,8 @@ CRUMB_M2 = 0.5
 ROUNDS = 8
 #: two points of the map at a wall nearer than this are one, and anywhere two this near
 WELD_M, SAME_M = 0.2, 1e-3
+#: a straight edge at a wall has a point at least this often
+STRAIGHT_M = 5.0
 
 _PLAN_AT = np.round(np.arange(0.1, PAST_M + 1e-9, 0.2), 2)
 _SURVEY_AT = np.round(np.arange(0.5, SMEAR_M + 1e-9, 0.5), 2)
@@ -112,6 +114,7 @@ class Surface(_t.NamedTuple):
     lift: float                 #: what is put on their heights (``lies_over``)
     pad: bool = False           #: a pad of ours at grade: the pavement comes to it ...
     meets: bool = False         #: ... as it does to one of his, at his height (12-21d)
+    road: bool = False          #: a road runs on it
 
     def at(self, xy) -> np.ndarray:
         z = self.faces[..., 2]
@@ -487,12 +490,14 @@ def _bare_steps(levels: _Levels, beside, streets, crossings, law) -> dict[str, n
     B2): a step there is only down to a road (``streets``).  Two structures the author drew
     level with each other have none between them: what parts them is what each is lifted
     by.  None at ``crossings``: where a mapped road runs over the edge, a bridge comes down,
-    or he has two levels meet.  The gap is on the low side: nothing covers it on the high."""
+    or he has two levels meet.  The gap is on the low side, where a building stands over it;
+    a road down there keeps its width, and the gap is on the high side."""
     least = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     storey, past = storey_m(law), float(law.tables.emit.design.bank_min_width_m)
     for g in (beside, streets, crossings):
         shapely.prepare(g)
     lifts = np.array([s.lift for s in levels.surfaces])
+    driven = np.array([s.road for s in levels.surfaces])
     got: dict[str, list] = collections.defaultdict(list)
     for s in levels.surfaces:
         for ring in _rings(shapely.geometry.polygon.orient(s.polygon)):
@@ -516,8 +521,13 @@ def _bare_steps(levels: _Levels, beside, streets, crossings, law) -> dict[str, n
                             (np.abs(rise) >= least) & (np.abs(drawn) >= least))
             if s.pad or s.meets:
                 step &= ~ours | (rise < 0.0) & shapely.dwithin(streets, shapely.points(at), past)
+            if s.road:              # (a road goes on in a road)
+                step &= ~ours | ~shapely.contains_xy(streets, at + 0.3 * out)
             k = step & np.isfinite(rise) & ~shapely.contains_xy(crossings, at)
             up = (rise > 0.0)[k]
+            road = np.where(up, s.road, np.where(on[k] >= 0, driven[on[k]],
+                                                 shapely.contains_xy(streets, (at + 0.3 * out)[k])))
+            got["near"].append(np.where(road, 0.0, -SHEET_M))
             got["toward"].append(np.where(up[:, None], out[k], -out[k]))
             got["at"].append(at[k])
             got["low"].append(np.minimum(z, here)[k])
@@ -527,7 +537,7 @@ def _bare_steps(levels: _Levels, beside, streets, crossings, law) -> dict[str, n
         return {}
     out = {k: np.concatenate(v) for k, v in got.items()}
     n = len(out["at"])
-    return dict(out, near=np.full(n, -SHEET_M), far=np.zeros(n), foot=out["low"], top=out["high"],
+    return dict(out, far=np.zeros(n), foot=out["low"], top=out["high"],
                 keep=np.ones(n, bool))
 
 
@@ -792,6 +802,7 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept) -> list[tuple[
     pair = np.unique(pair[pair[:, 0] != pair[:, 1]], axis=0)
     # (cut again with the points put together, so nothing can fold)
     net = shapely.union_all(shapely.linestrings(at[pair]), grid_size=1e-5)
+    net = shapely.union_all(_straightened(net, held, kept), grid_size=1e-5)
     cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(net)))
     keys = [-1, *polys]
     i, j = shapely.STRtree([body, *polys.values()]).query(
@@ -803,6 +814,30 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept) -> list[tuple[
     for a, k in who.items():
         mine[keys[k]].append(cells[a])
     return [(k, p) for k, v in mine.items() for p in _parts(shapely.union_all(v))]
+
+
+def _straightened(net, held: set, kept) -> list:
+    """The lines of ``net`` between the places where more than two meet, without the points
+    that bend them by nothing, one every :data:`STRAIGHT_M` left for the ground's own
+    shape; the points ``held`` and those on ``kept`` edges stay."""
+    out = []
+    for line in shapely.get_parts(shapely.line_merge(net)):
+        c = shapely.get_coordinates(line)
+        if len(c) > 2:
+            stays = shapely.dwithin(kept, shapely.points(c), 1e-4)
+            stays |= np.array([tuple(p) in held for p in c.tolist()])
+            keep, a = [0], 0
+            for b in range(1, len(c) - 1):
+                run = c[a:b + 2]
+                d = run[-1] - run[0]
+                size = np.hypot(*d)
+                off = np.abs((run - run[0]) @ (-d[1], d[0])).max() / max(size, 1e-9)
+                if stays[b] or size > STRAIGHT_M or off > 2e-3:
+                    keep.append(b)
+                    a = b
+            line = shapely.LineString(c[[*keep, len(c) - 1]])
+        out.append(line)
+    return out
 
 
 def _welds(at: np.ndarray, edge, corners: np.ndarray, held: set, kept) -> np.ndarray:

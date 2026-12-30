@@ -955,3 +955,13 @@ def test_a_hump_of_the_survey_as_wide_as_a_track_is_no_high_ground():
         level(shapely.box(-30, -40, 30, 0), LOW)]
     assert stand(side, his, dem=Slope(LOW, LOW + 1.5)) > 55.0
     assert stand(side, his, dem=Hump(LOW, LOW + 1.5)) == 0.0
+
+
+def test_the_side_of_a_track_slab_at_the_foot_of_a_wall_is_not_its_front():
+    """The slab is 1.2 m high, 6 m wide and ends at the wall (KPHX 33.434842,-112.002315: the front
+    was read 8 m before the wall)."""
+    tris = [*solid([(-30, -6.2), (30, -6.2)], 6.0, LOW + 1.2),
+            *solid([(-30, 0), (30, 0)], 2.2, HIGH + 1.0)]
+    t = np.array(tris, float).reshape(-1, 3, 3)
+    b = wb.read((t, np.zeros(len(t), int)), [level(YARD, LOW)], [], Slope(LOW, HIGH), {}, LAW)
+    assert np.allclose(b.front[:, 1], 0.0, atol=0.05) and sum(b.lengths().values()) > 55.0

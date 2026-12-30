@@ -791,6 +791,12 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
     stands = (c.foot[near] <= g.stands[q]) & (c.top[near] >= low + RIM_M)
     front, shut = stands & (turn > 0), stands & (turn < 0)
     fronts, backs = np.sort(x[front]), np.sort(x[shut])
+    # (a face that ends under half of the step is no front where one behind it does not: the side of
+    # the track slab at a wall's foot, KPHX 33.434835,-112.002772)
+    tall = fronts[[c.top[near[front & (np.abs(x - f) < 0.3)]].max() >= low + 0.5 * (high - low)
+                   for f in fronts]]
+    if len(tall) and 0.02 < tall[tall > -0.02].min(initial=np.inf) <= begins + 0.3:
+        return None
 
     def closed(at):
         """Where the wall whose front stands ``at`` is closed, whatever faces are within it."""
@@ -802,7 +808,7 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
         between = backs[(backs >= a - 0.02) & (backs <= b + 0.02)]
         return b - max(closed(a), between.max(initial=a)) < ONE_WALL_M
 
-    before = fronts[fronts < -0.02]
+    before = tall[tall < -0.02]
     if len(before) and one(before.max(), 0.0):
         return None                             # (the face before it is this wall's front)
     back, holds, shelf = 0.0, low + 0.75 * (high - low), False

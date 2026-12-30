@@ -94,7 +94,7 @@ def test_where_no_height_is_stated_the_lot_is_its_survey_inside_the_caps():
     import types
 
     import numpy as np
-    from auto_patch_v2.model.constraints import Band, ConstraintSet, Diff, Source
+    from auto_patch_v2.model.constraints import Band, ConstraintSet, Diff, Pin, Source
     from auto_patch_v2.pipeline.lot_follow import lot_follow_rewrite
     from auto_patch_v2.solve.api import Solution, Status
     from auto_patch_v2.solve.follow_stage import solve_follow
@@ -134,6 +134,9 @@ def test_where_no_height_is_stated_the_lot_is_its_survey_inside_the_caps():
     pm.vertices[4].dem_z, pm.vertices[5].dem_z = 101.8, 101.9
     cs = ConstraintSet.from_rows([*cs.rows(), Band(5, None, 101.6, src)])
     assert run()[0].z[4:] == pytest.approx((101.8, 101.6))
+    # nor off the height the map states there
+    cs = ConstraintSet.from_rows([*cs.rows(), Pin(4, 101.2, src)])
+    assert run()[0].z[4:] == pytest.approx((101.2, 101.6))
 
 
 def test_the_cap_window_is_every_cap_chain_from_a_constant():

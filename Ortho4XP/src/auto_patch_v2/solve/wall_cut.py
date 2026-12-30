@@ -29,10 +29,10 @@ from __future__ import annotations
 import math
 import typing as _t
 
-
 from ..model.planar import PlanarMap
 
 __all__ = ["wall_cut_edges"]
+
 
 class _Wall(_t.NamedTuple):
     poly: _t.Any

@@ -235,6 +235,11 @@ class WallBodies:
         k = k % len(self)
         return k, d, np.einsum("ij,ij->i", q - self.front[k], self.toward[k])
 
+    def behind(self, xy) -> tuple[np.ndarray, np.ndarray]:
+        """``(station, is it at the wall's back)`` of points on the walls' faces."""
+        k, _d, off = self.nearest(xy)
+        return k, off > 0.5 * self.thick[k]
+
     @_ft.cached_property
     def thick(self) -> np.ndarray:
         return np.einsum("ij,ij->i", self.back - self.front, self.toward)

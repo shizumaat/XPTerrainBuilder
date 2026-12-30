@@ -166,8 +166,7 @@ def wall_ends(planar: PlanarMap) -> list[shapely.LineString]:
     for f in planar.faces.values() if walls is not None else ():
         for ring in (f.ring, *f.holes) if f.ref.startswith(WALL_BODY_REF) else ():
             p = np.array([xy[v].xy for v in planar.ring_vertices(ring)])
-            k, _d, off = walls.nearest(p)
-            behind = off > 0.5 * walls.thick[k]
+            k, behind = walls.behind(p)
             for i in np.flatnonzero(behind != np.roll(behind, -1)):
                 mid = 0.5 * (p[i] + p[(i + 1) % len(p)])
                 along = _END_BAR_M * walls.toward[k[i]][::-1] * (-1.0, 1.0)

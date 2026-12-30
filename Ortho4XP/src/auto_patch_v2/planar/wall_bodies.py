@@ -87,6 +87,8 @@ WELD_M = 0.2
 STRAIGHT_M = 5.0
 #: how far the bar over a wall's end face reaches to either side of it
 _END_BAR_M = 0.1
+#: a point this near a station is at the wall
+_AT_WALL_M = 1.5
 
 _PLAN_AT = np.round(np.arange(0.1, PAST_M + 1e-9, 0.2), 2)
 _SURVEY_AT = np.round(np.arange(0.5, SMEAR_M + 1e-9, 0.5), 2)
@@ -170,6 +172,7 @@ class WallBodies:
     lies: np.ndarray            #: what ``lies_over`` put on the pack's own heights
     pairs: np.ndarray           #: (m, 2) stations next to one another
     wall: np.ndarray            #: the wall each station is of
+    beyond: np.ndarray          #: the survey behind it where it is ground again (``smear``)
 
     def __len__(self) -> int:
         return len(self.front)
@@ -249,6 +252,21 @@ class WallBodies:
         """``(station, is it at the wall's back)`` of points on the walls' faces."""
         k, _d, off = self.nearest(xy)
         return k, off > 0.5 * self.thick[k]
+
+    def moved(self, planar) -> np.ndarray:
+        """What the solve moved each station by, over what the walls were read at."""
+        of = planar.authored_shift or {}
+        return np.array([of.get(int(g), 0.0) for g in self.group]) - self.lies
+
+    def half_way(self, planar, xy) -> np.ndarray:
+        """The level half way up the wall a point stands behind (nan: behind none that
+        holds a step): what is lower is the ground at its foot, no neighbour of the point's
+        (MEASURED KPHX 33.436010,-112.008039: a lot behind a wall drawn 0.7 m down to the
+        yard before it, round the wall's end)."""
+        k, d, off = self.nearest(xy)
+        on = (d < _AT_WALL_M) & (off > 0.5 * self.thick[k]) & (
+            self.high[k] - self.low[k] > 1.0)
+        return np.where(on, 0.5 * (self.low[k] + self.high[k]) + self.moved(planar)[k], np.nan)
 
     def end_bars(self, planar) -> list[shapely.LineString]:
         """A bar across the middle of each end face of the walls in the map ``planar``, in
@@ -881,14 +899,15 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], b
         made.append(WallBodies(
             front, back, w["toward"], w["low"], w["high"], w["foot"], w["top"], w["group"],
             np.full(n, drawn), np.array([lies.get(int(g), 0.0) for g in w["group"]]),
-            np.zeros((0, 2), int), np.zeros(n, int)))
+            np.zeros((0, 2), int), np.zeros(n, int), np.zeros(n)))
     if not made:
         return None
     b = _joined(WallBodies(*(np.concatenate([getattr(m, f.name) for m in made])
                              for f in _dc.fields(WallBodies))))
     more = _goes_on(b, c) if len(b) and len(c.at) else None
     b = b if more is None else _joined(more)
-    return b if len(b) else None
+    return _dc.replace(b, beyond=np.asarray(dem.z_many(
+        *(b.back + b.smear()[:, None] * b.toward).T), float)) if len(b) else None
 
 
 # ── the cut ────────────────────────────────────────────────────────────
@@ -1333,8 +1352,8 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
     off from the rest of its plan, that the author did not draw and that no street and no floor
     of a model leads to, is the level around it (KPHX 33.436031,-112.007249: the yard's floor
     ran on under a ramp and came out as a notch 4 m deep between ramp and wall).  It never
-    becomes aircraft pavement (KPHX 33.436319,-111.994389: an apron came to the author's pad there, a contact that moved the
-    whole complex 0.23 m): with nothing else beside it, ``plain`` ground (its key).  ``got``:
+    becomes aircraft pavement (KPHX 33.436319,-111.994389: an apron came to the author's pad
+    there, a contact that moved the whole complex 0.23 m): with nothing else beside it, ``plain`` ground (its key).  ``got``:
     ``(key, polygon)``; ``beside``: the faces of the map round them."""
     every = [*((p, regions[k]) for k, p in got), *beside]
     sides = sides.on(every)

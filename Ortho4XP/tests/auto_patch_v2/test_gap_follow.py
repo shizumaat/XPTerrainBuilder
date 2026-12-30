@@ -9,7 +9,6 @@ from __future__ import annotations
 import types
 
 import pytest
-
 from auto_patch_v2.constraints import gap_follow as gf
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import role_cap, snap_margin_m
@@ -216,7 +215,6 @@ def test_no_contact_crosses_a_walls_own_face():
 def test_a_lot_behind_a_wall_is_not_tied_to_the_street_before_it_at_the_wall_s_end():
     """KBIL 45.802252,-108.539331: across the end face of a wall 0.35 m thick."""
     import numpy as np
-
     from auto_patch_v2.model.structures import WALL_BODY_REF
     from auto_patch_v2.pipeline.connected_pavement import BEHIND_STEP
     from auto_patch_v2.planar.wall_bodies import WallBodies
@@ -233,6 +231,30 @@ def test_a_lot_behind_a_wall_is_not_tied_to_the_street_before_it_at_the_wall_s_e
         np.zeros(len(xy), int), xy[:, 1] > 0.25),
         end_bars=lambda pm: WallBodies.end_bars(pm.walls, pm))
     assert not met()
+
+
+def test_a_wall_thinner_than_a_vertex_spacing_parts_its_sides():
+    """KPHX 33.435974,-112.007147: 0.24 m thick; the lot behind came down to the yard."""
+    pm = _pm([(0.0, 0.0), (40.0, 0.0), (40.0, 0.24), (0.0, 0.24)],
+             [("retaining_wall", "wall_body", (0, 1, 2, 3))])
+    import shapely
+    from auto_patch_v2.constraints.gap_follow import _wall_tree
+    tree = _wall_tree(pm, "retaining_wall", 0.5)
+    assert len(tree.query(shapely.LineString([(20, 0), (20, 0.24)]), predicate="intersects"))
+    assert not len(tree.query(shapely.LineString([(20, 0), (20, -1)]), predicate="intersects"))
+
+
+def test_ground_at_a_walls_foot_holds_nothing_behind_it():
+    """KPHX 33.436010,-112.008039: round the wall's end, 4.6 m down."""
+    import numpy as np
+    from auto_patch_v2.planar.wall_bodies import WallBodies
+    walls = types.SimpleNamespace(
+        nearest=lambda q: (np.zeros(len(q), int), np.array([0.2, 0.2, 9.0]),
+                           np.array([0.3, 0.0, 0.3])),
+        thick=np.array([0.3]), low=np.array([338.9]), high=np.array([344.5]),
+        moved=lambda pm: np.array([1.0]))
+    got = WallBodies.half_way(walls, None, [(0, 0)] * 3)
+    assert got[0] == pytest.approx(342.7) and np.isnan(got[1:]).all()
 
 
 def test_a_piece_beside_a_basin_follows_the_rim_never_the_floor_or_the_wall_foot():

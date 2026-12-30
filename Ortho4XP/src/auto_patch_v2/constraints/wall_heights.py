@@ -26,7 +26,6 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-from ..airport.dem import by_walls
 from ..geom.authored_ground import STEP_M, undersides
 from ..law.tables import pavement_roles, road_family_roles, role_side
 from ..model.airport import Airport
@@ -49,12 +48,6 @@ _STEP_M = 0.7
 _SEEN_M = 0.5
 #: what a shelf may be of
 _SHELF_ROLES = frozenset({"groundside_pavement", "graded_strip", "retaining_wall"})
-
-
-def _shifts(planar: PlanarMap, walls) -> np.ndarray:
-    """What the solve moved each station by, over what the walls were read at."""
-    of = planar.authored_shift or {}
-    return np.array([of.get(int(g), 0.0) for g in walls.group]) - walls.lies
 
 
 def _faces(planar: PlanarMap, v: int) -> list:
@@ -263,7 +256,7 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     if not ids:
         return []
     src = Source(GEN, AUTHORED_LEVEL, ("wall body",))
-    moved = _shifts(planar, walls)
+    moved = walls.moved(planar)
     xy = np.array([planar.vertices[v].xy for v in ids])
     k, _d, off = walls.nearest(xy)
     his_level = _his_levels(airport.authored_ground, planar.authored_shift or {})
@@ -272,9 +265,7 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     top, low = walls.top[k] + moved[k], walls.low[k] + moved[k]
     open_ = np.array([all(map(_open, _faces(planar, v))) for v in ids])
     # 1B, 4B
-    smear = walls.smear()[k]
-    deep = walls.back[k] + smear[:, None] * walls.toward[k]
-    survey = np.asarray(by_walls(airport).dem.z_many(*deep.T), float)
+    smear, survey = walls.smear()[k], walls.beyond[k]
     back = np.clip((off - thick) / smear, 0.0, 1.0)
     level = np.minimum(top, survey)
     share = _to_end(walls, k, level - low, behind.at_ends(walls.low + moved))

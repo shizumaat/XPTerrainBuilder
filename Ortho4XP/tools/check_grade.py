@@ -182,7 +182,7 @@ from harness.law_support.strip_seam import (      # noqa: E402
 from auto_patch_v2.law.approach_corridor import (
     ApproachCorridor as _ApproachCorridor,
     RunwayViewBand as _RunwayViewBand)
-from auto_patch_v2.model.structures import authored_floor_of  # noqa: E402
+from auto_patch_v2.model.structures import slopes_as_stated  # noqa: E402
 
 # LAW GEOMETRY shared with the emitters (single source — never a second
 # copy of a rule number here).  ``None`` when the package is unavailable:
@@ -11781,7 +11781,8 @@ OUT_OF_SCOPE_CLASSES: Dict[str, str] = {
     "author_ground":
         "the row lies wholly inside the ground a pack's author shaped and "
         "states a height for (ways ``object_floor:ag*``): his ramps, roads and "
-        "banks keep his heights, however steep (owner RULINGS 2026-12-22b), so "
+        "banks keep his heights, however steep (owner RULINGS 2026-12-22b), or "
+        "inside the open ground behind a wall (``wall_ground:*``), no pavement: "
         "our caps do not judge them",
     "disconnected_ring":
         "the row lies wholly inside a groundside ring the ONE route graph "
@@ -14292,7 +14293,7 @@ def run_checks(
     for _r in within + cross + steps + mid_steps + rw_steps:
         _ws = [getattr(_r, k, None) for k in ("way_a", "way_b", "way_v", "way_e")]
         if _r.out_of_scope is None and all(
-                authored_floor_of(w.ref or "") is not None for w in _ws if w is not None):
+                slopes_as_stated(w.ref or "") for w in _ws if w is not None):
             _r.out_of_scope = "author_ground"
 
     # ── OUT OF SCOPE: THE LAST RESORT's RELAXED ROWS (04x-2) ─────────

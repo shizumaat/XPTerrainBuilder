@@ -735,6 +735,22 @@ class Models:
         return obj, anchor_at(self._to_xy, float(t[3]), float(t[2])), float(
             t[4 if t[0] == KIND_ON_GROUND else 5]), t
 
+    def over_ground(self, but: _t.Container[tuple[str, int]], dem) -> list[tuple]:
+        """``(DSF, row, the height of its model's zero, the structure whose ground it stands
+        on or -1)`` of the rows placed at a height over the ground, less those of ``but``."""
+        rows = [(dsf, r, t) for dsf in sorted(self._texts) for r, t in self.rows(dsf).items()
+                if t[0] not in (KIND_ON_GROUND, KIND_MSL) and (dsf, r) not in but]
+        if not rows:
+            return []
+        xy = np.array([anchor_at(self._to_xy, float(t[3]), float(t[2])) for _d, _r, t in rows])
+        whose = np.full(len(rows), -1)
+        at, on = self._tree.query(shapely.points(xy), predicate="intersects")
+        whose[at] = [self._own[int(k)].structure for k in on]
+        z = self.his(xy)
+        z = np.where(np.isfinite(z), z, dem.z_many(*xy.T))
+        return [(dsf, r, float(z[k]) + float(t[4]), int(whose[k]))
+                for k, (dsf, r, t) in enumerate(rows)]
+
     def points(self, dsf: str, row: int) -> np.ndarray:
         """The corners ``(east, north, up)`` of a row's solid faces."""
         v, f = self.faces(dsf, row)
@@ -803,27 +819,30 @@ class Models:
         return np.concatenate(out)
 
 
-def with_walls(ground: Ground, models: "Models", law) -> tuple[Ground, str]:
+def with_walls(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
     """``(ground, its log line)`` with every upright solid face of the models that stand on
     it (:attr:`Ground.walls`), as far up and down as it is opaque: what holds ground, and
     where, is read off them (``planar/wall_bodies``).  All of them, not only those at an edge
     he drew (owner 2026-12-30T01:13Z: "we can never succeed if are unable to identify all the
-    walls correctly")."""
+    walls correctly"), and those of what he placed at a height over the ground, a bridge with
+    its abutments: it moves with the ground it stands on.  Not what is dropped on the ground:
+    a train in a cut is no wall of it."""
     steep = float(law.tables.structures.walled_plate.wall_normal_y_max)
     faces: dict[str, _t.Any] = {}
-    models.read(((p.dsf, p.rows) for p in ground.placed), _ft.partial(_opaque_upright, steep),
-                faces)
+    rows = [(p.dsf, row, p.z, p.group) for p in ground.placed for row in p.rows]
+    rows += models.over_ground({q[:2] for q in rows}, dem)
+    models.read(((dsf, (row,)) for dsf, row, _z, _g in rows),
+                _ft.partial(_opaque_upright, steep), faces)
     tris, who = [np.zeros((0, 3, 3))], [np.zeros(0, int)]
-    for p in ground.placed:
-        for row in p.rows:
-            at = models._at(p.dsf, row)
-            t = None if at is None else faces.get(at[0])
-            if t is None:
-                continue
-            _obj, xy, heading, _t0 = at
-            e, n = place(xy, heading, t[..., 0].ravel(), t[..., 2].ravel())
-            tris.append(np.c_[e, n, p.z + t[..., 1].ravel()].reshape(-1, 3, 3))
-            who.append(np.full(len(t), p.group))
+    for dsf, row, zero, group in rows:
+        at = models._at(dsf, row)
+        t = None if at is None else faces.get(at[0])
+        if t is None:
+            continue
+        _obj, xy, heading, _t0 = at
+        e, n = place(xy, heading, t[..., 0].ravel(), t[..., 2].ravel())
+        tris.append(np.c_[e, n, zero + t[..., 1].ravel()].reshape(-1, 3, 3))
+        who.append(np.full(len(t), group))
     walls = np.concatenate(tris).astype(np.float32), np.concatenate(who)
     return _dc.replace(ground, walls=walls), (
         f"{len(walls[0])} upright solid faces of {len(tris) - 1} model(s)")

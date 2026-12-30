@@ -84,7 +84,7 @@ def kept_at_ends(planar: PlanarMap, law) -> set[int]:
         k = int(walls.nearest(xy[i])[0][0])
         middle = (walls.front[k] + walls.back[k]) / 2.0
         for f in faces:
-            if f.role in paved and not _is_floor(f):
+            if f.role in paved and not _is_floor(f) and not f.ref.startswith(WALL_GROUND_REF):
                 here = shapely.make_valid(shapely.Polygon([
                     planar.vertices[v].xy for v in planar.ring_vertices(f.ring)])).intersection(
                         shapely.Point(xy[i]).buffer(1.5))

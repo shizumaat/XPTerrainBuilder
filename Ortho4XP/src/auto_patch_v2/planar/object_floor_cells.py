@@ -220,7 +220,9 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
         of[i] = parts
     plans, through = _roads_through(airport, plans, lies, law, band, notes, to_ll)
     own = unary_union([q for _s, _k, q in plans])
-    his = own if deriving() else unary_union([own, decks])    # (nothing of ours under them)
+    # (nothing of ours is under his bridges, and the pavement on a deck he states is its)
+    stated = [s.polygon for s in g.of("deck")]
+    his = unary_union([own, *stated, *([] if deriving() else [decks])])
     below = _under_roads(airport, g, unary_union([own, decks]), (cells, polys, runway), law, band,
                          notes, to_ll)
     surfaces = _surfaces(g, plans, through, below[0], lies)
@@ -256,8 +258,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
         floors.append(ObjectFloor(fid, f"structure {s.structure}", g.path.rsplit("/", 1)[-1], (),
                                   0.0, float(min(s.z)), q, s.triangles(), kind=AUTHORED,
                                   clearance_m=0.0, bank_m=float(s.blend_m or 0.0)))
-    # (the pavement on a deck the file states is the deck's: his floor runs under it)
-    knife = valid_area(unary_union([own, decks, *(s.polygon for s in g.of("deck"))]))
+    knife = valid_area(unary_union([own, decks, *stated]))
     if deriving():
         flush = {f.id for f, (s, _k, _q) in zip(floors, plans, strict=False) if not g.on_road(s)}
         floors = [f for f in floors if f.id in flush]
@@ -302,7 +303,8 @@ def _surfaces(g, plans, through, roads, lies) -> tuple[Surface, ...]:
     of = {s.n: s.structure for s in g.shapes}
     out = [Surface(f"{FLOOR_REF}ag{s.structure}.{s.n}" + (f".{k}" if k else ""), s.structure, q,
                    s.triangles(), lies.get(s.structure, 0.0),
-                   s.n in g.added and s.n not in g.roads) for s, k, q in plans]
+                   s.n in g.added and s.n not in g.roads,
+                   s.kind == "pad" and s.n not in g.roads) for s, k, q in plans]
     for fl in roads:
         k = of.get(int(fl.id.rsplit(".", 1)[1]), 0)
         out.append(Surface(fl.id, k, fl.footprint, fl.faces, lies.get(k, 0.0) - fl.clearance_m))

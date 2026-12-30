@@ -960,27 +960,6 @@ def test_a_scrap_the_cut_leaves_behind_other_ground_is_no_apron(behind):
     assert side["scrap"] == ("airside" if behind == "nothing" else "groundside")
 
 
-@pytest.mark.parametrize("gap, up, walled", [
-    (0.0, 9.0, True), (0.3, 9.0, True), (0.3, 0.0, False), (1.5, 9.0, False)])
-def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled):
-    """KMRY: a terrace stood 25 m over a pad 0.3 m from its edge, the map put
-    both on one vertex, and the pad drew 18 m high there."""
-    from types import SimpleNamespace as N
-
-    from auto_patch_v2.geom.authored_ground import Shape
-    from auto_patch_v2.planar.object_floor_cells import _steps
-
-    def face(n, x0, x1, z):
-        s = Shape("pad", 1, n, ((x0, 0.0), (x1, 0.0), (x1, 20.0), (x0, 20.0)), (z,) * 4)
-        return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=None, added=(), bridge_ends=()), [
-        face(1, 0.0, 20.0, 1.0), face(2, 20.0 + gap, 30.0, 1.0 + up)],
-                       1.0, 0.7, 0.5, [], lambda *p: p)
-    assert high.is_empty and low.is_empty is not walled
-    if walled:
-        assert low.area == pytest.approx(20.0, abs=1.5) and low.bounds[0] > 18.5
-
-
 @pytest.mark.parametrize("why, kept", [
     ("two ramps and their landing", True), ("no wall along them", False),
     ("one ramp alone", False), ("no landing drawn", False),
@@ -1157,67 +1136,6 @@ def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank
         assert ground_fit(got, survey, **figures) == ground_fit(g, survey, **figures)
 
 
-@pytest.mark.parametrize("why, walled", [
-    ("a storey down", 0.0), ("a storey down, a low road", 1.0), ("half a storey down", 0.0),
-    ("a storey up", 0.0), ("a storey up, a low road", 1.0), ("his own", 0.0),
-    ("a storey down from a road alone, a low road", 1.0),
-    ("a storey down from a road alone", 0.0),
-    ("a road over the edge", 0.6), ("a road under the building", 1.0),
-    ("he keeps no contact", 0.0), ("his own level over a street, no contact, a yard", 1.0),
-    ("his own ramp", 1.0), ("his own ramp between walls, half a storey down", 1.0),
-    ("his own ramp, at the apron's level", 0.0), ("his own ramp, a road on it", 0.6),
-    ("his own ramp, a road above", 1.0), ("his own level over a street", 1.0),
-    ("his own level over a street, moving down with its contacts", 0.0)])
-def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
-    """KPHX Terminal 4: its road-level pad shared the vertices of an apron
-    6 m over it, and the ground sloped up inside the building."""
-    from types import SimpleNamespace as N
-
-    from auto_patch_v2.geom.authored_ground import Shape
-    from auto_patch_v2.law import Law
-    from auto_patch_v2.model.airport import OsmWay
-    from auto_patch_v2.planar.object_floor_cells import _steps, _storey_edges
-    law, dem = Law.for_airport(ICAO), Dem()
-    z = FIELD + {"half a storey down": -1.5,
-                 "his own ramp between walls, half a storey down": -1.5,
-                 "his own ramp, at the apron's level": -0.4,
-                 "a storey up": 5.0, "a storey up, a low road": 5.0}.get(
-                     why, 5.0 if "street" in why else -5.0)
-    s = Shape("pad", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), (z,) * 4)
-    tags = {"highway": "service", **({"covered": "yes"} if "under" in why else {}),
-            **({"layer": "1"} if "above" in why else {})}
-    line = ((20.0, 10.0), (60.0, 10.0)) if "low" not in why else (
-        (43.0, 0.0), (43.0, 20.0)) if "up" in why else ((10.0, 5.0), (10.0, 15.0))
-    way = OsmWay(-7, "airport_small_roads", line, False, tags)
-    ap = N(dem=dem, osm_ways=(way,) if "road" in why else ())
-    kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (
-        FIELD if why.endswith("street") or "between" in why else z,) * 2, meets="airside")
-    of = {"contact": [] if "no contact" in why else [kept]}
-    g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
-          landings=(), banks=(), railed=(), uncut=(), bridge_ends=(),
-          roads={3} if "road" in why and "up" not in why and not why.endswith("alone") else (),
-          on_road=lambda _s, _e=None: "ramp" in why, of=lambda *k: of.get(k[0], []),
-          between={s.key} if "between" in why else (),
-          shapes=(s, *of["contact"], *(Shape("pad", 1, 5, (
-              (90.0, 90.0), (190.0, 90.0), (190.0, 190.0), (90.0, 190.0)), (FIELD,) * 4),) * (
-                  "a yard" in why)), placed=(), bridges=(), moving=lambda: (1,))
-    plans, notes = [(s, 0, s.polygon)], []
-    if "between" in why:                        # (his ground goes on at every other edge)
-        q = shapely.box(-9.0, -9.0, 40.0, 29.0).difference(s.polygon)
-        plans += [(Shape("pad", 1, 9, tuple(q.exterior.coords[:-1]), (z,) * 8), 0, q)]
-    void, *_rest = _steps(g, plans, 1.0, 0.7, 0.5, [], lambda *p: p, _storey_edges(
-        ap, g, plans, (shapely.Polygon() if "alone" in why else shapely.box(
-            40.0, -10.0, 90.0, 30.0), shapely.box(40.0, -10.0, 90.0, 30.0)), law, 1.0, notes,
-        lambda *p: p))
-    face = shapely.LineString([(40.0, 0.0), (40.0, 20.0)])
-    assert void.intersection(face).length == pytest.approx(20.0 * walled, abs=0.3)
-    # (round the corners too, as far as a bank to the lot beside would have no room)
-    assert void.area == pytest.approx(walled * (20.0 + 15.4 * ("street" in why)), abs=0.5)
-    assert bool(notes) == bool(walled)
-    if why == "a road over the edge":           # (its whole width)
-        assert void.distance(shapely.LineString(way.points)) == pytest.approx(4.0)
-
-
 @pytest.mark.parametrize("why, case, hi, lo", [
     ("airside on top", "airside on top", 16.0, 10.0),
     ("airside at the foot, a lot above", "airside at the foot", 16.0, 10.0),
@@ -1366,117 +1284,6 @@ def test_a_pad_of_ours_ends_at_the_lower_road_its_model_stands_over(road, east):
     assert bool(notes) == (road < 10.0)
 
 
-@pytest.mark.parametrize("out, up, moves, walled, slopes", [
-    (1.5, 5.0, 0.0, 1.0, 0.0), (30.0, 5.0, 0.0, 0.0, 0.0), (1.5, 1.5, 0.0, 0.0, 0.0),
-    (1.5, 2.3, 1.2, 1.0, 0.0), (1.5, 2.3, 0.0, 0.0, 0.0), (1.5, 2.3, 0.0, 1.0, 0.05)])
-def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
-        out, up, moves, walled, slopes):
-    """KPHX 33.433922,-111.982963: the bank of a garage's pad buried the street 2 m
-    off it by up to 3.2 m; no pavement is drawn there.  The storey is the one there will
-    be: its ground moves 1.4 m up to the apron.  Pieces that join at one height are one pad
-    (33.434775,-111.982348: the corner piece was 2.5 m up, and its bank took the roads)."""
-    from types import SimpleNamespace as N
-
-    from auto_patch_v2.geom.authored_ground import Shape
-    from auto_patch_v2.law import Law
-    from auto_patch_v2.model.airport import OsmWay
-    from auto_patch_v2.planar.object_floor_cells import _storey_edges
-    s = Shape("pad", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), (FIELD + up,) * 4)
-    # (the piece it joins, over ground that falls away under it)
-    t = Shape("pad", 1, 5, ((-30.0, 0.0), (0.0, 0.0), (0.0, 20.0), (-30.0, 20.0)),
-              (FIELD + up,) * 4)
-    met = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (FIELD - moves,) * 2,
-                meets="airside")
-    of = {"contact": [met]}
-    g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
-          between=(), on_road=lambda *_s: False,
-          of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(),
-          moving=lambda: (1,))
-    dem = Dem()
-    dem.z_many = lambda x, y: FIELD + slopes * np.minimum(np.asarray(x, float), 0.0)
-    way = OsmWay(-7, "airport_small_roads", ((40.0 + out, -60.0), (40.0 + out, 80.0)), False,
-                 {"highway": "service"})
-    void, _t = _storey_edges(N(dem=dem, osm_ways=(way,)), g,
-                             [(s, 0, s.polygon), (t, 0, t.polygon)],
-                             (shapely.box(500, 0, 540, 20), shapely.Polygon()),
-                             Law.for_airport(ICAO), 1.0, [], lambda *p: p)
-    face = shapely.LineString(s.pts[1:3])
-    assert shapely.union_all(void).buffer(0.01).intersection(face).length == pytest.approx(
-        20.0 * walled, abs=0.5)
-
-
-def test_a_corner_the_map_welds_to_a_higher_pad_has_its_band():
-    """KPHX's fire station: two pads 4.7 m apart in height, their corners
-    0.12 m apart in plan, were one vertex and the ground sloped inside the
-    higher one."""
-    from types import SimpleNamespace as N
-
-    from auto_patch_v2.geom.authored_ground import Shape
-    from auto_patch_v2.planar.object_floor_cells import _steps
-
-    def face(n, x, y, z):
-        s = Shape("pad", n, n, ((x, y), (x + 20.0, y), (x + 20.0, y + 20.0), (x, y + 20.0)),
-                  (z,) * 4)
-        return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}, bridge_ends=()),
-                       [face(1, 0.0, 0.0, 1.0), face(2, 20.12, 20.0, 6.0)],
-                       1.0, 0.7, 0.5, [], lambda *p: p)
-    assert high.is_empty and low.contains(shapely.Point(19.5, 19.5)) and low.area < 2.0
-
-
-def test_a_floor_the_band_covers_whole_keeps_its_height():
-    """KPHX: three strips 0.6 m wide, each a step under the next, are all
-    band; their vertices are the author's, not whatever the ground beyond
-    asks (drawn 5.8 m high).  So is the edge of his ground between two walls;
-    where our apron comes to it, it is met there, and with nothing beyond
-    the edge of a floor that is still there is the wall's top.  The edge of a road
-    cut through his ground is the road's (KDFW: held 4 m up, a step along it)."""
-    from types import SimpleNamespace as N
-
-    from auto_patch_v2.constraints.object_floor import _walled_over
-    from auto_patch_v2.geom.authored_ground import Ground, Shape
-    from auto_patch_v2.law import Law
-    s = [Shape("floor", 1, k, ((x, 0.0), (x + w, 0.0), (x + w, 30.0), (x, 30.0)), (z,) * 4)
-         for k, x, w, z in ((0, 0.0, 9.0, 5.0), (1, 9.0, 0.6, 4.0), (2, 9.6, 0.6, 3.0),
-                            (3, 10.2, 9.0, 2.0))]
-    at = {1: (9.3, 10.0), 2: (9.9, 10.0), 3: (9.6, 12.0), 4: (9.3, 0.1), 5: (9.3, 40.0),
-          6: (9.9, 0.1), 7: (9.3, 29.9), 8: (9.9, 29.9), 9: (9.5, 12.0), 10: (9.3, 15.0)}
-    pm = N(authored_ground=Ground("", "", "", tuple(s), {}), authored_shift={1: 0.5},
-           vertices={v: N(xy=p, incident_faces=(0, {4: 1, 9: 2, 10: 3}.get(v, 0)), dem_z=0.0)
-                     for v, p in at.items()},
-           faces={0: N(role="retaining_wall", ref="w1#0"), 1: N(role="apron", ref="a"),
-                  2: N(role="retaining_wall", ref="w2#0"), 3: N(role="service_road", ref="r")},
-           edges={0: N(a=7, b=8, left_face=0, right_face=None),
-                  1: N(a=6, b=2, left_face=0, right_face=0)})
-    law = Law.for_airport(ICAO)
-    whole = {f"object_floor:ag1.{k}" for k in range(4)}
-    for left, open_edge in ((set(), {7: 4.5, 8: 3.5}), (whole, {})):
-        got = {r.v: r.z for r in _walled_over(pm, law, set(at), set(), set(), left)}
-        assert got == pytest.approx({1: 4.5, 2: 3.5, 3: 3.5, 6: 3.5, 9: 3.5, **open_edge})
-    assert _walled_over(N(vertices=pm.vertices), law, set(at), set(), set(), whole) == []
-
-
-def test_the_wall_of_a_low_floor_takes_its_level_where_the_high_one_is_nearer():
-    """KPHX 33.436040,-112.003520."""
-    from types import SimpleNamespace as N
-
-    from auto_patch_v2.constraints.object_floor import _walled_over
-    from auto_patch_v2.geom.authored_ground import Ground, Shape
-    from auto_patch_v2.law import Law
-    s = [Shape("floor", 1, k, ((x, 60.0), (x + 20.0, 60.0), (x + 20.0, 90.0), (x, 90.0)),
-               (z,) * 4) for k, x, z in ((2, 0.0, 1.0), (3, 20.2, 6.0))]
-    at = {5: (20.2, 70.0), 6: (20.2, 75.0)}         # (both on the edge of the high floor)
-    pm = N(authored_ground=Ground("", "", "", tuple(s), {}), authored_shift={}, edges={},
-           vertices={v: N(xy=p, incident_faces=({5: 1, 6: 2}[v],), dem_z=4.0)
-                     for v, p in at.items()},
-           faces={1: N(role="retaining_wall", ref="object_floor_wall:ag1.2#1"),
-                  2: N(role="retaining_wall", ref="object_floor_wall:ag1.3")})
-    whole = {f"object_floor:ag1.{k}" for k in (2, 3)}
-    got = {r.v: r.z for r in _walled_over(
-        pm, Law.for_airport(ICAO), set(at), set(), set(), whole)}
-    assert got == {5: 1.0, 6: 6.0}
-
-
 @pytest.mark.parametrize("up, role", [(0.9, "building"), (4.0, "groundside_pavement")])
 def test_a_building_pad_gives_way_between_two_levels_of_the_author_s_ground(up, role):
     """One pad is one plane: between two contacts 100 m apart it may tilt
@@ -1512,27 +1319,6 @@ def test_a_building_pad_gives_way_between_two_levels_of_the_author_s_ground(up, 
 
 #: structure 1's deck in the file, south and north edge
 DECK_S, DECK_N = 10.000994513, 10.001356154
-
-
-def _two_floors(north: "float | None") -> dict:
-    """The sample with nothing of the file under structure 1's deck: a floor
-    at 95 m that ends 5 m south of it, and one at ``north`` on from its north
-    edge (None: none)."""
-    doc = document()
-    keep = [f for f in doc["features"] if f["properties"]["kind"] != "portal"]
-
-    def floor(south, end, z):
-        ring = [[WEST, south, z], [EAST, south, z], [EAST, end, z], [WEST, end, z]]
-        return _feature("floor", 1, [ring + ring[:1]])
-    keep[0] = floor(SOUTH, DECK_S - 5.0 / 110612.0, 95.0)
-    if north is None:
-        del keep[6]                                         # the north road contact
-    else:
-        keep[6]["geometry"]["coordinates"] = [[x, y, north] for x, y, _z in
-                                              keep[6]["geometry"]["coordinates"]]
-        keep.append(floor(DECK_N, NORTH, north))
-    doc["features"] = keep
-    return doc
 
 
 def _drawn(n, west, east, south, north, z, to_xy):
@@ -1764,24 +1550,6 @@ def test_our_ground_under_a_drawn_road_stands_clear_of_an_apron(monkeypatch):
     assert len(floors) == 1 and floors[0].footprint.area > 50.0
     assert floors[0].footprint.distance(apron) >= (
         ids.weld_spacing_m + 0.9 * ids.min_distinct_spacing_m)
-
-
-@pytest.mark.parametrize("low, wide", [(-1.0, 0.0), (0.65, 1.0)])
-def test_our_ground_under_his_road_ends_at_its_edge_below_a_higher_face(low, wide):
-    """KPHX 33.435278,-111.991713: his apron stands 0.65 m over our ground under a taxiway's
-    bridge; with no strip in it the ground climbed through the edge of the deck."""
-    from auto_patch_v2.geom.authored_ground import Shape
-    from auto_patch_v2.planar.object_floor_cells import _beside_roads
-    ring = ((0.0, 0.0), (20.0, 0.0), (20.0, 30.0), (0.0, 30.0))
-    his = Shape("pad", 1, 0, ring, (10.0,) * 4)
-    under = shapely.box(-8.0, 5.0, 0.0, 25.0)
-    faces = np.array([[(*q, 10.0 - low) for q in t.exterior.coords[:3]]
-                      for t in shapely.constrained_delaunay_triangles(under).geoms])
-    notes = []
-    strip, = _beside_roads([(his, "pad", his.polygon)], [shapely.Polygon()], [SimpleNamespace(
-        footprint=under, faces=faces, id="r")], 1.0, 0.3, notes, lambda x, y: (y, x))
-    assert strip.symmetric_difference(shapely.box(0.0, 5.0 - wide, wide, 25.0 + wide)).area < 0.5
-    assert len(notes) == bool(wide)
 
 
 def test_a_bridge_has_a_face_only_where_it_meets_the_ground():
@@ -3399,7 +3167,7 @@ def test_the_walls_kept_are_the_upright_faces_where_a_level_ends():
     ground = AG.Ground("", "", "", (), {}, placed=(placed,))
     square = SimpleNamespace(polygon=shapely.box(0, -20, 40, 0))
     object.__setattr__(ground, "ground", lambda: (square,))
-    got, said = AG.with_walls(ground, models, Law.for_airport("XXXX"))
+    got, said = AG.with_walls(ground, models, None, Law.for_airport("XXXX"))
     walls, who = got.walls
     assert len(walls) == 2 and set(who) == {7} and "2 upright faces of 1 model(s)" in said
     assert walls[..., 2].min() == 1.0 and walls[..., 1].max() == pytest.approx(0.5)

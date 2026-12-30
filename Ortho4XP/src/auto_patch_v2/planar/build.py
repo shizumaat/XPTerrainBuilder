@@ -437,6 +437,7 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
         objects, classification = objects_tk, cl_tk
     # his own ground, where the pack ships it, and the bridges he drew
     his_decks, his_notes = (), []
+    walls = None
     if getattr(airport, "authored_ground", None) is not None:
         his_decks, his_notes = author_decks(airport, law)
         airport, cl_ag, floors, walls, _notes = _author_floors(airport, cl_ag, law, his_decks)

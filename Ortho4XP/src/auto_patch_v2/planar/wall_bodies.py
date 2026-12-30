@@ -45,7 +45,8 @@ STATION_M = 0.5
 #: a column of faces lower than this parts no two levels, and a wall has a step of
 #: ``STEP_M`` somewhere (``RIM_M`` along the rest of it)
 TALL_M, STEP_M, RIM_M = 1.2, 1.5, 0.5
-#: how far a wall's foot may stand over the low level, and its top under the high one
+#: how far a wall's foot may stand over low ground that lies further off, and the top of
+#: one that holds the step under the high ground
 FOOT_M, TOP_M = 1.2, 0.6
 #: faces with less open between them are one wall; a wall is at most ``THICK_M`` thick
 ONE_WALL_M, THICK_M = 1.0, 2.6
@@ -60,8 +61,12 @@ SMEAR_M = 5.0
 #: the low and the high ground part this far before they would meet at a wall, and meet
 #: this far past its end
 APART_M, MEET_M = 0.3, 1.0
-#: two points of the map at a wall nearer than this are one
-WELD_M = 0.2
+#: a piece of ground at a wall smaller than this is a crumb of the cut
+CRUMB_M2 = 0.5
+#: parting the two sides at one end can bring them together beside it: so often at most
+ROUNDS = 8
+#: two points of the map at a wall nearer than this are one, and anywhere two this near
+WELD_M, SAME_M = 0.2, 1e-3
 
 _PLAN_AT = np.round(np.arange(0.1, PAST_M + 1e-9, 0.2), 2)
 _SURVEY_AT = np.round(np.arange(0.5, SMEAR_M + 1e-9, 0.5), 2)
@@ -105,7 +110,8 @@ class Surface(_t.NamedTuple):
     polygon: _t.Any
     faces: np.ndarray           #: its triangles
     lift: float                 #: what is put on their heights (``lies_over``)
-    pad: bool = False           #: a pad of ours at grade: the pavement comes to it
+    pad: bool = False           #: a pad of ours at grade: the pavement comes to it ...
+    meets: bool = False         #: ... as it does to one of his, at his height (12-21d)
 
     def at(self, xy) -> np.ndarray:
         z = self.faces[..., 2]
@@ -308,16 +314,17 @@ def _parting(c: _Columns, levels: _Levels, sight: float) -> _Columns:
     return _Columns(*(q[k] for q in c))
 
 
-def _side_level(z, on, survey, on_far, high: bool):
+def _side_level(z, on, survey, on_far, other, high: bool):
     """``(level, where it begins, its plan)`` of one side of each column read as its
-    ``high`` (else low) one: the author's plan is the ground there, unless it is the other
-    level run on through the wall; then the survey where no plan lies."""
+    ``high`` (else low) one: the author's plan is the ground there, unless it is the
+    ``other`` side's level run on through the wall (nearer to that than to the survey
+    here); then the survey where no plan lies."""
     sign = 1.0 if high else -1.0
     plan = np.where(on >= 0, sign * z, -np.inf)
     ground = np.where(on_far < 0, sign * survey, -np.inf).max(1)
     best = plan.max(1)
-    level = np.where(np.isfinite(best) & (best >= ground - (SAME_LEVEL_M if high else STEP_M)),
-                     best, ground)
+    own = best - sign * other >= ground - best
+    level = np.where(np.isfinite(best) & (own | (best >= ground - SAME_LEVEL_M)), best, ground)
     row = np.arange(len(z))
     here = plan >= level[:, None] - SAME_LEVEL_M
     begins = np.where(here.any(1), _PLAN_AT[here.argmax(1)] - 0.1, np.inf)
@@ -361,11 +368,15 @@ def _partings(c: _Columns, levels: _Levels, storey: float, sight: float) -> dict
     z, on = levels.at(sides)
     survey, (_z, on_far) = levels.survey(far), levels.at(far)
     pads = np.flatnonzero([s.pad for s in levels.surfaces])
+    every = np.concatenate([np.where(on >= 0, z, np.nan), np.where(on_far < 0, survey, np.nan)], 2)
+    bottom, peak = np.nanmin(every, 2), np.nanmax(every, 2)
     best: dict[str, np.ndarray] = {}
     for a, b in ((0, 1), (1, 0)):                    # (the low side on +normal; on the other)
         toward = -c.normal if a == 0 else c.normal
-        low, low_at, low_on = _side_level(z[:, a], on[:, a], survey[:, a], on_far[:, a], False)
-        high, high_at, high_on = _side_level(z[:, b], on[:, b], survey[:, b], on_far[:, b], True)
+        low, low_at, low_on = _side_level(z[:, a], on[:, a], survey[:, a], on_far[:, a],
+                                           peak[:, b], False)
+        high, high_at, high_on = _side_level(z[:, b], on[:, b], survey[:, b], on_far[:, b],
+                                              bottom[:, a], True)
         bare = low_on < 0
         if bare.any():
             z_far, on_it = _low_across(_Columns(*(q[bare] for q in c)), levels, toward[bare],
@@ -381,17 +392,17 @@ def _partings(c: _Columns, levels: _Levels, storey: float, sight: float) -> dict
         open_ = (high_on < 0) & np.isfinite(z_deep)
         read_ = np.where(open_, z_deep, high)
         high_at = np.where(open_ & ~np.isfinite(high_at), 0.0, high_at)
-        high = np.where(high_on < 0, np.minimum(read_, c.top), high)
+        # (where it has fallen away again by there, what stands close behind the wall is held)
+        close, back_there = np.minimum(high, c.top), np.minimum(read_, c.top)
+        back_there = np.where(back_there - low >= RIM_M, back_there, np.fmax(back_there, close))
+        high = np.where(high_on < 0, back_there, high)
         step = np.where(np.isfinite(low) & np.isfinite(high), high - low, -np.inf)
-        ok = (step >= RIM_M) & (c.foot <= low + FOOT_M) & (c.top >= high - TOP_M) & np.isfinite(
-            low_at) & np.isfinite(high_at) & ((low_on < 0) | (low_on != high_on))
-        # beside a pad of ours at grade the pavement comes to its level, to a storey; with no
-        # plan on either side a wall that holds ground ends at the ground it holds, and no
-        # building's front does
+        # (it reaches into the higher ground: what stands on that holds none of it)
+        ok = (step >= RIM_M) & (c.foot <= high - RIM_M) & np.isfinite(low_at) & np.isfinite(
+            high_at) & ((low_on < 0) | (low_on != high_on))
+        # beside a pad of ours at grade the pavement comes to its level, to a storey
         shy = np.isin(low_on, pads) & (high_on < 0) | np.isin(high_on, pads) & (low_on < 0)
         ok &= ~shy | (step >= storey)
-        ok &= (low_on >= 0) | (high_on >= 0) | (c.top <= high + 1.0) & (
-            step >= 0.5 * (c.top - c.foot) - 1.0)
         cost = np.where(ok, low_at + high_at - 0.3 * np.minimum(step, 3.0), np.inf)
         got = dict(toward=toward, low=low, high=high, read=read_, low_at=low_at, high_at=high_at,
                    high_on=high_on, cost=cost)
@@ -420,7 +431,7 @@ def _one_wall(c: _Columns, p: dict[str, np.ndarray], levels: _Levels) -> dict[st
         d = c.at[js] - at[q]
         off, turn = d @ toward[q], c.normal[js] @ toward[q]
         beside = (np.abs(d @ along[q]) < 0.36) & (np.abs(turn) > 0.94)
-        stands = beside & (c.foot[js] <= low[q] + FOOT_M)
+        stands = beside & (c.foot[js] <= high[q] - RIM_M)
         mine = stands & (c.top[js] >= low[q] + STEP_M) | (js == k[q])
         order = np.argsort(off[mine])
         at_off, way = off[mine][order], turn[mine][order] > 0.0
@@ -435,11 +446,11 @@ def _one_wall(c: _Columns, p: dict[str, np.ndarray], levels: _Levels) -> dict[st
         # the step is another wall's: one stands between this one and where a level begins
         run = high_at[q] - far[q]
         lim = far[q] + max(run, 0.0) + (1.5 if run > 0.3 else 0.0)
-        tall = c.top[js] >= high[q] - TOP_M
-        shelf[q] = (beside & tall & (turn > 0) & (off > far[q] + 0.3) & (off < lim + 0.1)).any()
+        tall = stands & (c.top[js] >= high[q] - TOP_M)
+        shelf[q] = (tall & (turn > 0) & (off > far[q] + 0.3) & (off < lim + 0.1)).any()
         lim = near[q] - max(p["low_at"][k[q]] + near[q], 0.0)
-        keep[q] = not shelf[q] and not (stands & tall & (turn < 0) & (off < near[q] - 0.3)
-                                        & (off > lim - 0.1)).any()
+        keep[q] = not shelf[q] and not (
+            tall & (turn < 0) & (off < near[q] - 0.3) & (off > lim - 0.1)).any()
     # (open ground behind goes to the tallest face's top where the survey stands that high)
     bare = high_on < 0
     high[bare] = np.minimum(np.maximum(high, np.where(top > c.top[k], p["read"][k], -np.inf)),
@@ -471,14 +482,17 @@ def _faced(w: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
 def _bare_steps(levels: _Levels, beside, streets, crossings, law) -> dict[str, np.ndarray]:
     """The places along the surfaces where two levels meet, half a metre apart, a model or
     none: one against the next, ``shell_rim_ground_m`` apart, or against our pavement and
-    roads (``beside``) a storey off the survey read past its smear.  To a pad of ours at
-    grade the pavement comes down, and rises no storey (MEASURED KPHX: 428 m round pier B2):
-    a step there is only down to a road (``streets``).  None at ``crossings``: where a mapped
-    road runs over the edge, a bridge comes down, or he has two levels meet."""
+    roads (``beside``) a storey off the survey read past its smear.  To a pad of his or ours at
+    grade the pavement comes down, and rises no storey (MEASURED KPHX: 428 m round pier
+    B2): a step there is only down to a road (``streets``).  Two structures the author drew
+    level with each other have none between them: what parts them is what each is lifted
+    by.  None at ``crossings``: where a mapped road runs over the edge, a bridge comes down,
+    or he has two levels meet.  The gap is on the low side: nothing covers it on the high."""
     least = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     storey, past = storey_m(law), float(law.tables.emit.design.bank_min_width_m)
     for g in (beside, streets, crossings):
         shapely.prepare(g)
+    lifts = np.array([s.lift for s in levels.surfaces])
     got: dict[str, list] = collections.defaultdict(list)
     for s in levels.surfaces:
         for ring in _rings(shapely.geometry.polygon.orient(s.polygon)):
@@ -497,8 +511,10 @@ def _bare_steps(levels: _Levels, beside, streets, crossings, law) -> dict[str, n
             ours = (on < 0) & shapely.contains_xy(beside, at + 0.3 * out)
             z = np.where(ours, levels.survey(at + past * out), z)
             rise = z - here
-            step = np.where(ours, np.abs(rise) >= storey, np.abs(rise) >= least)
-            if s.pad:
+            drawn = rise - np.where(on >= 0, lifts[on] - s.lift, 0.0)
+            step = np.where(ours, np.abs(rise) >= storey,
+                            (np.abs(rise) >= least) & (np.abs(drawn) >= least))
+            if s.pad or s.meets:
                 step &= ~ours | (rise < 0.0) & shapely.dwithin(streets, shapely.points(at), past)
             k = step & np.isfinite(rise) & ~shapely.contains_xy(crossings, at)
             up = (rise > 0.0)[k]
@@ -511,7 +527,7 @@ def _bare_steps(levels: _Levels, beside, streets, crossings, law) -> dict[str, n
         return {}
     out = {k: np.concatenate(v) for k, v in got.items()}
     n = len(out["at"])
-    return dict(out, near=np.zeros(n), far=np.zeros(n), foot=out["low"], top=out["high"],
+    return dict(out, near=np.full(n, -SHEET_M), far=np.zeros(n), foot=out["low"], top=out["high"],
                 keep=np.ones(n, bool))
 
 
@@ -615,12 +631,14 @@ class CutReport:
     folded: int = 0
     lost: dict = _dc.field(default_factory=dict)        #: m2 a pavement that keeps all lost
     off_face: list = _dc.field(default_factory=list)    #: points over 1 cm off a wall's face
+    doubles: int = 0            #: pairs of points under ``SAME_M`` apart
     ends: int = 0               #: places where the two sides were parted at a wall
     given: float = 0.0          #: m2 carried to a wall
 
 
 class _Sides:
-    """Which side of a wall a face of the map stands on, by the level it has there."""
+    """Which side of a wall a face of the map stands on: by the level it has there, and
+    where that is near the middle of the step, by where it lies."""
 
     def __init__(self, faces, surfaces: _t.Iterable[Surface], walls: WallBodies, dem):
         self.faces, self.walls, self.dem = faces, walls, dem
@@ -633,12 +651,17 @@ class _Sides:
     def low(self, i: int, xy) -> bool:
         """Is the face ``i`` low ground at ``xy``, a point of it."""
         region, at = self.faces[i][1], np.array([xy], float)
-        k = int(self.walls.nearest(at)[0][0])
+        near, _d, behind = self.walls.nearest(at)
+        k = int(near[0])
         surface = self.surfaces.get(region.ref.split("#")[0])
         if surface is None and region.role in _CUT_ROLES:
             return True
         z = self.dem.z_many(*at.T) if surface is None else surface.at(at)
-        return not float(np.asarray(z, float)[0]) > 0.5 * (self.walls.low[k] + self.walls.high[k])
+        up = (float(np.asarray(z, float)[0]) - self.walls.low[k]) / max(
+            self.walls.high[k] - self.walls.low[k], RIM_M)
+        if abs(up - 0.5) < 0.25:
+            return bool(behind[0] < 0.5 * self.walls.thick[k])
+        return not up > 0.5
 
 
 def _runs(walls: WallBodies, tree, polys, back: bool, reach) -> list[list[tuple]]:
@@ -751,11 +774,11 @@ def _split(q, step: float = 1.0) -> list:
     return [p for g in shapely.intersection(cells, q) for p in _parts(g, 1e-6)]
 
 
-def _noded(polys: _t.Mapping[int, _t.Any], body, held: set) -> list[tuple[int, _t.Any]]:
+def _noded(polys: _t.Mapping[int, _t.Any], body, held: set, kept) -> list[tuple[int, _t.Any]]:
     """``(key, polygon)`` of the faces ``polys`` round the walls ``body`` (key -1) on one set
     of points: what stands on an edge is a corner of both sides, and no two points at a wall
     are nearer than :data:`WELD_M`: a wall's own corners stay, then what is on its edges, and
-    the points ``held`` that the map beyond has too."""
+    the points ``held`` that the map beyond has too, and those on ``kept`` edges."""
     def lines_of(geoms):
         return [np.asarray(r.coords) for g in geoms for r in _rings(g)]
     edge = shapely.union_all([p.boundary for p in _parts(body)])
@@ -764,7 +787,7 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set) -> list[tuple[int, _
         grid_size=1e-5)
     segs = np.array([shapely.get_coordinates(s) for s in shapely.get_parts(net)])
     at, of = np.unique(segs.reshape(-1, 2), axis=0, return_inverse=True)
-    to = _welds(at, edge, np.concatenate(lines_of([body])), held)
+    to = _welds(at, edge, np.concatenate(lines_of([body])), held, kept)
     pair = np.sort(to[of.reshape(-1, 2)], axis=1)
     pair = np.unique(pair[pair[:, 0] != pair[:, 1]], axis=0)
     # (cut again with the points put together, so nothing can fold)
@@ -782,14 +805,23 @@ def _noded(polys: _t.Mapping[int, _t.Any], body, held: set) -> list[tuple[int, _
     return [(k, p) for k, v in mine.items() for p in _parts(shapely.union_all(v))]
 
 
-def _welds(at: np.ndarray, edge, corners: np.ndarray, held: set) -> np.ndarray:
+def _welds(at: np.ndarray, edge, corners: np.ndarray, held: set, kept) -> np.ndarray:
     """Which of the points ``at`` each becomes (:func:`_noded`)."""
     shapely.prepare(edge)
     off = shapely.distance(edge, shapely.points(at))
     rank = np.where(cKDTree(corners).query(at)[0] < 1e-4, 0, np.where(off < 1e-4, 1, 2))
-    stays = np.array([tuple(p) in held for p in at.tolist()]) | (off > 2.3)
+    shapely.prepare(kept)
+    stays = np.array([tuple(p) in held for p in at.tolist()]) | (off > 2.3) | shapely.dwithin(
+        kept, shapely.points(at), 1e-4)
     to = np.arange(len(at))
     taken = np.zeros(len(at), bool)
+    # (a point the map beyond has, or on an edge that stays, and its double off the grid of
+    # the cut are one)
+    beyond = np.array([tuple(p) in held for p in at.tolist()])
+    for i, j in sorted(cKDTree(at).query_pairs(SAME_M)):
+        if to[i] == i and to[j] == j:
+            a, b = (i, j) if (beyond[i], stays[i]) >= (beyond[j], stays[j]) else (j, i)
+            to[b], taken[b], stays[a] = a, True, True
     near = cKDTree(at).query_ball_point(at, WELD_M)
     for i in np.lexsort((at[:, 1], at[:, 0], ~stays, rank)).tolist():
         if taken[i]:
@@ -828,7 +860,8 @@ def _shared(faces, sides: _Sides, near: _t.Iterable[int], body) -> list[tuple]:
                 inside = faces[i][0].intersection(shapely.Point(p).buffer(APART_M))
                 q = inside.representative_point().coords[0] if not inside.is_empty else p
                 (low if sides.low(i, q) else high).append(i)
-        if low and high:
+        # (two pieces of aircraft pavement are one: no wall gives it a height)
+        if low and high and any(faces[i][1].role not in _KEEPS for i in low + high):
             out.append((tuple(p), low, high))
     return out
 
@@ -838,7 +871,7 @@ def _parted_ends(faces, sides: _Sides, near: list[int], body) -> tuple[dict[int,
     wall, at its end, they part :data:`APART_M` before it and meet :data:`MEET_M` out along
     the line between them (owner 2026-12-30T01:13Z: "There can never be shared points on
     both sides of a wall").  The low ground stands back: what is paved keeps its height
-    there (4B)."""
+    there (4B).  A crumb left of one side's ground is the wall's, whole."""
     lose: dict[int, list] = collections.defaultdict(list)
     wedges = []
     for p, low, high in _shared(faces, sides, near, body):
@@ -856,10 +889,12 @@ def _parted_ends(faces, sides: _Sides, near: list[int], body) -> tuple[dict[int,
         else:
             wedge = shapely.convex_hull(shapely.union_all(
                 [here.buffer(APART_M, quad_segs=1), tip]))
+        crumbs = [all(faces[i][0].area < CRUMB_M2 and faces[i][1].role not in _KEEPS
+                      for i in side) for side in (low, high)]
         paved = all(faces[i][1].role in _KEEPS for i in low)
-        for i in (high if paved else low):
+        for i in (high if paved or crumbs == [False, True] else low):
             if faces[i][1].role not in _KEEPS:
-                g = areal_part(faces[i][0].intersection(wedge))
+                g = faces[i][0] if any(crumbs) else areal_part(faces[i][0].intersection(wedge))
                 lose[i].append(g)
                 wedges.append(g)
     return {i: _union(g) for i, g in lose.items()}, wedges
@@ -909,12 +944,13 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     ring = shapely.STRtree([p for p, _r in rest]).query(
         shapely.union_all(list(new.values())), predicate="dwithin", distance=1e-6)
     held = {c for i in ring for r in _rings(rest[i][0]) for c in r.coords}
-    for turn in range(4):
-        got = _noded(new, body, held)
+    kept = shapely.union_all([polys[i].boundary for i in near if faces[i][1].role in _KEEPS])
+    for turn in range(ROUNDS):
+        got = _noded(new, body, held, kept)
         here = [(p, regions[k]) for k, p in got]
         lose, wedges = _parted_ends(here, sides.on(here),
                                     list(range(len(here))), walls.plan)
-        if not wedges or turn == 3:
+        if not wedges or turn == ROUNDS - 1:
             break
         report.ends += len(wedges)
         body = areal_part(shapely.union_all([body, *wedges]))
@@ -924,14 +960,22 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
                 keyed[k].append(p.difference(lose[n]) if n in lose else p)
         new = {k: _union(v) for k, v in keyed.items()}
     out = [*rest, *here]
-    _judge(report, faces, here, near, walls, sides.on(here), body)
+    _judge(report, faces, out, here, near, walls, sides.on(here), body)
     return out, report
 
 
-def _judge(report: CutReport, faces, here, near, walls: WallBodies, sides: _Sides, body) -> None:
+def _doubles(polys) -> int:
+    """The pairs of points of ``polys`` that are one but for the digits."""
+    at = np.unique(shapely.get_coordinates(list(polys)), axis=0)
+    return len(cKDTree(at).query_pairs(SAME_M))
+
+
+def _judge(report: CutReport, faces, out, here, near, walls: WallBodies, sides: _Sides,
+           body) -> None:
     """The figures of ``report`` off the finished cut."""
     report.shared = [p for p, _l, _h in _shared(here, sides, range(len(here)), walls.plan)]
     grounds = [p for p, r in here if r.role != _WALL_ROLE]
+    report.doubles = _doubles(p for p, _r in out) - _doubles(p for p, _r in faces)
     report.folded = sum(not p.is_valid for p, _r in here) + int(
         sum(p.area for p, _r in here) - shapely.union_all([p for p, _r in here]).area > 0.05)
     for role in _KEEPS:
@@ -957,6 +1001,8 @@ def faults(report: CutReport) -> list[str]:
     if report.shared:
         out.append(f"{len(report.shared)} point(s) on both sides of a wall, first at "
                    f"{report.shared[0]}")
+    if report.doubles > 0:
+        out.append(f"{report.doubles} point(s) of the map doubled at a wall")
     if report.folded:
         out.append(f"{report.folded} face(s) of the map folded at a wall")
     out += [f"{gone:.1f} m2 of {role} lost at a wall" for role, gone in report.lost.items()]

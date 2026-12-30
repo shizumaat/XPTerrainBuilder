@@ -66,7 +66,9 @@ mesh's own divider). Before the strip bake blends the band (and the
 tile-wide numeric overlay), INSIDE the layer's own footprint (its member
 rasters' boxes):
 
-- a land hole within one feather of valid data is filled (box mean of the
+- a land hole within one feather of valid data takes the ground underneath,
+  moved to meet that data (2026-12-29; the heights alone drew a sheet through
+  a peak in a hole): what is filled is the difference from it (box mean of the
   valid cells, widening to the feather, then 20 Jacobi sweeps: plane-exact
   harmonic fill, and a gap between the lidar's last land and the shore
   ramps to sea level);

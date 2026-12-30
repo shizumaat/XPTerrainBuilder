@@ -1779,7 +1779,8 @@ def bake_overlay_layer_into_alt_dem(
     ``shore`` fits the layer to the one shoreline first
     (:mod:`O4_Layer_Shore_Fill`, spec coastline-band-mesh-detail): inside
     the layer's own footprint a hole within ``feather_m`` of data is
-    filled on land and set to sea level in the OSM sea, so the hand-back
+    filled on land with the surface underneath, moved to meet that data,
+    and set to sea level in the OSM sea, so the hand-back
     to the base runs only at the footprint's edge and in holes wider than
     the feather -- never along the waterline or through speckle.
 
@@ -1885,6 +1886,8 @@ def bake_overlay_layer_into_alt_dem(
         shore_boxes = None
         shore_sea = None
         halo_cells = feather_cells
+        #: the last rows of the surface underneath, before this bake
+        above = None
         if shore:
             import O4_Layer_Shore_Fill as SHORE_FILL
 
@@ -2017,6 +2020,13 @@ def bake_overlay_layer_into_alt_dem(
             strip_stop = min(strip_start + strip_rows, grid_rows)
             halo_start = max(strip_start - halo_cells, 0)
             halo_stop = min(strip_stop + halo_cells, grid_rows)
+            if shore:
+                under = base_dem.alt_dem[strip_start:halo_stop]
+                if above is not None:
+                    under = numpy.concatenate((above, under))
+                above = numpy.array(
+                    under[max(strip_stop - halo_cells, 0) - halo_start:
+                          strip_stop - halo_start])
             # #2321: only the columns the layer can cover in this strip are
             # read, sampled and blurred (the layer is a ring or a shore
             # strip on a whole-degree grid); every other cell keeps the
@@ -2048,7 +2058,9 @@ def bake_overlay_layer_into_alt_dem(
                 extended_rows, c0, c1)
             if shore_boxes:
                 values_ext, valid_ext = _shore_fill_strip(
-                    values_ext, valid_ext, shore_boxes, shore_sea,
+                    values_ext, valid_ext, numpy.where(
+                        under[:, c0:c1] == base_dem.nodata, 0.0,
+                        under[:, c0:c1]), shore_boxes, shore_sea,
                     grid_x, grid_y, halo_start, halo_stop, x_step, y_step,
                     feather_cells, c0, c1)
             if region_mask is not None:
@@ -2158,7 +2170,7 @@ def _boxes_column_mask(boxes, grid_x, south, north, y_pixel, x_pixel):
     return mask
 
 
-def _shore_fill_strip(values, valid, boxes, sea_wkt, grid_x, grid_y,
+def _shore_fill_strip(values, valid, base, boxes, sea_wkt, grid_x, grid_y,
                       row_start, row_stop, x_step, y_step, reach_cells,
                       column_start, column_stop):
     """One strip of :func:`bake_overlay_layer_into_alt_dem`'s ``shore``
@@ -2182,7 +2194,7 @@ def _shore_fill_strip(values, valid, boxes, sea_wkt, grid_x, grid_y,
         )[:, column_start + c0:column_start + c1]
     block_values, block_covered = SHORE_FILL.reconcile(
         values[:, c0:c1], valid[:, c0:c1], inside[:, c0:c1], sea,
-        reach_cells)
+        reach_cells, base[:, c0:c1])
     values = values.copy()
     valid = valid.copy()
     values[:, c0:c1] = block_values

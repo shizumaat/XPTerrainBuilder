@@ -48,6 +48,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
+import O4_Layer_Shore_Fill as SHORE_FILL
 import O4_Parallel_Utils as PARALLEL
 import O4_Rock_Mesh as ROCK_MESH
 import O4_Sharp_Ground as SHARP
@@ -106,13 +107,10 @@ TILE_PAD_M = 200.0
 TILE_SHARE = 0.9
 #: Every so many-th block tells the tolerance that affords.
 SAMPLE = 7
-#: A knife-edge ridge is weathered (:func:`_weathered`) until its edges are
-#: about this round, on a lattice at least this fine.
-ROUND_M = 13.0
+#: A knife-edge ridge is weathered (:func:`_weathered`) on a lattice at least
+#: this fine, one step of it round: the data follows the real skyline in
+#: photos, and more takes real pinnacles.
 ROUND_LATTICE_M = 12.0
-#: ... and in the sharp ground this round, one lattice step: its 1 m data
-#: follows the real skyline in photos, and more takes real pinnacles.
-SHARP_ROUND_M = 3.0
 #: Beside a road, a pin or the tile's edge the rounding fades out over this.
 ROUND_EASE_M = 45.0
 _WATER = 1 | 2 | 4
@@ -248,7 +246,7 @@ def _sharp_boxes(tile, path, area):
         inside = shapely.contains_xy(area, *numpy.meshgrid(
             box.x + tile.lon, box.y + tile.lat))
         box.lidar[~inside] = numpy.nan
-        box.closed = ~numpy.isfinite(box.lidar)
+        box.closed = ~inside
         box.area = shapely.transform(
             part, lambda xy: xy - (tile.lon, tile.lat))
         ((x0, y0), (x1, y1)) = (low - (tile.lon, tile.lat),
@@ -370,8 +368,8 @@ def _weathered(z, lattice, radius_m, share):
     return z
 
 
-def _rounded(box, raster, kept, radius_m=ROUND_M):
-    """``raster`` with its knife-edge ridges weathered ``radius_m`` round
+def _rounded(box, raster, kept):
+    """``raster`` with its knife-edge ridges weathered one lattice step round
     (module doc); as it is on and beside ``kept`` ground and along the tile's
     edge."""
     from scipy.ndimage import distance_transform_edt, gaussian_filter
@@ -398,7 +396,7 @@ def _rounded(box, raster, kept, radius_m=ROUND_M):
             return
         ridge = numpy.minimum(1.3 * gaussian_filter(ridge, 10.0 / lattice),
                               1.0) * share[padded]
-        done = _weathered(z, lattice, radius_m, ridge)
+        done = _weathered(z, lattice, lattice, ridge)
         out[core] = done[tuple(
             slice(s.start - p.start, s.stop - p.start)
             for (s, p) in zip(core, padded, strict=True))]
@@ -430,7 +428,15 @@ def _raster_window(alt_file, box):
         return raster, raster, numpy.zeros(box.shape, dtype=bool)
     size = tuple(2 * int(numpy.ceil(p / s)) + 1
                  for (p, s) in ((py, box.step[1]), (px, box.step[0])))
-    lidar = numpy.where(numpy.isfinite(box.lidar), box.lidar, raster)
+    void = ~numpy.isfinite(box.lidar)
+    lidar = numpy.where(void, raster, box.lidar)
+    if box.area is not None:
+        # steep faces are where a lidar has its holes: the raster's shape
+        # fills them, moved to meet it
+        (lidar, _covered) = SHORE_FILL.reconcile(
+            lidar, ~void, ~box.closed, None,
+            int(EDGE_EASE_M / box.lattice), raster)
+        void = box.closed
     (nx, ny) = numpy.meshgrid(numpy.arange(c0, c1), numpy.arange(r0, r1))
     nodes = numpy.column_stack(((x0 + nx * px).ravel(),
                                 (y1 - ny * py).ravel()))
@@ -442,8 +448,7 @@ def _raster_window(alt_file, box):
            | (z < minimum_filter(lidar, size)[nr, nc] - slack))
     edited = numpy.zeros(lidar.shape, dtype=bool)
     edited[nr[odd], nc[odd]] = True
-    edited = binary_dilation(edited | ~numpy.isfinite(box.lidar),
-                             iterations=max(size) // 2 + 1)
+    edited = binary_dilation(edited | void, iterations=max(size) // 2 + 1)
     return raster, lidar, edited
 
 
@@ -752,7 +757,7 @@ def _choose(boxes, alt_file, poly_file, node_path, ele_path, given):
                 raster = lidar = _rounded(box, raster, kept | box.closed)
             rest.append((box, lines))
         elif box.area is not None:
-            lidar = _rounded(box, lidar, kept | box.closed, SHARP_ROUND_M)
+            lidar = _rounded(box, lidar, kept | box.closed)
         _set_target(box, raster, lidar, edited, held, held_z)
         if box.lidar is not None:
             _fit_boxes([(box, lines)], box.most)

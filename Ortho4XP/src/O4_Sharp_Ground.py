@@ -464,11 +464,12 @@ def bake(tile):
         return False
     feather_m = float(getattr(tile, "airport_elevation_inset_feather_m", 60.0))
     done = False
-    for (layer, label, hand_back_m) in (
-            (looked_layer(tile), "steep ground", LOOK_FEATHER_M),
-            (sharp_layer(tile), "sharp ground", feather_m)):
+    # steep faces are where a 1 m lidar has its holes
+    for (layer, label, hand_back_m, holes) in (
+            (looked_layer(tile), "steep ground", LOOK_FEATHER_M, False),
+            (sharp_layer(tile), "sharp ground", feather_m, True)):
         if layer is not None:
             done |= LEVEL.bake_overlay_layer_into_alt_dem(
                 tile, layer[0], region=layer[1], label=label,
-                feather_m=hand_back_m)["blended"]
+                feather_m=hand_back_m, shore=holes)["blended"]
     return done

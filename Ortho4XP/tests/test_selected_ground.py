@@ -278,7 +278,7 @@ def test_a_ridge_is_rounded_and_a_cliff_edge_is_not():
         numpy.arange(200) - 100.0) * 6.3), (200, 1))
     kept = numpy.zeros((200, 200), dtype=bool)
     rounded = SELECTED._rounded(_tile_box(ridge), ridge, kept)
-    assert 4.0 < ridge[100, 100] - rounded[100, 100] < 15.0
+    assert 2.0 < ridge[100, 100] - rounded[100, 100] < 9.0
     assert abs(rounded - ridge)[:, :80].max() < 0.2     # the flanks stand
     assert abs(SELECTED._rounded(_tile_box(edge), edge, kept)
                - edge).max() < 0.2

@@ -84,7 +84,6 @@ HAIR_M = 0.01
 #: a point this near a line at a wall is made one of its own (:func:`_on_lines`); near its
 #: end that is as far as the root of two times this from it (:func:`_welds`)
 ON_LINE_M = 2.0 * HAIR_M
-_NOTHING = shapely.Polygon()
 #: two points of the map this near are doubles
 SAME_M = 1e-3
 #: two levels nearer than this are one, where a plan's own heights are read beside a wall
@@ -718,12 +717,12 @@ def _body(c: _Columns, near: np.ndarray, col: int, way: np.ndarray, g: _Grounds,
             top = max(top, c.top[k])
     if (top - foot < TALL_M or top < low + max(0.5 * (g.slope[q] - low), RIM_M)
             or top > g.roof[q]
-            or g.under[q] > back + APART_AT_M
+            or g.under[q] > back + THICK_M
             or g.past[q] > back + SMEAR_M and g.seen[q] < holds):
         return None
     if top < high:                              # (never over the top where nothing is drawn: 1B)
         high = min(g.slope[q], top) if shelf or g.alone[q] else g.slope[q]
-    return back, top, high
+    return (back, top, high) if high - low >= RIM_M else None
 
 
 def _joined(b: WallBodies) -> WallBodies:

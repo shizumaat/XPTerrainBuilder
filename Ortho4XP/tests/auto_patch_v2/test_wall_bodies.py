@@ -500,6 +500,6 @@ def test_road_level_left_beside_an_apron_is_plain_ground():
     walls, faces, _report = case(
         STRAIGHT, solid(STRAIGHT, 0.4, HIGH + 1.0),
         [("apron", "stand", shapely.box(-30, 3, 30, 40))],
-        edge=[(-30, 0), (-4, 0), (-4, 3), (4, 3), (4, 0), (30, 0)], ours=True)
+        edge=[(-30, 0), (-4, 0), (-4, 28), (4, 28), (4, 0), (30, 0)], ours=True)
     pit = shapely.union_all([p for p, r in faces if r.role == "object_pad"])
     assert pit.intersection(shapely.box(-30, 0.5, 30, 40)).area < 0.1

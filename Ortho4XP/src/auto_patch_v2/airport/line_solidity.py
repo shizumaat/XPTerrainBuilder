@@ -192,7 +192,9 @@ def solid_bands(ys: np.ndarray, uv: np.ndarray, alpha) -> np.ndarray:
         n = max(1, int(np.ceil((hi[i] - lo[i]) / BIN_M)))
         b = np.clip(((sy[i] - lo[i]) / BIN_M).astype(int), 0, n - 1)
         count = np.bincount(b, minlength=n)
-        solid = (np.bincount(b, op[i], minlength=n) >= OPAQUE_SHARE * count).astype(int)
+        got = np.flatnonzero(count)             # (a slice no sample fell in is as those round it)
+        solid = np.interp(np.arange(n), got, (np.bincount(b, op[i], minlength=n)[got]
+                                              >= OPAQUE_SHARE * count[got])).astype(int)
         turn = np.flatnonzero(np.diff(np.r_[0, solid, 0]))
         runs = turn.reshape(-1, 2)
         best = runs[np.argmax(runs[:, 1] - runs[:, 0])] if len(runs) else np.zeros(2)

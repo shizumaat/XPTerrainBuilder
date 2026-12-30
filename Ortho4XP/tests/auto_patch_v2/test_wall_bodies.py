@@ -5,6 +5,7 @@ import types
 import numpy as np
 import pytest
 import shapely
+from auto_patch_v2.airport.line_solidity import solid_bands
 from auto_patch_v2.geom.authored_ground import Shape
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.structures import WALL_BODY_REF, WALL_GROUND_REF
@@ -209,6 +210,46 @@ def test_low_ground_behind_a_building_in_the_yard_stays_low():
     assert not walls.drawn.any()
     low = shapely.union_all([p for p, r in out if r.role == "object_pad"])
     assert low.contains(shapely.box(-15, -6, 15, -1))
+
+
+@pytest.mark.parametrize("see_through, holds", [(0.0, (0.0, 4.0)), (0.5, (0.0, 2.0)),
+                                               (1.0, None)])
+def test_a_wall_ends_where_its_railing_begins(see_through, holds):
+    """Owner 2026-12-29: a picket fence on the wall at the Sky Train box is no second wall."""
+    alpha = np.ones((64, 64))
+    alpha[:int(64 * see_through)] = 0.0             # (the texture's top)
+    ys = np.array([[0.0, 0.0, 4.0], [0.0, 4.0, 4.0]])
+    uv = np.array([[(0, 0), (1, 0), (1, 1)], [(0, 0), (1, 1), (0, 1)]], float) * 0.999
+    band = solid_bands(ys, uv, alpha)
+    for low, high in band:
+        if holds is None:
+            assert low == high
+        else:
+            assert (low, high) == pytest.approx(holds, abs=0.26)
+
+
+@pytest.mark.parametrize("floor", [LOW + 2.0, LOW + 3.0])
+def test_a_ramp_between_two_walls_of_a_yard_keeps_its_own_ground(floor):
+    """KMSO: a ramp a model draws, down between its walls: each wall holds the ground behind
+    it up from the ramp, on both sides, and no point is on two levels."""
+    left, right = [(-30, 0), (30, 0)], [(30, 6), (-30, 6)]
+    line = shapely.box(-30, 0.0, 30, 6.0)
+    ramp = wb.Surface("object_floor:ag0.0", 0, line, np.array(
+        [[(-99, -99, floor), (99, -99, floor), (0, 99, floor)]]), 0.0)
+    tris = np.array(solid(right, 0.3, HIGH + 0.3) + upright(left, LOW, HIGH + 0.3, False)
+                    + upright(offset(left, -0.3), LOW, HIGH + 0.3, True), float)
+    lots = [shapely.box(-30, 6, 30, 40), shapely.box(-30, -40, 30, 0)]
+    dem = Dem(line)
+    walls = wb.read((tris, np.zeros(len(tris), int)), [ramp], shapely.union_all(lots),
+                    shapely.Polygon(), shapely.Polygon(), dem, {}, LAW, SIGHT)
+    faces = [(line, region("object_pad", ramp.ref, line)),
+             *((q, region("groundside_pavement", "lot", q)) for q in lots)]
+    out, report = wb.cut(faces, walls, [ramp], dem, region, SIGHT)
+    assert report.shared == [] and wb.faults(report) == []
+    assert walls.drawn.all() and np.median(walls.low) == pytest.approx(floor)
+    body = shapely.union_all([p for p, r in out if r.ref == WALL_BODY_REF])
+    assert body.intersection(shapely.box(-28, -1, 28, 1)).area > 15.0
+    assert body.intersection(shapely.box(-28, 5, 28, 7)).area > 15.0
 
 
 def test_two_faces_under_a_metre_apart_are_one_wall():

@@ -206,7 +206,7 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         # the ground runs from the one to the other (KMRY: a trench 4 m wide
         # between two pads).  Beside the edge of a level a storey up that is no
         # slot: a road stands off it, and nearer yet the edge is a wall
-        # (``object_floor_cells._storey_edges``; MEASURED KPHX 33.434050,
+        # (``planar/wall_bodies``; MEASURED KPHX 33.434050,
         # -112.035970: 73 m of a pad 7.9 m up had neither)
         meet = near.query(bank, predicate="intersects")
         half = 0.5 * min(his[j][1] for j in meet)

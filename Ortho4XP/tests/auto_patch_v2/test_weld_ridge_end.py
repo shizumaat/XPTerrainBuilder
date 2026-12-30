@@ -100,3 +100,21 @@ def test_no_nodes_is_the_weld_as_it_was(law):
     a, sa = weld_cells(cells, law)
     b, sb = weld_cells(cells, law, ())
     assert a == b and sa == sb
+
+
+def test_the_weld_reads_neighbours_in_the_cells_order_whatever_the_index_gives(law, monkeypatch):
+    """KMRY 36.589512,-121.851145: 14.5 m2 of a runway were a stub's after a lot was cut 700 m
+    away: the index of more cells gave the same neighbours in another order."""
+    from auto_patch_v2.planar import weld as wd
+    read, union = [], wd.unary_union
+    monkeypatch.setattr(wd, "unary_union", lambda g: read.append([x.wkb for x in g]) or union(g))
+    cells = (*_cells(), _cell(2, [(-60.0, 200.0), (-20.4, 200.0), (-20.4, 700.0), (-60.0, 700.0)]))
+    got = [weld_cells(cells, law)[0]]
+
+    class Other(wd.STRtree):
+        def query(self, *a, **k):
+            return super().query(*a, **k)[::-1]
+    monkeypatch.setattr(wd, "STRtree", Other)
+    first, read[:] = list(read), []
+    got.append(weld_cells(cells, law)[0])
+    assert max(map(len, first)) > 1 and read == first and got[0] == got[1]

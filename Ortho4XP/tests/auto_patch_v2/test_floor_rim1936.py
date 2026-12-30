@@ -68,7 +68,7 @@ def _planar(floor):
         if f.role == "retaining_wall":
             for v in f.ring:
                 verts[v].incident_faces = (k, apron)
-    return types.SimpleNamespace(object_floors=(floor,), faces=faces, vertices=verts,
+    return types.SimpleNamespace(walls=None, object_floors=(floor,), faces=faces, vertices=verts,
                                  registries=types.SimpleNamespace(held={}), platforms=(),
                                  ring_vertices=lambda ring: list(ring))
 

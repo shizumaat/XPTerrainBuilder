@@ -36,8 +36,8 @@ import O4_Geo_Utils as GEO
 import O4_UI_Utils as UI
 from elevation_access.downloads import _write_refused_by_armed_guard
 
-__all__ = ["bake", "bake_under_band", "ensure", "index_path", "look_cells",
-           "looked_layer", "ridges", "score_blocks", "sharp_layer",
+__all__ = ["bake", "bake_under_band", "cliff_reader", "ensure",
+           "index_path", "look_cells", "looked_layer", "ridges", "score_blocks", "sharp_layer",
            "unanswered"]
 
 #: A cell of the base elevation is read at 10 m when this much of it (m2)
@@ -332,18 +332,31 @@ def look_cells(tile):
     return set(_read_index(tile).get("look_cells", ()))
 
 
-def imagery_area(tile):
-    """The sharp ground in tile-relative degrees, whose photos are as sharp
-    as an airport's (``cover_zl``); ``None`` with ``steep_imagery`` off."""
-    import shapely
+def cliff_reader(tile):
+    """``(key, area, faces)`` for the photos of the sharp ground, or None:
+    its area, and ``faces(box, posting)``, the m2 of face over
+    :data:`STEEP_DEG` in a box or within :data:`MARGIN_M` of it, read every
+    ``posting`` metres.  An equal ``key`` is the same ground."""
+    import O4_Rock_Mesh as ROCK_MESH
 
-    if not getattr(tile, "steep_imagery", False):
+    layer = sharp_layer(tile)
+    if layer is None:
         return None
-    index = _read_index(tile)
-    if not index.get("cells") or not _enabled(tile):
-        return None
-    return shapely.transform(shapely.from_wkt(index["area"]),
-                             lambda xy: xy - (tile.lon, tile.lat))
+    (raster, area) = layer
+    scale = (GEO.lon_to_m(tile.lat + 0.5), GEO.lat_to_m)
+
+    def faces(box, posting):
+        (west, south, east, north) = box
+        (east_m, north_m) = (MARGIN_M / scale[0], MARGIN_M / scale[1])
+        step = (posting / scale[0], posting / scale[1])
+        z = ROCK_MESH._lidar_heights(
+            [raster], west - east_m, north + north_m, step,
+            (round((north - south + 2 * north_m) / step[1]),
+             round((east - west + 2 * east_m) / step[0])))
+        # beside a hole the slope is NaN: no cliff
+        return _steep_area(z, (posting, posting), STEEP_DEG).sum()
+
+    return (raster, area.wkt, *_read_index(tile)["cells"]), area, faces
 
 
 def unanswered(tile):

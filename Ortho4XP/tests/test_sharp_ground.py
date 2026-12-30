@@ -5,6 +5,7 @@ import os
 import types
 
 import numpy
+import O4_Airport_Approach_Cover as COVER
 import O4_Elevation_Level as LEVEL
 import O4_File_Names as FNAMES
 import O4_Sharp_Ground as SHARP
@@ -291,21 +292,41 @@ def test_the_users_own_choice_of_elevation_stands(setting):
     assert SHARP.sharp_layer(types.SimpleNamespace(**setting)) is None
 
 
-def test_the_imagery_area_is_the_index_s_own(monkeypatch):
-    """Tile-relative; none where no 1 m data is held or it is off."""
-    index = {"cells": ["a.tif"], "area": shapely.box(-109.5, 40.2, -109.4, 40.3).wkt}
+def test_only_a_square_with_a_cliff_gets_sharper_photos(tmp_path, monkeypatch):
+    """Not every square the sharp ground touches; none with the photos off."""
+    gdal = pytest.importorskip("osgeo.gdal")
+    from osgeo import osr
+
+    (north, west, step) = (40.24, -109.56, 1e-4)        # about 10 m
+    z = numpy.zeros((400, 1200), "f4")
+    z[:, 600:] = 150.0                                  # one wall, north-south
+    path = str(tmp_path / "a.tif")
+    out = gdal.GetDriverByName("GTiff").Create(path, 1200, 400, 1,
+                                               gdal.GDT_Float32)
+    out.SetGeoTransform((west, step, 0, north, 0, -step))
+    crs = osr.SpatialReference()
+    crs.ImportFromEPSG(4326)
+    out.SetProjection(crs.ExportToWkt())
+    out.GetRasterBand(1).WriteArray(z)
+    out = None
     tile = types.SimpleNamespace(lat=40, lon=-110, steep_imagery=True)
-    monkeypatch.setattr(SHARP, "_read_index", lambda tile: index)
-    monkeypatch.setattr(SHARP, "_enabled", lambda tile: True)
-    assert SHARP.imagery_area(tile).bounds == pytest.approx((0.5, 0.2, 0.6, 0.3))
+    area = shapely.box(west, north - 400 * step, west + 1200 * step, north)
+    monkeypatch.setattr(SHARP, "_read_index", lambda tile: {"cells": ["a.tif"]})
+    monkeypatch.setattr(SHARP, "sharp_layer", lambda tile: (path, area))
+    taken = COVER.cliff_squares(tile, 18)
+    touched = COVER.region_squares(
+        shapely.box(0.44, 0.2, 0.56, 0.24), 40, -110, 18)
+    assert taken and taken < touched
+    wall = west + 600 * step + 110
+    for square in touched:
+        (x0, _y0, x1, _y1) = COVER.square_bounds(*square, 18, 40, -110)
+        if x1 < wall - 0.0013 or x0 > wall + 0.0013:    # over 100 m off
+            assert square not in taken
     tile.steep_imagery = False
-    assert SHARP.imagery_area(tile) is None
+    assert not COVER.cliff_squares(tile, 18)
     tile.steep_imagery = True
-    index["cells"] = []
-    assert SHARP.imagery_area(tile) is None
-    index["cells"] = ["a.tif"]
-    monkeypatch.setattr(SHARP, "_enabled", lambda tile: False)
-    assert SHARP.imagery_area(tile) is None
+    monkeypatch.setattr(SHARP, "sharp_layer", lambda tile: None)
+    assert not COVER.cliff_squares(tile, 18)
 
 
 def test_the_cliffs_do_not_need_the_airports_own_elevation():

@@ -1496,7 +1496,7 @@
   },
   "global_steep_imagery": {
    "default": false,
-   "hint": "Textures the cliffs and rock features that get detailed elevation (steep_elevation) at the airport imagery's zoom level (cover_zl). Needs steep_elevation on. More download and disk: about 70 to 320 more textures on a mountainous tile at ZL18.",
+   "hint": "Textures the cliffs and rock features that get detailed elevation (steep_elevation) at the airport imagery's zoom level (cover_zl). Needs steep_elevation on. More download and disk: about 50 to 170 more textures on a mountainous tile at ZL18.",
    "name": "global_steep_imagery",
    "type": "bool"
   },
@@ -2057,7 +2057,7 @@
   },
   "steep_imagery": {
    "default": false,
-   "hint": "Textures the cliffs and rock features that get detailed elevation (steep_elevation) at the airport imagery's zoom level (cover_zl). Needs steep_elevation on. More download and disk: about 70 to 320 more textures on a mountainous tile at ZL18.",
+   "hint": "Textures the cliffs and rock features that get detailed elevation (steep_elevation) at the airport imagery's zoom level (cover_zl). Needs steep_elevation on. More download and disk: about 50 to 170 more textures on a mountainous tile at ZL18.",
    "name": "steep_imagery",
    "type": "bool"
   },

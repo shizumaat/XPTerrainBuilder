@@ -127,8 +127,8 @@ def test_the_sharp_ground_is_as_sharp_as_an_airport(tmp_path, monkeypatch):
         pickle.dump({"ZZZZ": {"key_type": "icao", "boundary": BOUNDARY}}, f)
     monkeypatch.setattr(FNAMES, "apt_file", lambda tile: str(apt))
     monkeypatch.setattr(BZ, "_provider", lambda code: None)
-    cliff = box(0.8, 0.8, 0.81, 0.81)
-    monkeypatch.setattr(DSF.SHARP, "imagery_area", lambda tile: cliff)
+    monkeypatch.setattr(DSF.COVER, "cliff_squares", lambda tile, zoom: {
+        GEO.wgs84_to_orthogrid(LAT + 0.805, LON + 0.805, zoom)})
 
     def zoom(dico):
         (x, y) = GEO.wgs84_to_orthogrid(LAT + 0.805, LON + 0.805, 19)
@@ -141,7 +141,8 @@ def test_the_sharp_ground_is_as_sharp_as_an_airport(tmp_path, monkeypatch):
     alone = DSF.zone_list_to_ortho_dico(
         _tile(cover_airports_with_highres="False"))
     assert zoom(alone) == 18
-    monkeypatch.setattr(DSF.SHARP, "imagery_area", lambda tile: None)
+    monkeypatch.setattr(DSF.COVER, "cliff_squares",
+                        lambda tile, zoom: set())
     assert zoom(DSF.zone_list_to_ortho_dico(_tile())) == 16
 
 

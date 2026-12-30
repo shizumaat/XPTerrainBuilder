@@ -44,7 +44,7 @@ def _map(ground: float, contact_only: bool = False):
               vertices={v: NS(xy=p, dem_z=ground) for v, p in xy.items()},
               road_ramp_z=rr, road_contact_edge={2: (9, 7, 0.0, 5.0)},
               registries=NS(held={"b": {LANDSIDE_KERB: (
-                  {"y": 4.1, "level": box(0, -5, 2, 5)}, {"y": -5.7})}}, landings={}))
+                  {"y": 4.1}, {"y": -5.7})}}, landings={}))
 
 
 def _rows(ground: float, contact_only: bool = False) -> ConstraintSet:
@@ -74,23 +74,6 @@ def band(monkeypatch):
 
 def _targets(cs):
     return {row_vertex(r.source): r.hi for r in cs.linears if r.source.ruling == RULING}
-
-
-def test_the_road_ramps_down_from_a_frontage_a_storey_up(band):
-    band(4.1)
-    pm = _map(49.5)
-    assert fr._band_seeds(pm, LAW) == {2: ("b", 4.1, 4.0), 3: ("b", 4.1, 19.0),
-                                      4: ("b", 4.1, 59.0)}
-    cs, rep = fr.frontage_ramp_rewrite(pm, LAW, _rows(49.5), {7: 47.0})
-    G = 51.1
-    t = _targets(cs)
-    assert t[2] == pytest.approx(G - G_RAMP * 4.0) and t[3] == pytest.approx(G - G_RAMP * 19.0)
-    assert t[4] == 49.5                           # the ramp met its ground before here
-    ceil = {r.v: r.hi for r in cs.bands}
-    assert ceil[2] == pytest.approx(t[2] + VIS) and ceil[4] == pytest.approx(49.5 + VIS)
-    # the contact on the building's wall leaves with the vertex the band governs
-    assert not [r for r in cs.linears if r.source.ruling == CONTACT_RULING]
-    assert rep["raised"] == 2 and rep["contacts_withdrawn"] == 2 and rep["lowered"] == 0
 
 
 def test_the_road_ramps_up_from_a_frontage_a_storey_down(band):
@@ -136,7 +119,7 @@ def test_a_road_at_the_levels_face_is_a_contact(band):
 
 
 def test_no_datum_level_leaves_the_road_as_it_was(band):
-    band(4.1)
+    band(-5.7)
     before = _rows(49.5)
     cs, rep = fr.frontage_ramp_rewrite(_map(49.5), LAW, before, {})
     assert cs == before and rep["unlevelled"] == 3

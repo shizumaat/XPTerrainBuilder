@@ -1705,7 +1705,7 @@ def retaining_walls(airport: Airport, planar: PlanarMap) -> list[dict[str, _t.An
     and its foot (``wing_wall_joints.retaining_levels``: what its step is read from);
     and the walls of the models in the map, which state no level (no
     reader measures a pair across one, ``constraints/structure_wall_step.AuthorWalls``)."""
-    from ..constraints.structure_wall_step import author_wall_bands
+    from ..constraints.structure_wall_step import author_wall_bands, wall_ends
     walls = tuple(getattr(airport, "retaining_walls", ()) or ())
     bands = author_wall_bands(planar)
     if not (walls or bands) or getattr(airport, "frame", None) is None:
@@ -1714,8 +1714,10 @@ def retaining_walls(airport: Airport, planar: PlanarMap) -> list[dict[str, _t.An
     return [{"resource": str(w.resource or ""), "outline_ll": _outline_ll(w.poly, to_ll),
              **_outline_holes(w.poly, to_ll), **retaining_levels(w, to_ll)}
             for w in walls] + [
-        {"resource": ref, "outline_ll": _outline_ll(p, to_ll), **_outline_holes(p, to_ll)}
-        for ref, p in bands]
+        {"resource": ref, "outline_ll": _outline_ll(p, to_ll), **_outline_holes(p, to_ll),
+         "ends_ll": [[[round(float(q), 8) for q in to_ll(x, y)[:2]] for x, y in e.coords]
+                     for e in ends if e.dwithin(p, 0.2)]}
+        for ends in [wall_ends(planar)] for ref, p in bands]
 
 
 def _outline_holes(footprint, to_ll) -> dict[str, list]:

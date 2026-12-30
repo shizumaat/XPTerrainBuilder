@@ -157,6 +157,28 @@ def author_wall_bands(planar: PlanarMap) -> list[tuple[str, _t.Any]]:
     return [(f.ref, p) for f, p in zip(faces, plans, strict=True) if not p.is_empty]
 
 
+def wall_ends(planar: PlanarMap) -> list[shapely.LineString]:
+    """A bar across the middle of each end face of the walls of the models, in line with
+    the wall: from the front of one to its back round its end leads over it (MEASURED KBIL
+    45.802252,-108.539331: a lot tied to the street 2.7 m under it at both ends of a wall,
+    and low all along it; the pavement behind a wall keeps its height there)."""
+    walls, xy, out = getattr(planar, "walls", None), planar.vertices, []
+    for f in planar.faces.values() if walls is not None else ():
+        for ring in (f.ring, *f.holes) if f.ref.startswith(WALL_BODY_REF) else ():
+            p = np.array([xy[v].xy for v in planar.ring_vertices(ring)])
+            k, _d, off = walls.nearest(p)
+            behind = off > 0.5 * walls.thick[k]
+            for i in np.flatnonzero(behind != np.roll(behind, -1)):
+                mid = 0.5 * (p[i] + p[(i + 1) % len(p)])
+                along = _END_BAR_M * walls.toward[k[i]][::-1] * (-1.0, 1.0)
+                out.append(shapely.LineString([mid - along, mid + along]))
+    return out
+
+
+#: how far the bar over a wall's end face reaches to either side of it
+_END_BAR_M = 0.1
+
+
 class AuthorWalls:
     """THE AUTHOR'S WALL IS THE STEP (RULINGS 2026-12-18c; master 2026-12-20:
     contacts on opposite sides of a wall "must not be tied by one road's or
@@ -168,9 +190,9 @@ class AuthorWalls:
     FAMILIES = ("within_shape", "road_cross_section", "taxi_box", "airside_no_step",
                 "vertex_to_edge_step", "mid_edge_step")
 
-    def __init__(self, plans: _t.Iterable[_t.Any]) -> None:
-        # a pair along the band's edge is not across it
-        inner = [q for q in (p.buffer(-0.1) for p in plans) if not q.is_empty]
+    def __init__(self, plans: _t.Iterable[_t.Any], ends: _t.Iterable[_t.Any] = ()) -> None:
+        # a pair along the band's edge is not across it, one round its ``ends`` is
+        inner = [*(q for q in (p.buffer(-0.1) for p in plans) if not q.is_empty), *ends]
         self._tree = shapely.STRtree(inner) if inner else None
 
     @classmethod
@@ -179,9 +201,11 @@ class AuthorWalls:
         def rings(ll):
             return [shapely.Polygon([to_m(float(a), float(b)) for a, b in r]).buffer(0.0)
                     for r in ll or () if len(r) >= 4]
+        own = [r for r in records if str(r.get("resource", "")).startswith(WALL_BODY_REF)]
         return cls([shapely.union_all(rings(r["outline_ll"])).difference(
-                        shapely.union_all(rings(r.get("holes_ll"))))
-                    for r in records if str(r.get("resource", "")).startswith(WALL_BODY_REF)])
+                        shapely.union_all(rings(r.get("holes_ll")))) for r in own],
+                   [shapely.LineString([to_m(float(a), float(b)) for a, b in e])
+                    for r in own for e in r.get("ends_ll") or ()])
 
     def across(self, ends, spans) -> _t.Any:
         """Which pairs ``ends`` (``(n, 2, 2)``) are measured straight across a
@@ -236,7 +260,7 @@ def authored_wall_release(rows: list[Row], planar: PlanarMap, counts: dict[str, 
             spans.append(r.d if isinstance(r, Diff) else 0.0)
     if not at:
         return rows
-    over = AuthorWalls([p for _ref, p in bands]).across(ends, spans)
+    over = AuthorWalls([p for _ref, p in bands], wall_ends(planar)).across(ends, spans)
     gone = {at[k] for k in np.flatnonzero(over).tolist()}
     counts["authored_wall_released"] = len(gone)
     return [r for i, r in enumerate(rows) if i not in gone]

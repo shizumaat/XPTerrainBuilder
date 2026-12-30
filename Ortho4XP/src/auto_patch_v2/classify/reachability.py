@@ -62,8 +62,9 @@ from shapely.ops import linemerge, unary_union
 from shapely.strtree import STRtree
 
 from ..geom.capped_plane import capped_plane, plane_at
+from ..geom.fixed_overlay import canonical_union
 from ..geom.parts import line_parts
-from ..geom.valid_area import covered_area, valid_area
+from ..geom.valid_area import valid_area
 from ..law import Law
 from ..law.tables import role_side, taxi_half_width_m
 from ..model.planar import BEYOND
@@ -314,9 +315,10 @@ def _out_to_its_bounds(ground, slabs: _t.Sequence, taxi, bounds: Bounds, r: floa
     half = 0.5 * float(rules.service.road_width_m)
     weld = float(law.tables.emit.identity.weld_spacing_m)
     parked = [*[ln.buffer(half) for ln in bounds.aisles], *bounds.car_parks]
-    # (GEOS gives this union back with one outline nested in another: MEASURED LGAV, 6 m roads)
-    divided = covered_area(unary_union([*[ln.buffer(half) for ln in bounds.roads], *parked,
-                                        *bounds.buildings, *bounds.fences]))
+    # (in full precision GEOS refused this union, or gave it back with one outline in another:
+    # MEASURED LFMN, LGAV, a road and one outline of a map of fences)
+    divided = valid_area(canonical_union([*[ln.buffer(half) for ln in bounds.roads], *parked,
+                                          *bounds.buildings, *bounds.fences]))
     pavement = unary_union([*slabs, taxi]).buffer(weld)
     room = _Room(pavement.difference(divided), taxi, r, 0.0)
     sides = polygon_parts(pavement.difference(divided))
@@ -348,8 +350,10 @@ def _road_along(face: Polygon, edge, roads: _t.Sequence, rules: Rules):
     """The ground in ``face`` of the ``roads`` that run along ``edge``, with
     the sliver between; empty where none runs a road's length."""
     half, reach = 0.5 * float(rules.service.road_width_m), float(rules.lot.narrow_road_width_m)
-    # (a face cut on the snap grid carries its precision into the overlay, which
-    # GEOS refused: MEASURED KPHX, "side location conflict")
+    # (a face cut on the snap grid carries its precision into the overlay, which GEOS refused:
+    # MEASURED KPHX, "side location conflict"; its edge into its buffer, which came back
+    # crossing itself: MEASURED LDSP)
+    edge = shapely.set_precision(edge, 0.0)
     side = valid_area(face).intersection(edge.buffer(reach))
     on = line_parts(unary_union(roads).intersection(side)) if roads and not side.is_empty else []
     if sum(ln.length for ln in on) < max(float(rules.service.min_run_m), reach):

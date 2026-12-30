@@ -15,7 +15,7 @@ from auto_patch_v2.classify.reachability import Bounds, unreachable_aprons
 from auto_patch_v2.classify.rules import load_rules
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import role_side
-from shapely.geometry import LineString, MultiPolygon, Point, box
+from shapely.geometry import LineString, Point, Polygon, box
 
 TAXI = box(0.0, 0.0, 400.0, 25.0)                 # a letter-F taxiway
 APRON = box(0.0, 25.0, 400.0, 125.0)
@@ -119,27 +119,40 @@ def test_an_old_hold_bay_is_apron_out_to_the_road_that_bounds_it(law, extra, z, 
     assert role(270.0) != "service_road"
 
 
-def test_the_union_of_the_roads_with_one_outline_in_another_is_what_it_covers(law, monkeypatch):
-    """LGAV: GEOS gave the union of 2,994 roads, car parks and buildings back with a scrap of
-    a road nested in the road, and the airport stopped on it."""
-    import shapely
-    from auto_patch_v2.classify import reachability
-    union, nested = reachability.unary_union, []
-
-    def geos(shapes):
-        got = union(shapes)
-        if got.geom_type == "Polygon" and got.bounds[1] > 200.0 and not nested:
-            nested.append(MultiPolygon([got, got.buffer(-1.0)]))
-            return nested[0]
-        return got
-    monkeypatch.setattr(reachability, "unary_union", geos)
-    final = _final(("page", box(0.0, 125.0, 400.0, 300.0)))
+def test_a_union_of_roads_and_buildings_that_geos_refuses_stops_no_airport(law):
+    """LFMN, LGAV: one road and one outline of the map, far from the apron, and GEOS gave
+    their union back with one outline in another; the lot beside them could not be read."""
+    from shapely.ops import unary_union
+    away = LineString([(-1152.084, 405.949), (-1145.452, 365.95), (-1129.723, 368.481),
+                       (-1136.226, 408.624)])
+    outline = Polygon(
+        [(-1136.7281722905632, 258.5203212284548), (-1157.726832967604, 423.66518434622736),
+         (-1114.4322028674517, 417.9705819703162)],
+        [[(-1150.5003700962484, 368.0144874724651), (-1144.7487446402397, 362.45524998196373),
+          (-1147.2400680350236, 364.863240301079)]])
+    assert not unary_union([away.buffer(3.0), outline]).is_valid
+    final = _final(("page", box(0.0, 125.0, 400.0, 300.0)),
+                   ("lot", box(-1146.0, 405.0, -1095.0, 431.0)))
     unreachable_aprons(final, [], law, load_rules(), ground=box(0.0, 0.0, 400.0, 125.0),
-                       bounds=Bounds([LineString([(-10.0, 230.0), (410.0, 230.0)])]))
-    assert "Nested shells" in shapely.is_valid_reason(nested[0])
+                       bounds=Bounds([LineString([(-10.0, 230.0), (410.0, 230.0)]), away],
+                                     buildings=[outline]))
     role = {y: next(f[0] for f in final if f[2].contains(Point(200.0, y))) for y in (180, 230, 270)}
     assert role[180] == "apron" and role[230] == "service_road" and role[270] not in (
         "apron", "service_road")
+
+
+def test_the_edge_of_a_face_on_the_snap_grid_is_read_off_it():
+    """LDSP: the edge had the grid of the face it was cut from, and the band along it came
+    back crossing itself; the airport stopped on it."""
+    import shapely
+    from auto_patch_v2.classify.reachability import _road_along
+    edge = shapely.set_precision(LineString([
+        (215.99, -16.01), (219.98, -15.66), (256.77, 12.68), (237.27, -33.0), (235.36, -33.86),
+        (264.96, -73.61)]), 0.01)
+    assert not edge.buffer(12.0).is_valid
+    face = Polygon([(-302.14, -335.65), (-198.97, -300.18), (265.06, -3.83)])
+    got = _road_along(face, edge, [LineString([(205.0, -42.0), (265.06, -3.83)])], load_rules())
+    assert got.is_valid and got.area > 40.0
 
 
 def test_a_building_and_a_road_with_apron_all_round_stand_on_the_apron(law):

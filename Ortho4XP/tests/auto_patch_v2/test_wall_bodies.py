@@ -942,3 +942,16 @@ def test_a_step_off_the_survey_is_no_slope_and_no_fall():
     his = [level(shapely.box(-30, -40, 30, 0), LOW)]
     assert stand(kerb, his, dem=Slope(LOW + 1.0, LOW + 2.0)) > 55.0
     assert stand(kerb, his, dem=Slope(LOW + 3.0, LOW + 2.0)) == 0.0
+
+
+def test_a_hump_of_the_survey_as_wide_as_a_track_is_no_high_ground():
+    """The survey has the elevated track itself in it, 8 m wide and gone behind it (KPHX
+    33.438207,-111.986224)."""
+    class Hump(Slope):
+        def z_many(self, x, y):
+            return np.where(np.asarray(y, float) > 10.0, self.low, super().z_many(x, y))
+
+    side, his = solid([(-30, 0), (30, 0)], 0.5, LOW + 1.5), [
+        level(shapely.box(-30, -40, 30, 0), LOW)]
+    assert stand(side, his, dem=Slope(LOW, LOW + 1.5)) > 55.0
+    assert stand(side, his, dem=Hump(LOW, LOW + 1.5)) == 0.0

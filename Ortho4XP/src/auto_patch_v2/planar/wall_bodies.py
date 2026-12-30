@@ -664,6 +664,8 @@ class _Levels:
         ok = np.isfinite(low) & (begins < FAR_M) & (
             high - low >= np.where(alone, SAME_LEVEL_M, RIM_M)) & (
             (rise > -RIM_M) | ~(surveyed[0] | surveyed[1]))    # (no step up where the survey falls)
+        # (nor on a hump of the survey no wider than the track or the deck that made it)
+        ok &= ~surveyed[1] | (self.survey(at, way, np.full(n, 2.0 * REACH_M)) >= (low + high) / 2.0)
         seen, k = np.full(n, np.inf), np.flatnonzero(ok & (past > SMEAR_M))
         if len(k):
             seen[k] = np.max([self.survey(at[k], way[k], f * past[k])
@@ -705,8 +707,8 @@ class _Levels:
         low = np.where(np.isfinite(before), before, g.low)
         held = np.isfinite(behind)
         k = np.flatnonzero(held)                # (a flat roof is no ground: none is that high there)
-        held[k] = np.max([self.survey(at[k], way[k], f * REACH_M) for f in (0.5, 0.75, 1.0)],
-                         axis=0) >= (low + behind)[k] / 2.0
+        off = [self.survey(at[k], way[k], f * REACH_M) for f in (0.5, 0.75, 1.0, 2.0)]
+        held[k] = np.minimum(np.max(off[:3], axis=0), off[3]) >= (low + behind)[k] / 2.0
         high = np.where(held, behind, g.high)
         none, over = np.zeros(len(at)), held | np.isfinite(before)    # (what is under it is buried)
         return g._replace(

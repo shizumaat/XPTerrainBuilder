@@ -199,9 +199,9 @@ class WallBodies:
     before: np.ndarray          #: how far in front of it the high ground is drawn on
     past: np.ndarray            #: how far behind it the low ground is
     alone: np.ndarray           #: nothing is drawn on one of its sides
-    not_ours: np.ndarray        #: it goes on up as a storey over the ground behind (``roof``),
-                                #: or its model draws that ground itself: a wall that is so over
-                                #: most of its length is none
+    not_ours: np.ndarray        #: it goes on up as a storey over the ground behind (``roof``): a
+                                #: wall that is so over most of its length is none
+    drawn: np.ndarray           #: its model draws the ground beside it itself, over ours
 
     def __len__(self) -> int:
         return len(self.front)
@@ -214,6 +214,12 @@ class WallBodies:
         return _dc.replace(self, pairs=np.zeros((0, 2), int), **{
             f.name: getattr(self, f.name)[k] for f in _dc.fields(self)
             if f.name != "pairs"})
+
+    def cut_ours(self) -> "WallBodies | None":
+        """Those that part our ground: a terrace a model draws itself stands over it (owner
+        RULINGS 2026-12-22: KMRY 36.582611,-121.831465)."""
+        k = np.flatnonzero(~_most(self, self.drawn))
+        return _joined(self.take(k)) if len(k) else None
 
     def bands(self, before, behind, back: bool = False) -> tuple[np.ndarray, np.ndarray]:
         """``(quads, the stations of each)`` between two offsets from the front (``back``:
@@ -497,6 +503,7 @@ class _Grounds(_t.NamedTuple):
                                 #: own, and its front no wall, where that rises above this
     his: np.ndarray             #: the author's low ground ends at the face
     read: np.ndarray            #: the high ground is at the survey
+    on: np.ndarray              #: the highest stated level as low that lies right behind the face
 
 
 class _Levels:
@@ -528,7 +535,8 @@ class _Levels:
         self.tree = shapely.STRtree(self.polys)
         self.treads = None
         if treads is not None and len(treads[0]):
-            self.treads = cKDTree(treads[0][:, :2]), treads[0][:, 2] + _lies_at(treads[1], lies)
+            at, z = treads[0][:, :2], treads[0][:, 2] + _lies_at(treads[1], lies)
+            self.treads = cKDTree(at), z, shapely.STRtree(shapely.points(at))
 
     def _ramps(self) -> np.ndarray:
         """The pads that slope down like a ramp, and those at the foot of one."""
@@ -626,11 +634,15 @@ class _Levels:
         high, over = np.r_[z, np.nan][b], np.r_[off, 0.0][b]
         begins = np.r_[starts, np.inf][b]
         since = np.maximum(-np.r_[x[:, 0], np.inf][b], 0.0)
+        on = np.full(n, -np.inf)
+        k = np.flatnonzero(there & ~up & (j < self.stated) & (starts < TREAD_M) & (
+            x[:, 1] > TREAD_M))
+        np.maximum.at(on, i[k], z[k])
         past, under = np.zeros(n), np.zeros(n)
         ends = np.minimum(x[:, 1], begins[i])
-        for far, on in ((past, True), (under, ~self.inferred[j])):
-            on = there & ~up & (starts < begins[i]) & on
-            np.maximum.at(far, i[on], ends[on])
+        for far, of in ((past, True), (under, ~self.inferred[j])):
+            m = there & ~up & (starts < begins[i]) & of
+            np.maximum.at(far, i[m], ends[m])
         k = np.flatnonzero(np.isfinite(low) & ~bare & (begins > past + REACH_M)
                            & (past < FAR_M - 0.1))          # open ground behind it
         over[k] = past[k] + back[k]
@@ -659,7 +671,7 @@ class _Levels:
             np.abs(np.r_[x[:, 1], np.inf][a]) <= APART_AT_M)
         return _Grounds(ok, low, high, low + np.minimum(FOOT_M, 0.5 * (high - low)), slope,
                         since, begins, past, under, seen, alone, roof, his,
-                        surveyed[1])
+                        surveyed[1], on)
 
     def drawn_by_a_model(self, xy, low, level, top, bare) -> np.ndarray:
         """Where behind walls that end at ``top`` a model draws the ground itself (its treads are
@@ -669,11 +681,42 @@ class _Levels:
         under the high (KPHX 33.436089,-112.003110)."""
         out = np.zeros(len(xy), bool)
         if self.treads is not None:
-            tree, z = self.treads
+            tree, z, _by = self.treads
             for i, js in enumerate(tree.query_ball_point(xy, 0.6)):
                 out[i] = any(low[i] + RIM_M < z[j] < top[i] + RIM_M and (
                     bare[i] or abs(z[j] - level[i]) >= SAME_LEVEL_M) for j in js)
         return out
+
+    def terraced(self, at, way, foot, top, g: _Grounds) -> _Grounds:
+        """The same where the model of the faces, from ``foot`` to ``top``, draws the ground beside
+        them itself: before a row of a terrace that is the top of the row it stands on, behind it
+        its own (KMRY 36.582274,-121.832910).  A face with that at its top in front of it has no
+        low ground there, whatever lies under the terrace (KMRY 36.582130,-121.832776)."""
+        if self.treads is None:
+            return g._replace(ok=np.zeros(len(at), bool))
+        tree, z, by = self.treads
+        i, j = by.query(shapely.linestrings(np.stack(
+            [at - REACH_M * way, at + 2.0 * TREAD_M * way], 1)), predicate="dwithin", distance=0.6)
+        off = np.einsum("ij,ij->i", tree.data[j] - at[i], way[i])
+        first = [np.r_[z, np.nan][np.r_[j, len(z)][_first(i, len(at), np.abs(off), on)]]
+                 for on in ((off < 0.0) & (z[j] >= foot[i] - FOOT_M),
+                            (off > 0.0) & (np.abs(z[j] - top[i]) < FOOT_M))]
+        before, behind = first
+        low = np.where(np.isfinite(before), before, g.low)
+        held = np.isfinite(behind)
+        k = np.flatnonzero(held)                # (a flat roof is no ground: none is that high there)
+        held[k] = np.max([self.survey(at[k], way[k], f * REACH_M) for f in (0.5, 0.75, 1.0)],
+                         axis=0) >= (low + behind)[k] / 2.0
+        high = np.where(held, behind, g.high)
+        none, over = np.zeros(len(at)), held | np.isfinite(before)    # (what is under it is buried)
+        return g._replace(
+            ok=over & (g.on < foot - COURSE_M) & ~(before > top - RIM_M)
+            & (high - low >= RIM_M) & (held | (g.begins < FAR_M)),
+            low=low, high=high, slope=np.where(held, high, g.slope),
+            stands=low + np.minimum(FOOT_M, 0.5 * (high - low)),
+            since=np.where(held, none, g.since), begins=np.where(held, none, g.begins),
+            past=np.where(over, none, g.past), under=np.where(over, none, g.under),
+            alone=g.alone & ~held, roof=np.where(held, np.inf, g.roof), his=none > 0, read=none > 0)
 
     def both_air(self, b: WallBodies) -> np.ndarray:
         """The stations in the middle of aircraft pavement: with it on both sides (no strip of an
@@ -836,38 +879,56 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
                             axis=0, return_index=True, return_inverse=True)
     of, tall = of.ravel(), np.zeros(len(one))
     np.maximum.at(tall, of, c.top - c.foot)
+    foot, top = np.full(len(one), np.inf), np.full(len(one), -np.inf)
+    np.minimum.at(foot, of, c.foot)
+    np.maximum.at(top, of, c.top)
     at, normal, back = c.at[one], c.normal[one], 2.0 * np.clip(tall, 1.5, 8.0)
     met = levels.across(at, normal, FAR_M + back)
     tree, rows = cKDTree(c.at), []
     for way, seen in ((normal, met), (-normal, levels.turned(met))):
         g = levels.beside(at, way, back, seen)
-        # (the face that looks at the low ground; and the back of a sheet his ground ends at)
-        k = np.flatnonzero(g.ok[of] & (c.foot <= g.stands[of]) & (
-            c.top >= g.low[of] + RIM_M) & (
-            (np.einsum("ij,ij->i", c.normal, way[of]) > 0) | g.his[of]))
-        reach = np.minimum(g.begins[of[k]], FAR_M) + PAST_M
-        for col, near in zip(k, tree.query_ball_point(c.at[k], reach), strict=True):
-            q = of[col]
-            if got := _body(c, np.asarray(near), col, way[q], g, q):
-                thick, top, high, housed = got
-                rows.append((col, *way[q], g.low[q], high,
-                             thick if thick >= SHEET_FROM_M else SHEET_M, top, g.since[q],
-                             g.past[q], g.alone[q], housed, g.begins[q] if g.read[q] else -1.0))
+        t = levels.terraced(at, way, foot, top, g)
+        for g, drawn in ((g, False), (t, True)):
+            # (the face that looks at the low ground; and the back of a sheet his ground ends at)
+            k = np.flatnonzero(g.ok[of] & (c.foot <= g.stands[of]) & (
+                c.top >= g.low[of] + RIM_M) & (
+                (np.einsum("ij,ij->i", c.normal, way[of]) > 0) | g.his[of]))
+            reach = np.minimum(g.begins[of[k]], FAR_M) + PAST_M
+            for col, near in zip(k, tree.query_ball_point(c.at[k], reach), strict=True):
+                q = of[col]
+                if (got := _body(c, np.asarray(near), col, way[q], g, q)) and not (
+                        drawn and got[0] >= TREAD_M):       # (that is the wall's own top)
+                    thick, over, high, housed = got
+                    rows.append((col, *way[q], g.low[q], high,
+                                 thick if thick >= SHEET_FROM_M else SHEET_M, over, g.since[q],
+                                 g.past[q], g.alone[q], housed,
+                                 g.begins[q] if g.read[q] else -1.0, drawn))
     if not rows:
         return None
     r = np.array(rows, float)
-    k, toward, (low, high, thick, top, since, past, alone, housed, begins) = (
+    k, toward, (low, high, thick, top, since, past, alone, housed, begins, drawn) = (
         r[:, 0].astype(int), r[:, 1:3], r[:, 3:].T)
     # (a tread lies TREAD_M behind its face; on a body as thick it is the wall's own top, KPHX
     # 33.434772,-112.002148, and the ground is behind the back face)
     off = TREAD_M + np.where(thick < TREAD_M, 0.0, thick)
-    drawn = (begins >= 0.0) & levels.drawn_by_a_model(
+    ours = (begins < 0.0) | ~levels.drawn_by_a_model(
         c.at[k] + off[:, None] * toward, low, high, top, (alone > 0) | (begins > off))
+    stands = np.unique(k[ours & (drawn == 0)])                # (with our ground, before the model's)
+    one = np.flatnonzero(np.where(drawn > 0, ~np.isin(k, stands), ours))
+    k, toward, low, high, thick, top, since, past, alone, housed, drawn = (
+        q[one] for q in (k, toward, low, high, thick, top, since, past, alone, housed, drawn))
     front, none = c.at[k], np.zeros(len(k))
     b = _joined(WallBodies(
         front, front + thick[:, None] * toward, toward, low, high, c.foot[k], top, c.group[k],
         _lies_at(c.group[k], lies), np.zeros((0, 2), int), none.astype(int), none, since,
-        np.maximum(past - thick, 0.0), alone > 0, (housed > 0) | drawn))
+        np.maximum(past - thick, 0.0), alone > 0, housed > 0, drawn > 0))
+    # (the lowest row of a terrace is no wall the other way too, whatever lies under the ground the
+    # model draws behind it: KMRY 36.582130,-121.832776)
+    behind, there = cKDTree(b.back[b.drawn]), np.flatnonzero(~b.drawn)
+    off, j = behind.query(b.front[there], distance_upper_bound=STATION_M)
+    there, j = there[np.isfinite(off)], np.flatnonzero(b.drawn)[j[np.isfinite(off)]]
+    turned = there[np.einsum("ij,ij->i", b.toward[there], b.toward[j]) < 0.0]
+    b = _joined(b.take(np.setdiff1d(np.arange(len(b)), turned)))
     # (with nothing drawn on one side a short face is no wall, its two end slopes would take
     # the ground between them down: KPHX 33.431605,-112.037542)
     # (a building's front is one over most of its length: a pier of the storey on the wall

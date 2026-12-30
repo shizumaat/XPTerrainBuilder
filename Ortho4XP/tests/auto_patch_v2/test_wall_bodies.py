@@ -791,7 +791,30 @@ def bodies(flats, over=0.0, thick=0.5, top=HIGH, more=()):
 
 def test_where_the_model_draws_the_ground_behind_its_wall_ours_has_no_wall():
     """KMRY 36.582611,-121.831465: the terraces of a model; the ground under them is natural."""
-    assert bodies(slab(STRAIGHT, 0.5, 16.0, HIGH - 0.3), over=2.0) is None
+    walls = bodies(slab(STRAIGHT, 0.5, 16.0, HIGH - 0.3), over=2.0)
+    assert walls.drawn.all() and walls.cut_ours() is None
+
+
+@pytest.mark.parametrize("uphill", [0.75, 0.0])
+def test_each_row_of_a_terrace_stands_on_the_top_of_the_row_below(uphill):
+    """KMRY 36.582274,-121.832910: four rows 4 m apart, the author's ground deep under them; on
+    flat ground they are the storeys of a building."""
+    rows = [offset(STRAIGHT, 4.0 * k) if k else STRAIGHT for k in range(4)]
+    tris = [t for k, r in enumerate(rows) for t in solid(
+        r, 0.5, LOW + 3.0 * k + 3.0, foot=LOW + 3.0 * k - 0.4)]
+    flats = [t for k, r in enumerate(rows) for t in slab(r, 0.5, 4.0, LOW + 3.0 * k + 2.8)]
+    p = _treads(np.array(tris, float), np.array(flats, float))
+    dem = types.SimpleNamespace(z_many=lambda _x, y: LOW + uphill * np.clip(y, 0.0, 20.0))
+    walls = wb.read((np.array(tris, float), np.zeros(len(tris), int)), [
+        level(shapely.box(-30, 3.0, 30, 30), LOW - 1.0)], [
+        (YARD, "service_road")], dem, {}, LAW, (p, np.zeros(len(p), int)))
+    if not uphill:
+        assert walls is None
+        return
+    row = np.round(walls.front[:, 1] / 4.0).astype(int)
+    assert set(row) == {0, 1, 2, 3} and (walls.toward[:, 1] > 0.9).all()
+    assert np.allclose(walls.low, np.where(row > 0, LOW + 3.0 * row - 0.2, LOW), atol=0.1)
+    assert np.allclose(walls.high, LOW + 3.0 * row + 2.9, atol=0.15)
 
 
 @pytest.mark.parametrize("flats", [

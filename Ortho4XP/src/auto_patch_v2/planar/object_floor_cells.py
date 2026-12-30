@@ -341,7 +341,7 @@ def _walls(airport, faces, surfaces, cells, his, lies, law, notes: list[str]) ->
         polygon_parts_with_area(p.difference(his), _LEAST_M2) if p.intersects(his) else (p,))]
     bodies = read(faces, surfaces, ours, by_walls(airport).dem, lies, law,
                   airport.authored_ground.treads)
-    if bodies is None:
+    if bodies is None or (bodies := bodies.cut_ours()) is None:
         return None
     long = bodies.lengths()
     notes.append(f"walls: {len(long)} of the models, {sum(long.values()):.0f} m")

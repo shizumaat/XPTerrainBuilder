@@ -27,6 +27,7 @@ import contextlib
 import dataclasses as _dc
 import os
 import time
+import types as _types
 import typing as _t
 
 import numpy as np
@@ -45,6 +46,7 @@ from . import authored_ground as _authored
 from . import outline_nodes as _on
 from . import underside_grid as _undersides
 from .contact import _point_tri_dist2_rows
+from .dem import on_survey
 from .deck_signature import bridge_lines, bridge_plans
 from .dsf_rows import placement_rows
 from .file_readings import file_shas
@@ -1465,6 +1467,8 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
     ids = [k for k, p in enumerate(pack.parts) if len(p) and not pack.fixed[k]
            and pack.size[k] >= _undersides.SMALL_M and np.isfinite(zero[k])]
 
+    survey = on_survey(_types.SimpleNamespace(dem=dem)).dem
+
     def as_placed(k: int, z: float, over: float) -> Placed:
         dsf, rows, names, lat, lon, xy = pack.rows[k]
         return Placed(dsf, tuple(rows), os.path.basename(names[0]), lat, lon, xy,
@@ -1485,7 +1489,7 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
         if said and all(s.kind == "wall" for s in said):
             wall = _wall_of(said, pack.rows[k][2][0])
         if wall is not None:
-            up = upper_ground(dem, wall.pieces[0], wall.height_m)
+            up = upper_ground(survey, wall.pieces[0], wall.height_m)
             z = up - wall.top_y if np.isfinite(up) else float(zero[k])
             stood.append(_dc.replace(wall, seat_z=round(z, 3)))
             placed.append(as_placed(k, z, np.inf))

@@ -29,7 +29,7 @@ from ..geom.trend import dem_many as dem_z_many
 from ..model.frame import Frame
 
 __all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "InsetSurvey",
-           "on_survey", "DemSampler", "resolve_dem_files", "hgt_name", "load_dem"]
+           "on_survey", "by_walls", "DemSampler", "resolve_dem_files", "hgt_name", "load_dem"]
 
 _LAT_SCALE = 111320.0
 
@@ -205,6 +205,13 @@ def on_survey(airport: _t.Any) -> _t.Any:
     out = copy.copy(airport)
     object.__setattr__(out, "dem", _SurveyGround(dem, survey))      # a frozen record's copy
     return out
+
+
+def by_walls(airport: _t.Any) -> _t.Any:
+    """``airport`` with the ground beside the walls of its models: of a pack that states no
+    heights the survey at its own posting (:func:`on_survey`); else ``airport`` itself."""
+    ground = getattr(airport, "authored_ground", None)
+    return airport if ground is None or ground.stated else on_survey(airport)
 
 
 def _bilinear(data: np.ndarray, r: np.ndarray, c: np.ndarray) -> np.ndarray:

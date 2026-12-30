@@ -664,7 +664,12 @@ def core_profiles(airport: Airport, pm: PlanarMap, law: Law,
     # own side
     survey, walls = _sample_fn(airport), ()
     if getattr(pm, "walls", None) is not None:
-        survey, walls = pm.walls.past_smear(survey), pm.walls.footprints()
+        from .dem import by_walls
+        plain, fine = survey, _sample_fn(by_walls(airport))
+        walls = pm.walls.footprints()
+
+        def survey(xs, ys):
+            return pm.walls.past_smear(fine, plain(xs, ys))(xs, ys)
     sample = bridged = bridge_sampler(survey, bridges, band_fn)
     # #1939 R5: between two surveyed underpass mouths of one deck the road
     # reads the bore's floor, not the deck the survey carries (in band only)

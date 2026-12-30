@@ -8,6 +8,7 @@ import shapely
 from auto_patch_v2.airport.line_solidity import solid_bands
 from auto_patch_v2.geom.authored_ground import Shape
 from auto_patch_v2.law import Law
+from auto_patch_v2.law.tables import storey_m
 from auto_patch_v2.model.structures import WALL_BODY_REF, WALL_GROUND_REF
 from auto_patch_v2.planar import wall_bodies as wb
 
@@ -61,7 +62,7 @@ def region(role, ref, polygon):
     return types.SimpleNamespace(role=role, ref=ref, polygon=polygon)
 
 
-def case(line, tris, behind=(), edge=None, pit_to=-40.0):
+def case(line, tris, behind=(), edge=None, pit_to=-40.0, pad_=False):
     """``(bodies, faces cut, report)`` of a pit dug along ``line`` (its ground drawn to
     ``edge``), ``behind``: ``(role, ref, polygon)`` of what of ours lies round it."""
     line = [tuple(map(float, p)) for p in line]
@@ -69,17 +70,18 @@ def case(line, tris, behind=(), edge=None, pit_to=-40.0):
     low = shapely.Polygon([*(edge or line), (line[-1][0], pit_to), (line[0][0], pit_to)])
     ring = tuple(low.exterior.coords)[:-1]
     pad = Shape("pad", 0, 0, ring, (LOW,) * len(ring), cls="level pad")
-    ground = wb.Surface("object_floor:ag0.0", 0, low, pad.triangles(), 0.0)
+    ground = wb.Surface("object_floor:ag0.0", 0, low, pad.triangles(), 0.0, pad=pad_)
     t = np.array(tris, float)
     dem = Dem(pit)
     ours = shapely.union_all([q for *_r, q in behind])
     models = t, np.zeros(len(t), int)
-    for _level, past in wb.run_past(models, [ground], dem, {}, shapely.Polygon()):
+    for _level, past in wb.run_past(models, [ground], dem, {}, shapely.Polygon(), storey_m(LAW)):
         low = low.difference(past)
         ground = ground._replace(polygon=low)
     walls = wb.read(models, [ground], ours, shapely.Polygon(),
                     shapely.Polygon(), dem, {}, LAW, SIGHT)
-    assert walls is not None
+    if walls is None:
+        return None, [], wb.CutReport()
     faces = [(low, region("object_pad", "object_floor:ag0.0", low))]
     taken = low
     for role, ref, q in behind:
@@ -396,6 +398,39 @@ def test_a_step_no_model_stands_at_is_a_sheet_and_is_counted():
     assert any(r.ref == WALL_BODY_REF for _p, r in faces)
 
 
+@pytest.mark.parametrize("step", [0.8, 1.3])
+@pytest.mark.parametrize("over, wall", [(0.0, True), (9.0, False)])
+def test_a_low_step_beside_a_pad_is_a_wall_s_and_no_building_front_s(monkeypatch, step, over, wall):
+    """KBIL 45.803757943,-108.535071097: retaining walls of 0.8 to 1.3 m, their top at the ground
+    they hold; KMSO 46.925078,-114.091757: a hangar's front 1.1 m under the survey."""
+    monkeypatch.setitem(globals(), "HIGH", LOW + step)
+    line = STRAIGHT
+    walls, faces, report = case(line, solid(line, 0.3, LOW + step + over), [lot(line, 0.6)],
+                                pad_=True)
+    assert not wb.faults(report)
+    assert (walls is not None) == wall
+    if wall:
+        assert len(walls.lengths()) == 1
+        assert reaches(faces, "object_floor", line) > 0.99
+        assert reaches(faces, "lot", offset(line, 0.3)) > 0.99
+
+
+def test_an_apron_never_comes_past_a_wall_to_the_low_ground():
+    """KMRY 36.591119,-121.857347: between the two faces of a hollow wall the yard's floor runs
+    on; the apron behind the second one, carried through a gap in that, touched it and
+    took its height, 4.1 m down, with the taxiways."""
+    second = [t for a, b in ((-30, 0), (0.6, 30)) for t in solid([(a, 5), (b, 5)], 0.4, HIGH + 1.0)]
+    floor = [(-30, 0), (-30, 3.5), (0, 3.5), (0, 0), (30, 0)]
+    apron = ("apron", "stand", shapely.box(-30, 5.6, 30, 40))
+    _w, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.4, HIGH + 1.0) + second, [apron],
+                             edge=floor)
+    assert wb.faults(report) == []
+    stand = shapely.union_all([p for p, r in faces if r.role == "apron"])
+    assert stand.bounds[1] > 4.5
+    assert stand.distance(shapely.union_all([p for p, r in faces if r.role == "object_pad"])) > 0.25
+
+
 def test_the_build_stops_on_a_point_on_both_sides():
-    report = wb.CutReport(shared=[(1.0, 2.0)], folded=1, lost={"stub": 3.0})
-    assert len(wb.faults(report)) == 3
+    report = wb.CutReport(shared=[(1.0, 2.0)], folded=1, lost={"stub": 3.0},
+                           met=[("stand", "yard", (1.0, 2.0))])
+    assert len(wb.faults(report)) == 4

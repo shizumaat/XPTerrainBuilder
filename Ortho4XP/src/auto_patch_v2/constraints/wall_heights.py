@@ -26,6 +26,7 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
+from ..airport.dem import by_walls
 from ..law.tables import pavement_roles, road_family_roles, role_side
 from ..model.airport import Airport
 from ..model.constraints import Band, Linear, Pin, Row, Source
@@ -267,7 +268,7 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     # 1B, 4B
     smear = walls.smear()[k]
     deep = walls.back[k] + smear[:, None] * walls.toward[k]
-    survey = np.asarray(airport.dem.z_many(*deep.T), float)
+    survey = np.asarray(by_walls(airport).dem.z_many(*deep.T), float)
     back = np.clip((off - thick) / smear, 0.0, 1.0)
     level = np.minimum(top, survey)
     share = _to_end(walls, k, level - low, behind.at_ends(walls.low + moved))

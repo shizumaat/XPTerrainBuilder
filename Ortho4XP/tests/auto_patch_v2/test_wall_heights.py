@@ -89,7 +89,7 @@ def test_his_ground_between_two_walls_is_no_shelf():
     his = types.SimpleNamespace(structure=0, polygon=shapely.box(-40, 0, 40, 3),
                                 at=lambda xy: np.full(len(xy), LOW + 0.4))
     pins, _c, _pm = rows(STRAIGHT, tris, [lot(STRAIGHT, 2.6)],
-                         ground=types.SimpleNamespace(ground=lambda: [his]))
+                         ground=types.SimpleNamespace(stated=True, ground=lambda: [his]))
     shelf = [z for (_x, y), z in pins.items() if 0.1 < y < 2.3]
     assert shelf and np.allclose(shelf, LOW + 0.4)
 

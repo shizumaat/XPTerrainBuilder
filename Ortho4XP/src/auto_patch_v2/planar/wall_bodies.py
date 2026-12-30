@@ -58,11 +58,14 @@ PAST_M = 3.0
 #: half the width of a pier or a door that interrupts a wall for a stretch (KPHX
 #: 33.436186,-111.997778: 2.6 m, and road level ran 22 m through it to the apron)
 OPENING_M = 2.0
+#: what is narrower leads nowhere (m)
+WAY_IN_M = 2.0
 #: what is drawn narrower than this beside a wall is not what stands there (m)
 SLIVER_M = 0.2
 #: two points this near are one, a point this near a line is on it, and no triangle of the
 #: map is thinner
 HAIR_M = 0.01
+_NOTHING = shapely.Polygon()
 #: two points of the map this near are doubles
 SAME_M = 1e-3
 #: how far a wall whose face goes on is one wall where the levels on its two sides cross
@@ -433,9 +436,9 @@ def _side_level(z, on, survey, on_far, other, high: bool):
 
 
 def _low_across(c: _Columns, levels: _Levels, toward, far: float) -> tuple:
-    """``(level, plan, how far off)`` of the author's ground first met going out from each column on its
-    low side, over open ground, as far as ``far`` (nan, -1: none): low ground runs on to
-    the wall it was dug to (coordinator 2026-12-30, KPHX 33.437308,-112.010893)."""
+    """``(level, plan, how far off)`` of the author's ground first met going out from each
+    column on its low side, over open ground, as far as ``far`` (nan, -1: none): low ground
+    runs on to the wall it was dug to (coordinator 2026-12-30, KPHX 33.437308,-112.010893)."""
     ray = shapely.linestrings(np.stack([c.at, c.at - far * toward], 1))
     i, j = levels._tree.query(ray, predicate="intersects")
     z, own, off = np.full(len(ray), np.nan), np.full(len(ray), -1), np.zeros(len(ray))
@@ -507,7 +510,8 @@ def _partings(c: _Columns, levels: _Levels, storey: float, sight: float) -> dict
         ours = np.isin(low_on, pads) & (high_on < 0) | np.isin(high_on, pads) & (low_on < 0)
         # (nor does a pier or a front that stands on it, a storey up from there: KPHX
         # 33.436182,-112.000180, the road behind the wall came 2.5 m down to a row of piers)
-        stands = (high - c.foot < 0.25 * step) & (c.top > high + 0.5 * storey)
+        stands = (high - c.foot < np.maximum(0.25 * step, FOOT_M)) & (
+            c.foot > low + 0.3) & (c.top > high + 0.5 * storey)
         ok = ~(ours & _a_front(c.top, high, step, storey)) & (step >= RIM_M) & (
             c.foot <= high - RIM_M) & ~stands & np.isfinite(low_at) & np.isfinite(
             high_at) & ((low_on < 0) | (low_on != high_on))
@@ -625,7 +629,7 @@ def _edges(levels: _Levels) -> _t.Iterator[tuple]:
 
 
 def run_past(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface], dem,
-             lies: _t.Mapping[int, float], spared, roads, storey: float, air=shapely.Polygon()
+             lies: _t.Mapping[int, float], spared, roads, storey: float, air=_NOTHING
              ) -> list[tuple[float, _t.Any]]:
     """``[(level, ground)]``: where low ground is drawn on behind the wall that holds the step
     up from it.  One step has one wall, the one whose body spans it: its foot at the low
@@ -798,6 +802,9 @@ def _goes_on(b: WallBodies, c: _Columns) -> "WallBodies | None":
     tree, faces, new = cKDTree(mid), cKDTree(c.at), []
     beyond = np.zeros((len(b), 2), bool)        # (another station within 1.5 m each way)
     for k, near in enumerate(tree.query_ball_point(mid, 1.5)):
+        # (a wall that turns off here ends none: KPHX 33.436165,-111.997593, the terminal's back
+        # wall was open for 14 m between the two sides of a hollow behind it)
+        near = [i for i in near if abs(b.toward[i] @ b.toward[k]) > 0.7]
         t = (mid[near] - mid[k]) @ along[k]
         beyond[k] = (t > 0.2).any(), (t < -0.2).any()
     for k, w in np.argwhere(~beyond):
@@ -1236,8 +1243,8 @@ def _straightened(net, held: set, kept) -> list:
     """The lines of ``net`` between the places where more than two meet, without the points
     that bend them by nothing, one every :data:`STRAIGHT_M` left for the ground's own
     shape; the points ``held`` and the ``kept`` edges' own corners stay.  (Not the others on
-    those edges, so none every few metres either: 0.2 m beside its corner one cost a taxiway the corner in the emission,
-    KBIL 45.801681,-108.522210.)"""
+    those edges, so none every few metres either: 0.2 m beside its corner one cost a taxiway
+    the corner in the emission, KBIL 45.801681,-108.522210.)"""
     out, corners = [], cKDTree(shapely.get_coordinates(kept))
     for line in shapely.get_parts(shapely.line_merge(net)):
         c = shapely.get_coordinates(line)
@@ -1324,9 +1331,9 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
              ) -> dict[int, int]:
     """``{piece: the key of what it becomes}``: low ground that walls, ramps or high ground cut
     off from the rest of its plan, that the author did not draw and that no street and no floor
-    of a model leads to, is the level around it (KPHX 33.436031,-112.007249: the yard's floor ran on under a ramp and came
-    out as a notch 4 m deep between ramp and wall).  It never becomes aircraft pavement (KPHX
-    33.436319,-111.994389: an apron came to the author's pad there, a contact that moved the
+    of a model leads to, is the level around it (KPHX 33.436031,-112.007249: the yard's floor
+    ran on under a ramp and came out as a notch 4 m deep between ramp and wall).  It never
+    becomes aircraft pavement (KPHX 33.436319,-111.994389: an apron came to the author's pad there, a contact that moved the
     whole complex 0.23 m): with nothing else beside it, ``plain`` ground (its key).  ``got``:
     ``(key, polygon)``; ``beside``: the faces of the map round them."""
     every = [*((p, regions[k]) for k, p in got), *beside]
@@ -1362,7 +1369,9 @@ def _cut_off(got: list[tuple], regions, beside: list[tuple], sides: _Sides, plai
             same = sides.low(i if plan[i] is None else j, at[0])
         if same:
             joined[i, j] += size
-    pairs = np.array([k for k, size in joined.items() if size > 0.4], int).reshape(-1, 2)
+    # (nor is a way in narrower than a car: KPHX 33.435986,-112.006522, a hollow between a ramp
+    # and its wall, 1.6 m wide where it left the yard)
+    pairs = np.array([k for k, size in joined.items() if size > WAY_IN_M], int).reshape(-1, 2)
     _n, part = connected_components(coo_matrix(
         (np.ones(len(pairs)), tuple(pairs.T)), shape=(len(every),) * 2), directed=False)
     area = np.bincount(part, [p.area for p, _r in every])
@@ -1509,7 +1518,7 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     held = {c for i in ring for r in _rings(rest[i][0]) for c in r.coords}
     kept = shapely.union_all([polys[i].boundary for i in near if faces[i][1].role in _KEEPS])
     last = False
-    for turn in range(ROUNDS):
+    for _turn in range(ROUNDS):
         got = _noded(new, body, held, kept, last)
         off = {} if last else _cut_off(got, regions, [rest[i] for i in ring], sides, plain)
         # (of two plans that would take each other's pieces one does: they swapped for ever)
@@ -1604,7 +1613,8 @@ def faults(report: CutReport) -> list[str]:
     if report.needles:
         h, at = min(report.needles)
         out.append(f"{len(report.needles)} triangle(s) of the ground under "
-                   f"{1000.0 * HAIR_M:.0f} mm wide at a wall, the thinnest {1000.0 * h:.2f} mm at {at}")
+                   f"{1000.0 * HAIR_M:.0f} mm wide at a wall, the thinnest {1000.0 * h:.2f} mm "
+                   f"at {at}")
     out += [f"{pavement} and {plan} meet at {at}, apart before the walls were cut"
             for pavement, plan, at in report.met]
     out += [f"{gone:.1f} m2 of {role} lost at a wall" for role, gone in report.lost.items()]

@@ -19,17 +19,18 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from ..law import Law
-from ..law.tables import design as design_law, level_rank, standing_levels
+from ..law.tables import design as design_law
+from ..law.tables import level_rank, standing_levels
 from ..model.constraints import Band, ConstraintSet, Pin, Source
 from ..model.deck_withheld import FILL_MARK
 from ..model.planar import PlanarMap
 from ..model.structures import OBJECT_FLOOR_REF, OBJECT_FLOOR_WALL_REF, WALL_GROUND_REF
-from .design_roles import (airside_stage_vertices, groundside_pin_rulings,
-                           ruling_head)
-from .rows import _Reduction, _reduce
+from .design_roles import airside_stage_vertices, groundside_pin_rulings, ruling_head
+from .rows import _reduce, _Reduction
 
 __all__ = ["LOCK", "held_as", "level_lines", "level_rows",
-           "levels_off", "off_survey", "settle_lines", "stage_one_entry", "stage_split", "stage_two_levels"]
+           "levels_off", "off_survey", "settle_lines", "stage_one_entry", "stage_split",
+           "stage_two_levels"]
 
 
 #: the head of what an earlier stage solved (``[design] level_ranks``)
@@ -341,8 +342,7 @@ def _unheld_datums(planar: PlanarMap, cs: ConstraintSet, law: Law,
     same rigid class) stays airside: the weld, not the hold, decides it.
     Pass 1b and stage 1 carry the hold's rows, so the column is an unknown
     there exactly as before."""
-    from ..model.platform import (HOLD_DATUM_RULING, HOLD_RULING,
-                                  datum_vertices, stage_air_vertices)
+    from ..model.platform import HOLD_DATUM_RULING, HOLD_RULING, datum_vertices, stage_air_vertices
     stage_v = stage_air_vertices(planar, law)
     dvs = datum_vertices(planar, law, stage_v).values()
     if not dvs:

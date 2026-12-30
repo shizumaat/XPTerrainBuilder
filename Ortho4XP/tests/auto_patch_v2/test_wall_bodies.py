@@ -62,8 +62,11 @@ def region(role, ref, polygon):
     return types.SimpleNamespace(role=role, ref=ref, polygon=polygon)
 
 
+NOTHING = shapely.Polygon()
+
+
 def case(line, tris, behind=(), edge=None, pit_to=-40.0, pad_=False,
-         ours=False, road=shapely.Polygon()):
+         ours=False, road=NOTHING):
     """``(bodies, faces cut, report)`` of a pit dug along ``line`` (its ground drawn to
     ``edge``), ``behind``: ``(role, ref, polygon)`` of what of ours lies round it."""
     line = [tuple(map(float, p)) for p in line]
@@ -77,7 +80,7 @@ def case(line, tris, behind=(), edge=None, pit_to=-40.0, pad_=False,
     dem = Dem(pit)
     paved = shapely.union_all([q for *_r, q in behind])
     models = t, np.zeros(len(t), int)
-    for _level, past in wb.run_past(models, [ground], dem, {}, shapely.Polygon(), road, storey_m(LAW)):
+    for _level, past in wb.run_past(models, [ground], dem, {}, NOTHING, road, storey_m(LAW)):
         low = low.difference(past)
         ground = ground._replace(polygon=low)
     walls = wb.read(models, [ground], paved, shapely.Polygon(),
@@ -138,8 +141,9 @@ def test_ground_drawn_past_the_wall_is_cut_at_it():
 
 def drawn_past(by, *more, behind=()):
     """The low ground drawn ``by`` past the wall: the low ground cut, the bodies, the faces."""
-    walls, out, report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH + 1.0) + [t for m in more
-                              for t in m], behind or [lot(STRAIGHT, by)], edge=[tuple(p) for p in offset(STRAIGHT, by)])
+    tris = solid(STRAIGHT, 0.6, HIGH + 1.0) + [t for m in more for t in m]
+    walls, out, report = case(STRAIGHT, tris, behind or [lot(STRAIGHT, by)],
+                              edge=[tuple(p) for p in offset(STRAIGHT, by)])
     return shapely.union_all([p for p, r in out if r.role == "object_pad"]), walls, out, report
 
 
@@ -194,7 +198,8 @@ def two_walls(gap, out_to, ours):
     walls = wb.read((t, np.zeros(len(t), int)), [ground, high], shapely.Polygon(),
                     shapely.Polygon(), shapely.Polygon(), dem, {}, LAW, SIGHT)
     lot_ = shapely.box(-30, gap + out_to, 30, 40)
-    faces = [(pit, region("object_pad", ref, pit)), (strip, region("object_pad", ref + "#1", strip)),
+    faces = [(pit, region("object_pad", ref, pit)),
+             (strip, region("object_pad", ref + "#1", strip)),
              (ramp, region("service_road", "object_floor:ag0.1", ramp)),
              (lot_, region("groundside_pavement", "lot", lot_))]
     out, report = wb.cut(faces, walls, [ground, high], dem, region, SIGHT)
@@ -247,7 +252,8 @@ def test_a_yard_a_street_leads_to_stays():
 def test_what_the_author_drew_between_two_walls_keeps_his_height():
     """KMRY 36.582273,-121.832921: his terraces at a tunnel's mouth came 25 m up to the plateau."""
     flat = np.array([[(-99, -99, HIGH), (99, -99, HIGH), (0, 99, HIGH)]])
-    plateau = wb.Surface("object_floor:ag0.2", 0, shapely.box(-10, 6, 10, 16), flat, 0.0, meets=True)
+    plateau = wb.Surface("object_floor:ag0.2", 0, shapely.box(-10, 6, 10, 16), flat, 0.0,
+                         meets=True)
     strip = shapely.box(-10, 1, 10, 6)
     assert cut_off(strip, "plateau", [plateau]) == {1: 2}
     assert cut_off(strip, "plateau", [plateau], ours=False) == {}
@@ -473,8 +479,9 @@ def test_a_plan_beside_aircraft_pavement_keeps_its_contact_to_a_storey(monkeypat
     t = np.array(solid(STRAIGHT, 0.4, LOW + step), float)
     floor = shapely.box(-30, -40, 30, 3)
     shape = Shape("pad", 0, 0, tuple(floor.exterior.coords)[:-1], (LOW,) * 4, cls="level pad")
-    got = wb.run_past((t, np.zeros(len(t), int)), [wb.Surface("a", 0, floor, shape.triangles(), 0.0)],
-                      Dem(shapely.box(-30, -40, 30, 0)), {}, shapely.Polygon(), shapely.Polygon(), storey_m(LAW),
+    got = wb.run_past((t, np.zeros(len(t), int)),
+                      [wb.Surface("a", 0, floor, shape.triangles(), 0.0)],
+                      Dem(shapely.box(-30, -40, 30, 0)), {}, NOTHING, NOTHING, storey_m(LAW),
                       shapely.box(-30, 3, 30, 40))
     assert (sum(q.area for _z, q in got) > 100.0) == cut
 
@@ -578,3 +585,24 @@ def test_a_wall_s_corner_a_few_centimetres_long_is_one_point():
     assert wb.faults(report) == []
     report.needles = wb._needles(ground.values())
     assert "under 10 mm wide at a wall" in wb.faults(report)[0]
+
+
+def test_a_wall_goes_on_along_a_hollow_behind_it():
+    """KPHX 33.436165,-111.997593: our yard's level drawn on behind the terminal's back wall for
+    14 m, low on both sides, and the wall was left out there."""
+    edge = [(-30, 0), (-7, 0), (-7, 7), (7, 7), (7, 0), (30, 0)]
+    _w, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH + 1.0),
+                             [("service_road", "pav", shapely.box(-30, 0, 30, 40))], edge=edge,
+                             ours=True)
+    assert wb.faults(report) == []
+    body = shapely.union_all([p for p, r in faces if r.role == "retaining_wall"])
+    assert body.intersection(shapely.LineString([(-29, 0.3), (29, 0.3)])).length > 57.9
+    low = shapely.union_all([p for p, r in faces if r.role == "object_pad"])
+    assert low.intersection(shapely.box(-30, 0.7, 30, 40)).area < 1.0
+
+
+def test_piers_on_the_higher_ground_are_no_wall_of_it():
+    """KPHX 33.436182,-112.000180: 1.5 m of pier on the road behind the terminal's back wall."""
+    pier = solid([(-1, 3), (1, 3)], 1.3, HIGH + 5.0, foot=HIGH - 0.6)
+    w, _f, _r = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH + 1.0) + pier, [lot(STRAIGHT)])
+    assert w.back[:, 1].max() < 1.0

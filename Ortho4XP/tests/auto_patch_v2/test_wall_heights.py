@@ -5,10 +5,9 @@ import types
 import numpy as np
 import pytest
 import shapely
-from test_wall_bodies import HIGH, LAW, LOW, STRAIGHT, Dem, case, lot, offset, solid
-
 from auto_patch_v2.constraints import wall_heights as wh
 from auto_patch_v2.model.constraints import Band, Linear, Pin
+from test_wall_bodies import HIGH, LAW, LOW, STRAIGHT, Dem, case, lot, offset, solid
 
 
 def planar(walls, faces, dem_z=HIGH):

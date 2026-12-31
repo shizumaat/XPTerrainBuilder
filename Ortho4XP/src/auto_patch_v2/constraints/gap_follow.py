@@ -453,14 +453,26 @@ def contact_rows(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
                     behind_step, holds)
     for v, best in sorted(holds.items()):
         rep["holds"] += [(v, z, allow, name) for name, (_d, z, allow, _at) in sorted(best.items())]
-        lo, hi = (max(z - a for _d, z, a, _p in best.values()),
-                  min(z + a for _d, z, a, _p in best.values()))
+        lo, hi = _window(best)
+        if lo > hi and behind_step:
+            # (a wall's strip stands at the level of its foot where no ground lies past
+            # it: behind the wall the other holds.  MEASURED KPHX 33.435337,-112.010597:
+            # the edge of an apron 0.5 m down along a wall)
+            best = {n: b for n, b in best.items()
+                    if n.split(":")[0] != behind_step.void} or best
+            lo, hi = _window(best)
         # two holders the stand-off cannot join keep a row each: the conflict
         # is named by the feasibility check, never split between them
         for part in ([best] if lo <= hi else [{n: b} for n, b in sorted(best.items())]):
             rows.append(bound_row(v, planar.vertices[v].xy, part, [], GEN, RULING))
     rep["rows"] = len(rows)
     return rows, rep
+
+
+def _window(best: _t.Mapping[str, tuple]) -> tuple[float, float]:
+    """The highest floor and the lowest ceiling of the ring bounds ``best``."""
+    return (max(z - a for _d, z, a, _p in best.values()),
+            min(z + a for _d, z, a, _p in best.values()))
 
 
 def _road_ends(rims: _Rims, roads, planar: PlanarMap, caps, of, enters,

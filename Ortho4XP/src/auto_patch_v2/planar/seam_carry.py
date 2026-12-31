@@ -68,6 +68,7 @@ from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
 from ..law import Law
+from ..law.tables import identity_dp
 
 __all__ = ["carry_roles", "carries", "held_ways", "joined_ways", "graticule_xy", "centre_lines",
            "carried_vertices", "exact_keys"]
@@ -296,7 +297,8 @@ def carried_vertices(faces: _t.Sequence[tuple[Polygon, _t.Any]],
 
 
 def exact_keys(carried: _t.Iterable[int], lat, lon, law: Law, tol_m: float,
-               edges: _t.Iterable[tuple[int, int]] = ()) -> dict[int, tuple[float, float]]:
+               edges: _t.Iterable[tuple[int, int]] = (),
+               rings: _t.Iterable[_t.Sequence[int]] = ()) -> dict[int, tuple[float, float]]:
     """``{vertex: (lat, lon)}`` for the carried vertices on a graticule
     line: the line's exact value, and at a mesh edge station (``k /
     edge_segments`` degrees, within ``tol_m``) the station's — the nearest
@@ -306,7 +308,12 @@ def exact_keys(carried: _t.Iterable[int], lat, lon, law: Law, tol_m: float,
     moved onto the line on the same side of it, the one that stood nearer the
     line keeps it and the other keeps its own place.  MEASURED KPHX
     (33.430545, -112): a taxiway's corner just beside the line came onto it
-    0.5 m along an edge already there, and the face folded back on itself."""
+    0.5 m along an edge already there, and the face folded back on itself.
+
+    NOR MAY ONE OF ``rings`` FOLD (the faces' own): the farthest vertex of it whose
+    own place keeps it simple keeps that.  MEASURED LOWS (47.7940012, 13): a strip of
+    a lot 0.5 m wide, one side on the line, and a vertex of the other, 0.26 m beside
+    it, came over to the first: a bow-tie, and verify refused the airport."""
     n = int(law.tables.emit.seam.edge_segments)
     out: dict[int, tuple[float, float]] = {}
     station_of: dict[tuple[int, float], tuple[float, int]] = {}
@@ -347,4 +354,18 @@ def exact_keys(carried: _t.Iterable[int], lat, lon, law: Law, tol_m: float,
                 best[side] = min(near, mine)
                 if near != mine:
                     off.add(max(near, mine)[1])
-    return {v: k for v, k in out.items() if v not in off}
+    out = {v: k for v, k in out.items() if v not in off}
+    dp = identity_dp(law)
+
+    def simple(ring: _t.Sequence[int], keys: _t.Mapping[int, tuple[float, float]]) -> bool:
+        return Polygon([[round(float(c), dp) for c in keys.get(v, (lat[v], lon[v]))]
+                        for v in ring]).is_valid
+    whole = [r for r in rings if not out.keys().isdisjoint(r) and simple(r, {})]
+    while folded := next((r for r in whole if not simple(r, out)), None):
+        moved = sorted(out.keys() & set(folded), key=lambda v: (-math.hypot(
+            out[v][0] - lat[v], out[v][1] - lon[v]), v))
+        back = next(([v] for v in moved if simple(
+            folded, {w: k for w, k in out.items() if w != v})), moved)
+        for v in back:
+            del out[v]
+    return out

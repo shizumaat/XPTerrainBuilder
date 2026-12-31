@@ -812,6 +812,7 @@ def build(airport: Airport, classification: Classification, law: Law,
     vertices_xy: list[XY] = []
     table = EdgeTable()
     faces: dict[int, Face] = {}
+    rings: list[list[int]] = []
 
     def vertex(p: XY) -> int:
         v = vid_of.get(p)
@@ -827,7 +828,8 @@ def build(airport: Airport, classification: Classification, law: Law,
         pts = [(float(x), float(y)) for x, y in coords]
         if pts[0] == pts[-1]:
             pts.pop()
-        return table.walk([vertex(p) for p in pts], fid)
+        rings.append([vertex(p) for p in pts])
+        return table.walk(rings[-1], fid)
 
     for fid, (poly, region) in enumerate(arr.faces):
         poly = orient(poly, sign=1.0)
@@ -896,7 +898,7 @@ def build(airport: Airport, classification: Classification, law: Law,
     exact = exact_keys(carried_vertices(arr.faces, arr.seam_bands, vertices_xy,
                                         0.6 * arr.grid_m, law),
                        lat, lon, law, 0.6 * arr.grid_m,
-                       [(e.a, e.b) for e in edge_list])
+                       [(e.a, e.b) for e in edge_list], rings)
     for v, p in enumerate(vertices_xy):
         la_v, lo_v = exact.get(v, (lat[v], lon[v]))
         key: Key = (round(float(la_v), dp), round(float(lo_v), dp))

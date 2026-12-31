@@ -51,6 +51,15 @@ def written_at(pts: _t.Sequence[XY], surface) -> list[XY]:
     return [(round(a, surface.identity_dp), round(b, surface.identity_dp)) for a, b in pts]
 
 
+def _stays_simple(pts: _t.Sequence[XY], surface) -> bool:
+    """``pts`` is a ring the mesh keeps, as computed and (``surface``: they are
+    degrees, not metres) as its patch writes them, which :func:`ring_folds` reads.
+    MEASURED KATL (33.6446489, -84.4190266): two vertices of a bank snapped onto a
+    water edge and the one before them projected onto it, 1e-14 degrees to the
+    simple side: nothing refused, a self-touch in the file, no patch."""
+    return ring_is_simple(pts) and (surface is None or ring_is_simple(written_at(pts, surface)))
+
+
 def collapsed(ids: _t.Sequence[int], remap: _t.Mapping[int, int]) -> list[int]:
     """``ids`` (a closed sequence) under ``remap``, consecutive repeats
     folded into one vertex."""
@@ -65,7 +74,7 @@ def collapsed(ids: _t.Sequence[int], remap: _t.Mapping[int, int]) -> list[int]:
 
 
 def folded(seqs: _t.Sequence[_t.Sequence[int]], remap: _t.Mapping[int, int],
-           pxy: _t.Mapping[int, XY]) -> list[int]:
+           pxy: _t.Mapping[int, XY], surface=None) -> list[int]:
     """The indices of the closed sequences in ``seqs`` that were simple
     before ``remap`` and are not after it.  A ring handed over already
     folded is not the remap's to answer for (:func:`ring_folds` reports
@@ -78,8 +87,8 @@ def folded(seqs: _t.Sequence[_t.Sequence[int]], remap: _t.Mapping[int, int],
         col = collapsed(ids, remap)
         if len(col) < 3:
             continue
-        if (not ring_is_simple([pxy[i] for i in col])
-                and ring_is_simple([pxy[i] for i in ids])):
+        if (not _stays_simple([pxy[i] for i in col], surface)
+                and _stays_simple([pxy[i] for i in ids], surface)):
             out.append(k)
     return out
 
@@ -87,7 +96,8 @@ def folded(seqs: _t.Sequence[_t.Sequence[int]], remap: _t.Mapping[int, int],
 def refuse_moves_that_fold(rings: _t.Mapping[_t.Hashable, _t.Sequence[int]],
                            drops: dict[_t.Hashable, set[int]],
                            moved: dict[int, XY], ll: _t.Mapping[int, XY],
-                           key: _t.Callable[[int], _t.Any]) -> list[int]:
+                           key: _t.Callable[[int], _t.Any],
+                           surface=None) -> list[int]:
     """A WELD MOVE NEVER FOLDS A RING (issue #1606; the #1275 law for the
     shore weld).  ``rings`` are the closed sequences by key, ``drops`` the
     vertices the weld takes out of each, ``moved`` the new ``(lat, lon)``
@@ -119,14 +129,14 @@ def refuse_moves_that_fold(rings: _t.Mapping[_t.Hashable, _t.Sequence[int]],
 
     touched = [k for k, ids in rings.items()
                if drops.get(k) or any(i in moved for i in ids)]
-    was = {k: ring_is_simple(pts(rings[k], {})) for k in touched}
+    was = {k: _stays_simple(pts(rings[k], {}), surface) for k in touched}
     reverted: list[int] = []
     while True:
-        bad = [k for k in touched if was[k] and not ring_is_simple(after(k))]
+        bad = [k for k in touched if was[k] and not _stays_simple(after(k), surface)]
         if not bad:
             return reverted
         for k in bad:
-            if ring_is_simple(after(k)):
+            if _stays_simple(after(k), surface):
                 continue                    # an earlier revert settled it
             cand = sorted({("move", i) for i in rings[k] if i in moved}
                           | {("drop", i) for i in drops.get(k, ())},
@@ -136,7 +146,7 @@ def refuse_moves_that_fold(rings: _t.Mapping[_t.Hashable, _t.Sequence[int]],
                 mv = {i: q for i, q in moved.items()
                       if not (c[0] == "move" and i == c[1])}
                 dr = drops.get(k, set()) - ({c[1]} if c[0] == "drop" else set())
-                if ring_is_simple(after(k, mv, dr)):
+                if _stays_simple(after(k, mv, dr), surface):
                     pick = [c]
                     break
             for what, i in pick:

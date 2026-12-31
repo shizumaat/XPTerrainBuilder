@@ -230,3 +230,22 @@ def test_a_projection_that_folds_nothing_still_lands():
     out, rep = _weld(pts)
     assert rep.weld_refused == 0 and rep.projected == 1
     assert ring_folds(out) == []
+
+
+def test_the_weld_reads_the_ring_at_the_decimals_the_patch_writes():
+    """KATL 33.6446489,-84.4190266: the bank's vertex projected onto the water edge its
+    next two are snapped to stands 1e-14 degrees off it, the ring simple in floats alone."""
+    import dataclasses as dc
+
+    from auto_patch_v2.emit.osm_adapter import weld_to_shore
+    a, b = (33.6446541, -84.4190281), (33.6446396, -84.4190239)
+    ll = [(33.64468132987, -84.41902245488), (33.644649, -84.419026), (33.6446541, -84.4190275),
+          (33.6446396, -84.4190233), (33.6446227, -84.4190116), (33.6446813, -84.41897)]
+    surf = _surface([(float(i), float(i * i)) for i in range(len(ll))], role="graded_strip")
+    surf = dc.replace(surf, origin=ll[0], vertices=tuple(
+        dc.replace(v, ll=q) for v, q in zip(surf.vertices, ll, strict=True)))
+    rep = WeldReport()
+    assert ring_folds(surf) == []
+    out = weld_to_shore(surf, Law.for_airport("ZZZZ"), [(a, b)], rep)
+    assert rep.snapped == 2 and rep.weld_refused == 1
+    assert ring_folds(out) == []

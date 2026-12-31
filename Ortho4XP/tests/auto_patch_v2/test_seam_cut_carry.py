@@ -212,6 +212,17 @@ def test_a_corner_beside_the_line_never_folds_an_edge_already_on_it():
     assert set(exact_keys({0, 1, 2}, lat, lon, LAW, 0.3, edges)) == {0, 1, 2}
 
 
+def test_no_vertex_comes_to_the_line_across_its_own_face():
+    """LOWS 47.7940012,13: a lot's strip 0.5 m wide along the line; the vertex of its far
+    side at 47.7940037 came onto the line, over the strip's near side."""
+    lat = numpy.array([47.79392274858, 47.7939407366, 47.7939453125, 47.79404866336,
+                       47.7940036938, 47.79399919684])
+    lon = 13.0 + numpy.array([-3.5e-6, 3.2e-6, 3.2e-6, -3.5e-6, -3.5e-6, -3.5e-6])
+    ring, carried = [0, 1, 2, 3, 4, 5], {1, 2, 4}
+    assert set(exact_keys(carried, lat, lon, LAW, 0.3)) == carried
+    assert set(exact_keys(carried, lat, lon, LAW, 0.3, (), [ring])) == {1, 2}
+
+
 def test_carried_vertices_are_the_band_faces_vertices():
     band = geometry.box(-5.0, -100.0, 5.0, 100.0)
     inside = geometry.box(-5.0, 0.0, 5.0, 20.0)

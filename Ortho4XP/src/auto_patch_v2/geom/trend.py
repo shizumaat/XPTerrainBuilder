@@ -18,13 +18,15 @@ the window alone bounds it.
 from __future__ import annotations
 
 import bisect as _bisect
+import copy as _copy
 import dataclasses as _dc
 import math as _math
 import typing as _t
 
 import numpy as np
 
-__all__ = ["Trend", "TREND_DP", "dem_many", "poly_at_zero", "trend_of", "shift_through"]
+__all__ = ["Trend", "TREND_DP", "dem_many", "on_survey", "poly_at_zero", "trend_of",
+           "shift_through"]
 
 #: THE TREND IS READ ON A MICROMETRE GRID (§46 (7)).  Its samples are DEM
 #: values read at an inverse-projected lat/lon, and PROJ's inverse rounds
@@ -235,3 +237,38 @@ def dem_many(dem: _t.Any, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
     if callable(many):
         return np.asarray(many(xs, ys), dtype=float)
     return np.array([dem.z(float(a), float(b)) for a, b in zip(xs, ys, strict=True)], float)
+
+
+class _SurveyGround:
+    """``dem`` with its own survey laid over it (:func:`on_survey`)."""
+
+    def __init__(self, dem: _t.Any, survey: _t.Any) -> None:
+        self.dem, self.survey_at = dem, survey
+
+    def z(self, x: float, y: float) -> float:
+        return float(self.z_many(np.array([x]), np.array([y]))[0])
+
+    def z_many(self, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+        z = self.survey_at.z_many(xs, ys)
+        bare = ~np.isfinite(z)
+        if bare.any():
+            z[bare] = self.dem.z_many(np.asarray(xs, float)[bare], np.asarray(ys, float)[bare])
+        return z
+
+
+def on_survey(airport: _t.Any) -> _t.Any:
+    """``airport`` with the ground A WALL IS READ ON: its survey at its own
+    posting (``airport/dem.InsetSurvey``), the working grid only where none covers;
+    ``airport`` itself where it has none.  THE ONE survey reading of the
+    walls: the class of one drawn under its zero, and every wall's two sides,
+    cut and seat.  The grid a build samples is some
+    10 m, wider than the step at a wall.  MEASURED KBIL (57 walls, a 1 m
+    survey): steps of 0.6-3.7 m read 0.2-2.7 m on the grid."""
+    dem = getattr(airport, "dem", None)
+    of = getattr(dem, "survey", None)
+    survey = None if of is None or isinstance(dem, _SurveyGround) else of(_math.inf)
+    if survey is None:
+        return airport
+    out = _copy.copy(airport)
+    object.__setattr__(out, "dem", _SurveyGround(dem, survey))      # a frozen record's copy
+    return out

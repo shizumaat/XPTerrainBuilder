@@ -35,9 +35,9 @@ import highspy
 import numpy as np
 import shapely
 
-from ..airport.wall_sides import _wall_faces
 from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, ground_fit, outward, survey_off
 from ..geom.exact import dist, hypot_array
+from ..geom.wall_faces import _wall_faces
 from ..law import Law
 from ..law.tables import ground_fit_figures, road_family_roles, rolled_on_roles, storey_m
 from ..model.airport import Airport

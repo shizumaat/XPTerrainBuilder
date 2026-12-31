@@ -456,6 +456,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.geom.union_find",
     "auto_patch_v2.geom.valid_area",
     "auto_patch_v2.geom.vector",
+    "auto_patch_v2.geom.wall_faces",
     "auto_patch_v2.geom.wall_lines",
     "auto_patch_v2.geom.water_level",
     "auto_patch_v2.law",

@@ -2599,7 +2599,7 @@ def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan
     stays on its low side, 5 m round it.  A model that has an outline, one on
     our ground and one off his ground get none, nor does any of a file that
     states no outlines."""
-    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.geom.authored_ground import DsfRows, Ground, Shape
     _box_obj(tmp_path / "wall.obj", 6.4, 0.2, 0.0, 6.0)
     dump = "OBJECT_DEF wall.obj\n" + "".join(
         "%s 0 %d %d%s 0\n" % r for r in (
@@ -2607,7 +2607,8 @@ def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan
             ("OBJECT", 40, 10, ""), ("OBJECT_MSL", 200, 0, " 100")))
     low = Shape("pad", 0, 0, ((0, 0), (60, 0), (60, 30), (0, 30)), (100.0,) * 4, cls="level pad")
     has = shapely.box(20, 0, 26.4, 0.2)
-    g = Ground("", "", "", (low,), {"a.dsf": 4}, outlines=(has,), outline_rows=(("a.dsf", (1,)),))
+    g = Ground("", "", "", (low,), {"a.dsf": DsfRows("", 4, 3, {})}, outlines=(has,),
+               outline_rows=(("a.dsf", (1,)),))
     models = AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
     got = AG.outlined(g, models)
     assert got.outline_rows == (("a.dsf", (1,)), ("a.dsf", (0,)))

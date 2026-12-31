@@ -12046,3 +12046,7 @@ Recorded 2026-12-30 by the wall lane on the master's order: the owner's words of
    RULE. A wall never moves aircraft pavement.
 9. 2026-12-31T01:15Z: "Yes to all", to these three questions as the master put them: "When we can't tell, is a steep bank better than a guessed wall?"; "Should a terminal or garage between a low road and a high apron be treated like a wall, with the step hidden under it?"; "Should we list the walls at 6 to 10 more airports by eye before writing more rules?"
    RULE. Where the reading is unclear the ground gets a bank on the side that is not aircraft pavement, never a guessed step; a building at a ground step is treated like a wall; wall rules are judged at airports they were not made on. (In the code for a building known from the map's outline alone, `planar/platform.without_stepped_outlines`; the rest recorded, not yet.)
+
+## 2026-12-31b — OWNER: AN APRON MAY USE ITS FULL LEGAL SLOPE TO MEET THE REAL GROUND (amends 2026-10-09k)
+Owner 2026-12-31T16:35Z, verbatim: "Yes", to the master's question: "may an apron use its full legal slope where that brings it closer to the real ground, as at the KBIL cargo area?"
+RULE. An apron follows the real ground up to its legal slope; it is flatter than that only where the ground is. Its legal limits, the taxiways' and the runway ends stay as they are.

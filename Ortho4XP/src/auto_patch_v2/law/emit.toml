@@ -724,12 +724,10 @@ pad_flat = 3000.0
 # 3.0 %, 0.3 -> 2.6 %, 0.03 -> 0.8 / 1.4 %.  CONSEQUENCE, stated: on a tied
 # apron the preference also sits under ``apron_trend`` (30), so such an
 # apron follows its ground's long-wave trend inside the wider cap — 09k's
-# order (flat over the trend) holds on every apron that did not yield.
-# The register names the heads; an airport with no yielded runway mints
-# no such row.
+# order (flat over the trend) is set aside on every apron in this TRIAL; not ruled.
 yielded_preference = 0.03
 yielded_preference_rulings = [
-  "common.roles.apron preferred tier under a yielded cap",   # constraints/apron.YIELDED_PREFERENCE_RULING
+  "common.roles.apron preferred tier",   # constraints/apron.PREFERENCE_RULING
 ]
 # §30 (4)'s CLUSTER APRON REACH / COLLAR (13cc, 14bf, 14bk) and its law keys
 # (`cluster_reach_rulings`, `cluster_apron_reach_m`, the collar ceiling head)

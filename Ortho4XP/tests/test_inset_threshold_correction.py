@@ -344,3 +344,34 @@ def test_the_vector_step_keys_on_the_inset_airports_cifp(world, tmp_path):
     finally:
         BUILD_SUPPORT._find_cifp_path = original
     assert "inset_cifp" in REUSE._KEYS_EQUAL_WHEN_ABSENT
+
+
+# ---------------------------------------------------------------- 8
+def test_the_survey_at_its_own_posting_is_corrected_as_the_bake_is(world):
+    """PHPA 21.898219,-159.605644: the bake lifted the inset to its thresholds and the lot's
+    own reading of the same file did not: the lot lay 4 to 5 m under the ground round it.
+    And a record of what was read changes with the correction."""
+    import json
+
+    from auto_patch_v2.airport.dem_production import ProductionDem
+    from auto_patch_v2.airport.dem_record import answer_digest
+    from auto_patch_v2.model.frame import Frame
+    path = _write_inset(_inset_path(), BOX, _level)
+    with open(path[:-4] + ".json", "w", encoding="utf-8", newline="\n") as handle:
+        json.dump({"provider": "USGS3DEP", "bounding_box_wgs84": BOX,
+                   "delivered_bounding_box_wgs84": BOX, "native_resolution_m": 1.0}, handle)
+    base = numpy.full((POSTS, POSTS), 10.0)
+    (x, y) = (q.ravel() for q in numpy.meshgrid(numpy.arange(0.4021, 0.4579, 0.0007),
+                                                numpy.arange(0.4021, 0.4579, 0.0007)))
+    said = []
+    for residuals in ([0.0] * 4, [5.0, 5.0, 4.0, 6.0], [8.0, 4.0, 2.0, -0.5]):
+        world["thresholds"] = _four_r(residuals)
+        dem = ProductionDem.over_prep(Frame(ICAO, (0.43, 0.43), 11), ICAO,
+                                      _bake(world, base).dem, 0, 0, None)
+        at = dem._fwd.transform(x, y)
+        survey = dem.survey(1.0)
+        assert numpy.abs(survey.z_many(*at) - dem.z_many(*at)).max() < 0.02
+        said.append(answer_digest(dem.survey(1.0)))
+        if any(residuals):
+            assert (survey.z_many(*at) - _level(x, y)).max() > 5.0
+    assert len(set(said)) == 3

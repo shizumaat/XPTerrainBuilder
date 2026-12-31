@@ -8268,6 +8268,7 @@ def _plan_threshold_corrections(tile):
     plans = {}
     dem.inset_threshold_plans = plans
     dem.inset_threshold_corrections = {}
+    dem.inset_threshold_fields = {}
     paths = bake_candidate_inset_paths(tile)
     root = _threshold_xplane_root(tile) if paths else None
     if not root:
@@ -8314,7 +8315,8 @@ def _threshold_corrected(tile, inset_path, bake_window, inset_values, valid,
                          mesh, distance_to_edge, pixel_m, metres_per_degree):
     """``inset_values`` with the planned #2089 correction added on its
     valid cells (unchanged when no plan applies), recording the
-    provenance on ``tile.dem.inset_threshold_corrections``."""
+    provenance on ``tile.dem.inset_threshold_corrections`` and the field
+    on ``tile.dem.inset_threshold_fields``."""
     from elevation_access import threshold_correction as TC
 
     plan = (getattr(tile.dem, "inset_threshold_plans", None)
@@ -8354,6 +8356,12 @@ def _threshold_corrected(tile, inset_path, bake_window, inset_values, valid,
             else "no base witness" if base_fit is None
             else "the base does not reproduce the thresholds")
     records[inset_path] = record
+    # (the field itself, over the window's posts in degrees: the inset read at
+    # its own posting is corrected by it too, ``airport/dem.InsetSurvey``)
+    tile.dem.inset_threshold_fields[inset_path] = (
+        tile.lon + mesh[0][0, 0], tile.lat + mesh[1][-1, 0],
+        tile.lon + mesh[0][0, -1], tile.lat + mesh[1][0, 0],
+        field.astype(numpy.float32))
     UI.vprint(0, "   [inset] %s corrected to its runway thresholds (%s, "
                  "%s): %+.2f..%+.2f m." % (label, model, plan["why"],
                                           record["applied_m"][0],

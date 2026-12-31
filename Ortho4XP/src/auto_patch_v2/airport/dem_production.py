@@ -291,7 +291,8 @@ class _BakedTile:
                  inset_provenance: list | None = None,
                  flat_site_provenance: list | None = None,
                  overlay_provenance: dict | None = None,
-                 flat_site_decisions: dict | None = None) -> None:
+                 flat_site_decisions: dict | None = None,
+                 inset_fields: dict | None = None) -> None:
         self.lat, self.lon = lat, lon
         # a float32 raster stays float32 (a fine grid is 4 GB, its copy 8):
         # every read widens the post exactly, so the sample's bits are the same
@@ -309,6 +310,8 @@ class _BakedTile:
         self.flat_site_provenance = list(flat_site_provenance or [])
         self.overlay_provenance = dict(overlay_provenance or {})
         self.flat_site_decisions = dict(flat_site_decisions or {})
+        # what the bake added to an inset, by its file (``dem.InsetSurvey``)
+        self.inset_fields = dict(inset_fields or {})
 
     def sample(self, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
         ny, nx = self.alt.shape
@@ -594,7 +597,8 @@ class ProductionDem:
         self._tiles = {(int(lat), int(lon)): _BakedTile(
             int(lat), int(lon), dem.alt_dem, dem.x0, dem.x1, dem.y0, dem.y1,
             inset_provenance=list(getattr(dem, "airport_inset_provenance", None) or []),
-            overlay_provenance=overlay if isinstance(overlay, dict) else None)}
+            overlay_provenance=overlay if isinstance(overlay, dict) else None,
+            inset_fields=getattr(dem, "inset_threshold_fields", None))}
         self._water = {(int(lat), int(lon)): water}
         self._shore = {}
         from pyproj import Transformer  # local: geodesy stays in the loaders
@@ -844,9 +848,15 @@ class ProductionDem:
         px, whence = self.source_pixel_m()
         if whence != "inset" or px is None or px > max_pixel_m:
             return None
-        boxes = [b for key in sorted(k for k, t in self._tiles.items() if t is not None)
-                 for b in self._fine_boxes(key, float(max_pixel_m))]
-        return InsetSurvey(boxes, self._inv) if boxes else None
+        boxes, own = [], []
+        for (lat, lon), t in sorted((k, t) for k, t in self._tiles.items() if t is not None):
+            for w, s, e, n, path in self._fine_boxes((lat, lon), float(max_pixel_m)):
+                field = t.inset_fields.get(path)
+                boxes.append((w, s, e, n, path, field))
+                if field is not None:       # (each tile's correction first in the tile itself)
+                    own.append((max(w, lon), max(s, lat), min(e, lon + 1), min(n, lat + 1),
+                                path, field))
+        return InsetSurvey((*own, *boxes), self._inv) if boxes else None
 
     def _fine_boxes(self, key: tuple[int, int], max_pixel_m: float) -> list:
         """The ``(w, s, e, n, file)`` boxes of tile ``key``'s baked insets with a
@@ -1428,7 +1438,8 @@ class ProductionDem:
                           flat_site_provenance=list(
                               getattr(dem, "synthetic_flat_site_provenance", None) or []),
                           overlay_provenance=overlay if isinstance(overlay, dict) else None,
-                          flat_site_decisions=getattr(dem, "flat_site_decisions", None))
+                          flat_site_decisions=getattr(dem, "flat_site_decisions", None),
+                          inset_fields=getattr(dem, "inset_threshold_fields", None))
 
     @staticmethod
     def _box_text(box) -> str:

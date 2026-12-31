@@ -145,10 +145,14 @@ class GeoTiffRaster:
 class InsetSurvey:
     """The airport surveys AT THEIR OWN POSTING (the working grid a build
     samples is coarser): ``z_many`` over the inset files ``boxes``
-    (``(w, s, e, n, path)``), each read when a point first needs it and
-    held only as long as this object.  NaN where none covers.  Pickled, it
-    names each file's size and time: a stage record that read it is refused
-    when a survey is replaced (``airport/dem_record``)."""
+    (``(w, s, e, n, path, correction)``), each read when a point first needs it
+    and held only as long as this object.  NaN where none covers.  The
+    ``correction`` to the runway thresholds the bake added to the file
+    (``O4_Airport_Elevation_Insets._threshold_corrected``: ``(w, s, e, n, metres
+    per post)``, ``None``: none) is added here too: one ground, two postings
+    (MEASURED PHPA: a lot 4 to 5 m under the ground round it).  Pickled, it
+    names each file's size and time and holds the corrections: a stage record that
+    read it is refused when either changes (``airport/dem_record``)."""
 
     def __init__(self, boxes: _t.Iterable[tuple], inverse) -> None:
         self._boxes = tuple(boxes)
@@ -162,13 +166,18 @@ class InsetSurvey:
                                            np.asarray(ys, dtype=np.float64))
         lon, lat = np.asarray(lon), np.asarray(lat)
         out = np.full(lat.shape, np.nan)
-        for w, s, e, n, path in self._boxes:
+        for w, s, e, n, path, correction in self._boxes:
             m = ~np.isfinite(out) & (lon >= w) & (lon <= e) & (lat >= s) & (lat <= n)
             if not m.any():
                 continue
             if path not in self._rasters:
                 self._rasters[path] = GeoTiffRaster.read(path)
             out[m] = self._rasters[path].sample(lat[m], lon[m])
+            if correction is not None:
+                x0, y0, x1, y1, field = correction
+                rows, cols = (k - 1 for k in field.shape)
+                out[m] += _bilinear(field, np.clip((y1 - lat[m]) / (y1 - y0), 0.0, 1.0) * rows,
+                                    np.clip((lon[m] - x0) / (x1 - x0), 0.0, 1.0) * cols)
         return out
 
 

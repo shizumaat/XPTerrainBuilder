@@ -500,18 +500,18 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet,
     seated = _reseat_seats(planar, law, held)
     faces: dict[int, list] = {}
     beside = _ground_beside(planar, held, xy, ltree)
-    terrace = _on_the_terrace(planar, held, xy, ltree)
-    over_foot = _over_the_foot(planar, held, xy, htree, pave, terrace)
+    by_wall = _by_the_wall(planar, held, xy, ltree)
+    over_foot = _over_the_foot(planar, held, xy, htree, pave, by_wall)
     for v, (tz, ruling) in sorted(tops.items()):
         if v in beyond:
             continue
         src = Source("wall_terrace", ruling, (f"vertex:{v}",))
-        front = terrace(v, src, None)
-        if isinstance(front, Band):
-            bands.append(front)
+        own = by_wall(v, src, None)
+        if isinstance(own, Band):
+            bands.append(own)
             continue
-        row = front or beside(v, src)
-        if ruling == WALL_TOP_RULING and front is None:
+        row = own or beside(v, src)
+        if ruling == WALL_TOP_RULING and own is None:
             row = over_foot(v, tz, src, row)
         if row is not None:
             linears.append(row)
@@ -791,7 +791,7 @@ def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
 
 
 def _over_the_foot(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls,
-                   pave: _t.Collection[str], terrace: _t.Callable = lambda *_a: None
+                   pave: _t.Collection[str], by_wall: _t.Callable = lambda *_a: None
                    ) -> _t.Callable[..., "Linear | None"]:
     """``(vertex, its wall's top there, source)`` -> the row that stands the open ground
     behind a wall over the airside AS SOLVED at its foot, by the height the wall holds
@@ -801,7 +801,7 @@ def _over_the_foot(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
     1.0).  ``beside``: the vertex's row to the ground on its own side, kept
     with no airside at the foot and wherever it is one (not where what it
     reads is nearer the low face: a wall 1 m thick is passed round its end).  Behind the
-    second of two close walls it stands so over their ``terrace``."""
+    second of two close walls it stands so over the ground between them (``by_wall``)."""
     from .wall_zone import face_top
     if walls is None:
         return lambda v, top, src, beside: beside
@@ -819,7 +819,7 @@ def _over_the_foot(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
                 return beside
         foot, got = _at_the_foot(v, w, xy[v], walls, ends, edges, w.smear, src)
         if got is None and foot is not None:
-            got = terrace(v, src, w.lower_face.interpolate(w.lower_face.project(
+            got = by_wall(v, src, w.lower_face.interpolate(w.lower_face.project(
                 shapely.Point(xy[v]))))
         if not isinstance(got, Linear):
             return beside
@@ -842,34 +842,50 @@ def _at_the_foot(v: int, w, p: tuple[float, float], walls, ends, edges, reach: f
                          reach, src)
 
 
-def _on_the_terrace(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls
-                    ) -> "_t.Callable[..., Linear | Band | None]":
-    """``(vertex, source, place)`` -> what holds a vertex of the ground between two close
-    walls (``RetainingLine.terrace``; with a ``place``, what stands there) at the FRONT
-    wall's top (owner 2026-12-29, "3B"): that top over the ground before the wall as
-    solved, so it moves with it; the top as read where no ground lies there; ``None`` for
-    every other vertex."""
+def _by_the_wall(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls
+                 ) -> "_t.Callable[..., Linear | Band | None]":
+    """``(vertex, source, place)`` -> what holds a vertex of the ground behind a wall where
+    the wall gives it its height (owner 2026-12-29 22:24Z): between two close walls
+    (``RetainingLine.terrace``; with a ``place``, what stands there) the FRONT wall's top
+    ("3B"), and before a wall's open end (``RetainingLine.ends``) as much of its height as
+    :func:`~..model.wall_reach.end_share` leaves ("4B").  It is a height over the ground
+    before the wall as solved, so it moves with it; the height as read where no
+    ground lies there; ``None`` for every other vertex."""
     import shapely
 
-    from .wall_zone import face_top
-    fronts = [w for w in held if w.terrace is not None and w.lower_face is not None]
-    if not fronts:
+    from ..model.wall_reach import end_share
+    from .wall_zone import face_top, fill_top
+    ours = [w for w in held if w.lower_face is not None and (w.terrace is not None or w.ends)]
+    if not ours:
         return lambda v, src, place: None
     ends, edges = _edges_of(planar, xy, _is_ground)
     reach = max(w.reach for w in held)
 
+    def between(w, p) -> bool:
+        return w.terrace is not None and w.terrace.distance(p) <= _ON_IT_M \
+            and w.upper_face.distance(p) < w.lower_face.distance(p)
+
+    def falls(w, p) -> bool:
+        return end_share(w.ends, w.upper_face.project(p)) < 1.0 and (
+            face_top([w], p.coords[0]) is not None or fill_top([w], p.coords[0]) is not None)
+
     def row(v: int, src: Source, place) -> "Linear | Band | None":
+        on = place or shapely.Point(xy[v])
         p = place or shapely.Point(_inside(planar, v, planar.faces[
             next(iter(planar.vertices[v].incident_faces))]))
-        w = next((w for w in fronts if w.terrace.distance(p) <= _ON_IT_M
-                  and w.upper_face.distance(p) < w.lower_face.distance(p)), None)
+        w = next((w for w in ours if between(w, p)), None) or next(
+            (w for w in ours if place is None and falls(w, on)), None)
         if w is None:
             return None
-        on = shapely.Point(xy[v]) if place is None else place
-        top = face_top([w], w.upper_face.interpolate(w.upper_face.project(on)).coords[0])
+        s_ = w.upper_face.project(on)
+        top = face_top([w], w.upper_face.interpolate(s_).coords[0])
         foot, got = _at_the_foot(v, w, on.coords[0], walls, ends, edges, reach, src)
-        return Band(v, top, top, src) if got is None else _dc.replace(
-            got, lo=top - foot, hi=top - foot)
+        if top is None or foot is None:
+            return None
+        got = got or row(v, src, w.lower_face.interpolate(w.lower_face.project(on))) \
+            or Band(v, foot, foot, src)
+        up = end_share(w.ends, s_) * (top - foot)
+        return _dc.replace(got, lo=got.lo + up, hi=got.hi + up)
     return row
 
 

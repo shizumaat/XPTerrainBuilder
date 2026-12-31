@@ -1,6 +1,6 @@
 """The ground at a pack's walls where nobody drew any (owner 2026-12-29 22:24Z, his
 answers "3B" and "4B" on the wall heights): between two close walls it stands at the
-FRONT wall's top.
+FRONT wall's top, and before a wall's open end it has come down to the low side's.
 
 Made-up walls 0.5 m thick along y = 0..60 over an apron, carried through the readers the
 build runs: the two sides, the strips, the rows between the stages, and the heights those
@@ -79,7 +79,7 @@ APRON = ("apron", shapely.segmentize(shapely.box(0.0, -10.0, 38.0, 70.0), 10.0),
 
 
 def _between(got, x0, x1):
-    return [z for x, y, z in got if x0 <= x <= x1 and 1.0 < y < 59.0]
+    return [z for x, y, z in got if x0 <= x <= x1 and 7.0 < y < 53.0]
 
 
 @pytest.mark.parametrize("stated", [False, True])
@@ -138,3 +138,107 @@ def test_two_walls_with_no_room_between_them_have_each_its_own_ground():
                    for _r, g in strips)
     assert _between(got, 0.0, 40.1) and max(_between(got, 0.0, 40.1)) == pytest.approx(LOW)
     assert set(np.round(_between(got, 41.4, 42.4), 2)) == {HIGH}
+
+
+def _behind(got, x=41.0):
+    """``{y: height}`` of the ground along the back of the wall."""
+    return {round(y, 1): float(z) for px, y, z in got if abs(px - x) < 0.1}
+
+
+@pytest.mark.parametrize("stated", [False, True])
+def test_the_high_ground_has_come_down_where_a_wall_ends(stated):
+    """4B: 6 m of drop, so the slope is 12 m long before either end of 60 m of wall."""
+    held, got, _s = _graded((_wall(40.0, HIGH),), [APRON], _survey(37.0, 44.0, ends=True), stated)
+    back = _behind(got)
+    assert back[0.0] == back[60.0] == pytest.approx(LOW)
+    assert back[5.0] == pytest.approx(LOW + 2.5) and back[55.0] == pytest.approx(LOW + 2.5)
+    assert all(back[y] > 15.0 for y in back if 12.0 <= y <= 48.0)
+    assert set(_between(got, 37.9, 40.1)) == {LOW}
+    assert held[0].ends == ((0.0, 12.0, 0.0), (60.0, 12.0, 0.0))
+
+
+@pytest.mark.parametrize("why, walls, cells, own, round_it, open_", [
+    ("the wall runs into the hill", [(0.0, 60.0)], [], None, False, 0),
+    ("another wall goes on from it", [(0.0, 60.0), (60.3, 100.0)], [], None, True, 1),
+    ("a building stands there", [(0.0, 60.0)], [], (39.0, 60.2, 60.0, 90.0), True, 1),
+    ("an apron runs to its end", [(0.0, 60.0)], [("apron", (45.0, 30.0, 70.0, 60.0), HIGH)],
+     None, True, 1),
+    ("a road runs to its end", [(0.0, 60.0)], [("service_road", (42.0, 30.0, 47.0, 60.0), HIGH)],
+     None, True, 1),
+    ("an apron farther off than the slope is long", [(0.0, 60.0)],
+     [("apron", (54.0, 0.0, 70.0, 60.0), HIGH)], None, True, 2)])
+def test_only_an_open_end_with_nothing_behind_it_has_the_slope(
+        why, walls, cells, own, round_it, open_):
+    dem = _survey(37.0, 44.0, ends=round_it)
+    if "hill" in why:
+        dem = N(z_many=lambda x, y: np.where((np.asarray(y) < 0.0) | (np.asarray(y) > 60.0),
+                                             HIGH, _survey(37.0, 44.0).z_many(x, y)))
+    ground = [SideGround("airside", APRON[1])] + [SideGround(
+        "airside" if r == "apron" else "road", shapely.box(*g), None if r == "apron" else (
+            lambda p: np.full(len(np.atleast_2d(p)), HIGH))) for r, g, _z in cells]
+    if own:
+        ground.append(SideGround("author", shapely.box(*own),
+                                 lambda p: np.full(len(np.atleast_2d(p)), LOW), True))
+    held, _rows = sides_on_ground([_wall(40.0, HIGH, *y) for y in walls], ground, dem, 0.5, 1.0)
+    assert len(held[0].ends) == open_, why
+
+
+def test_where_the_slope_goes_on_past_the_end_the_ground_comes_down_to_it():
+    """The survey past the end is half way up: the ground behind ends there, no pit."""
+    held, got, _s = _graded((_wall(40.0, HIGH),), [APRON], _survey(37.0, 44.0))
+    (at, run, left), _other = held[0].ends
+    past = float(_survey(37.0, 44.0).z_many(40.5, -3.0))
+    assert (at, run) == (0.0, pytest.approx(2.0 * (HIGH - past)))
+    assert _behind(got)[0.0] == pytest.approx(past, abs=0.01) and 0.4 < left < 0.6
+
+
+def test_pavement_that_runs_to_a_walls_end_keeps_its_height():
+    road = ("service_road", shapely.segmentize(shapely.box(41.0, 0.0, 47.0, 60.0), 10.0), HIGH)
+    _h, got, strips = _graded((_wall(40.0, HIGH),), [APRON, road], _survey(37.0, 44.0, ends=True))
+    assert not any(g.bounds[0] > 40.4 and g.intersection(road[1]).area > 0.1 for _r, g in strips)
+    assert all(z >= HIGH - 0.01 for x, y, z in got if 40.6 < x < 47.0 and 0.0 <= y <= 60.0)
+
+
+def test_a_short_wall_holds_its_height_along_the_middle_of_it():
+    held, got, _s = _graded((_wall(40.0, HIGH, 20.0, 35.0),), [APRON],
+                            N(z_many=lambda x, y: np.where(
+                                (np.asarray(y) < 20.0) | (np.asarray(y) > 35.0), LOW,
+                                _survey(37.0, 44.0).z_many(x, y))))
+    assert held[0].ends == ((0.0, 5.0, 0.0), (15.0, 5.0, 0.0))
+    back = _behind(got)
+    assert back[20.0] == back[35.0] == pytest.approx(LOW)
+    assert max(back.values()) == pytest.approx(HIGH)
+
+
+def test_the_ground_between_two_walls_comes_down_with_them():
+    walls = (_wall(40.0, 13.0), _wall(45.0, HIGH, foot=13.0))
+    _h, got, _s = _graded(walls, [APRON], _survey(37.0, 49.0, ends=True))
+    for x in (41.0, 45.0, 46.0):
+        back = _behind(got, x)
+        assert back[0.0] == back[60.0] == pytest.approx(LOW), x
+    assert max(_behind(got, 45.0).values()) == pytest.approx(13.0)
+    assert max(_behind(got, 46.0).values()) == pytest.approx(HIGH)
+
+
+def test_the_share_of_its_height_a_wall_holds():
+    from auto_patch_v2.model.wall_reach import end_share
+    ends = ((0.0, 12.0, 0.0), (60.0, 4.0, 0.5))
+    assert [end_share(ends, s) for s in (0.0, 6.0, 12.0, 30.0, 58.0, 60.0)] == [
+        0.0, 0.5, 1.0, 1.0, 0.75, 0.5]
+    assert end_share((), 0.0) == 1.0
+
+
+def test_a_wall_is_seated_by_the_ground_it_holds_not_by_its_slopes(monkeypatch):
+    """Of 15 m of wall two thirds are slope: its top stands at the middle's ground."""
+    from auto_patch_v2.constraints import authored_ground as CG
+    wall = _wall(40.0, HIGH, 20.0, 35.0)
+    held, _rows = sides_on_ground((wall,), [SideGround("airside", APRON[1])], N(
+        z_many=lambda x, y: np.where((np.asarray(y) < 20.0) | (np.asarray(y) > 35.0), LOW,
+                                     _survey(37.0, 44.0).z_many(x, y))), 0.5, 1.0)
+    monkeypatch.setattr(CG, "_ours", lambda _pm, _z, xy, _dem: LOW + 6.0 * np.clip(
+        np.minimum(xy[:, 1] - 20.0, 35.0 - xy[:, 1]) / 5.0, 0.0, 1.0))
+    placed = N(name=wall.resource, z=wall.seat_z, xy=(40.2, 27.0), size=20.0, over=np.inf,
+               group=1, agl=0.0)
+    got = CG._walls_stood(None, N(retaining=held, stood=(wall,), placed=(placed,)), None, None,
+                          [LOW])
+    assert got == {1: [pytest.approx(0.0)]}

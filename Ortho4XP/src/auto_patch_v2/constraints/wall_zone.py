@@ -110,6 +110,8 @@ class RetainingLine(_t.NamedTuple):
     #: the ground between it and a higher wall close behind, at this one's top
     #: (``WallSides.terrace``)
     terrace: _t.Any = None
+    #: where that ground falls to the low side's before the wall ends (``WallSides.ends``)
+    ends: tuple = ()
 
 
 def retaining_lines(walls: _t.Mapping[int, _t.Mapping]) -> list[RetainingLine]:
@@ -140,7 +142,7 @@ def retaining_lines(walls: _t.Mapping[int, _t.Mapping]) -> list[RetainingLine]:
                                  else float(r["reseat_z"]),
                                  None if r.get("fill_drop_m") is None
                                  else float(r["fill_drop_m"]), r.get("footing_m"),
-                                 _band(r.get("terrace"))))
+                                 _band(r.get("terrace")), tuple(r.get("ends") or ())))
     return out
 
 

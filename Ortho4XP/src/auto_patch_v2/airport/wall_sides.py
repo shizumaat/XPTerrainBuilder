@@ -55,7 +55,7 @@ from shapely.ops import nearest_points, substring, unary_union
 
 from ..geom.parts import polygon_parts_with_area
 from ..geom.rotated_rect import rectangle_axes
-from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear_m
+from ..model.wall_reach import BEHIND_SHARE, END_RUN, ON_GROUND, wall_reach_m, wall_smear_m
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
            "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground", "overhang",
@@ -113,6 +113,10 @@ class WallSides:
     #: THE TERRACE behind this wall (:func:`_terraces`): the ground between it and a
     #: higher wall close behind, at this wall's top; ``None`` for every other wall
     terrace: _t.Any = None
+    #: where the ground behind it comes down before the wall ends (:func:`_open_ends`):
+    #: ``(station of the upper face, how far the slope runs, the share of the wall's
+    #: height left at the end)`` each
+    ends: tuple = ()
 
     def side_of(self, xy) -> str | None:
         """``"upper"`` / ``"lower"`` for a point in one of the bands, else
@@ -421,6 +425,41 @@ def _terraces(read: _t.Sequence[_Read], level: float) -> None:
             side.name[k], side.terrace[k] = named, True
 
 
+def _open_ends(up: "_Side", low: "_Side", r: np.ndarray, faces, others, ground, tree, dem,
+               level: float, step: float) -> tuple[tuple[float, float, float], ...]:
+    """WHERE A WALL ENDS THE GROUND BEHIND IT HAS COME DOWN TO THE LOW SIDE'S, so no bare
+    end of it stands in the air (owner 2026-12-29 22:24Z, "4B"): :attr:`WallSides.ends` of
+    the stretch ``r`` with the ``faces`` ``(upper, lower)``.  It comes down to the ground
+    straight past the end, which is the low side's where that goes round it, and to
+    nothing where the wall runs into the hill (less than ``level``).  An end is open
+    where within a ``step`` of it stands neither another wall (``others``, a tree of their
+    pieces and this one's) nor a model with a pad of ours.  Pavement, a road or a stated
+    level behind it nearer than the slope is long keeps its height."""
+    upper, lower = faces
+    by, s = r[np.argsort(up.st[r])], np.sort(up.st[r])
+    ways = []
+    for at, k, edge in (
+            (0.0, by[0], (lower.coords[-1], upper.coords[0])),
+            (upper.length, by[-1], (upper.coords[-1], lower.coords[0]))):
+        drawn = up.st[k] < 2.5 if at == 0.0 else up.st[k] > up.face.length - 2.5
+        hi, lo, edge = float(up.z[k]), float(low.z[k]), LineString(edge)
+        smear = wall_smear_m(hi - lo)
+        if not drawn or hi - lo <= level or edge.length <= 0.02 or len(
+                others.query(edge, predicate="dwithin", distance=step)) > 1:
+            continue
+        past = [ground[int(i)] for i in sorted(tree.query(
+            edge, predicate="dwithin", distance=smear))]
+        to = max(lo, float(_Side(edge, np.array([0.5 * edge.length]), smear, smear).read(
+            past, dem).z[0]))
+        run = END_RUN * (hi - to)
+        near = np.abs(s - s[0 if at == 0.0 else -1]) < run
+        if hi - to > level and not ((up.name[by] != "") & (up.far[by] < run) & near).any() \
+                and not any(g.own and g.polygon.dwithin(edge, step) for g in past):
+            ways.append((at, run, (to - lo) / (hi - lo)))
+    # (a short wall holds its height along as much of it as each slope is long)
+    return tuple((at, min(run, upper.length / (len(ways) + 1)), left) for at, run, left in ways)
+
+
 def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, level: float,
                     step: float, lap: bool = False
                     ) -> tuple[tuple[WallSides, ...], list[tuple]]:
@@ -448,7 +487,8 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
     is a pavement that ends in the band of the other (:func:`overhang`); behind the wall the
     ground past it is read (KPHX Terminal 4: the road-level pad ran on 9 m
     behind the side walls, a trench along the apron).  Between two close walls the
-    ground is the front one's (:func:`_terraces`)."""
+    ground is the front one's (:func:`_terraces`), and before a wall's open end it has
+    come down (:func:`_open_ends`)."""
     out, rows, read = [], [], []
     tree = shapely.STRtree([g.polygon for g in ground])
     for w in walls:
@@ -484,6 +524,7 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                 q.read(gs, dem)
             read.append(_Read(w, piece, top, sides, through))
     _terraces(read, level)
+    pieces = shapely.STRtree([q.piece for q in read])
     for _id, of in itertools.groupby(read, key=lambda q: id(q.wall)):
         first = len(out)        # (its longest piece says for the ones round a corner of it)
         for w, piece, top, sides, through in of:
@@ -520,7 +561,9 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                 out.append(WallSides(plan, hi - lo, smear, high.difference(plan),
                                      deep_.difference(plan), w.top_y, w.resource,
                                      None if core.is_empty else core, uf, tops, lf, foot,
-                                     ON_GROUND, terrace=between))
+                                     ON_GROUND, terrace=between, ends=_open_ends(
+                                         up, low, r, (uf, lf), pieces, ground, tree, dem,
+                                         level, step)))
     # (the ground of a terrace is behind the front wall's own step)
     fronts = unary_union([w.poly for w in out if w.terrace is not None])
     return tuple(w if fronts.is_empty else _dc.replace(

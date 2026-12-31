@@ -2060,6 +2060,8 @@ class WallPiece(_t.NamedTuple):
     footing_m: float | None = None
     #: the ground between it and a higher wall close behind (``WallSides.terrace``)
     terrace: _t.Any = None
+    #: where that ground falls to the low side's before the wall ends (``WallSides.ends``)
+    ends: tuple = ()
 
 
 def wall_pieces(airport: Airport | None, cfg=None) -> tuple[WallPiece, ...]:
@@ -2080,7 +2082,7 @@ def wall_pieces(airport: Airport | None, cfg=None) -> tuple[WallPiece, ...]:
         # (a pack that ships its ground: its walls are read with its cells)
         return tuple(WallPiece(w.poly, w.height_m, w.resource, True, False, w.upper_face,
                                w.top_profile, w.lower_face, w.foot_profile, w.lower,
-                               w.low_side, terrace=w.terrace)
+                               w.low_side, terrace=w.terrace, ends=w.ends)
                      for w in sides if w.low_side == ON_GROUND)
     from .wall_class import wall_class_components
     out = []
@@ -2388,6 +2390,7 @@ def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
                   "reseat_z": getattr(w, "reseat_z", None),
                   "fill_drop_m": getattr(w, "fill_drop_m", None),
                   "footing_m": getattr(w, "footing_m", None),
+                  "ends": [tuple(e) for e in getattr(w, "ends", ())],
                   **{k: None if getattr(w, k, None) is None else [
                       [tuple(c) for c in part.exterior.coords]
                       for part in nonempty_polygon_parts(getattr(w, k))]

@@ -431,16 +431,18 @@ class OSM_layer:
 
 
 def _cached_osm_schema_matches(cached_data_filename, cache_schema,
-                               compressed=None) -> bool:
+                               compressed=None, stamp=None) -> bool:
     """True when the cached OSM file carries the expected tag-schema
-    marker (``o4_tag_schema="..."`` on the ``<osm`` root tag).  An
+    marker (``o4_tag_schema="..."`` on the ``<osm`` root tag), and every
+    attribute of ``stamp`` with its value.  An
     empty ``cache_schema`` accepts any cache (legacy behaviour).  A
     cache written before schema stamping has no marker and therefore
     matches only the empty schema — so bumping a layer's schema makes
     its old caches re-download once with the richer tag whitelist."""
     if not cache_schema:
         return True
-    marker = 'o4_tag_schema="' + cache_schema + '"'
+    markers = [f'{key}="{value}"' for key, value in
+               {"o4_tag_schema": cache_schema, **(stamp or {})}.items()]
     if compressed is None:
         compressed = cached_data_filename[-4:] == ".bz2"
     try:
@@ -450,17 +452,19 @@ def _cached_osm_schema_matches(cached_data_filename, cache_schema,
             pfile = open(cached_data_filename, "r", encoding="utf-8")
         with pfile:
             head = pfile.readline() + pfile.readline()
-        return marker in head
+        return all(marker in head for marker in markers)
     except (OSError, UnicodeDecodeError):
         return False
 
 
-def cache_layer_once(cache_path, cache_schema, download, osm_layer):
+def cache_layer_once(cache_path, cache_schema, download, osm_layer,
+                     stamp=None):
     """Fill ``osm_layer`` with ``download()`` and cache it at
     ``cache_path`` ONCE across every process (``O4_Download_Manager``):
     the file is written to a private temporary and installed with one
     rename, and a caller that waited on another process's download
-    recycles what that one installed.
+    recycles what that one installed.  ``stamp``: what else the file's
+    root tag says and a current cache has to say (what it was fetched for).
 
     ``download()`` fills ``osm_layer`` and returns true when it got
     data.  Returns ``"made"`` (this caller's ``download`` filled the
@@ -472,7 +476,7 @@ def cache_layer_once(cache_path, cache_schema, download, osm_layer):
 
     def is_current(path):
         return os.path.isfile(path) and _cached_osm_schema_matches(
-            path, cache_schema, compressed)
+            path, cache_schema, compressed, stamp)
 
     got = []
 
@@ -482,7 +486,7 @@ def cache_layer_once(cache_path, cache_schema, download, osm_layer):
             return DOWNLOADS.FAILED
         osm_layer.write_to_file(
             temporary,
-            header_attributes=({"o4_tag_schema": cache_schema}
+            header_attributes=({"o4_tag_schema": cache_schema, **(stamp or {})}
                                if cache_schema else None),
             compressed=compressed)
         return DOWNLOADS.READY

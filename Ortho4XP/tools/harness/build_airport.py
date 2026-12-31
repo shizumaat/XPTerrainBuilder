@@ -1692,12 +1692,10 @@ def schema_stale_osm_layers(root, lat, lon) -> list:
       neighbourhood, so a NEIGHBOUR tile's stale cache still degrades the
       read silently.  Widening the net would refuse until nine tiles are
       refreshed — an owner call, not a harness one.
-    * The auto-mode merged ``airport_small_roads`` cache is NOT judged:
-      it carries no schema at all (``O4_Vector_Map.py`` ~:768 recycles on
-      ``isfile`` alone and ``write_to_file`` stamps nothing there), so it
-      is never re-downloaded — and judging it against the road schema
-      would refuse every build that has one.  That missing gate is the
-      chip RULINGS 2026-09-15r already names.
+    * The auto-mode merged ``airport_small_roads`` cache has no prefetch
+      specification: it is judged by the engine's own predicate for it
+      (``O4_Vector_Map.airport_roads_current``: its schema, and the
+      airport boxes it was fetched for).
 
     An ABSENT cache is deliberately not named here: absence is the
     caller's business above (the airports layer) and lawful for the rest.
@@ -1750,6 +1748,17 @@ def schema_stale_osm_layers(root, lat, lon) -> list:
             f"2026-09-15u); an airport build reads it as-is and every tag "
             f"the new schema added is simply absent.  Re-cutting it is a "
             f"REFRESH, not a build side effect"))
+    path = FNAMES.osm_cached(int(lat), int(lon), "airport_small_roads")
+    artifact = f"OSM_data/{os.path.relpath(path, FNAMES.OSM_dir)}"
+    if os.path.isfile(path) and artifact not in named \
+            and not VMAP.airport_roads_current(path, lat, lon):
+        out.append((
+            "osm_layers", artifact,
+            "the cached airport roads were not fetched round every airport "
+            "of this tile: an airport is without its small roads and their "
+            "tunnels (EFHK, #2500), and a tile build re-derives and "
+            "REWRITES this shared file.  Re-cutting it is a REFRESH, not a "
+            "build side effect"))
     return out
 
 

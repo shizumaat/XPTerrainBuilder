@@ -30,6 +30,7 @@ function (docstrings excluded).
 
 | module | function | count | class | code | effect |
 |---|---|---|---|---|---|
+| O4_Vector_Map.py | _airport_inset_boxes | 1 | uncoded | | the small roads and road tunnels of an airport whose elevation file cannot be read are missing (#2500) |
 | O4_Vector_Map.py | derive_auto_patch_selection | 1 | diagnostic | | each consumer recomputes the selection |
 | O4_Vector_Map.py | audit_interp_alt_seed_sealing | 1 | uncoded | | warn mode of an audit whose strict mode raises `UnsealedInterpAltSeed` |
 | O4_Vector_Map.py | _record_coarsened_rings | 1 | degraded | elevation_coarsened | the approach-ring areas left on the base elevation after "Use coarser data" (#1351) |

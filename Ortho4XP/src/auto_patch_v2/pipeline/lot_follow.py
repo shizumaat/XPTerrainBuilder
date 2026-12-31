@@ -111,14 +111,15 @@ def _followers(pm: PlanarMap) -> set[int]:
 
 
 def _cap_windows(cs: ConstraintSet, fixed: _t.Mapping[int, float],
-                free: _t.AbstractSet[int]) -> dict[int, tuple[float, float]]:
+                free: _t.AbstractSet[int], contacts: bool = True
+                ) -> dict[int, tuple[float, float]]:
     """``{follower: (lo, hi)}``: the levels the set's ``Diff`` caps leave
     each follower reachable from the constants — ``hi`` the least of
     ``z_u + sum(cap x d)`` over every cap chain from a constant ``u``, ``lo``
     the greatest of ``z_u - sum(cap x d)`` (a row's relief target ``rel``
     narrows its edge).  A contact across the stand-off is a link of a chain too: to
     the two ends of the edge it meets, as far along it as their own cap allows, or to
-    the level it holds.  A follower no chain reaches is unbounded."""
+    the level it holds (``contacts``).  A follower no chain reaches is unbounded."""
     adj: dict[int, list[tuple[int, float]]] = {}
     for d in cs.diffs:
         a, b = int(d.a), int(d.b)
@@ -127,7 +128,7 @@ def _cap_windows(cs: ConstraintSet, fixed: _t.Mapping[int, float],
         w = max(0.0, float(d.cap) * float(d.d) - abs(float(getattr(d, "rel", 0.0))))
         adj.setdefault(a, []).append((b, w))
         adj.setdefault(b, []).append((a, w))
-    at = _contact_links(cs, fixed, free, adj)
+    at = _contact_links(cs, fixed, free, adj) if contacts else []
 
     def walk(sign: float) -> dict[int, float]:
         # multi-source shortest path from every constant, in sign x z
@@ -274,7 +275,10 @@ def lot_follow_rewrite(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
     # beside it pulls it to one side (MEASURED HECA: a lot vertex 0.7 m off
     # ``building10``'s ring, between that ring and a road 18 m away, moved
     # 0.02 m and broke the road-fallback cap by 0.04 m)
-    win = _cap_windows(late_constraints(cs, fixed)[0], fixed, free)
+    # (a pack that states its heights: the solve reads the contacts, the windows do not.
+    # MEASURED KPHX 33.436820,-112.011326: more followers torn there, a road 1.1 m up)
+    near = survey is not None
+    win = _cap_windows(late_constraints(cs, fixed)[0], fixed, free, near)
     torn = {v for v, (lo, hi) in win.items() if lo > hi}
     if torn:
         torn -= {int(r.v) for r in cs.pins if structure_said(r) in (by or {})}
@@ -294,7 +298,7 @@ def lot_follow_rewrite(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
         fixed.update(took)
         free, ground = free - took.keys(), ground - took.keys()
         kept, dropped = late_constraints(cs, fixed)
-    win = _cap_windows(kept, fixed, free)
+    win = _cap_windows(kept, fixed, free, near)
     rows, clamped = [], 0
     for v, q in sorted(level.items()):
         lo, hi = win[v]

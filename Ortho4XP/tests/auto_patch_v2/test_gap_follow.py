@@ -100,7 +100,10 @@ def test_beside_a_pad_the_distance_counts_from_the_set_back():
     assert cap == pytest.approx(own * (2.6 - knife))
     # (a building's floor read from its model is a pad)
     floor = ("object_pad", "object_floor:ag1.1", (0, 1, 2, 3))
-    _r, _rep, one = _rows(_pm(coords, [floor, PIECE]), dict.fromkeys(range(4), 90.0))
+    pm = _pm(coords, [floor, PIECE])
+    assert _rows(pm, dict.fromkeys(range(4), 90.0))[0] == []        # his own levels are his
+    pm.authored_ground = types.SimpleNamespace(stated=False)
+    _r, _rep, one = _rows(pm, dict.fromkeys(range(4), 90.0))
     assert sorted(one) == [4, 7] and one[4][0].hi - 90.0 == pytest.approx(
         role_cap(LAW, "groundside_pavement").longitudinal * (2.6 - knife))
     # the same vertex 2.6 m off airside pavement takes no row

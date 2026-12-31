@@ -565,7 +565,10 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             cut, extent=envelope, cap_style="square")
         road_cuts = [g for _a, _h, g in (*through, *road_cut_pieces(
             carriageways, envelope, cut,
-            extent=envelope.buffer(float(ag.fall_skirt_max_run_m), **_MITRE)))]
+            # (all by the airport: what lies farther than a bank runs is met by none.  The
+            # envelope itself grown by that run took 8 min at LOWS)
+            extent=shapely.box(*envelope.bounds).buffer(
+                float(ag.fall_skirt_max_run_m), **_MITRE)))]
     plate_u = _plate_union(plates)
     plate_near = (None if plate_u is None else
                   plate_u.buffer(float(law.tables.emit.design.edge_probe_m), **_MITRE))

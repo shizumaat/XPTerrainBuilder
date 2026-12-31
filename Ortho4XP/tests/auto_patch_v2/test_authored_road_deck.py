@@ -71,7 +71,7 @@ def test_the_road_meets_the_deck_and_the_road_under_it_stays(tmp_path, monkeypat
             dsf, (5,), "m5.obj", LAT, LON, xy, zero, 5.0, 62.0, xy, 0.0, False, 0.0,
             "his ground", 9)))
         g = UG.with_pads(g, UG.undersides_of(str(root), texts, g, to_xy, float(
-            LAW.tables.structures.building_pad.author_object_pad_m)), dem, 3.0)
+            LAW.tables.structures.building_pad.author_object_pad_m)), dem, 3.0, 20.0)
         ways, models = tuple(_ways(*xy)), AG.Models(g, str(root), texts, to_xy)
         return dc.replace(a, authored_ground=AG.bridged(g, models, (), LAW, AG.landed(
             AG.road_ends(models, ways, LAW), g, ways, dem, LAW))), rep

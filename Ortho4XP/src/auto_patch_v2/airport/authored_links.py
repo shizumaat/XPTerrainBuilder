@@ -1775,7 +1775,8 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
                                           float(pad.author_object_pad_m), thin)
         laps.section("pads and bridges")
         ground = _authored.bridged(_undersides.with_pads(
-            ground, areas, dem, float(pad.low_level_min_step_m)), models, ways, law,
+            ground, areas, dem, float(pad.low_level_min_step_m),
+            float(pad.complex_apart_m)), models, ways, law,
                                    _authored.landed(roads, ground, osm_ways, dem, law))
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),

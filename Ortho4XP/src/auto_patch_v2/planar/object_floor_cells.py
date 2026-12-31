@@ -61,6 +61,7 @@ from ..geom.plane_groups import plane_fit_m, plane_groups
 from ..geom.valid_area import valid_area
 from ..geom.vector import unit_vector
 from ..law.tables import ground_fit_figures, is_rigid_role, road_terrain_cap, role_side, storey_m
+from ..model.deck_withheld import FILL_REACH_M, withheld
 from ..model.stage_one import deriving
 from ..model.structures import AUTHORED, UNDER_ROAD
 from .cell_knife import knife_cells
@@ -284,7 +285,14 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
                                   clearance_m=0.0, bank_m=float(s.blend_m or 0.0)))
     knife = valid_area(unary_union([own, decks, *stated]))
     if deriving():
-        flush = {f.id for f, (s, _k, _q) in zip(floors, plans, strict=False) if not g.on_road(s)}
+        # (his street under a bridge that stage 1 fills in with pavement is stage 2's, as a
+        # road's surface is: beside the fill no wall stands.  MEASURED KPHX
+        # 33.434757,-111.992609: 15.7 m of pavement 6.6 m over the street under Terminal 4)
+        filled = [(shapely.Polygon(d.ring), d.datum[0] - storey_m(law)) for d in withheld()]
+        flush = {f.id for f, (s, _k, _q) in zip(floors, plans, strict=False)
+                 if not g.on_road(s) and not any(
+                     max(s.z) < low and s.polygon.dwithin(ring, FILL_REACH_M)
+                     for ring, low in filled)}
         floors = [f for f in floors if f.id in flush]
         new = [c for c in new if c[1] in flush]
     else:

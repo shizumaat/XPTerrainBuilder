@@ -26,16 +26,15 @@ import typing as _t
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
-from ..model.deck_withheld import FILL_MARK, no_bridge_arm, withheld
+from ..model.deck_withheld import FILL_MARK, FILL_REACH_M, no_bridge_arm, withheld
 
 __all__ = ["withheld", "fill_rings", "drop_bores", "FILL_MARK", "no_bridge_arm"]
 
 
 def _carried(cells, polys, ring: Polygon, air: _t.AbstractSet[str]):
     """The airside cell the ring carries most of (its overlap with the ring
-    grown 2 m: a ring over a pack's hole touches the pavement only at its
-    ends), or ``None``."""
-    grown = ring.buffer(2.0)
+    grown :data:`FILL_REACH_M`), or ``None``."""
+    grown = ring.buffer(FILL_REACH_M)
     best, area = None, 0.0
     for c, p in zip(cells, polys, strict=True):
         if c.role not in air or p.is_empty or not p.intersects(grown):

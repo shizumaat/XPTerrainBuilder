@@ -10,11 +10,14 @@ from __future__ import annotations
 import contextlib
 import typing as _t
 
-__all__ = ["FILL_MARK", "fill_vertices", "withheld", "no_bridge_arm"]
+__all__ = ["FILL_MARK", "FILL_REACH_M", "fill_vertices", "withheld", "no_bridge_arm"]
 
 #: the evidence mark of the cell stage 1's map fills a withheld deck's ring with
 #: (``planar/deck_airside``; and of every cell the ring cut)
 FILL_MARK = "deck_fill"
+#: what stands within this of a withheld deck's ring meets its fill: over a pack's hole
+#: the ring touches the pavement only at its ends (m)
+FILL_REACH_M = 2.0
 
 
 def fill_vertices(planar: _t.Any) -> set[int]:

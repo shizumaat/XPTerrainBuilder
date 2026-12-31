@@ -2218,7 +2218,7 @@ def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
     from auto_patch_v2.solve.design_roles import airside_stage_vertices
     from auto_patch_v2.solve.design_stage import stage_one_entry
     law = Law.for_airport(ICAO)
-    ap = _under_a_bridge(world, Shape("pad", 7, 0, _box(-4, 5, 44, 15), (50.0,) * 4,
+    ap = _under_a_bridge(world, Shape("pad", 7, 0, _box(-24, 5, 64, 15), (50.0,) * 4,
                                       cls="level pad"))
     cl = Classification((
         Cell(0, "primary_parallel", "A", _box(0, -60, 40, 120), (), 3, "D", "airside",
@@ -2235,6 +2235,9 @@ def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
     assert any(FILL_MARK in f.ref and set(pm.ring_vertices(f.ring)) <= air
                for f in pm.faces.values())
     assert stage_one_entry(pm, cs, law, air) == (cs, [])
+    # (nor is it on the map: it would share the points of the pavement 6 m over it)
+    his = [m.faces.values() for m in (full, pm)]
+    assert [any("ag7.0" in f.ref for f in faces) for faces in his] == [True, False]
 
 
 def _cut_under_a_bridge(world, *shapes, bridges=None):

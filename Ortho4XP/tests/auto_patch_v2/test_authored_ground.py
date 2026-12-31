@@ -1559,7 +1559,7 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
                 meets="airside")
     of = {"contact": [met]}
     g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
-          between=(), shut=None, on_road=lambda *_s: False, retaining=(),
+          between=(), shut=None, on_road=lambda *_s: False, retaining=(), stood=(),
           of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(),
           moving=lambda: (1,))
     dem = Dem()
@@ -1587,7 +1587,7 @@ def test_walls_that_end_by_one_another_make_one_line():
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
     g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(), between=(),
-          on_road=lambda *_s: False, shut=None,
+          on_road=lambda *_s: False, shut=None, stood=(),
           retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
           of=lambda *k: of.get(k[0], []), shapes=(s, *of["contact"]), placed=(),

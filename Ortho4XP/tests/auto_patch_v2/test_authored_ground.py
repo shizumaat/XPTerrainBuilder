@@ -3386,6 +3386,11 @@ def test_pavement_drawn_over_a_wall_s_top_ends_at_the_wall():
     assert shapely.Polygon(parted.outer).area == shapely.Polygon(whole.outer).area
     assert [shapely.Polygon(h).bounds for h in parted.holes] == [(39.75, 0.0, 40.75, 60.0)]
     assert short_of_walls((), (whole,), dem, 0.5, 1.0) == (whole,)
+    # (a row of two walls with a joint: the page before it does not run on into the joint)
+    row = [dataclasses.replace(wall, pieces=(shapely.box(39.75, a, 40.25, b),))
+           for a, b in ((0.0, 30.0), (30.08, 60.0))]
+    out, = short_of_walls(row, (page(40.2),), dem, 0.5, 1.0)
+    assert not shapely.Polygon(out.outer).intersects(shapely.box(39.8, 1.0, 45.0, 59.0))
 
 
 def test_a_pack_with_nothing_to_stand_builds_and_the_switch_gives_the_old_path(

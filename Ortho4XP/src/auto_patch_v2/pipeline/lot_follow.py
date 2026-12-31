@@ -60,6 +60,7 @@ import typing as _t
 import numpy as np
 
 from ..airport.dem import on_survey
+from ..airport.wall_sides import smear_sampler
 from ..constraints.agp_level import hung
 from ..law.tables import family, role_cap
 from ..model.constraints import ConstraintSet, Linear, Source
@@ -167,23 +168,28 @@ def with_buildings(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float], law:
     where the pack states no heights the ground at the airport's own survey."""
     own = airport if getattr(getattr(pm, "authored_ground", None), "stated", True) \
         else on_survey(airport)
+    # beside a retaining wall the ground on its own side, past the step the survey smears
+    # there, as the map reads it (``planar/build._structure_ground``; MEASURED KBIL
+    # 45.803600,-108.534784: a lot at a wall's foot 0.6 m up on the smear)
+    fine = None if own is airport else own.dem.survey_at.z_many
     return lot_follow_rewrite(pm, cs, z, law, hung(pm, cs, z, moved or {}, law, airport.dem),
-                              None if own is airport else own.dem.survey_at)
+                              fine and smear_sampler(fine, tuple(
+                                  getattr(airport, "retaining_walls", ()) or ()), fine))
 
 
 def _on_survey(pm: PlanarMap, cs: ConstraintSet, fixed: _t.Mapping[int, float],
                free: _t.AbstractSet[int], ground: _t.AbstractSet[int], survey, law: _t.Any
                ) -> tuple[dict[int, float], dict]:
-    """``({vertex: level}, report)`` of the ``ground`` followers ``survey``
-    (``airport/dem.InsetSurvey``) covers: its height there within its cap window, a cap
-    of the lot's or more at the service road's (the ground is real, the window only keeps
-    it from tearing off what is fixed.  MEASURED KBIL 45.803758,-108.535071: it climbs
-    10.3 % from the apron to the lot over the wall, which 5 % held half a metre low)."""
+    """``({vertex: level}, report)`` of the ``ground`` followers ``survey`` (of ``(xs, ys)``)
+    covers: its height there within its cap window, a cap of the lot's or more at the
+    service road's (the ground is real, the window only keeps it from tearing off what is
+    fixed.  MEASURED KBIL 45.803758,-108.535071: it climbs 10.3 % from the apron to the lot
+    over the wall, which 5 % held half a metre low)."""
     lot, road = (role_cap(law, r).longitudinal for r in (LOT_DATUM_ROLE, "service_road"))
     win = _cap_windows(_dc.replace(cs, diffs=tuple(
         _dc.replace(d, cap=road) if lot <= d.cap < road else d for d in cs.diffs)), fixed, free)
     ids = sorted(ground)
-    own = survey.z_many(*np.array([pm.vertices[v].xy for v in ids], float).reshape(-1, 2).T)
+    own = survey(*np.array([pm.vertices[v].xy for v in ids], float).reshape(-1, 2).T)
     at = {v: float(s) for v, s in zip(ids, own, strict=True) if np.isfinite(s)}
     out = {v: min(max(s, win[v][0]), win[v][1]) for v, s in at.items()}
     off = sorted((v for v in out if out[v] != at[v]), key=lambda v: (-abs(out[v] - at[v]), v))

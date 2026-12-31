@@ -450,9 +450,8 @@ def _between_walls(walls: _t.Sequence, wing_m: float, parallel_deg: float, least
             a, b = min(t.max(), t2.max()), max(t.min(), t2.min())
             if hi > lo and b > a:       # (else one goes on where the other ends)
                 quads.append((Polygon(np.array([(lo, a), (hi, a), (hi, b), (lo, b)]) @ to), u))
-    grown = unary_union([g.buffer(_JOINT_M, join_style="mitre") for g, _u in quads])
     out = []
-    for g in polygon_parts_with_area(grown.buffer(-_JOINT_M, join_style="mitre")):
+    for g in polygon_parts_with_area(_as_one([g for g, _u in quads])):
         u = next(u for q, u in quads if q.intersects(g))
         if np.ptp(shapely.get_coordinates(g) @ u) >= least_m:
             out.append((g, u))
@@ -511,7 +510,10 @@ def short_of_walls(walls: _t.Sequence, pavements: _t.Sequence, dem, level: float
     out = []
     for p, q in zip(pavements, plans, strict=True):
         at = [held[int(i)] for i in sorted(near.query(q, predicate="intersects"))]
-        cut = far_side_cut(q, at, page=True)
+        # (nor does it run on into the joint of two walls of a row: MEASURED KBIL
+        # 45.804022,-108.535690, 0.09 m of apron there tied the lot behind the row to the
+        # apron before it, the lot 1 m too low along 10 m of wall)
+        cut = far_side_cut(q, at, page=True).difference(_as_one([w.poly for w in at]))
         if not at or q.area - cut.area < 0.01:
             out.append(p)
             continue
@@ -655,6 +657,12 @@ _OUTER_M = 1.0
 
 #: the models of one row of walls meet within this (its joints are no opening)
 _JOINT_M = 0.05
+
+
+def _as_one(plans: _t.Sequence):
+    """The union of ``plans`` with the joints between them (:data:`_JOINT_M`) closed."""
+    return unary_union([g.buffer(_JOINT_M, join_style="mitre") for g in plans]).buffer(
+        -_JOINT_M, join_style="mitre")
 
 
 def overhang(g, w, ring_m: float):

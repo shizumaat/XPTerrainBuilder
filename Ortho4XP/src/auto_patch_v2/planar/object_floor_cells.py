@@ -490,7 +490,11 @@ def _pads_on_one_level(g, cells, law, notes: list[str], to_ll) -> list[Cell]:
     KDFW: a terminal pad between 174.9 and 180.8 m stood 3.74 m off a contact.
     Nor is a pad with most of it under a standing object the file fixes: that
     object keeps its height whatever our pad does, on the author's ground
-    round it (RULINGS 2026-12-21b)."""
+    round it (RULINGS 2026-12-21b).
+    Nor is one between aircraft pavement and ground of his that takes no height from
+    that pavement (no contact of its structure): the plane would carry his height onto
+    it, and his ground never moves it (RULINGS 2026-12-31a).  MEASURED LSGL
+    46.541711,6.617697: 20,000 m2 of taxiway up to 3.6 m down to a pad of his."""
     from .reach_after_pads import NO_PAD
     from .water_deck import MARK
     tilt = float(law.tables.emit.within_shape.pad_slope_max)
@@ -498,6 +502,12 @@ def _pads_on_one_level(g, cells, law, notes: list[str], to_ll) -> list[Cell]:
     tree = shapely.STRtree([s.line for s in contacts])
     fixed = unary_union([*(g.outlines or ()), *(s.polygon for s in g.ground() if s.n in g.added)]) \
         if g.outlines else shapely.Polygon()
+    met = {c.structure for c in contacts if c.meets == "airside"}
+    loose = shapely.STRtree([s.polygon for s in g.ground()
+                             if s.n not in g.added and s.structure not in met])
+    paved = shapely.STRtree([shapely.make_valid(shapely.Polygon(c.ring, c.holes)) for c in cells
+                             if role_side(law, c.role) == "airside"
+                             and not is_rigid_role(law, c.role)])
     out, none = [], []
     for c in cells:
         at = np.zeros((0, 4))
@@ -520,11 +530,18 @@ def _pads_on_one_level(g, cells, law, notes: list[str], to_ll) -> list[Cell]:
         dz = abs(at[:, None, 2] - at[None, :, 2])
         far = np.hypot(at[:, None, 0] - at[None, :, 0], at[:, None, 1] - at[None, :, 1])
         off = np.where(at[:, None, 3] == at[None, :, 3], dz - tilt * far, 0.0)
-        if len(at) and off.max() > STEP_M:
+        apart = len(at) and off.max() > STEP_M
+        between = is_rigid_role(law, c.role) and all(
+            len(t.query(p, predicate="intersects")) for t in (loose, paved))
+        if apart:
             i, j = np.unravel_index(int(off.argmax()), off.shape)
             notes.append(f"authored_ground_no_pad: {c.ref} meets the file at {at[i, 2]:.2f} and "
                          f"{at[j, 2]:.2f} m, {far[i, j]:.0f} m apart, at "
                          f"{_ll(to_ll, shapely.Point(at[i, :2]))}: no flat pad there")
+        elif between:
+            notes.append(f"authored_ground_no_pad: {c.ref} at {_ll(to_ll, p)} lies between his "
+                         f"ground and aircraft pavement: no flat pad there")
+        if apart or between:
             none.append(_dc.replace(c, role="groundside_pavement",
                                     side=role_side(law, "groundside_pavement"),
                                     evidence={**c.evidence, NO_PAD: 1.0}))

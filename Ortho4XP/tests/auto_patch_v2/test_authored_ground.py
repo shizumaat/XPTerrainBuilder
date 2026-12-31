@@ -1668,10 +1668,8 @@ def test_a_building_pad_gives_way_between_two_levels_of_the_author_s_ground(up, 
     """One pad is one plane: between two contacts 100 m apart it may tilt
     0.9 m; 4 m is a slope of the paving there, not of a pad.  The apron page
     under the building ends at it either way."""
-    from types import SimpleNamespace as N
-
     from auto_patch_v2.classify.roles import Cell
-    from auto_patch_v2.geom.authored_ground import Shape
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
     from auto_patch_v2.law import Law
     from auto_patch_v2.planar.object_floor_cells import _pads_on_one_level
     from auto_patch_v2.planar.reach_after_pads import NO_PAD
@@ -1684,7 +1682,7 @@ def test_a_building_pad_gives_way_between_two_levels_of_the_author_s_ground(up, 
                                ring=((-50.0, -50.0), (90.0, -50.0), (90.0, 90.0), (-50.0, 90.0)))
     notes = []
     law = Law.for_airport(ICAO)
-    got = _pads_on_one_level(N(of=lambda *_k: con, outlines=None), [page, pad, beside], law, notes,
+    got = _pads_on_one_level(Ground("", "", "", tuple(con), {}), [page, pad, beside], law, notes,
                              lambda *p: p)
     assert {c.ref: c.role for c in got} == {"pav1": "apron", "building3": role,
                                             "building4": "building"}
@@ -1692,6 +1690,30 @@ def test_a_building_pad_gives_way_between_two_levels_of_the_author_s_ground(up, 
     left = next(shapely.Polygon(c.ring, c.holes) for c in got if c.ref == "pav1")
     assert left.area == pytest.approx(140.0 ** 2 - (role != "building") * 90.0 * 40.0)
     assert len(notes) == (role != "building")
+
+
+@pytest.mark.parametrize("met, role", [(True, "building"), (False, "groundside_pavement")])
+def test_a_flat_pad_of_ours_never_carries_his_height_onto_aircraft_pavement(met, role):
+    """RULINGS 2026-12-31a: our pad between an apron and ground of his that takes no
+    height from it is no pad; one away from the apron, or by ground that does, stays."""
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import _pads_on_one_level
+
+    def cell(ref, x0, x1, role="building", side="groundside"):
+        ring = tuple(shapely.box(x0, 0, x1, 40).exterior.coords[:-1])
+        return Cell(0, role, ref, ring, (), None, None, side, "", {})
+    his = tuple(Shape("pad", 1, n, tuple(shapely.box(x, 0, x + 40, 40).exterior.coords[:-1]),
+                      (95.0,) * 4) for n, x in enumerate((60.0, 160.0)))
+    con = (Shape("contact", 1, 2, ((60.0, 40.0), (100.0, 40.0)), (95.0,) * 2, meets="airside"),)
+    notes = []
+    got = _pads_on_one_level(
+        Ground("", "", "", (*his, *con * met), {}, outlines=()),
+        [cell("pav1", 0, 40, "apron", "airside"), cell("between", 40, 60), cell("far", 100, 120)],
+        Law.for_airport(ICAO), notes, lambda *p: p)
+    assert {c.ref: c.role for c in got} == {"pav1": "apron", "between": role, "far": "building"}
+    assert len(notes) == (not met)
 
 
 # ── between the author's shapes (goal card author-heights 2026-12-21) ─────

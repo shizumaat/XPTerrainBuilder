@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses as _dc
+import functools as _ft
 import os
 import time
 import typing as _t
@@ -96,7 +97,7 @@ _ROUND_SHARE = 0.75
 #: the triangle pairs of two models that are tried
 _REST = 20_000
 #: the boxes that are looked up at a time (:func:`_met`)
-_RUN = 2_000
+_RUN = 200
 
 
 # ── geometry ─────────────────────────────────────────────────────────────
@@ -164,21 +165,26 @@ def _box_rows(t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _met(tree: shapely.STRtree, boxes: _t.Callable, n: int, ok: _t.Callable,
-         pick: _t.Callable = np.arange) -> np.ndarray:
+         pick: "_t.Callable | None" = None) -> np.ndarray:
     """``tree.query`` of the ``n`` boxes ``boxes(run)`` gives, what is not ``ok(i, j)``
     left out run by run: a furnished building's parts all lie over one another (MEASURED
     KPDX: 0.18 million of one hall, 16 GB of pairs, all but a few of the hall with itself).
-    ``pick(how many)``: those of them that are asked for, in that order."""
-    got = [np.zeros((2, 0), np.int32)]
-    for a in range(0, n, _RUN):
-        i, j = tree.query(boxes(slice(a, a + _RUN)))
-        keep = ok(i := i + a, j)
-        got.append(np.stack([i[keep], j[keep]]).astype(np.int32))
-    end = np.cumsum([q.shape[1] for q in got])
-    p = pick(end[-1])
-    run, out = np.searchsorted(end, p, "right"), np.zeros((2, len(p)), np.int32)
-    for k in np.unique(run).tolist():
-        out[:, run == k] = got[k][:, p[run == k] - end[k] + got[k].shape[1]]
+    ``pick(how many)``: those of them that are asked for, in that order; the others are
+    counted and never held (KPDX: 20,000 of 172 million)."""
+    @_ft.lru_cache(maxsize=1)
+    def run(k: int) -> np.ndarray:
+        i, j = tree.query(boxes(slice(k * _RUN, (k + 1) * _RUN)))
+        keep = ok(i := i + k * _RUN, j)
+        return np.stack([i[keep], j[keep]]).astype(np.int32)
+
+    runs = range(-(-n // _RUN))
+    if pick is None:
+        return np.concatenate([np.zeros((2, 0), np.int32), *map(run, runs)], axis=1)
+    end = np.cumsum([run(k).shape[1] for k in runs])
+    p = np.array(pick(end[-1] if len(end) else 0))
+    of, out = np.searchsorted(end, p, "right"), np.zeros((2, len(p)), np.int32)
+    for k in np.unique(of).tolist():
+        out[:, of == k] = run(k)[:, p[of == k] - (end[k - 1] if k else 0)]
     return out
 
 

@@ -422,6 +422,26 @@ class Bend:
     #: of them it is on (-1: none)
     spans: tuple[tuple[tuple[float, float, int], ...], ...] = ()
     on: "np.ndarray | None" = None
+    #: per cell which of what in such a model has no floor it is on (-1: none): a car, a
+    #: fence, a parked aircraft, on our ground where it is and with no complex (owner
+    #: 2026-12-31); and of each the height of its lowest point and whether it follows the
+    #: ground along; no number: it stays as drawn
+    lone: "np.ndarray | None" = None
+    low: tuple[tuple[float, bool], ...] = ()
+
+    def on_ground(self, moves: np.ndarray, ours: _t.Callable) -> np.ndarray:
+        """``moves`` with that of each cell of :attr:`lone`, on ``ours``, the finished
+        ground at points."""
+        if self.lone is None or not self.low:
+            return moves
+        moves, mine = moves.copy(), self.lone >= 0
+        z, along = (np.array(q)[self.lone[mine]] for q in zip(*self.low, strict=True))
+        off = np.nan_to_num(ours(self.at_xy[mine]) - z)
+        for q in runs_of(self.lone[mine]):
+            if not along[q[0]]:
+                off[q] = np.median(off[q])
+        moves[mine] = off
+        return moves
 
     @property
     def at_xy(self) -> np.ndarray:
@@ -482,6 +502,12 @@ class Bend:
 
     def __getstate__(self) -> dict:
         return _fields_of(self)
+
+
+def runs_of(of: np.ndarray) -> list[np.ndarray]:
+    """The indices of each number in ``of``."""
+    by = np.argsort(of, kind="stable")
+    return np.split(by, np.flatnonzero(np.diff(of[by])) + 1) if len(of) else []
 
 
 #: two levels nearer than this in height are no step for a wall to stand at (m)
@@ -775,10 +801,12 @@ class Ground:
 
     def tilts(self, k: int, xy) -> bool:
         """Is what a model of the structure ``k`` has at the point ``xy`` a track between two
-        of its complexes (:attr:`Bend.spans`): it moves with neither."""
-        return any(b.spans and (b.structure == k or k in b.parts) and b.on[
-            b._tree.query((np.asarray(xy, float) - b.corner) / b.cell_m - 0.5)[1]] >= 0
-            for b in self.tracks if b.parts is not None)
+        of its complexes (:attr:`Bend.spans`) or stands by itself (:attr:`Bend.lone`): it
+        moves with neither."""
+        return any((b.structure == k or k in b.parts) and max(b.on[c], -1 if b.lone is None else
+                                                              b.lone[c]) >= 0
+                   for b in self.tracks if b.parts is not None
+                   for c in [b._tree.query((np.asarray(xy, float) - b.corner) / b.cell_m - 0.5)[1]])
 
     def zeros(self) -> dict[int, float]:
         """Per structure with models the height of the zero of one of them."""

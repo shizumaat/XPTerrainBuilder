@@ -597,7 +597,7 @@ def test_a_long_rail_track_that_alone_joins_two_complexes_tilts_between_them(
     assert np.allclose(moves, 1.0 - 3.0 * np.clip((b.at_xy[:, 0] - 20.0) / 600.0, 0.0, 1.0),
                        atol=0.06)
     # as it is written: one file, its ends at their complexes' heights, no joint open
-    rec, = _tracks(got, of, lambda x, y: (y, x))
+    rec, = _tracks(got, of, lambda x, y: (y, x), None)
     assert [abs(q[2]) < 0.02 for q in rec["joints"]] == [True, True]
     entry = seat_rows(got, of, {}, [rec])["dsfs"][NAME]
     seats, splits, files, stiff = bent_splits(entry, row_seats(entry, NAME, text), str(tmp_path))
@@ -659,7 +659,7 @@ def test_the_ground_under_a_station_at_the_end_of_a_track_is_at_its_walls(tmp_pa
         assert b.station == () and pad_.z[0] == 91.0
     else:
         assert b.station[2] == off and np.allclose(pad_.z, 100.0)
-        rec, = _tracks(got, {west: 0.0, own: -3.0}, lambda x, y: (y, x))
+        rec, = _tracks(got, {west: 0.0, own: -3.0}, lambda x, y: (y, x), None)
         assert rec["station"][2] == off
 
 

@@ -3362,8 +3362,8 @@ def test_what_stands_on_a_floor_a_model_draws_over_our_cut_keeps_the_floor_s_hei
 
 def test_a_plant_beside_a_building_has_no_pad_and_leaves_the_building_its_own(tmp_path):
     """3S7 45.6982,-123.9296: 868 rows of bushes, 13 m of crossed quads each, had 880 pads
-    of ours.  A plant says nothing of the ground; the same quads by another name do, and a
-    building with bushes drawn into it is that building."""
+    of ours.  A plant says nothing of the ground, nor do the same quads by another name, and
+    a building with bushes drawn into it is that building."""
     from test_pack_trees import _billboards
     at = [(x, z, 3.0) for x in range(0, 16, 2) for z in range(0, 16, 2)]
     alone, *_said = _native(tmp_path / "a", hall=(HALL, (0.0, 0.0)))
@@ -3372,7 +3372,7 @@ def test_a_plant_beside_a_building_has_no_pad_and_leaves_the_building_its_own(tm
     assert g.shapes == alone.shapes and g.pads == alone.pads and g.placed == alone.placed
     named, *_said = _native(tmp_path / "c", hall=(HALL, (0.0, 0.0)), racks=(
         _billboards(at, tex="sheet.dds"), (45.0, 0.0)))
-    assert len(named.pads) == 2
+    assert named.pads == alone.pads
     whole, *_said = _native(tmp_path / "d", bush_hall=([*HALL, *(
         (x, z, x + 1.0, z, h, "walls") for x, z, h in at)], (0.0, 0.0)))
     assert [p["m2"] for p in whole.pads] == [p["m2"] for p in alone.pads]
@@ -3772,7 +3772,7 @@ def test_the_houses_of_a_town_drawn_as_one_model_stand_each_on_its_own_ground(tm
         assert g.parts_of(k, [s.pts[0] for s in pads]).tolist() == [s.structure for s in pads]
     # a house moved on its own takes its walls along, the others stay
     of[pads[3].structure] = -5.0
-    rec, = _tracks(g, of, lambda x, y: (y, x))
+    rec, = _tracks(g, of, lambda x, y: (y, x), None)
     entry = AG.seat_rows(g, of, {}, [rec])["dsfs"][NATIVE]
     text = "OBJECT_DEF town.obj\nOBJECT_DEF lib/tree\nOBJECT 0 0.0 0.0 0.0\nOBJECT 1 0.0 0.0 0.0"
     rows = AG.row_seats(entry, NATIVE, text)
@@ -3837,8 +3837,87 @@ def test_a_track_drawn_in_one_piece_with_its_stations_tilts_between_them(tmp_pat
     # (its piers are on no ground of ours, and what is under it is at neither's height)
     assert not [s for s in g.shapes if s.polygon.intersects(shapely.box(70, -40, 330, 0))]
     assert g.tilts(a, (200.0, -20.0)) and not g.tilts(a, (30.0, -20.0))
-    rec, = _tracks(g, {a: 0.0, b: 8.0}, lambda x, y: (y, x))
+    rec, = _tracks(g, {a: 0.0, b: 8.0}, lambda x, y: (y, x), None)
     assert rec["grade"] == pytest.approx(grade, abs=1e-4)
+
+
+def _solid(x, y, long, wide, high, foot=0.0):
+    """A solid of a model (:func:`model`; ``y`` north): its walls, its roof and its floor."""
+    return [(x, -y - wide, x + long, -y, foot + high, foot), (x, -y - wide, x + long, -y, foot)]
+
+
+def test_only_buildings_get_pads_and_the_rest_sits_on_our_ground(tmp_path):
+    """Owner 2026-12-31: "we should be grading airside pavement and building pads, most other
+    objects just sit on the graded pavement or terrain so should not be getting their own
+    pads."  MEASURED HECA: 2,777 pads of ours.  One model of a hall, a guard house, parked
+    cars and a fence, on ground that rises 4 %: the two buildings stand level on a pad each,
+    each car is on the ground at its place and the fence follows it."""
+    from auto_patch_v2.constraints.authored_ground import _tracks
+    cars = [(60.0 + 8.0 * k, 40.0 + 12.0 * m) for k in range(6) for m in range(4)]
+    lot = [q for x, y in cars for q in _solid(x, y, 4.0, 2.0, 1.5, 0.1)]
+
+    def rise(x, y):
+        return 0.04 * np.asarray(x, float)
+
+    def ours(xy):
+        return 100.0 + rise(*np.asarray(xy).T)
+    g, *_said = _native(tmp_path / "a", rise=rise, site=([
+        *_solid(0, 0, 40, 20, 8.0), *_solid(200, 0, 5, 5, 3.0), *lot,
+        *_solid(0, 100, 300, 0.2, 2.5)], (0.0, 0.0)))
+    pads = [s for s in g.ground() if s.n in g.added]
+    assert sorted(round(s.polygon.area) for s in pads) == [pytest.approx(25, abs=12),
+                                                           pytest.approx(800, abs=65)]
+    assert len({s.structure for s in pads}) == 2
+    b, = g.tracks
+    rec, = _tracks(g, dict.fromkeys(np.unique(b.parts).tolist(), 0.0), lambda x, y: (y, x), ours)
+    moves = np.array(rec["moves_mm"]) / 1000.0
+    for x, y in cars:
+        at = b.at([(x + 0.5, y + 1.0), (x + 3.5, y + 1.0)], moves)
+        assert at == pytest.approx([rise(x + 2.0, y) - 0.1] * 2, abs=0.05)
+        assert g.tilts(b.structure, (x + 2.0, y + 1.0))
+    x = np.arange(5.0, 300.0, 5.0)
+    assert b.at(np.c_[x, 0.0 * x + 100.1], moves) == pytest.approx(rise(x, 0.0), abs=0.08)
+    # (a sheet of nothing but cars: no pad, no level, each car on the ground)
+    g, *_said = _native(tmp_path / "b", rise=rise, lot=(lot, (0.0, 0.0)))
+    b, = g.tracks
+    rec, = _tracks(g, dict.fromkeys(np.unique(b.parts).tolist(), 0.0), lambda x, y: (y, x), ours)
+    assert not [s for s in g.shapes if s.z] and len(b.low) == len(cars)
+    assert b.at([(x + 2.0, y + 1.0) for x, y in cars], np.array(rec["moves_mm"]) / 1000.0
+                ) == pytest.approx([rise(x + 2.0, y) - 0.1 for x, y in cars], abs=0.05)
+
+
+def test_the_glass_of_a_tower_and_the_parts_of_a_bus_stay_together(tmp_path):
+    """MEASURED KMSO 46.9142,-114.0922: the glass of a tower is a model of its own, each pane a
+    thing; none is set down on the ground alone.  Nor is a bus' mirror, off its body."""
+    def rise(x, y):
+        return 0.04 * np.asarray(x, float)
+    glass = [q for x in range(1, 40, 6) for q in _solid(x, 10, 4.0, 0.1, 3.0, 5.0)]
+    bus = [*_solid(0, 0, 12, 2.5, 3.2, 0.2), (12.4, -1, 12.8, 0, 1.9), (12.4, -1, 12.8, 0, 1.5)]
+    g, *_said = _native(tmp_path, rise=rise, hall=(_solid(0, 0, 40, 20, 8.0), (0.0, 0.0)),
+                        glass=(glass, (0.0, 0.0)), bus=(bus, (100.0, 0.0)))
+    assert {p.name for p in g.placed} == {"hall.obj"} and g.tracks == ()
+
+
+def test_a_net_of_roads_is_not_set_down_by_a_slab_in_it(tmp_path):
+    """KSEA 47.465034,-122.300195: the access roads of a terminal, 1,720 m of bridges in one
+    model, went 15 m down with four slabs of 23 to 127 m2, our ground dug under them.  A net
+    larger than any aircraft that no floor carries keeps its author's height."""
+    from auto_patch_v2.constraints.authored_ground import _tracks
+    deck = [(0, -8, 400, 0, 7.0), (0, -8, 400, 0, 6.0), (192, -200, 200, 0, 7.0),
+            (192, -200, 200, 0, 6.0)]
+    piers = [q for x in range(10, 400, 30) for q in _solid(x, 2, 1.0, 4.0, 6.0)]
+    g, *_said = _native(tmp_path, rise=lambda x, y: np.where(np.asarray(y) > 300.0, 2.0, 0.0),
+                        site=([*deck, *piers, *_solid(20, 1, 6, 6, 6.0), *_solid(320, 1, 6, 6, 6.0),
+                               *_solid(0, 400, 60, 30, 9.0), *_solid(100, 400, 60, 30, 9.0)],
+                              (0.0, 0.0)))
+    b, = g.tracks
+    pads = [s.polygon for s in g.ground() if s.n in g.added]
+    assert len(pads) == 2 and min(q.bounds[1] for q in pads) > 390.0
+    assert [z != z for z, _along in b.low] == [True]
+    rec, = _tracks(g, dict.fromkeys(np.unique(b.parts).tolist(), 2.0), lambda x, y: (y, x),
+                   lambda xy: np.full(len(xy), 80.0))
+    got = b.at([(100.0, 4.0), (196.0, 100.0), (30.0, 415.0)], np.array(rec["moves_mm"]) / 1000.0)
+    assert got.tolist() == [0.0, 0.0, 2.0]
 
 
 def test_only_what_touches_is_one_complex(tmp_path):
@@ -3865,8 +3944,8 @@ def test_only_what_touches_is_one_complex(tmp_path):
     from auto_patch_v2.airport.authored_links import _parted
     hall = [shapely.box(x, 0, x + 40, 20) for x in (0, 90)]
     pads = [SimpleNamespace(polygon=q) for q in (*hall, shapely.box(40, 0, 90, 1))]
-    of = [_parted(np.array(hall), np.arange(2), pads[:n], 7, 1)(
-        [s.polygon for s in pads]).tolist() for n in (2, 3)]
+    of = [whose[tree.nearest([s.polygon for s in pads])].tolist() for n in (2, 3)
+          for whose, _held, tree in [_parted(np.array(hall), np.arange(2), pads[:n], 7, 1)]]
     assert sorted(of[0][:2]) == [1, 7] and of[1] == [1, 1, 1]
     # GEML 35.283867,-2.960566: which floor of a house on a hillside its ground is at, its
     # author's height says alone: it moves as the halls do, but where an apron meets it
@@ -3933,7 +4012,8 @@ def test_two_models_of_one_building_keep_their_authors_storey(tmp_path):
     fence = [(0, 0, 100, 0.3, 3.0, "walls"), (0, 0, 100, 0.3, 0.0)]
     g, *_said = _native(tmp_path / "b", rise=rise, hall=(HALL, (0.0, 0.0)), far=(HALL, (
         80.0, 0.0)), fence=(fence, (10.0, 5.0)), beside=(HALL, (0.0, 23.0)))
-    assert len({s.structure for s in g.ground()}) == 4 and g.one == ()
+    # (a fence has no pad of ours: owner 2026-12-31)
+    assert len({s.structure for s in g.ground()}) == 3 and g.one == ()
 
 
 def test_a_road_beside_the_houses_of_a_town_drawn_as_one_model_has_no_step(patch, tmp_path):

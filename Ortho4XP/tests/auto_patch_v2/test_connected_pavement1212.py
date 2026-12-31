@@ -420,3 +420,25 @@ def test_a_weld_reads_the_pad_it_meets_never_the_pad_sharing_its_corner(law):
     assert {g.blocks for g, c in weld_groups(pm, groups, d)} == {("d",)}
     touched = touched_groups(pm, groups, (), rep["welds"])
     assert sorted((v, f) for _p, v, f in touched["d"]) == sorted((c.v, c.face) for c in d)
+
+
+class _Raised(_Dem):
+    """Flat, 3 m higher under block ``b`` alone."""
+
+    def z(self, x, y):
+        return GROUND + (3.0 if x > 103.9 and 299.0 < y < 401.0 else 0.0)
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_a_pad_near_an_apron_keeps_its_level_and_lifts_nothing(law, held):
+    """Touching is touching, near is not: a pad 4 m from an apron 3 m lower, and a
+    service road between them that touches neither: each stays at its own level."""
+    airport, pm = _world(law, [("apron", "ap", box(0, 300, 100, 400), "airside"),
+                               ("building", "b", box(104, 300, 204, 400)),
+                               ("service_road", "small_roads:-1", box(101, 240, 103, 620))],
+                         {1: ((102.0, 240.0), (102.0, 620.0))}, _Raised())
+    sol, design, rep = _joined(law, airport, pm,
+                               dict.fromkeys(_of(pm, "b"), GROUND + 3.0) if held else None)
+    for ref, z in (("ap", GROUND), ("small_roads:-1", GROUND), ("b", GROUND + 3.0)):
+        assert max(abs(float(sol.z[v]) - z) for v in _of(pm, ref)) < 0.05, ref
+    assert rep["lifted"] == {} and rep["holds"] == [] and not design.hard_conflict

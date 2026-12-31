@@ -40,6 +40,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..geom.parts import nonempty_polygon_parts
+from ..geom.rotated_rect import rotated_rectangle
 from ..law import Law
 from ..law.tables import frontage_roles
 from ..model.planar import STRIP_SUFFIX, block_ref, is_bank_ref
@@ -147,7 +148,7 @@ def without_stepped_outlines(pad_regions, airport, law: Law, counts: dict) -> li
                        for j in tree.query(P, predicate="intersects"))
                 or unit_share(P, airport, to_xy)[0] is not None):
             continue
-        box = P.minimum_rotated_rectangle
+        box = rotated_rectangle(P)
         ring = list(box.exterior.coords)
         zs = [_ground(airport.dem.z, LineString(ring[k:k + 2]), box.centroid.coords[0])
               for k in range(4)]

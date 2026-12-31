@@ -3210,7 +3210,8 @@ def test_a_building_in_a_pit_of_the_survey_stands_on_the_ground_round_it(ground,
         return np.where((abs(x) < 33.0) & (abs(y) < 23.0), 5.4, 9.4)
     pad = Shape("pad", 1, 0, ((-30, -20), (30, -20), (30, 20), (-30, 20)), (10.0,) * 4)
     g = Ground("", "", "", (pad,), {}, outlines=(), stated=ground == "stated")
-    (got, _spread), = ground_fit(g, NS(z_many=z_many), step=2.0, pad_floor=1.0, cap=0.015).values()
+    (got, _spread), = ground_fit(g, NS(z_many=z_many), step=2.0, pad_floor=1.0, cap=0.015,
+                                 storey=3.0).values()
     assert got == pytest.approx(moves, abs=0.05)
 
 

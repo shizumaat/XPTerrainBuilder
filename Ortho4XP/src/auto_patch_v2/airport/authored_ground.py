@@ -877,7 +877,8 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
         out = _deck_ends(t, shapely.MultiLineString([*over, *(on[i] for i in np.unique(
             tree.query([ln.boundary for ln in over], "dwithin", distance=STEP_M)[1]))]),
             law) if over else []
-        rest = [ln for ln in near if not any(ln is q for q in over)]
+        # (a bridge that comes back to where it began has no ends: MEASURED KSEA)
+        rest = [ln for ln in near if not ln.is_closed and not any(ln is q for q in over)]
         t = models.driven(dsf, rows, drawn=True) if rest else ()
         for ln in rest if len(t) else ():
             decks: dict[tuple, list] = {}

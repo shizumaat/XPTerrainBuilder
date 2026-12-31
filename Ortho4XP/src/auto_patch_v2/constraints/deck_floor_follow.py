@@ -255,14 +255,16 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
         pins = [Pin(v, z, Source(GEN, CUT_RULING, ())) for v, z in cut.items() if v not in crest]
     ground = getattr(pm, "authored_ground", None)
     slab = in_slab(pm, decks, patches, law) if ground is not None and law is not None else None
-    if slab and (under := [b for b in cs.bands if b.source.ruling == CEILING_RULING]):
+    if slab and (under := [(n, b) for n, b in enumerate(cs.bands)
+                           if b.source.ruling == CEILING_RULING]):
         # what runs on past a bridge's end meets its top there, however far its model
         # reaches over that end: its slab is no road over the ground at it (MEASURED KPHX
         # 33.436054,-112.003450: a service road 2 m down at the end of a taxiway's bridge)
-        xy = [pm.vertices[b.v].xy for b in under]
-        met = {id(b) for b, up, q in zip(under, slab(xy, [b.hi for b in under]), xy, strict=True)
+        xy = [pm.vertices[b.v].xy for _n, b in under]
+        met = {n for (n, _b), up, q in zip(
+            under, slab(xy, [b.hi for _n, b in under]), xy, strict=True)
                if up and any(_past_end(p, q, bank_past_m(law)) for p in patches.values())}
-        cs = _dc.replace(cs, bands=tuple(b for b in cs.bands if id(b) not in met))
+        cs = _dc.replace(cs, bands=tuple(b for n, b in enumerate(cs.bands) if n not in met))
         rep["ends_met"] = len(met)
     if slab and cut:
         # ... and his ground under a face that is not his states his level too,

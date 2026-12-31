@@ -916,8 +916,10 @@ def _walls_stood(pm: PlanarMap, g, z, dem, at_zero) -> dict[int, list[float]]:
     for q, h in zip(g.placed, at_zero, strict=True):
         if math.isfinite(q.over):
             continue
-        wall = next(w for w in g.stood if w.resource == q.name and w.seat_z == q.z
-                    and shapely.Point(q.xy).distance(w.pieces[0]) <= q.size)
+        # (its model may lie far from the point it is placed at: MEASURED YBBN, 100 m)
+        same = [w for w in g.stood if w.resource == q.name and w.seat_z == q.z]
+        wall = same[int(np.argmin(shapely.distance(
+            shapely.Point(q.xy), [w.pieces[0] for w in same])))]
         up = []
         for i in held.query(wall.pieces[0], predicate="intersects"):
             w = g.retaining[int(i)]

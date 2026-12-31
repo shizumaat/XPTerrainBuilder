@@ -15,8 +15,8 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon
 
-__all__ = ["GrowingArea", "areal_part", "densified_parts", "hole_free_parts", "line_parts",
-           "parts_met", "polygon_parts_with_area", "nonempty_polygon_parts"]
+__all__ = ["GrowingArea", "areal_part", "as_one", "densified_parts", "hole_free_parts",
+           "line_parts", "parts_met", "polygon_parts_with_area", "nonempty_polygon_parts"]
 
 
 def line_parts(geom) -> list[LineString]:
@@ -311,3 +311,13 @@ def areal_part(geom):
     if not polys:
         return Polygon()
     return polys[0] if len(polys) == 1 else shapely.multipolygons(polys)
+
+
+#: the models of one row of walls meet within this (its joints are no opening)
+_JOINT_M = 0.05
+
+
+def as_one(plans: _t.Sequence):
+    """The union of ``plans`` with the joints between them (:data:`_JOINT_M`) closed."""
+    return shapely.union_all([g.buffer(_JOINT_M, join_style="mitre") for g in plans]).buffer(
+        -_JOINT_M, join_style="mitre")

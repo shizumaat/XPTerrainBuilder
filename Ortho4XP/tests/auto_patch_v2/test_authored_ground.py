@@ -2669,6 +2669,9 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
         got_ = AG.road_ends(soft, ways, law)("a.dsf", (0,), (0.0, 0.0), 72.0)
         assert (len(got_), {float(z.max()) for _l, _xy, z, _r in got_}) == (
             ends, {6.0} if ends else set())
+    # (a bridge that comes back to where it began has no ends: KSEA was lost on it)
+    ring = [N(id=1, tags=over.tags, points=((20, 10), (30, 50), (10, 50), (20, 10)))]
+    assert AG.road_ends(soft, ring, law)("a.dsf", (0,), (0.0, 0.0), 72.0) == []
     # (mapped on to the middle of the road it ends on, and into the building behind: an end
     # there alone; never where another bridge goes on; KPHX 33.436079,-112.008003)
     on_ = N(id=3, tags={"highway": "service"}, points=((-90, 67), (20, 67), (90, 67)))

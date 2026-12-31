@@ -52,7 +52,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, substring, unary_union
 
-from ..geom.parts import polygon_parts_with_area
+from ..geom.parts import as_one, polygon_parts_with_area
 from ..geom.rotated_rect import rectangle_axes
 from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear_m
 
@@ -460,7 +460,7 @@ def _between_walls(walls: _t.Sequence, wing_m: float, parallel_deg: float, least
             if hi > lo and b > a:       # (else one goes on where the other ends)
                 quads.append((Polygon(np.array([(lo, a), (hi, a), (hi, b), (lo, b)]) @ to), u))
     out = []
-    for g in polygon_parts_with_area(_as_one([g for g, _u in quads])):
+    for g in polygon_parts_with_area(as_one([g for g, _u in quads])):
         u = next(u for q, u in quads if q.intersects(g))
         if np.ptp(shapely.get_coordinates(g) @ u) >= least_m:
             out.append((g, u))
@@ -522,7 +522,7 @@ def short_of_walls(walls: _t.Sequence, pavements: _t.Sequence, dem, level: float
         # (nor does it run on into the joint of two walls of a row: MEASURED KBIL
         # 45.804022,-108.535690, 0.09 m of apron there tied the lot behind the row to the
         # apron before it, the lot 1 m too low along 10 m of wall)
-        cut = far_side_cut(q, at, page=True).difference(_as_one([w.poly for w in at]))
+        cut = far_side_cut(q, at, page=True).difference(as_one([w.poly for w in at]))
         if not at or q.area - cut.area < 0.01:
             out.append(p)
             continue
@@ -664,14 +664,6 @@ def _ground_out(dem, face: LineString, stations: _t.Sequence[float], out_m: floa
 #: ``KBIL_Wall_F6..8``: 0.2-0.4 m2, a 0.15 m sliver kept along the foot)
 _OUTER_M = 1.0
 
-#: the models of one row of walls meet within this (its joints are no opening)
-_JOINT_M = 0.05
-
-
-def _as_one(plans: _t.Sequence):
-    """The union of ``plans`` with the joints between them (:data:`_JOINT_M`) closed."""
-    return unary_union([g.buffer(_JOINT_M, join_style="mitre") for g in plans]).buffer(
-        -_JOINT_M, join_style="mitre")
 
 
 def overhang(g, w, ring_m: float):

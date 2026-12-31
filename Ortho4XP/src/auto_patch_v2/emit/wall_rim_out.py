@@ -38,12 +38,11 @@ import shapely
 from scipy.spatial import Delaunay
 from shapely.geometry import LineString, MultiLineString, Point, Polygon
 
-from ..airport.wall_sides import _as_one
 from ..geom.authored_ground import STEP_RISE_M
 from ..geom.cut_faces import _CutTriangles
 from ..geom.cut_lines import strip_faces
 from ..geom.dsf_cell import cell_diagonal_m
-from ..geom.parts import line_parts, polygon_parts_with_area
+from ..geom.parts import as_one, line_parts, polygon_parts_with_area
 from ..geom.wall_lines import CutFace
 from ..law.tables import pavement_roles, road_terrain_cap, role_side
 from ..model.deck_carve import CARVE_REF
@@ -760,7 +759,7 @@ class StepAtWall:
         floor or a pad in the wall."""
         lines = [(w.lower_face, w.back_face) for w in self.holding]
         plans = [shapely.make_valid(Polygon([*a.coords, *b.coords])) for a, b in lines]
-        room = _area(_as_one(plans))
+        room = _area(as_one(plans))
         near = shapely.STRtree(list(self.plans.values())).query(
             room, "dwithin", distance=self.thick)
         for f in sorted({list(self.plans)[int(i)] for i in near}.difference(self.ids)):
@@ -774,7 +773,7 @@ class StepAtWall:
         kept = _area(*(g.buffer(self.thick, join_style="mitre") for g in beside))
         for slot in polygon_parts_with_area(room):      # (a row of walls that go on)
             row = [q for q, g in zip(lines, plans, strict=True) if g.intersects(slot)]
-            sides = [_less(_as_one([self._front([q.reverse()]) for q in side]), room)
+            sides = [_less(as_one([self._front([q.reverse()]) for q in side]), room)
                      for side in zip(*row, strict=True)]
             by = [f for f in self._about(slot) if f not in self.still or f in self.bands]
             on = {f: int(np.argmax([self.plan[f].intersection(g).area for g in sides]))

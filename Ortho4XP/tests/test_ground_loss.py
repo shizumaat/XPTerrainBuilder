@@ -1,4 +1,4 @@
-"""``tools/harness/ground_loss.py``: each of its six checks finds its own made-up loss and
+"""``tools/harness/ground_loss.py``: each of its seven checks finds its own made-up loss and
 stays silent where nothing was lost; the replay refuses what the app refuses."""
 import json
 import sys
@@ -96,7 +96,7 @@ def test_nothing_lost_passes(pair, monkeypatch):
     _his(monkeypatch)
     got = GL.compare(*pair(), [WALL], [_row(50.0, 23.0)], "a pack")
     assert [c.name for c in got if not c.ok] == []
-    assert len(got) == 8 and not any(c.differ for c in got)
+    assert len(got) == 9 and not any(c.differ for c in got)
 
 
 # -- 1, the places -------------------------------------------------------------
@@ -264,3 +264,47 @@ def test_the_command(tmp_path, capsys):
     assert "FAIL  places: owner's walls" in said and "FAIL  ground graded" in said
     assert "row 1 KTST wall" in said
     assert json.loads(out.read_text(encoding="utf-8"))["ground graded"]["ok"] is False
+
+
+# -- 7, the edges at a wall ----------------------------------------------------
+
+#: 0.5 m thick on the road's edge, the ground out of each line on its right
+HELD = [{"front_ll": [_ll(0, 20), _ll(100, 20)], "back_ll": [_ll(100, 20.5), _ll(0, 20.5)]}]
+
+
+def _edges(tmp_path, base, new):
+    """Check 7 of two products: a road and the ground over it, ending and beginning at."""
+    return GL.wall_edges(*(_product(tmp_path, k, {
+        "road": ("service_road", "groundside", (0, 0, 100, lo), 95.0),
+        "bank": (role, "groundside", (0, hi, 100, 60), 100.0)}, retaining_walls=HELD)
+        for k, (role, lo, hi) in (("base", base), ("new", new))))
+
+
+@pytest.mark.parametrize(("base", "new", "lost", "said"), [
+    (("service_road", 19.7, 21.0), ("service_road", 20.0, 20.5), [], "0 -> 100 of 100 m, 100%"),
+    (("service_road", 20.0, 20.5), ("service_road", 20.2, 20.5), ["low"], "100 -> 0 of 100 m"),
+    (("service_road", 20.0, 20.5), ("service_road", 20.0, 20.9), ["high"], "100 -> 0 of 100 m"),
+])
+def test_the_ground_is_on_the_lines_of_a_wall(tmp_path, base, new, lost, said):
+    c = _edges(tmp_path, base, new)
+    assert [r["what"].split()[0] for r in c.lost] == lost, c.lost
+    assert any(said in q for q in c.said), c.said
+    if not lost:
+        assert "gap in the ground, median: 1.30 -> 0.50 m" in c.said and not c.differ
+
+
+def test_a_point_with_ground_on_both_sides_of_a_wall_is_lost(tmp_path):
+    good = {"road": ("service_road", "groundside", (0, 0, 100, 20), 95.0),
+            "bank": ("service_road", "groundside", (0, 20.5, 100, 60), 100.0)}
+    tooth = {**good, "bank": ("service_road", "groundside", None, 100.0, [
+        (0, 20.5), (49, 20.5), (50, 20), (51, 20.5), (100, 20.5), (100, 60), (0, 60)]),
+        "road": ("service_road", "groundside", None, 95.0, [
+            (0, 0), (100, 0), (100, 20), (50, 20), (0, 20)])}
+    base, new = (_product(tmp_path, k, f, retaining_walls=HELD)
+                 for k, f in (("base", good), ("new", tooth)))
+    # (the fixture gives each face its own points: one point for both here)
+    i, j = (np.flatnonzero(np.hypot(*(new.xy - (50.0, 20.0)).T) < 0.01)[k] for k in (0, 1))
+    new.rings = [[np.where(r == j, i, r) for r in rs] for rs in new.rings]
+    c = GL.wall_edges(base, new)
+    assert "points with ground on both sides of a wall: 0 -> 1" in c.said
+    assert [_near(r, 50.0, 20.0, 0.5) for r in c.lost if "shared" in r["what"]] == [True]

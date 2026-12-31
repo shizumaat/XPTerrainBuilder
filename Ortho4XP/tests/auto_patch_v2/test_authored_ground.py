@@ -1273,7 +1273,7 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
     wall = WallComponent((shapely.box(39.75, 0.0, 40.25, 60.0),), 6.0, "w", 0, top_y=6.0,
                          seat_z=10.0)
     from types import SimpleNamespace as N
-    walls, rows = sides_on_ground((wall,), ground, N(z_many=z_many), 0.5, 1.0)
+    walls, rows = sides_on_ground((wall,), ground, N(z_many=z_many), 0.5, 1.0, gap=0.5)
     (got, m, _xy, top, high, low), = rows
     assert (got, top) == (case, 16.0) and m == pytest.approx(60.0)
     assert high == pytest.approx(hi)
@@ -1284,6 +1284,8 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
         assert w.upper.centroid.x > 40.0 > w.lower.centroid.x
         # (0.5 m thick: the rest of the metre the step takes lies behind it)
         assert w.poly.bounds[::2] == pytest.approx((39.75, 40.75))
+        # (and the ground is drawn to its own back)
+        assert w.back_face.bounds[::2] == pytest.approx((40.25, 40.25))
 
 
 @pytest.mark.parametrize("why, east", [("by its edge", 28.5), ("a level ground", 40.0),

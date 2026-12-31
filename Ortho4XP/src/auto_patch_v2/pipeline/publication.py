@@ -1702,7 +1702,9 @@ def retaining_walls(airport: Airport, planar: PlanarMap) -> list[dict[str, _t.An
     block's whole footprint, a deck block's strip along its upper face --
     2120-W3 §2): its resource, its outline (``tools/harness/drawn_roads.
     wall_rings``: the gate reads no road inside it) and the levels of its top
-    and its foot (``wing_wall_joints.retaining_levels``: what its step is read from);
+    and its foot (``wing_wall_joints.retaining_levels``: what its step is read from), and
+    where the ground is drawn to on either side (``WallSides.lower_face`` / ``back_face``:
+    ``tools/harness/ground_loss.py``);
     and the wall bands of the pack's authored ground, which state no level (no
     reader measures a pair across one, ``constraints/structure_wall_step.AuthorWalls``)."""
     from ..constraints.structure_wall_step import author_wall_bands
@@ -1712,7 +1714,10 @@ def retaining_walls(airport: Airport, planar: PlanarMap) -> list[dict[str, _t.An
         return []
     to_ll = airport.frame.transformers()[1]
     return [{"resource": str(w.resource or ""), "outline_ll": _outline_ll(w.poly, to_ll),
-             **_outline_holes(w.poly, to_ll), **retaining_levels(w, to_ll)}
+             **_outline_holes(w.poly, to_ll), **retaining_levels(w, to_ll),
+             **({k: [[round(float(c), 9) for c in to_ll(*q)] for q in line.coords]
+                 for k, line in (("front_ll", w.lower_face), ("back_ll", w.back_face))}
+                if getattr(w, "back_face", None) is not None else {})}
             for w in walls] + [
         {"resource": ref, "outline_ll": _outline_ll(p, to_ll), **_outline_holes(p, to_ll)}
         for ref, p in bands]

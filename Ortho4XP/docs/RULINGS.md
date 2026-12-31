@@ -12044,3 +12044,5 @@ Recorded 2026-12-30 by the wall lane on the master's order: the owner's words of
    RULE. Low ground always ends at the wall or the modelled slope it meets; under a modelled slope our ground follows its underside; a track slab is never part of a wall; the map is checked before each full run.
 8. 2026-12-30.
    RULE. A wall never moves aircraft pavement.
+9. 2026-12-31T01:15Z: "Yes to all", to these three questions as the master put them: "When we can't tell, is a steep bank better than a guessed wall?"; "Should a terminal or garage between a low road and a high apron be treated like a wall, with the step hidden under it?"; "Should we list the walls at 6 to 10 more airports by eye before writing more rules?"
+   RULE. Where the reading is unclear the ground gets a bank on the side that is not aircraft pavement, never a guessed step; a building at a ground step is treated like a wall; wall rules are judged at airports they were not made on. (Recorded, not yet in the code.)

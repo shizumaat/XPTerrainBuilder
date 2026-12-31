@@ -93,6 +93,7 @@ def _get(url):
 
 def _burn(data, zxy, tile, grid, units):
     """Draw one map tile's units on ``grid``; ``units`` numbers their words."""
+    from elevation_access.gdal_support import memory_vector_driver
     from osgeo import gdal, ogr, osr
     path = "/vsimem/rock_%d_%d_%d.mvt" % zxy
     gdal.FileFromMemBuffer(path, data)
@@ -106,7 +107,7 @@ def _burn(data, zxy, tile, grid, units):
         wgs.ImportFromEPSG(4326)
         wgs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
         to_wgs = osr.CoordinateTransformation(layer.GetSpatialRef(), wgs)
-        shapes = gdal.GetDriverByName("MEM").Create(
+        shapes = gdal.GetDriverByName(memory_vector_driver().GetName()).Create(
             "", 0, 0, 0, gdal.GDT_Unknown)
         drawn = shapes.CreateLayer("", wgs)
         drawn.CreateField(ogr.FieldDefn("unit", ogr.OFTInteger))

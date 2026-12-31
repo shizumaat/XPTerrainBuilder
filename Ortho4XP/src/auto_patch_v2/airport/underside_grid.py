@@ -1386,11 +1386,15 @@ def _plan(mask: np.ndarray, corner):
 
 def _cells(mask: np.ndarray, corner, window: tuple = np.s_[0:, 0:]):
     """The cells of ``mask``, the ``window`` of a grid begun at ``corner``, as one plan."""
-    m = np.pad(mask, ((0, 0), (1, 1))).astype(np.int8)
-    d = np.diff(m, axis=1)
-    i, a = np.nonzero(d == 1)
-    _i, b = np.nonzero(d == -1)
-    i, a, b = i + (window[0].start or 0), a + (window[1].start or 0), b + (window[1].start or 0)
+    # (its own rows and columns alone: a level has few cells of the window of them all.
+    # MEASURED HECA: 40 % of the time its undersides took was spent here)
+    at = [slice(k[0], k[-1] + 1) if len(k) else slice(0, 0)
+          for k in (np.flatnonzero(mask.any(axis=q)) for q in (1, 0))]
+    m = np.pad(mask[tuple(at)], ((0, 0), (1, 1)))
+    i, a = np.nonzero(m[:, 1:] & ~m[:, :-1])
+    _i, b = np.nonzero(m[:, :-1] & ~m[:, 1:])
+    row, col = (k.start + (w.start or 0) for k, w in zip(at, window, strict=True))
+    i, a, b = i + row, a + col, b + col
     x, y = corner[0] + CELL_M * i, corner[1]
     return shapely.union_all(shapely.box(x, y + CELL_M * a, x + CELL_M, y + CELL_M * b))
 
@@ -1409,11 +1413,15 @@ def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
     down = [s for s in ours if len(tree.query(s.polygon, predicate="intersects")) and (
         dem.z_many(*(xy := shapely.get_coordinates(s.polygon.exterior.segmentize(
             2.0 * SMALL_M))).T) - s.at(xy)).max() >= storey]
-    return _dc.replace(ground, roads=frozenset([
-        *(s.n for s in ours for q in down if q.structure == s.structure and abs(
-            np.mean(q.z) - np.mean(s.z)) <= level),
-        *(s.n for s in ours for e in ground.bridge_ends if e.structure == s.structure and
-          np.mean(e.z) - np.mean(s.z) >= storey)]))
+    # (each mean once: thousands of pads against each other)
+    low, ends = {}, {}
+    for by, some in ((low, down), (ends, ground.bridge_ends)):
+        for q in some:
+            by.setdefault(q.structure, []).append(np.mean(q.z))
+    return _dc.replace(ground, roads=frozenset(
+        s.n for s, z in ((s, np.mean(s.z)) for s in ours)
+        if any(abs(q - z) <= level for q in low.get(s.structure, ()))
+        or any(q - z >= storey for q in ends.get(s.structure, ()))))
 
 
 def _plans_of(paved: _t.Iterable) -> list:
@@ -1533,7 +1541,7 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
     wide = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     pads = shapely.STRtree([s.polygon for s in ours])
     level = np.array([np.mean(s.z) for s in ours])
-    taken = roads = None
+    taken = roads = strip = None
     n, new = max(s.n for s in ground.shapes), []
     for p in ground.placed:
         walls = models.walls(((p.dsf, r, p.z) for r in p.rows), ON_LEVEL_M)
@@ -1542,8 +1550,14 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
         near = pads.query(shapely.box(*walls[:, :4].reshape(-1, 2).min(0),
                                       *walls[:, :4].reshape(-1, 2).max(0)),
                           predicate="dwithin", distance=CELL_M)
-        for z in np.unique(np.round(level[near], 1)):
-            feet = _columns(walls[walls[:, 4] <= z + ON_LEVEL_M], wide)
+        by = np.unique(np.round(level[near], 1))
+        if not len(by):
+            continue
+        # (what touches what once, for the highest level: the others have fewer of them)
+        walls = walls[walls[:, 4] <= by[-1] + ON_LEVEL_M]
+        touch = _touching(walls)
+        for z in by:
+            feet = _columns(walls, touch, walls[:, 4] <= z + ON_LEVEL_M, wide)
             there = np.abs(feet[:, 2] - z) <= ON_LEVEL_M
             if 2 * there.sum() <= len(feet):
                 continue
@@ -1557,6 +1571,7 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
             if taken is None:
                 taken = canonical_union([*(s.polygon for s in ground.ground()), *_plans_of(paved)])
                 roads = shapely.union_all([ln for ln, _w in low_roads(osm_ways, law)])
+                strip = roads.buffer(0.25 * CELL_M)
             if roads.intersection(room.buffer(-CELL_M)).length > CELL_M:
                 continue
             lo, low = _lowest_floor(models.faces(p.dsf, r, p.z) for r in p.rows)
@@ -1567,7 +1582,7 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
             # (a wall's strip further, short of a road: a column at its edge stands on it, not
             # on the step)
             past = plan.buffer(0.5 * wide, join_style="mitre").difference(shapely.union_all([
-                taken, roads.buffer(0.25 * CELL_M).difference(plan)]))
+                taken, strip.difference(plan)]))
             for q in hole_free_parts(past, LEAST_M2):
                 pts = tuple(map(tuple, shapely.get_coordinates(q.exterior)[:-1].tolist()))
                 n += 1
@@ -1582,15 +1597,21 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
         f"columns are at the level of the pad beside them, in {len(new)} pad(s)")
 
 
-def _columns(walls: np.ndarray, wide: float) -> np.ndarray:
-    """``(east, north, foot)`` of each column among the upright faces ``walls``
-    (``Models.walls``): faces that touch, together no wider than ``wide``."""
-    if not len(walls):
-        return np.zeros((0, 3))
+def _touching(walls: np.ndarray) -> np.ndarray:
+    """``(2, n)``: which of the upright faces ``walls`` (``Models.walls``) touch."""
     lines = shapely.linestrings(walls[:, :4].reshape(-1, 2, 2))
-    i, j = shapely.STRtree(lines).query(lines, predicate="dwithin", distance=_SAME_M)
+    return shapely.STRtree(lines).query(lines, predicate="dwithin", distance=_SAME_M)
+
+
+def _columns(walls: np.ndarray, touch: np.ndarray, on: np.ndarray, wide: float) -> np.ndarray:
+    """``(east, north, foot)`` of each column among those ``on`` of the upright faces
+    ``walls``: faces that ``touch`` (:func:`_touching`), together no wider than ``wide``."""
+    if not on.any():
+        return np.zeros((0, 3))
+    i, j = (np.cumsum(on) - 1)[touch[:, on[touch].all(0)]]
+    walls = walls[on]
     lab = connected_components(sparse.coo_matrix(
-        (np.ones(len(i)), (i, j)), (len(lines),) * 2), directed=False)[1]
+        (np.ones(len(i)), (i, j)), (len(walls),) * 2), directed=False)[1]
     ends, foot = walls[:, :4].reshape(-1, 2, 2), np.full(lab.max() + 1, np.inf)
     lo, hi = np.full((len(foot), 2), np.inf), np.full((len(foot), 2), -np.inf)
     np.minimum.at(lo, lab, ends.min(1))
@@ -1643,13 +1664,14 @@ def _floors(ground: Ground, dem, law) -> list[tuple[float, dict[int, Shape]]]:
         on = [flat[k] for k in np.flatnonzero(group == g)]
         level = float(np.average([np.mean(s.z) for s in on], weights=[s.polygon.area for s in on]))
         plan = canonical_union([s.polygon for s in on])
+        if plan.buffer(-0.5 * wide).is_empty:
+            continue
         x0, y0, x1, y1 = plan.buffer(far).bounds
         near = np.stack([q.ravel() for q in np.meshgrid(
             np.arange(x0, x1, wide), np.arange(y0, y1, wide))])
         shapely.prepare(plan)
         near = near[:, shapely.dwithin(plan, shapely.points(*near), far)]
-        if not plan.buffer(-0.5 * wide).is_empty and np.nanmax(
-                dem.z_many(*near)) - level >= storey_m(law):
+        if np.nanmax(dem.z_many(*near)) - level >= storey_m(law):
             out.append((level, {s.n: s for s in on}))
     return sorted(out, key=lambda q: -sum(s.polygon.area for s in q[1].values()))
 

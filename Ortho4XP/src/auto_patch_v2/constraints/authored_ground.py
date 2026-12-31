@@ -35,9 +35,9 @@ import highspy
 import numpy as np
 import shapely
 
-from ..airport.wall_sides import _wall_faces
 from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, ground_fit, outward, survey_off
 from ..geom.exact import dist, hypot_array
+from ..geom.wall_faces import _wall_faces
 from ..law import Law
 from ..law.tables import ground_fit_figures, road_family_roles, rolled_on_roles, storey_m
 from ..model.airport import Airport
@@ -713,7 +713,8 @@ def restood(pm: PlanarMap, by: "_t.Mapping[int, float] | None") -> PlanarMap:
     if not by:
         return pm
     of = {k: d + by.get(k, 0.0) for k, d in pm.authored_shift.items()}
-    return _dc.replace(with_shift(pm, dict(by)), authored_shift=of)
+    return _dc.replace(with_shift(pm, dict(by)), authored_shift=of,
+                       authored_recorded=pm.authored_recorded or pm.authored_shift)
 
 
 def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
@@ -800,7 +801,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
             *(("landing", s, s.pts) for s in g.shapes if s.n in g.landings),
             *(("end", e, (*e.pts, *(np.array(e.pts[::-1]) + _END_M * outward(e.pts, e.low))))
               for e in g.bridge_ends))]
-    out["tracks"] = _tracks(g, of, to_ll)
+    out["tracks"] = _tracks(g, of, to_ll, lambda xy: _ours(pm, z, xy, dem))
     out["assumed"] = _assumed(pm, g)
     return out | _models(pm, g, of, z, law, to_ll, dem)
 
@@ -821,14 +822,16 @@ def _ours(pm: PlanarMap, z, xy: np.ndarray, dem) -> np.ndarray:
     return h
 
 
-def _tracks(g: Ground, of: _t.Mapping[int, float], to_ll) -> list[dict]:
+def _tracks(g: Ground, of: _t.Mapping[int, float], to_ll, ours: _t.Callable) -> list[dict]:
     """THE RAIL TRACKS THAT TILT (``Ground.tracks``) as they stand: per track its number
     there (``n``), its own and its riders' in ``models`` with the move of the lowest point
     of each (``own``), the ``moves_mm`` of its cells, its ``ends``, each ``[lat, lon, its
     shift]``, the ``grade`` it takes between them on top of its author's, and at its
     ``joints`` with other models how far it stands off them there, ``[lat, lon, metres]``;
-    ``station``: where his ground was taken to its station's walls, and how far."""
-    moves = [np.round(1000.0 * b.between(of)[0]).astype(int) for b in g.tracks]
+    ``station``: where his ground was taken to its station's walls, and how far.  What
+    stands by itself in such a model is on the finished ground ``ours`` (``Bend.lone``)."""
+    moves = [np.round(1000.0 * b.on_ground(b.between(of)[0], ours)).astype(int)
+             for b in g.tracks]
     at = {b.model: (b, m / 1000.0) for b, m in zip(g.tracks, moves, strict=True)}
 
     def ll(x, y):

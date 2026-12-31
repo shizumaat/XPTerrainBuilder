@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses as _dc
+import functools
 import hashlib
 import itertools
 import json
@@ -556,6 +557,10 @@ def outlined(ground: Ground, models: "Models") -> Ground:
             if t[0] == KIND_MSL and r not in others and (name, r) not in has:
                 alone.setdefault(tuple(t[2:]), []).append(r)
         own += [(name, tuple(rows)) for rows in alone.values()]
+    # (the plan of one that is nowhere near his ground is never joined: MEASURED KDFW, 3,298
+    # models of two million triangles, and none of them near it)
+    models.read(own)
+    own = [of for of in own if models.near(*of)]
     new = [(p, of) for p, of in zip(models.plans(own), own, strict=True)
            if not p.is_empty and np.isfinite(models.his(shapely.get_coordinates(p))).any()]
     return _dc.replace(ground, outlines=(*ground.outlines, *(p for p, _r in new)),
@@ -714,6 +719,14 @@ class Models:
             i = at[on == k]
             z[i] = np.fmax(z[i], self._own[int(k)].at(xy[i]))
         return z
+
+    def near(self, dsf: str, rows: _t.Iterable[int]) -> bool:
+        """Does the box round the model of ``rows``, and round a plan of it
+        (:func:`_file_plan`), meet that of any of his ground?"""
+        p = np.concatenate([self.points(dsf, r) for r in rows])[:, :2]
+        room = _MITRE * STEP_M
+        return len(p) > 0 and len(self._tree.query(
+            shapely.box(*(p.min(0) - room), *(p.max(0) + room)))) > 0
 
     def read(self, of: _t.Iterable[tuple[str, tuple[int, ...]]], fn: "_t.Callable | None" = None,
              into: "dict | None" = None) -> None:
@@ -894,7 +907,9 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
     roads = shapely.STRtree(on)
     thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
 
-    def ends(dsf: str, rows: _t.Sequence[int], xy, size: float) -> list:
+    # (kept: his height of a model, that height read again and the ends of its deck all ask)
+    @functools.cache
+    def of(dsf: str, rows: tuple[int, ...], xy, size: float) -> list:
         near = [spans[i] for i in at.query(shapely.Point(xy), "dwithin", distance=size)]
         t = models.driven(dsf, rows) if near else ()
         plans = shapely.STRtree(shapely.polygons(t[:, :, :2])) if len(t) else None
@@ -906,9 +921,10 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
         # (a bridge that comes back to where it began has no ends: MEASURED KSEA)
         rest = [ln for ln in near if not ln.is_closed and not any(ln is q for q in over)]
         t = models.driven(dsf, rows, drawn=True) if rest else ()
-        for ln in rest if len(t) else ():
+        plans = shapely.STRtree(shapely.polygons(t[:, :, :2])) if len(t) else None
+        for ln in rest if plans else ():
             decks: dict[tuple, list] = {}
-            for e in _deck_ends(t[shapely.intersects(shapely.polygons(t[:, :, :2]), ln)],
+            for e in _deck_ends(t[np.sort(plans.query(ln, "intersects"))],
                                 shapely.LineString(prolonged(ln.coords, thick)), law, 1):
                 decks.setdefault(e[3], []).append(e)
             a, b = shapely.get_parts(ln.boundary)
@@ -925,7 +941,7 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
                 if ring not in {e[3] for e in out}:
                     out += got
         return out
-    return ends
+    return lambda dsf, rows, xy, size: of(dsf, tuple(rows), tuple(xy), size)
 
 
 def _deck_ends(t: np.ndarray, routes, law, least: int = 2
@@ -1176,6 +1192,10 @@ def _tops(t: np.ndarray, xy: np.ndarray, reach: float = 0.0) -> np.ndarray:
     return z
 
 
+#: a corner grown by a buffer lies at most so many times its width out (GEOS's own limit is 5)
+_MITRE = 6.0
+
+
 def _file_plan(_state, path: str):
     """The plan of a model's solid faces, a wall's its thickness (``None``: none)."""
     got = _solid(None, path)
@@ -1193,7 +1213,7 @@ def _solid(_state, path: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | No
     if (g := ground_model(path, afar=True)) is None:
         return None
     over = ~g.under_terrain if len(g.under_terrain) else np.ones(len(g.solid), bool)
-    f = g.solid[over]
+    f = g.solid if over.all() else g.solid[over]
     return (g.vertices, f, g.solid[over & (g.hardness > 0)]) if len(f) else None
 
 
@@ -1373,10 +1393,10 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
         def survey(xy, up=fit[p.group]):
             return dem.z_many(*xy.T) - up
         t, up = _drawn(models, p)
+        faces = _Faces(t[abs(up) > SQUARE], up[abs(up) > SQUARE])
         for q in _joined(t[(up > SQUARE) & (up < _EVEN)]):
             if np.ptp(q[..., 0]) * np.ptp(q[..., 1]) < _RAMP_M2 or not _is_bank(
-                    q, plan := _plan_of(q), t[abs(up) > SQUARE], up[abs(up) > SQUARE],
-                    survey, level) or 2.0 * _plan_of(
+                    q, plan := _plan_of(q), faces, survey, level) or 2.0 * _plan_of(
                         q[abs(_normals(q)[:, 2]) >= gentle]).intersection(roads).area > plan.area:
                 continue
             # (his ground no farther in than a wall is wide runs on under its foot alone)
@@ -1440,10 +1460,20 @@ def _foot_walls(bank: Shape, q: np.ndarray, walls: np.ndarray, own, survey: _t.C
     return new
 
 
-def _is_bank(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray, survey: _t.Callable,
-             level: float) -> bool:
+class _Faces:
+    """Faces ``t`` of one model, how far each looks ``up``, and the tree of their plans."""
+
+    def __init__(self, t: np.ndarray, up: np.ndarray) -> None:
+        self.t, self.up = t, up
+
+    @functools.cached_property
+    def tree(self) -> shapely.STRtree:
+        return shapely.STRtree(shapely.polygons(self.t[:, :, :2]))
+
+
+def _is_bank(q: np.ndarray, plan, faces: _Faces, survey: _t.Callable, level: float) -> bool:
     """Whether the joined faces ``q`` (their ``plan``) are a bank of :func:`on_banks`: of
-    the ``faces`` of their model (how far each looks ``up``) none over the most of them and
+    the ``faces`` of their model none over the most of them and
     none seen from below under it (MEASURED KPHX 33.436179,-111.991890: the end of the east
     bridge covers 12 % of the bank beside it), an upper edge along the most of their length
     within ``level`` of the ``survey``, and a foot that is not: of our ground there, which
@@ -1451,20 +1481,21 @@ def _is_bank(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray, survey: _t.
     49.7 % with its complex 1 cm lower, no bank)."""
     if plan.area < _RAMP_M2:
         return False
-    near = shapely.intersects(plan, shapely.polygons(faces[:, :, :2]))
-    faces, up = faces[near], up[near]
-    over = faces[:, :, 2].mean(1) - on_triangles(q, faces[:, :, :2].mean(1))
-    hides = faces[(over > _EDGE_M) | (up < 0.0) & (over <= STEP_M)]
-    if 2.0 * _plan_of(hides).intersection(plan).area > plan.area:
-        return False
     a, b, out = _rim(plan)
     mid, long = 0.5 * (a + b), np.hypot(*(b - a).T)
     rises = _climbs(q, mid, out)
     on = abs(survey(mid) - on_triangles(q, mid)) <= level + STEP_M
     top, foot = rises > SQUARE, rises < -SQUARE
-    return bool(2.0 * long[top].sum() > rectangle_axes(plan)[1]
-                and 2.0 * long[top & on].sum() > long[top].sum()
-                and 2.0 * long[foot & on].sum() < long[foot].sum())
+    if not (2.0 * long[top].sum() > rectangle_axes(plan)[1]
+            and 2.0 * long[top & on].sum() > long[top].sum()
+            and 2.0 * long[foot & on].sum() < long[foot].sum()):
+        return False
+    # (last, of the few that are left: the faces over it take the longest to join)
+    near = np.sort(faces.tree.query(plan, "intersects"))
+    faces, up = faces.t[near], faces.up[near]
+    over = faces[:, :, 2].mean(1) - on_triangles(q, faces[:, :, :2].mean(1))
+    hides = faces[(over > _EDGE_M) | (up < 0.0) & (over <= STEP_M)]
+    return bool(2.0 * _plan_of(hides).intersection(plan).area <= plan.area)
 
 
 def _climbs(q: np.ndarray, xy: np.ndarray, way: np.ndarray) -> np.ndarray:

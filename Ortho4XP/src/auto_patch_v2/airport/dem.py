@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import json
-import copy
 import math
 import os
 import typing as _t
@@ -26,6 +25,7 @@ import typing as _t
 import numpy as np
 
 from ..geom.trend import dem_many as dem_z_many
+from ..geom.trend import on_survey
 from ..model.frame import Frame
 
 __all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "InsetSurvey",
@@ -179,41 +179,6 @@ class InsetSurvey:
                 out[m] += _bilinear(field, np.clip((y1 - lat[m]) / (y1 - y0), 0.0, 1.0) * rows,
                                     np.clip((lon[m] - x0) / (x1 - x0), 0.0, 1.0) * cols)
         return out
-
-
-class _SurveyGround:
-    """``dem`` with its own survey laid over it (:func:`on_survey`)."""
-
-    def __init__(self, dem: _t.Any, survey: InsetSurvey) -> None:
-        self.dem, self.survey_at = dem, survey
-
-    def z(self, x: float, y: float) -> float:
-        return float(self.z_many(np.array([x]), np.array([y]))[0])
-
-    def z_many(self, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-        z = self.survey_at.z_many(xs, ys)
-        bare = ~np.isfinite(z)
-        if bare.any():
-            z[bare] = self.dem.z_many(np.asarray(xs, float)[bare], np.asarray(ys, float)[bare])
-        return z
-
-
-def on_survey(airport: _t.Any) -> _t.Any:
-    """``airport`` with the ground A WALL IS READ ON: its survey at its own
-    posting (:class:`InsetSurvey`), the working grid only where none covers;
-    ``airport`` itself where it has none.  THE ONE survey reading of the
-    walls: the class of one drawn under its zero, and every wall's two sides,
-    cut and seat.  The grid a build samples is some
-    10 m, wider than the step at a wall.  MEASURED KBIL (57 walls, a 1 m
-    survey): steps of 0.6-3.7 m read 0.2-2.7 m on the grid."""
-    dem = getattr(airport, "dem", None)
-    of = getattr(dem, "survey", None)
-    survey = None if of is None or isinstance(dem, _SurveyGround) else of(math.inf)
-    if survey is None:
-        return airport
-    out = copy.copy(airport)
-    object.__setattr__(out, "dem", _SurveyGround(dem, survey))      # a frozen record's copy
-    return out
 
 
 def _bilinear(data: np.ndarray, r: np.ndarray, c: np.ndarray) -> np.ndarray:

@@ -36,11 +36,12 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Shape, on_triangles
+from ..geom.authored_ground import (
+    NEAR_M, STEP_M, Bend, Ground, Placed, Shape, on_triangles, runs_of)
 from ..geom.exact import dist
 from ..geom.fixed_overlay import canonical_union
 from ..geom.place_matrix import anchor_at, place
-from ..geom.rotated_rect import rotated_rectangle
+from ..geom.rotated_rect import rectangle_axes, rotated_rectangle
 from ..geom.union_find import find_root
 from ..law.tables import storey_m
 from ..model import clocks as _clocks
@@ -56,7 +57,7 @@ from .file_readings import file_shas
 from .line_object import columns_of, is_line_outline, is_line_shaped, line_law
 from .obj8 import solid_components
 from .obj8_split import has_motion
-from .outline_walls import is_wall
+from .outline_walls import is_wall, may_be_wall
 from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
 from .wall_class import WallComponent
@@ -94,6 +95,8 @@ _JOINT, _FEW = 4.0, 10.0
 _STANDS_M = 1.0
 #: a foot this near its own zero is on the ground it is placed on (m)
 _FOOT_M = 0.3
+#: what is no fence and larger is no aircraft (code F): roads and bridges in one (m)
+_CRAFT_M = 80.0
 #: the grid a track's plan is read on (m)
 _CELL_M = 2.0
 #: how much of a station's outline has walls down to one height
@@ -1560,22 +1563,30 @@ def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float, tuple] | None":
         q = np.roll(q, 1, axis=0)
     lo, hi = float(t[:, :, 2].min()), float(t[:, :, 2].max())
     plan = t[:, :, :2].reshape(-1, 6)
-    if is_wall(plan, lo, hi, og, np.inf, float(np.hypot(*(q[1] - q[0])))):
+    b = _boxes(g, (at, parts))
+    if is_wall(plan, lo, hi, og, np.inf, float(np.hypot(*(q[1] - q[0]))),
+               float((b[:, 3:5] - b[:, :2]).max())):
         return [q], lo, hi, _crest(t, [q])
-    if not bends or not is_wall(plan, lo, hi, og, np.inf):
+    if not bends or not may_be_wall(plan, lo, hi, og, np.inf):
         return None
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     up = t[np.abs(n[:, 2]) <= _undersides._LEVEL * np.linalg.norm(n, axis=1)]
     ends, rows = farthest_ends(up[:, :, 0], up[:, :, 1])
     segs = list(zip(map(shapely.LineString, ends), rows, strict=True))
-    got = [_band_polygon([segs[k][0] for k in run]) for run in _straight_runs(segs, *bends)]
-    if any(wide > bends[1] for _p, wide in got):                        # (rows, side by side)
-        return None
-    got = [p for p, wide in got if wide > 0.0]                                 # (no end face)
+    got = []
+    for run in _straight_runs(segs, *bends):
+        p, wide = _band_polygon([segs[k][0] for k in run])
+        if wide > bends[1]:                                             # (rows, side by side)
+            return None
+        got += [p] * (wide > 0.0)                                              # (no end face)
     meet = np.array([[p.distance(q) <= _TOUCH_M for q in got] for p in got], int).reshape(
         len(got), len(got)).sum(axis=0) - 1
     # (one run from end to end: walls that close, or branch, are a building's)
     if not got or meet.sum() != 2 * len(got) - 2 or (meet > 2).any():
+        return None
+    # (last: the plan takes the longest.  MEASURED HECA: 4 of the 5 min its models took here
+    # to join the plan of one of two million triangles, that is no wall for its pieces)
+    if not is_wall(plan, lo, hi, og, np.inf):
         return None
     quads = [shapely.get_coordinates(p)[:4] for p in got]
     return quads, lo, hi, _crest(t, quads)
@@ -1615,9 +1626,11 @@ def _several(pack: _Pack, ids: _t.Sequence[int], thick: float, dem, law
     complex of each, and the tracks between them (:func:`_tracks`). A fence or a free wall (no
     thicker than ``thick``) goes with the one it touches and joins no two (2026-12-24c; MEASURED
     HECA 30.124402,31.405597: along its fences too, a city 2.5 km across, on ground from 71 to
-    103 m, was one, its houses up to 19 m up)."""
+    103 m, was one, its houses up to 19 m up).  A sheet of loose items (:attr:`_Pack.loose`)
+    is as many as they are, and ties none."""
     of = [k for k, p in enumerate(pack.parts) if len(p) and not pack.loose[k]
           and pack.high[k] >= _LOOSE_H_M and pack.size[k] >= _undersides.SMALL_M]
+    loose = [k for k in ids if pack.loose[k]]
     plans = dict(zip(of, _plans(pack, of), strict=True))
     tracks = _tracks(pack, plans, law, dem=dem)
     plans = [q[shapely.area(q) > _TOUCH_M] if tracks[k] else q for k, p in plans.items() for q in [
@@ -1630,17 +1643,23 @@ def _several(pack: _Pack, ids: _t.Sequence[int], thick: float, dem, law
     one = _led(one, bits)
     alone = one < 0
     one[alone] = one.max(initial=-1) + 1 + _complexes(bits[alone], _TOUCH_M)
-    return {k: (bits[own == k], one[own == k], tracks[k]) for k in ids
-            if len(np.unique(one[own == k])) > 1}
+    sheets = {k: (q, _complexes(q, _TOUCH_M), []) for k, p in zip(
+        loose, _plans(pack, loose), strict=True) for q in [shapely.get_parts(p)] if len(q) > 1}
+    return {k: v for k, v in sheets.items() if v[1].max()} | {
+        k: (bits[own == k], one[own == k], tracks[k]) for k in ids
+        if len(np.unique(one[own == k])) > 1}
 
 
 def _parted(bits: np.ndarray, one: np.ndarray, pads: _t.Sequence[Shape], first: int, home: int
-            ) -> _t.Callable[[_t.Any], np.ndarray]:
-    """Per plan its structure, of a model of several complexes (:func:`_several`): each
+            ) -> tuple[np.ndarray, np.ndarray, shapely.STRtree]:
+    """``(structure, whether it has a pad, tree)`` of the plans ``bits`` and then of the
+    ``pads``, of a model of several complexes (:func:`_several`): each
     with a pad (``pads``) is one, numbered from ``first`` on, that with the most of them its
     ``home``; one that has none rides the nearest.  What touches a pad is one
     with it (MEASURED LOWS 47.794931,12.998469: the front of the terminal, walls whose roof
     is another file's, has no plan, and its ends went with three complexes, 1 m off)."""
+    if not pads:
+        return np.full(len(bits), home), np.zeros(len(bits), bool), shapely.STRtree(bits)
     n, polys = len(bits), np.array([s.polygon for s in pads], object)
     one, bits = np.r_[one, one[shapely.STRtree(bits).nearest(polys)]], np.r_[bits, polys]
     tie = list(range(one.max() + 1))
@@ -1655,8 +1674,81 @@ def _parted(bits: np.ndarray, one: np.ndarray, pads: _t.Sequence[Shape], first: 
     for c in np.unique(one[~held]).tolist():
         at = whose[near.nearest(shapely.union_all(bits[one == c]))]
         number[c] = number.get(int(at), home)
-    of, tree = np.array([number.get(c, home) for c in one.tolist()]), shapely.STRtree(bits)
-    return lambda q: of[tree.nearest(q)]
+    return (np.array([number.get(c, home) for c in one.tolist()]), held, shapely.STRtree(bits))
+
+
+def _in_nets(bits: np.ndarray, one: np.ndarray, pads: _t.Sequence[Shape]) -> np.ndarray:
+    """Which of the ``pads`` of a model of several complexes (:func:`_several`) are in a net of
+    roads and bridges: a complex larger than any aircraft of which its floors carry less than
+    a quarter.  They do not say how high it stands (MEASURED KSEA
+    47.465034,-122.300195: 1,720 m of access roads went 15 m down with four slabs of 23 to
+    127 m2, our ground dug under them)."""
+    plans, tree = np.array([s.polygon for s in pads], object), shapely.STRtree(bits)
+    at = one[tree.nearest(plans)]
+    i, j = tree.query(plans, predicate="intersects")
+    most = np.argsort(shapely.area(shapely.intersection(plans[i], bits[j])), kind="stable")
+    at[i[most]] = one[j[most]]          # (each with what it lies under the most of)
+    floor = np.bincount(at, shapely.area(plans), one.max() + 1)
+    net = 4.0 * floor < np.bincount(one, shapely.area(bits))
+    for c in np.unique(at[net[at]]).tolist():
+        net[c] = rectangle_axes(shapely.union_all(bits[one == c]))[1] > _CRAFT_M
+    return net[at]
+
+
+class _Item(_t.NamedTuple):
+    """One thing of a model that has no floor (:func:`_lone`): its plan, the height it meets
+    the ground at (no number: as drawn), whether it follows the ground along, and whether it
+    is low and stands on it."""
+
+    plan: _t.Any
+    at: float
+    along: bool
+    low: bool
+
+
+def _lone(pack: _Pack, k: int, bits: np.ndarray, one: np.ndarray, zero: float, thick: float
+          ) -> tuple[np.ndarray, list[_Item]]:
+    """What of the model ``k`` stands on no floor, of its plans ``bits``, each of the complex
+    ``one`` (-1: of a building): per plan its number, and each (:attr:`Bend.lone`; owner
+    2026-12-31: it sits on the graded pavement or terrain).  Its lowest point is on the
+    ground; what hangs over the model's own zero, or is drawn far into the ground, keeps
+    that zero there.  A fence and a row of cars follow the ground along.  What is larger
+    than any aircraft, :data:`_CRAFT_M`, and neither is a net of roads and bridges: as
+    drawn."""
+    out, items = np.full(len(bits), -1), []
+    box, parts, a = pack.boxes[k], pack.parts[k], pack.at[k]
+    v = pack.tri[pack.cut[parts]][:, 0]
+    of = shapely.STRtree(bits).nearest(shapely.points(
+        a[0] + v @ (a[2], 0.0, a[3]), a[1] + v @ (a[4], 0.0, a[5])))
+    foot, top = np.full(len(bits), np.inf), np.full(len(bits), -np.inf)
+    np.minimum.at(foot, of, box[:, 2])
+    np.maximum.at(top, of, box[:, 5])
+    mine = np.flatnonzero(one >= 0)
+    # (a car's mirror is no thing by itself)
+    for q in (mine[r] for r in runs_of(_complexes(bits[mine], _STANDS_M))) if len(mine) else ():
+        plan, z = shapely.union_all(bits[q]), foot[q].min()
+        _axis, long, short = rectangle_axes(plan)
+        # (ten times as long as wide, round its corners too: no bus)
+        fence = 40.0 * plan.area <= plan.length * min(plan.length, 20.0 * thick)
+        low = top[q].max() - z < _LOOSE_H_M
+        stands = abs(z + pack.over[k]) <= _STANDS_M
+        net = long > _CRAFT_M and not fence and not low
+        out[q] = len(items)
+        items.append(_Item(plan, float("nan") if net else round(float(
+            zero + (z if stands else -pack.over[k])), 3), bool(long > _undersides.SMALL_M and (
+                fence or low or long > 10.0 * short)), low and stands))
+    return out, items
+
+
+def _indoors(items: _t.Sequence[_Item], pads: shapely.STRtree) -> np.ndarray:
+    """Which of ``items`` are in or on a building, most of the plan on its ``pads``, and no
+    car: the glass of a tower and the rooms of a hall that are a model of their own (MEASURED
+    KMSO 46.9142,-114.0922), no part of which the ground sets down alone."""
+    plans = np.array([q.plan for q in items], object)
+    on = np.zeros(len(items))
+    i, j = pads.query(plans, predicate="intersects")
+    np.add.at(on, i, shapely.area(shapely.intersection(plans[i], pads.geometries[j])))
+    return (2.0 * on >= shapely.area(plans)) & ~np.array([q.low for q in items], bool)
 
 
 def _joined(ground: Ground, law) -> tuple[tuple[int, int], ...]:
@@ -1740,22 +1832,25 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
             continue
         a = pack.at[k]
         if said is None:
+            floors, feet = [], np.zeros((0, 3))
             t = _placed({"tri": pack.tri, "cut": pack.cut}, np.array(
                 [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]), pack.parts[k], 0.0)[:, :, [0, 2, 1]]
-            if np.ptp(t[:, :, 1]) < _LOOSE_H_M:
-                continue
+            low = np.ptp(t[:, :, 1]) < _LOOSE_H_M
 
             def to(q: np.ndarray, a=a) -> np.ndarray:
                 return np.c_[a[0] + q[:, 0] * a[2] + q[:, 1] * a[3],
                              a[1] + q[:, 0] * a[4] + q[:, 1] * a[5]]
-            floors, feet = _undersides.floors_of(t, lambda q, k=k, to=to: np.asarray(
-                dem.z_many(*to(q).T), float) - zero[k], float(pad.low_level_min_step_m), float(
-                    law.tables.common.roles["parking_lot"].longitudinal), thick,
-                stands=-float(pack.over[k]))
-            if sum(q.area for q, _h in floors) < _undersides.LEAST_M2 or min(
+            if not low:
+                floors, feet = _undersides.floors_of(t, lambda q, k=k, to=to: np.asarray(
+                    dem.z_many(*to(q).T), float) - zero[k], float(pad.low_level_min_step_m), float(
+                        law.tables.common.roles["parking_lot"].longitudinal), thick,
+                    stands=-float(pack.over[k]))
+            if not floors or sum(q.area for q, _h in floors) < _undersides.LEAST_M2 or min(
                     np.min(h if np.ndim(h) == 0 else h[..., 2]) for _q, h in floors
                     ) > _undersides.ON_LEVEL_M:
-                continue
+                if k not in several:
+                    continue
+                floors, feet = [], np.zeros((0, 3))
             floors = [(shapely.transform(q, to), h if not np.ndim(h) else np.dstack(
                 [to(h[..., :2].reshape(-1, 2)).reshape(-1, 3, 2), h[..., 2]])) for q, h in floors]
             low = _undersides.drawn_low(floors, float(pad.low_level_min_step_m))
@@ -1765,7 +1860,6 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                       for (q, h), deep in zip(floors, low, strict=True) if deep]
         else:
             mine = said
-        count["by their models" if said is None else "by the file"] += 1
         # (what is under a track is at neither end's height)
         rail = several[k][2] if said is None and k in several else []
         over = shapely.union_all([q for q, _ends in rail])
@@ -1775,10 +1869,20 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                  2.0 * q[1].intersection(over).area <= q[1].area]
         first, of = len(shapes), np.full(len(mine), k + 1)
         level = [s for s in mine if s.kind in ("pad", "floor") and s.z]
-        if said is None and level and k in several:
-            part = _parted(*several[k][:2], level, last + 1, k + 1)
-            of = part([s.polygon for s in mine])
-            last = max(last, int(of.max()))
+        lone = items = None
+        if said is None and k in several:
+            bits, one = several[k][:2]
+            if level and (roads := _in_nets(bits, one, level)).any():
+                gone = {id(s) for s, net in zip(level, roads, strict=True) if net}
+                mine, level = ([s for s in q if id(s) not in gone] for q in (mine, level))
+            whose, held, tree = _parted(bits, one, level, last + 1, k + 1)
+
+            def part(q, whose=whose, tree=tree) -> np.ndarray:
+                return whose[tree.nearest(q)]
+            of = part([s.polygon for s in mine]) if mine else of
+            last = max(last, int(whose.max()))
+            lone, items = _lone(pack, k, bits, np.where(held[:len(bits)], -1, one),
+                                 float(zero[k]), thick)
             for q in drawn:
                 if q[0] == k:
                     q[3] = int(part(q[1]))
@@ -1786,9 +1890,13 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
             shapes.append(_dc.replace(s, structure=whose, n=len(shapes), z=tuple(
                 round(float(zero[k] + h), 3) for h in s.z), z2=tuple(
                 round(float(zero[k] + h), 3) for h in s.z2)))
-        if not level:
+        if not level and lone is None:
             continue
+        if level:
+            count["by the file" if said else "by their models"] += 1
         for whose in np.unique(of).tolist():
+            if not level:
+                break
             own = [s for s in shapes[first:] if s.structure == whose
                    and s.kind in ("pad", "floor") and s.z]
             plan = shapely.union_all([s.polygon for s in own])
@@ -1801,7 +1909,7 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                          "contact": (1.0, 0, at, at), "xy": (c.x, c.y), "m2": round(plan.area),
                          "models": 1, "outside": 0, "in_other": 0, "own_shift": False,
                          "clash": 0.0})
-        if of.min() < of.max():
+        if lone is not None and (len({*of.tolist()}) > 1 or items):
             # (no point of one complex is nearest a cell of another: :func:`_several`)
             corner, cells = _cells(shapely.union_all(
                 [*several[k][0], *(q for q, _ends in rail), *(s.polygon for s in level)]), _CELL_M)
@@ -1811,14 +1919,31 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                 on[shapely.dwithin(q, at, _CELL_M) & (on < 0)] = n
             spans = tuple(tuple((*xy, int(part(shapely.Point(xy)))) for xy in held.values())
                           for _q, held in rail)
-            tracks.append(Bend(k + 1, corner, _CELL_M, cells, len(placed), tuple(
-                map(float, a)), parts=part(at), on=on, spans=spans))
-        placed.append(as_placed(k, float(zero[k]), float(pack.foot[k] + pack.over[k])))
+            lone = np.append(lone, np.full(len(level), -1))[tree.nearest(at)]
+            tracks.append((Bend(
+                k + 1, corner, _CELL_M, cells, len(placed) if level else -1, tuple(map(float, a)),
+                parts=part(at), on=on, spans=spans, lone=np.where(on < 0, lone, -1)), k, items))
+        if level:
+            placed.append(as_placed(k, float(zero[k]), float(pack.foot[k] + pack.over[k])))
+    laid = shapely.STRtree([s.polygon for s in shapes if s.kind in ("pad", "floor") and s.z])
+    bends = []
+    for b, k, items in tracks:
+        inside = _indoors(items, laid) if items else np.zeros(0, bool)
+        if b.model < 0:                 # (a model of items alone)
+            size = shapely.area([q.plan for q in items])
+            if 2.0 * size[inside].sum() >= size.sum() or len(items) == 1 and not items[0].along:
+                continue            # (the simulator drops it whole)
+            b, inside = _dc.replace(b, model=len(placed)), inside & False
+            placed.append(as_placed(k, float(zero[k]), float(pack.foot[k] + pack.over[k])))
+        b = _dc.replace(b, lone=np.where(np.append(inside, False)[b.lone], -1, b.lone),
+                        low=tuple((q.at, q.along) for q in items))
+        if (b.lone >= 0).any() or np.ptp(b.parts):
+            bends.append(b)
     ground = _dc.replace(ground, placed=tuple(placed), stood=tuple(stood), pads=tuple(pads),
                          shapes=tuple(shapes), added=frozenset(
                              s.n for s in shapes if s.kind in ("pad", "floor") and s.z),
                          outlines=tuple(outlines), outline_rows=tuple(rows_of),
-                         tracks=tuple(tracks))
+                         tracks=tuple(bends))
     ground = _dc.replace(ground, one=_joined(ground, law))
     levels = [len({min(s.z) for s in shapes if s.n in p["n"]}) for p in pads]
     objects, kept = _on_drawn_floors(_rows_of(ground, placed), pack, placed, zero, drawn)
@@ -1831,8 +1956,10 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
         f"cut for them ({sum(q.area for _k, q, *_h in drawn):.0f} m2), our ground "
         f"{law.tables.structures.basin.floor_clearance_m:g} m under each; what stands on one stays "
         "on it: " + ("; ".join(kept) or "nothing"), "; ".join(
-            f"{placed[b.model].name} is {len(np.unique(b.parts))} complexes that do not touch, "
-            "each on its own ground" for b in tracks), _unread(pack, placed))
+            f"{placed[b.model].name} is {len(np.unique(b.parts[b.lone < 0]))} complexes that do "
+            f"not touch, each on its own ground, and {len(b.low)} thing(s) with no floor, "
+            f"{sum(z != z for z, _along in b.low)} of them as drawn"
+            for b in bends), _unread(pack, placed))
 
 
 def _on_drawn_floors(objects: dict, pack: _Pack, placed: _t.Sequence[Placed], zero: np.ndarray,
@@ -1902,6 +2029,7 @@ def reads(ground: Ground, root: str, texts: _t.Mapping[str, str], frame, osm_way
             "paved": value_digest(tuple(paved))}
 
 
+@_undersides.read_once()
 def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy,
             osm_ways, ways: _t.Sequence, paved: _t.Sequence, law, dem
             ) -> tuple[Ground, tuple[str, ...]]:

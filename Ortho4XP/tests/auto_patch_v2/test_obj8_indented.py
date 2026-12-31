@@ -26,3 +26,16 @@ def test_indented_tris_lines_are_read(tmp_path):
         assert g.vertices.shape[0] == 8, indent
         assert len(g.solid) == 12, (indent, len(g.solid))     # 12 triangles
         assert len(obj8.solid_components(g)) == 1
+
+
+def test_a_stand_in_is_told_by_the_range_over_its_first_triangles(tmp_path):
+    def far(text: bytes) -> bool:
+        (tmp_path / "q.obj").write_bytes(text)
+        return obj8.stand_in(str(tmp_path / "q.obj"))
+    cube = _obj(b"\t")
+    assert not far(cube) and not far(b"I\n800\nOBJ\n")
+    assert far(cube.replace(b"ATTR_LOD 0 ", b"ATTR_LOD 900 "))
+    # an empty range from zero before it, one after the triangles, the word in a comment
+    assert far(cube.replace(b"ATTR_LOD 0 3000", b"ATTR_LOD 0 900\r\nATTR_LOD 900 3000"))
+    assert not far(cube + b"ATTR_LOD 900 3000\r\nTRIS 0 36\r\n")
+    assert not far(cube.replace(b"\tTRIS", b"# TRIS and ATTR_LOD 900 3000\r\n\tTRIS"))

@@ -12,6 +12,8 @@ Nothing here names an airport, a pack or a resource.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import dataclasses as _dc
 import functools
 import math
@@ -41,8 +43,8 @@ from .road_ways import low_roads, off_ground
 from .wall_sides import side_ground
 
 __all__ = ["Area", "among", "drawn_low", "floor_pads", "floors_of", "ground_model", "on_columns",
-           "on_roads", "one_level", "under_tracks", "undersides_of", "ways_off",
-           "with_lead", "with_pads"]
+           "on_roads", "one_level", "read_once", "under_tracks", "undersides_of",
+           "ways_off", "with_lead", "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0
@@ -58,6 +60,10 @@ _LEVEL = 0.35
 #: a floor is flat to this (the least upward part of its normal), and the next floor of
 #: one terraced building is no further up than this (m): over it is a gallery or a canopy
 _FLAT, _TERRACE_M = 0.98, 1.0
+#: what is lower than this is no building, but a broad floor (m)
+_ITEM_H_M = 2.5
+#: no fence is higher (m)
+_FENCE_M = 4.0
 #: what is drawn at one height on less than this is a column's foot, and a level of less
 #: is a landing or a kerb, no level (m2)
 _FLOOR_M2, _LANDING_M2 = 9.0, 40.0
@@ -110,6 +116,39 @@ class Area(_t.NamedTuple):
     rows: tuple = ()
 
 
+#: what :func:`read_once` holds: per question and file its answer (``None``: nothing is kept)
+_KEPT: contextvars.ContextVar = contextvars.ContextVar("models read once", default=None)
+
+
+@contextlib.contextmanager
+def read_once() -> _t.Iterator[None]:
+    """Within it :func:`ground_model` reads a file once in this process, whoever asks: a
+    build with one worker read each model of KPHX up to four times.  (The workers of a
+    pool keep nothing: their pool ends with its question.)"""
+    was = _KEPT.set({})
+    try:
+        yield
+    finally:
+        _KEPT.reset(was)
+
+
+def _once(fn: _t.Callable, path: str) -> _t.Any:
+    if (kept := _KEPT.get()) is None:
+        return fn(path)
+    if (fn, path) not in kept:
+        kept[fn, path] = fn(path)
+    return kept[fn, path]
+
+
+def _at_rest(path: str) -> "ObjGeometry | None":
+    """The model at rest; ``None``: a plant."""
+    if flat_trees(path) is not None:
+        return None
+    g = parse_obj8(path, at_rest=True)
+    # (its corners alone, not the whole table they are three columns of)
+    return _dc.replace(g, vertices=np.ascontiguousarray(g.vertices))
+
+
 def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
     """THE ONE DOOR by which a model of the pack may say anything of the ground: its
     geometry at rest; ``None`` for one that does not parse, a plant (``pack_trees.
@@ -117,9 +156,7 @@ def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
     ``afar``, a stand-in drawn from afar alone.  MEASURED 3S7 45.6982,-123.9296: 868
     rows of bushes had 880 pads of the 883."""
     try:
-        if not afar and stand_in(path) or flat_trees(path) is not None:
-            return None
-        return parse_obj8(path, at_rest=True)
+        return None if not afar and _once(stand_in, path) else _once(_at_rest, path)
     except (OSError, ValueError, IndexError):
         return None
 
@@ -139,6 +176,48 @@ def _is_ground(h: float, stands: float, survey: _t.Callable[[], float], storey: 
     storey of ``h`` and nearer to it than to that height."""
     return abs(h - stands) <= storey or (
         abs((at := survey()) - h) < min(abs(at - stands), storey))
+
+
+def _meets(wall: np.ndarray, plan: np.ndarray, way: float) -> np.ndarray:
+    """Per cell whether the ray the ``way`` (radians) meets a ``wall`` before it leaves the
+    ``plan``."""
+    u, v = math.cos(way), math.sin(way)
+    if turned := abs(u) < abs(v):
+        wall, plan, u, v = wall.T, plan.T, v, u
+    if back := u < 0.0:
+        wall, plan = wall[::-1], plan[::-1]
+    # (every ray crosses the rows by one pattern of steps aside)
+    aside = np.diff(np.round(np.arange(len(plan)) * v / abs(u)).astype(int))
+    got = np.zeros((len(plan), plan.shape[1] + 2), bool)
+    for i in range(len(plan) - 2, -1, -1):
+        o = 1 + aside[i]
+        got[i, 1:-1] = got[i + 1, o:o + plan.shape[1]]
+        got[i, 1:-1] = np.pad(wall[i + 1], 1)[o:o + plan.shape[1]] | got[i, 1:-1]
+        got[i, 1:-1] &= plan[i] | wall[i]
+    got = got[:, 1:-1]
+    got = got[::-1] if back else got
+    return got.T if turned else got
+
+
+def _enclosed(wall: np.ndarray, plan: np.ndarray, turn: float) -> np.ndarray:
+    """THE FLOOR OF A BUILDING DRAWN WITH WALLS ALONE (docs/SEATING-CONTRACT.md: one pad per
+    level): the cells of ``plan`` its walls on the ground stand round, of eight ways along,
+    across and between its main walls (``turn``) most, and one at least of either two
+    opposite ones along and across.  So a hall is whole to its open door, a canopy before
+    the wall is none of it, and what a road passes through is open.  MEASURED HECA: 1,834 of
+    2,777 pads were strips along such walls, broken at each door."""
+    wall = wall.copy()                  # (no ray slips between two cells corner to corner)
+    wall[1:, :-1] |= wall[:-1, :-1] & wall[1:, 1:]
+    wall[1:, 1:] |= wall[:-1, 1:] & wall[1:, :-1]
+    met = np.array([_meets(wall, plan, turn + k * math.pi / 4.0) for k in range(8)])
+    return plan & (met.sum(0) > 4) & (met[0] | met[4]) & (met[2] | met[6])
+
+
+def _main_ways(e: np.ndarray, of: np.ndarray, n: int) -> np.ndarray:
+    """Per piece the way most of its walls' edges ``e``, each of the piece ``of``, run."""
+    d = (e[:, 1] - e[:, 0])[:, [0, 2]] @ (1.0, 1j)
+    d = d ** 4 / np.maximum(np.abs(d), 1e-9) ** 3
+    return np.angle(np.bincount(of, d.real, n) + 1j * np.bincount(of, d.imag, n)) / 4.0
 
 
 def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
@@ -198,6 +277,26 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         np.minimum.at(z, tuple(((q[:, [0, 2]] - corner) / CELL_M).astype(int).T), q[:, 1])
         return z
     floor, foot = lowest(p), lowest(w)
+    #: per cell the highest face that is no wall
+    cover = -lowest(_spread(t[up > _LEVEL] * (1, -1, 1), _UP))
+    # ONLY A BUILDING HAS A FLOOR (owner 2026-12-31: most other objects just sit on the
+    # graded pavement or terrain): of the things a model draws, none where it is narrow, for
+    # one as low as a car, or no wider than a wall; a broad low one may be a hall's floor or a
+    # ramp, drawn alone.  (As high as it is within two cells: a fence down a hill.)
+    roofed = np.isfinite(cover)
+    top = np.maximum(np.where(roofed, cover, -np.inf), -lowest(w * (1, -1, 1)))
+    piece, n_ = ndimage.label(np.isfinite(top) | np.isfinite(floor), np.ones((3, 3)))
+    all_ = np.arange(n_ + 1)
+    tall = ndimage.maximum(ndimage.maximum_filter(top, 5) + ndimage.maximum_filter(
+        -np.fmin(floor, foot), 5), piece, all_)
+    # (walls higher than a fence hold what is between them: a trench, the shell of a hall
+    # whose roof is another file's.  MEASURED KBIL 45.803604,-108.552907)
+    full = ndimage.binary_fill_holes((tall > _FENCE_M)[piece] & (piece > 0)) | (piece > 0)
+    # (as wide as it is there: MEASURED HECA, a fence round an airport with a booth in it)
+    half = np.where(tall < _ITEM_H_M, SMALL_M, wall + 2.5 * CELL_M)[piece] / (2.0 * CELL_M)
+    body = ndimage.distance_transform_edt(full) >= half
+    item = ndimage.distance_transform_edt(~body) > 1.5 * half if body.any() else ~body
+    floor[item] = foot[item] = np.inf
 
     def ground(i: np.ndarray, j: np.ndarray) -> float:
         """The survey over the cells ``i, j``."""
@@ -268,21 +367,19 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     first = np.zeros(_n + 1, int)       # (the last: no floor)
     first[lab.ravel()[::-1]] = np.arange(lab.size)[::-1]
     mine = np.isin(lab, list(drawn))
-    whole = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(mine, 2), iterations=2)
-                                      )[2:-2, 2:-2]
+
+    def closed(q: np.ndarray) -> np.ndarray:
+        return ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(q, 2), iterations=2)
+                                         )[2:-2, 2:-2]
+    whole = closed(mine)
     near = ndimage.distance_transform_edt(~mine, return_distances=False, return_indices=True)
     of_ = np.where(whole, lab[tuple(near)], -1)
-
-    @functools.lru_cache(maxsize=1)
-    def cover() -> np.ndarray:
-        """Per cell the highest face that is no wall."""
-        return -lowest(_spread(t[up > _LEVEL] * (1, -1, 1), _UP))
 
     def seen(k: int) -> bool:
         """Whether over half of the plan of floor ``k`` has nothing of the model over it."""
         plan = whole & (of_ == k)
         return plan.sum() * CELL_M ** 2 >= _LANDING_M2 and 2 * (plan & (
-            cover() <= np.where(lab == k, z, level[k]) + _TERRACE_M)).sum() > plan.sum()
+            cover <= np.where(lab == k, z, level[k]) + _TERRACE_M)).sum() > plan.sum()
 
     @functools.lru_cache(maxsize=None)
     def stood(k: int) -> bool:
@@ -331,18 +428,39 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         level[k] = same[0] if same else level[k]
     area = {q: sum(size_of[k] for k in on if level[k] == q) * CELL_M ** 2 for q in levels}
     levels = [q for q in levels if area[q] >= min(_LANDING_M2, max(area.values()))]
+    flat_on = whole & np.isin(level[of_], levels) & ~np.isin(of_, list(ramp))
     for k in sorted(ramp):              # (each a floor of its own, under no level's name)
         level[k] = _RAMP + k
         levels.append(level[k])
     kept = whole & np.isin(level[of_], levels)
     near = ndimage.distance_transform_edt(~kept, return_distances=False, return_indices=True)
     own = np.where(whole, level[of_[tuple(near)]], np.nan)
+    if flat_on.any():
+        # (the levels are read; now each is as wide as the walls that stand on it enclose)
+        near = ndimage.distance_transform_edt(~flat_on, return_distances=False, return_indices=True)
+        at_level = level[of_[tuple(near)]]
+        stand, inside = foot <= at_level + _TERRACE_M, np.zeros(size, bool)
+        # (nor do the posts and plants under a canopy stand round what is there: MEASURED KBIL
+        # 45.804399,-108.537201, 8 m before the terminal's front)
+        run, _r = ndimage.label(stand, np.ones((3, 3)))
+        stand &= np.array([False, *(2.0 * CELL_M * max(i.stop - i.start, j.stop - j.start)
+                                    > SMALL_M for i, j in ndimage.find_objects(run))])[run]
+        turn = _main_ways(e, piece[tuple(((e.mean(1)[:, [0, 2]] - corner) / CELL_M
+                                          ).astype(int).T)], n_ + 1)
+        for m, at_ in enumerate(ndimage.find_objects(piece), 1):
+            if (flat_on[at_] & (one_ := piece[at_] == m)).any():
+                inside[at_] |= _enclosed(stand[at_] & one_, roofed[at_] & one_, turn[m])
+        more = closed(flat_on | inside) & ~whole & (inside | ~roofed)
+        # (a wall before a building, on from its corner, is no floor of it)
+        built = np.bincount(piece[whole | more], minlength=n_ + 1) * 2 >= np.bincount(piece.ravel())
+        only = (built[piece] & (piece > 0) & flat_on & ~(floor <= foot + _TERRACE_M)
+                & ~ndimage.binary_dilation(inside))
+        whole = (whole | more) & ~only
+        own = np.where(more, at_level, np.where(only, np.nan, own))
+        rim = whole & ~ndimage.binary_erosion(np.pad(whole, 1), iterations=2)[1:-1, 1:-1]
+        feet = rim & np.isfinite(foot)
     named = np.zeros(size, int)
     named[whole] = 1 + np.searchsorted(ranked := np.unique(levels), own[whole])
-    # (its middle is half its width from its edge, a cell more each side as drawn)
-    if not ramp and not (mine & (floor <= foot + _TERRACE_M)).any() and (
-            2.0 * CELL_M * ndimage.distance_transform_edt(kept).max() <= wall + 2.0 * CELL_M):
-        return [], np.zeros((0, 3))
     of_level = {q: w or np.s_[:0, :0] for q, w in zip(
         ranked.tolist(), ndimage.find_objects(named, len(ranked)), strict=True)}
     plans = shapely.coverage_simplify([_cells(own[of_level[q]] == q, corner, of_level[q])
@@ -889,7 +1007,9 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float, apar
     under, are :attr:`Ground.assumed`."""
     n = max((s.n for s in ground.shapes), default=-1)
     # (what stands on floors of its own has its pads: :func:`floors_of`)
-    have = {s.structure for s in ground.shapes if s.n in ground.added}
+    # (and what a model draws of no building stands on ours)
+    have = {s.structure for s in ground.shapes if s.n in ground.added} | {
+        b.structure for b in ground.tracks if b.lone is not None}
     his, shaped = set(ground.moving()), [s for s in ground.ground() if s.z]
     level_of = shaped, shapely.STRtree([s.polygon for s in shaped])
     keep = sorted((k for k, a in enumerate(areas)
@@ -1353,18 +1473,23 @@ def _plan(mask: np.ndarray, corner):
 
 def _cells(mask: np.ndarray, corner, window: tuple = np.s_[0:, 0:]):
     """The cells of ``mask``, the ``window`` of a grid begun at ``corner``, as one plan."""
-    m = np.pad(mask, ((0, 0), (1, 1))).astype(np.int8)
-    d = np.diff(m, axis=1)
-    i, a = np.nonzero(d == 1)
-    _i, b = np.nonzero(d == -1)
-    i, a, b = i + (window[0].start or 0), a + (window[1].start or 0), b + (window[1].start or 0)
+    # (its own rows and columns alone: a level has few cells of the window of them all.
+    # MEASURED HECA: 40 % of the time its undersides took was spent here)
+    at = [slice(k[0], k[-1] + 1) if len(k) else slice(0, 0)
+          for k in (np.flatnonzero(mask.any(axis=q)) for q in (1, 0))]
+    m = np.pad(mask[tuple(at)], ((0, 0), (1, 1)))
+    i, a = np.nonzero(m[:, 1:] & ~m[:, :-1])
+    _i, b = np.nonzero(m[:, :-1] & ~m[:, 1:])
+    row, col = (k.start + (w.start or 0) for k, w in zip(at, window, strict=True))
+    i, a, b = i + row, a + col, b + col
     x, y = corner[0] + CELL_M * i, corner[1]
     return shapely.union_all(shapely.box(x, y + CELL_M * a, x + CELL_M, y + CELL_M * b))
 
 
 def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
     """``ground`` with its pads of ours on a road level named (``Ground.roads``): one of
-    the mapped low roads runs on them and the survey at their edge is a storey up, or
+    the mapped low roads runs on them and the survey along most of their edge is a storey up
+    (MEASURED KCOS 38.798511,-104.700851: at the front alone, a terminal at a hill), or
     they are within ``shell_rim_ground_m`` of such a pad of their structure: one floor
     (KPHX: his walls cut Terminal 4's road level into some thirty pads, a road on ten;
     the road under pier B1 is at the apron's level).  So is what stands a storey
@@ -1373,14 +1498,18 @@ def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     ours = [s for s in ground.ground() if s.n in ground.added]
     tree = shapely.STRtree([ln for ln, _half in low_roads(osm_ways, law)])
-    down = [s for s in ours if len(tree.query(s.polygon, predicate="intersects")) and (
+    down = [s for s in ours if len(tree.query(s.polygon, predicate="intersects")) and np.median(
         dem.z_many(*(xy := shapely.get_coordinates(s.polygon.exterior.segmentize(
-            2.0 * SMALL_M))).T) - s.at(xy)).max() >= storey]
-    return _dc.replace(ground, roads=frozenset([
-        *(s.n for s in ours for q in down if q.structure == s.structure and abs(
-            np.mean(q.z) - np.mean(s.z)) <= level),
-        *(s.n for s in ours for e in ground.bridge_ends if e.structure == s.structure and
-          np.mean(e.z) - np.mean(s.z) >= storey)]))
+            2.0 * SMALL_M))).T) - s.at(xy)) >= storey]
+    # (each mean once: thousands of pads against each other)
+    low, ends = {}, {}
+    for by, some in ((low, down), (ends, ground.bridge_ends)):
+        for q in some:
+            by.setdefault(q.structure, []).append(np.mean(q.z))
+    return _dc.replace(ground, roads=frozenset(
+        s.n for s, z in ((s, np.mean(s.z)) for s in ours)
+        if any(abs(q - z) <= level for q in low.get(s.structure, ()))
+        or any(q - z >= storey for q in ends.get(s.structure, ()))))
 
 
 def _plans_of(paved: _t.Iterable) -> list:
@@ -1500,7 +1629,7 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
     wide = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     pads = shapely.STRtree([s.polygon for s in ours])
     level = np.array([np.mean(s.z) for s in ours])
-    taken = roads = None
+    taken = roads = strip = None
     n, new = max(s.n for s in ground.shapes), []
     for p in ground.placed:
         walls = models.walls(((p.dsf, r, p.z) for r in p.rows), ON_LEVEL_M)
@@ -1509,8 +1638,14 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
         near = pads.query(shapely.box(*walls[:, :4].reshape(-1, 2).min(0),
                                       *walls[:, :4].reshape(-1, 2).max(0)),
                           predicate="dwithin", distance=CELL_M)
-        for z in np.unique(np.round(level[near], 1)):
-            feet = _columns(walls[walls[:, 4] <= z + ON_LEVEL_M], wide)
+        by = np.unique(np.round(level[near], 1))
+        if not len(by):
+            continue
+        # (what touches what once, for the highest level: the others have fewer of them)
+        walls = walls[walls[:, 4] <= by[-1] + ON_LEVEL_M]
+        touch = _touching(walls)
+        for z in by:
+            feet = _columns(walls, touch, walls[:, 4] <= z + ON_LEVEL_M, wide)
             there = np.abs(feet[:, 2] - z) <= ON_LEVEL_M
             if 2 * there.sum() <= len(feet):
                 continue
@@ -1531,10 +1666,11 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
             if 2.0 * plan.intersection(room).area <= plan.area:
                 continue
             best = ours[max(at, key=lambda k: ours[k].polygon.area)]
+            strip = roads.buffer(0.25 * CELL_M) if strip is None else strip
             # (a wall's strip further, short of a road: a column at its edge stands on it, not
             # on the step)
             past = plan.buffer(0.5 * wide, join_style="mitre").difference(shapely.union_all([
-                taken, roads.buffer(0.25 * CELL_M).difference(plan)]))
+                taken, strip.difference(plan)]))
             for q in hole_free_parts(past, LEAST_M2):
                 pts = tuple(map(tuple, shapely.get_coordinates(q.exterior)[:-1].tolist()))
                 n += 1
@@ -1549,15 +1685,32 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
         f"columns are at the level of the pad beside them, in {len(new)} pad(s)")
 
 
-def _columns(walls: np.ndarray, wide: float) -> np.ndarray:
-    """``(east, north, foot)`` of each column among the upright faces ``walls``
-    (``Models.walls``): faces that touch, together no wider than ``wide``."""
-    if not len(walls):
+def _touching(walls: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``(the line of each, (2, n) which lines touch)`` of the upright faces ``walls``
+    (``Models.walls``) in plan: a face is two triangles or more, all on one line."""
+    ends = walls[:, :4].reshape(-1, 2, 2)
+    back = (ends[:, 0, 0] > ends[:, 1, 0]) | (ends[:, 0, 0] == ends[:, 1, 0]) & (
+        ends[:, 0, 1] > ends[:, 1, 1])
+    line, of = np.unique(np.where(back[:, None, None], ends[:, ::-1], ends).reshape(-1, 4),
+                         axis=0, return_inverse=True)
+    lines = shapely.linestrings(line.reshape(-1, 2, 2))
+    return of.ravel(), shapely.STRtree(lines).query(lines, "dwithin", distance=_SAME_M)
+
+
+def _columns(walls: np.ndarray, touch: tuple, on: np.ndarray, wide: float) -> np.ndarray:
+    """``(east, north, foot)`` of each column among those ``on`` of the upright faces
+    ``walls``: faces that ``touch`` (:func:`_touching`), together no wider than ``wide``."""
+    if not on.any():
         return np.zeros((0, 3))
-    lines = shapely.linestrings(walls[:, :4].reshape(-1, 2, 2))
-    i, j = shapely.STRtree(lines).query(lines, predicate="dwithin", distance=_SAME_M)
-    lab = connected_components(sparse.coo_matrix(
-        (np.ones(len(i)), (i, j)), (len(lines),) * 2), directed=False)[1]
+    (of, pairs), walls = touch, walls[on]
+    here = np.zeros(int(of.max()) + 1, bool)
+    here[of[on]] = True
+    i, j = pairs[:, here[pairs].all(0)]
+    one = connected_components(sparse.coo_matrix(
+        (np.ones(len(i)), (i, j)), (len(here),) * 2), directed=False)[1][of[on]]
+    # (numbered in the order of the faces)
+    _one, first, lab = np.unique(one, return_index=True, return_inverse=True)
+    lab = np.argsort(np.argsort(first))[lab.ravel()]
     ends, foot = walls[:, :4].reshape(-1, 2, 2), np.full(lab.max() + 1, np.inf)
     lo, hi = np.full((len(foot), 2), np.inf), np.full((len(foot), 2), -np.inf)
     np.minimum.at(lo, lab, ends.min(1))
@@ -1610,13 +1763,14 @@ def _floors(ground: Ground, dem, law) -> list[tuple[float, dict[int, Shape]]]:
         on = [flat[k] for k in np.flatnonzero(group == g)]
         level = float(np.average([np.mean(s.z) for s in on], weights=[s.polygon.area for s in on]))
         plan = canonical_union([s.polygon for s in on])
+        if plan.buffer(-0.5 * wide).is_empty:
+            continue
         x0, y0, x1, y1 = plan.buffer(far).bounds
         near = np.stack([q.ravel() for q in np.meshgrid(
             np.arange(x0, x1, wide), np.arange(y0, y1, wide))])
         shapely.prepare(plan)
         near = near[:, shapely.dwithin(plan, shapely.points(*near), far)]
-        if not plan.buffer(-0.5 * wide).is_empty and np.nanmax(
-                dem.z_many(*near)) - level >= storey_m(law):
+        if np.nanmax(dem.z_many(*near)) - level >= storey_m(law):
             out.append((level, {s.n: s for s in on}))
     return sorted(out, key=lambda q: -sum(s.polygon.area for s in q[1].values()))
 

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import shapely
+from auto_patch_v2.airport import underside_grid as UG
 from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
 from auto_patch_v2.airport.underside_grid import (
     among,
@@ -1056,3 +1057,17 @@ def test_a_wall_s_own_foot_is_no_floor(wide, floors):
     t = np.array([q for a, b, c, d in quads for q in ((a, b, c), (a, c, d))])
     got, _feet = floors_of(t, lambda q: np.full(len(q), -6.0), 3.0, 0.05, 2.0)
     assert len(got) == floors
+
+
+def test_a_model_is_read_once_while_its_ground_is_derived(tmp_path, monkeypatch):
+    model(tmp_path / "hall.obj", *HALL)
+    model(tmp_path / "far.obj", *HALL, lod=500)
+    hall, far = str(tmp_path / "hall.obj"), str(tmp_path / "far.obj")
+    read = []
+    parse = UG.parse_obj8
+    monkeypatch.setattr(UG, "parse_obj8", lambda p, **k: read.append(p) or parse(p, **k))
+    with UG.read_once():
+        a, b = UG.ground_model(hall), UG.ground_model(hall, afar=True)
+        assert a is b and UG.ground_model(far) is None
+        assert UG.ground_model(far, afar=True) is not None and read == [hall, far]
+    assert np.array_equal(UG.ground_model(hall).vertices, a.vertices) and len(read) == 3

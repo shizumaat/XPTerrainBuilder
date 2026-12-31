@@ -37,7 +37,10 @@ The contract a caller relies on:
   shared with every airport and pool of every tile building at once.  A
   pool takes what is free when it starts, never waiting (``machine`` bound);
   with fewer than two free it does not start and the stage runs serially in
-  the build's own process, which already holds a slot.  Its tasks are
+  the build's own process, which already holds a slot — and asks again, as a
+  pool its budget left at one worker does, every :data:`ASK_S` of that work
+  (:meth:`WorkPool.map`) and at its next map: what remains goes to the workers
+  the budget and the slots then admit.  Its tasks are
   submitted only as its slots allow, and the slots its workers leave idle
   go back — to a waiting step first (``pool_slots``, issue #2267).  A
   pinned budget (:func:`configure`) is verbatim.
@@ -129,10 +132,12 @@ __all__ = ["WorkPool", "Pending", "SharedArrays", "attach", "budget", "budget_bo
            "physical_ram_gb", "PARENT_RESERVE_GB", "WORKER_ALLOWANCE_GB", "configure",
            "set_share", "share", "share_object", "shared_object", "spec_key", "detach",
            "attached", "exit_with_parent", "exited",
-           "TICK_S", "TEARDOWN_S", "SIGNAL_S", "STALL_S", "REAP_S"]
+           "TICK_S", "ASK_S", "TEARDOWN_S", "SIGNAL_S", "STALL_S", "REAP_S"]
 
 #: seconds between wake-ups of a result wait (the heartbeat's grain)
 TICK_S = 1.0
+#: seconds before a pool left at one worker asks for more again (:meth:`WorkPool._ask`)
+ASK_S = 5.0
 #: seconds :func:`exited` gives the system to make a child whose sentinel
 #: has closed waitable (the reap), the grain of that wait, and the seconds
 #: another thread gets to record a status its own ``waitpid`` took
@@ -468,7 +473,8 @@ class WorkPool:
     """A lazily started spawn pool with a per-worker state (module doc).
 
     ``workers`` defaults to :func:`budget`; the processes start on the
-    first :meth:`try_map` that has work, so a stage that revives its
+    first :meth:`try_map` that has work (``most``: as many as the caller has
+    work for, of that budget), so a stage that revives its
     product from a cache pays nothing for having opened one.  Use as a
     context manager; :meth:`close` is bounded and idempotent.
 
@@ -481,10 +487,15 @@ class WorkPool:
                  setup_args: tuple = (), *, workers: int | None = None,
                  out: _t.Callable[[str], None] = print,
                  stall_s: float = STALL_S, bound: str | None = None,
-                 isolate: bool = False) -> None:
+                 isolate: bool = False, most: int | None = None) -> None:
         if not isolate:                   # a script's first pool: its job
             _jobs.admit_library()
-        allowed, why = budget_bound()
+        self._isolate, self._most = bool(isolate), most
+        #: it runs what the budget allows, so it may ask for that again
+        self._derived = workers is None
+        self._refused = False              # the machine's slots had no two free
+        self._asked = time.monotonic()
+        allowed, why = self._allowed()
         self.workers = allowed if workers is None else max(1, int(workers))
         #: the bound that decided ``workers`` (:func:`budget_bound`'s, or
         #: the caller's own — ``tasks`` when it asked for fewer than the
@@ -492,9 +503,9 @@ class WorkPool:
         self.bound = bound or (why if workers is None or self.workers >= allowed else "tasks")
         if sys.platform == "win32":       # the executor's own ceiling there
             self.workers = min(self.workers, WINDOWS_MAX_WORKERS)
+        self._wanted = self.workers, self.bound
         self._setup, self._args = setup, tuple(setup_args)
         self._out, self._stall = out, float(stall_s)
-        self._isolate = bool(isolate)
         self._ex: _cf.ProcessPoolExecutor | None = None
         self._held = None                 # the machine slots its workers hold
         self._feeder: _ps.Feeder | None = None
@@ -526,9 +537,37 @@ class WorkPool:
         except Exception:
             pass
 
+    def _allowed(self) -> tuple[int, str]:
+        """:func:`budget_bound`, no more than the caller has work for."""
+        allowed, why = budget_bound()
+        if self._most is None or self._most >= allowed:
+            return allowed, why
+        return max(1, int(self._most)), "tasks"
+
+    def _ask(self) -> bool:
+        """May a pool left at ONE worker start now?  The budget is read again
+        where it decided (the airports beside this one are done, memory is
+        free), and the slots where they were full (:meth:`_take_slots`, which
+        may refuse again); at most every :data:`ASK_S`."""
+        if self.parallel or self._dead or time.monotonic() - self._asked < ASK_S:
+            return self.parallel
+        self._asked = time.monotonic()
+        if self._derived and (self._refused or self.bound in ("share", "memory")):
+            workers, bound = self._allowed()
+            if sys.platform == "win32":
+                workers = min(workers, WINDOWS_MAX_WORKERS)
+        elif self._refused:
+            workers, bound = self._wanted
+        else:
+            return False
+        if workers < 2:
+            return False
+        self.workers, self.bound, self.reason = workers, bound, ""
+        return True
+
     def _take_slots(self) -> bool:
         """One machine slot per worker (module doc), or ``False`` — the
-        pool is then a budget-1 pool and the stage runs serially.  A pinned
+        pool is then a budget-1 pool until it asks again (:meth:`_ask`).  A pinned
         budget (:func:`configure`: a test, a tool arm) is honoured verbatim."""
         if self._isolate or _explicit[0] is not None:
             return True
@@ -537,7 +576,9 @@ class WorkPool:
         if held.count < 2:
             held.release()
             self.workers, self.bound, self.reason = 1, "machine", "budget 1"
+            self._refused, self._asked = True, time.monotonic()
             return False
+        self._refused = False
         if held.count < self.workers:
             self.workers, self.bound = held.count, "machine"
         self._held = _ps.SlotBook(held, self.workers, label)
@@ -647,7 +688,7 @@ class WorkPool:
     # ── the map ──────────────────────────────────────────────────────────
     def try_map(self, fn: _t.Callable, tasks: _t.Sequence, *,
                 weights: _t.Sequence[float] | None = None, chunk: int = 1,
-                what: str = "", unit: str = "") -> list | None:
+                what: str = "", unit: str = "", start: int = 0) -> list | None:
         """``[fn(state, t) for t in tasks]`` computed by the workers, in
         INPUT order — or ``None`` when no pool answers (module doc), and
         the caller runs its serial code.
@@ -655,25 +696,27 @@ class WorkPool:
         ``weights`` (one per task) submits the heaviest first so a long
         task does not start last; it never changes the result order.
         ``chunk`` groups that many consecutive tasks into one submission
-        (thousands of tiny tasks)."""
+        (thousands of tiny tasks).  The tasks before ``start`` are done: they
+        are counted, never run, and ``None`` in the answer."""
         tasks = list(tasks)
         if not tasks:
             return []
-        pending = self.begin(fn, tasks, weights=weights, chunk=chunk, what=what, unit=unit)
+        pending = self.begin(fn, tasks, weights=weights, chunk=chunk, what=what, unit=unit,
+                             start=start)
         return None if pending is None else pending.collect()
 
     def begin(self, fn: _t.Callable, tasks: _t.Sequence, *,
               weights: _t.Sequence[float] | None = None, chunk: int = 1,
-              what: str = "", unit: str = "") -> "Pending | None":
+              what: str = "", unit: str = "", start: int = 0) -> "Pending | None":
         """:meth:`try_map` in two halves, for a caller with work of its OWN
         to do beside the workers: the tasks are submitted here and
         :meth:`Pending.collect` waits for them (the same bounded wait, the
         same ``None``).  ``None`` here when no pool answers."""
         tasks = list(tasks)
-        if not self.parallel or not self._start():
+        if not self._ask() or not self._start():
             return None
         chunk = max(1, int(chunk))
-        spans = [(i, min(i + chunk, len(tasks))) for i in range(0, len(tasks), chunk)]
+        spans = [(i, min(i + chunk, len(tasks))) for i in range(start, len(tasks), chunk)]
         order = list(range(len(spans)))
         if weights is not None:
             w = [float(sum(weights[a:b])) for a, b in spans]
@@ -691,7 +734,7 @@ class WorkPool:
         except BaseException:
             self.close()                           # never leave workers behind
             raise
-        return Pending(self, job, len(tasks), what, unit)
+        return Pending(self, job, len(tasks), what, unit, start)
 
     def _collect(self, p: "Pending") -> list | None:
         t0 = time.perf_counter()
@@ -701,7 +744,7 @@ class WorkPool:
         tick = (lambda *_a: None) if self._isolate else _pulse.tick
         try:
             live: set = set()
-            done_n, last = 0, time.monotonic()
+            done_n, last = p.start, time.monotonic()
             looked = woke = last
             job.collecting = True                  # this process's slot is free
             while True:
@@ -745,7 +788,7 @@ class WorkPool:
                 _pulse.tick(*prev) if prev else _pulse.clear()
             self.wall_s += time.perf_counter() - t0
         self._pump()                               # idle slots go back now
-        self.tasks_done += p.n
+        self.tasks_done += p.n - p.start
         return out
 
     def _unseen(self, job: "_ps.Job", live: set) -> int:
@@ -800,12 +843,19 @@ class WorkPool:
 
     def map(self, fn: _t.Callable, tasks: _t.Sequence, local: _t.Any, **kw) -> list:
         """:meth:`try_map`, with the serial answer computed HERE over
-        ``local`` (this process's own state) when no pool answers."""
-        got = self.try_map(fn, tasks, **kw)
-        if got is not None:
-            return got
-        return [fn(local, t) for t in _pulse.each(list(tasks), kw.get("what") or "pool",
-                                                 kw.get("unit", ""))]
+        ``local`` (this process's own state) while no pool answers: a pool
+        left at one worker asks again as the work goes on (:meth:`_ask`) and
+        hands over what remains."""
+        tasks, out = list(tasks), []
+        while (got := self.try_map(fn, tasks, start=len(out), **kw)) is None:
+            for t in _pulse.each(tasks, kw.get("what") or "pool", kw.get("unit", ""),
+                                 start=len(out)):
+                out.append(fn(local, t))
+                if len(out) < len(tasks) and self._ask():
+                    break
+            else:
+                return out
+        return out + got[len(out):]
 
 
 #: files a worker has to have before it is worth starting (:func:`map_files`)
@@ -815,10 +865,11 @@ FILES_PER_WORKER = 24
 def map_files(fn: _t.Callable, paths: _t.Sequence[str], *, what: str) -> list:
     """``[fn(None, path) for path in paths]`` on a pool of its own, the largest
     files first; a few files are read here."""
-    with WorkPool(workers=min(budget(), len(paths) // FILES_PER_WORKER)) as pool:
+    most = len(paths) // FILES_PER_WORKER
+    with WorkPool(most=most) as pool:
         return pool.map(fn, paths, None, what=what, unit="files", weights=[
             os.path.getsize(p) if os.path.exists(p) else 0 for p in paths],
-            chunk=max(1, len(paths) // (16 * pool.workers)))
+            chunk=max(1, len(paths) // (16 * max(1, min(most, os.cpu_count() or 1)))))
 
 
 class Pending:
@@ -827,8 +878,9 @@ class Pending:
     answers in INPUT order, or ``None`` when the pool stopped answering —
     once; a second call returns what the first did."""
 
-    def __init__(self, pool: WorkPool, job: "_ps.Job", n: int, what: str, unit: str) -> None:
-        self.pool, self.job, self.n = pool, job, n
+    def __init__(self, pool: WorkPool, job: "_ps.Job", n: int, what: str, unit: str,
+                 start: int = 0) -> None:
+        self.pool, self.job, self.n, self.start = pool, job, n, start
         self.what, self.unit = what, unit
         self._got: list | None = None
         self._done = False

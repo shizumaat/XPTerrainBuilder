@@ -194,3 +194,68 @@ def test_a_pool_yielding_to_a_waiter_answers_what_serial_does(session, derived_b
         assert wp.workers == 4 and wp._held.yielded >= 2    # down to the floor
         assert wp._held.count == 0                          # and none kept after
     assert SLOTS.try_take(4).count == 4
+
+
+def _who(state, x):
+    """The square and the process that took it; the fifth taken here lets go of
+    what ``state`` holds of the machine."""
+    if state is not None:
+        state["n"] += 1
+        if state["n"] == 5:
+            state["held"].release()
+    return x * x, os.getpid()
+
+
+@pytest.mark.parametrize("workers", [4, None])
+def test_a_refused_pool_asks_again_and_hands_over_what_remains(session, derived_budget,
+                                                               monkeypatch, workers):
+    """2026-12-31: KPHX and KDFW were read by one worker to the end, the machine's
+    slots being full at the moment their pool was opened."""
+    if os.name == "posix":
+        from multiprocessing import resource_tracker
+        resource_tracker.ensure_running()
+    session(4)
+    monkeypatch.setattr(POOL, "ASK_S", 0.0)
+    monkeypatch.setattr(POOL, "budget_bound", lambda facts=None: (4, "cores"))
+    tasks = list(range(60))
+    with POOL.WorkPool(workers=workers) as wp:
+        first = {"n": 0, "held": SLOTS.try_take(3)}     # one slot free: no pool
+        got = wp.map(_who, tasks, first, chunk=3, what="sq")
+        assert [q for q, _pid in got] == [t * t for t in tasks]
+        assert [pid == os.getpid() for _q, pid in got] == [t < 5 for t in tasks]
+        assert wp.workers == 4 and wp.report()["tasks"] == 55 and not wp.fell_back
+    assert SLOTS.try_take(4).count == 4
+
+
+def test_a_refused_pool_never_takes_what_the_machine_does_not_give(session, derived_budget,
+                                                                   monkeypatch):
+    session(4)
+    monkeypatch.setattr(POOL, "ASK_S", 0.0)
+    held = SLOTS.try_take(3)
+    asked = []
+    take = SLOTS.try_take
+    monkeypatch.setattr(SLOTS, "try_take", lambda *a, **k: asked.append(a) or take(*a, **k))
+    with POOL.WorkPool(workers=4) as wp:
+        got = wp.map(_who, range(9), {"n": 9, "held": held}, what="sq")
+        assert {pid for _q, pid in got} == {os.getpid()} and len(asked) == 9
+        assert wp.report()["reason"] == "budget 1" and wp.report()["bound"] == "machine"
+        assert take(4).count == 1                       # none is kept by a refused one
+    held.release()
+
+
+def test_a_pool_of_a_budget_of_one_reads_the_budget_again(session, derived_budget, monkeypatch):
+    """The airports beside this one are done: the share they held is this one's."""
+    session(4)
+    monkeypatch.setattr(POOL, "ASK_S", 0.0)
+    now = [(1, "share")]
+    monkeypatch.setattr(POOL, "budget_bound", lambda facts=None: now[0])
+    with POOL.WorkPool(most=3) as wp:
+        assert wp.workers == 1 and not wp._ask()
+        now[0] = 9, "share"
+        assert wp._ask() and (wp.workers, wp.bound) == (3, "tasks")
+    with POOL.WorkPool(workers=1) as wp:                # what the caller pins stays
+        assert not wp._ask()
+    now[0] = 1, "pinned"
+    with POOL.WorkPool() as wp:
+        now[0] = 9, "share"
+        assert not wp._ask()

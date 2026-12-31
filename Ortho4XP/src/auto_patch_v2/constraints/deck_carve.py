@@ -282,34 +282,42 @@ def _tunnel_regions(pm, gen: _t.AbstractSet[str]):
     return tuple(prep(unary_union(parts[k])) if parts[k] else None for k in (True, False))
 
 
-def _behind_walls(pm, decks, banks) -> set[int]:
+def _behind_walls(pm, decks, banks) -> dict[int, tuple]:
     """Of ``banks`` -- per vertex on a cut's bank ``(vertex, path, frame, its
     station, the edge of the floor)`` -- those a WALL stands before: the
     author's or a model's (``constraints/wall_zone.retaining_lines``) between the
     floor and the vertex.  Under a deck with structure below, the ground stands
     at each side's own level up to its walls (owner 2026-12-23T20:53Z: "if the
     bridge has a wall or structure below it, we have to see and grade to that");
-    a deck alone keeps its bank."""
+    a deck alone keeps its bank.  Per vertex the point whose ground is its own, behind
+    the wall, and the height the ground there may have: at his wall that wall's top."""
     from shapely import STRtree
-    from shapely.geometry import LineString
+    from shapely.geometry import LineString, Point
 
     from ..geom.exact import dist as _dist
+    from ..model.planar import stood
     from .wall_zone import retaining_lines
     stated = {d.object_id for d in decks if d.stated}
     his = getattr(pm, "authored_ground", None)
-    walls = [w.line for w in (his.of("wall") if his is not None else ())] + [
+    drawn = list(his.of("wall")) if his is not None else []
+    walls = [w.line for w in drawn] + [
         w.poly for w in retaining_lines((getattr(pm, "road_terrace", None) or {}).get("wall", {}))]
     if not stated or not walls:
-        return set()
-    tree, out = STRtree(walls), set()
+        return {}
+    tree, out = STRtree(walls), {}
     for v, p, frame, s, edge in banks:
         if any(oid in stated for _a, _b, oid in p.stretches):
             (x, y), (ux, uy) = frame.at(s)
             a, b = (x - uy * edge, y + ux * edge), pm.vertices[v].xy
             on = 1.0 + _SNAP_M / max(_dist(a, b), _SNAP_M)      # one on the wall too
             seg = LineString([a, (a[0] + on * (b[0] - a[0]), a[1] + on * (b[1] - a[1]))])
-            if len(tree.query(seg, predicate="intersects")):
-                out.add(v)
+            met = tree.query(seg, predicate="intersects").tolist()
+            on_it = [k for k in met if walls[k].distance(Point(b)) < _SNAP_M]
+            tops = [stood(pm, float(np.interp(w.line.project(Point(b)), [
+                w.line.project(Point(q)) for q in w.pts], w.z)), w.structure)
+                for w in (drawn[k] for k in on_it if k < len(drawn)) if w.z]
+            if met:
+                out[v] = (seg.coords[1] if on_it else b), min(tops, default=math.inf)
     return out
 
 
@@ -598,6 +606,17 @@ def _covered(pm, ground, ways: np.ndarray, z: np.ndarray, law) -> np.ndarray:
     return np.isin(np.arange(len(ways)), i[over > storey_m(law)])
 
 
+def _stated(pm, below: _Below, pts) -> np.ndarray:
+    """The level of the pack's ground, else of the pad of ours, that lies at each of
+    ``pts`` (nan: none, or the slab of a bridge)."""
+    import dataclasses
+
+    from ..model.planar import stood
+    plan = dataclasses.replace(pm.authored_ground, added=frozenset())
+    z = np.array([math.nan if h is None else stood(pm, *h) for h in plan.standing(pts)])
+    return np.where(below.slab(pts, z), math.nan, z)
+
+
 def _road_ground(pm, xy: np.ndarray, u: np.ndarray, t: np.ndarray, survey: np.ndarray,
                  reach: float, below: _Below, law) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """THE GROUND OF THE ROAD at each of ``xy`` (owner 2026-12-23: a road has no
@@ -616,18 +635,13 @@ def _road_ground(pm, xy: np.ndarray, u: np.ndarray, t: np.ndarray, survey: np.nd
     None is the slab of a bridge (:func:`in_slab`).  With it the level carried
     through alone (nan: none), and whether it is or comes from
     the ground under a bridge."""
-    import dataclasses
-
-    from ..model.planar import stood
     ground = getattr(pm, "authored_ground", None)
     carried, run = np.full(len(xy), math.nan), ~np.isnan(below.under(xy))
     if ground is None or not len(xy):
         return survey, carried, run
-    plan = dataclasses.replace(ground, added=frozenset())       # his pads and ours alike
 
     def level(pts) -> np.ndarray:
-        z = np.array([math.nan if h is None else stood(pm, *h) for h in plan.standing(pts)])
-        z = np.where(below.slab(pts, z), math.nan, z)
+        z = _stated(pm, below, pts)
         return np.where(np.isnan(z), below.under(pts), z)
 
     z = level(xy)
@@ -813,6 +827,13 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         pm, xy, along[cuts], np.where(drawn[cuts], math.inf, t[cuts]), lying,
         max(b - a for p_, *_r in profs for a, b, _oid in p_.stretches)
         + 2.0 * bank_past_m(law), below, law)    # a bridge and the banks beside it
+    # (behind a wall the ground is that side's own, never the road's before it.  MEASURED
+    # KDFW 32.909262,-97.040104: 5 m down in the 8 m behind his wall, on to the road's level)
+    own_side = [(k, *walled[vids[i]]) for k, i in enumerate(cuts) if vids[i] in walled]
+    if shipped and own_side:
+        k, pts, most = map(list, zip(*own_side, strict=True))
+        z = _stated(pm, below, np.array(pts))
+        lies[k] = np.where(np.isnan(z), np.minimum(lying[k], most), z)
     t[cuts] = np.where(drawn[cuts], np.fmax(t[cuts], through), t[cuts])
     lid = _between_spans(pm, decks, tops, law, xy)
     down = ~np.isnan(through) & (lying > lies + _UNDER_M)      # the road's ground is cut
@@ -870,13 +891,17 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         if ring_of is not None:
             # UNDER THE DECK THE FLOOR RULE IS ABSOLUTE (owner 2026-11-20T00:30Z):
             # on the floor its deck's floor; off it the abutment's embankment
-            # from the nearer end line down to that floor, never over it; under a
-            # bridge on supports the floor is the ground there (:class:`_Below`)
+            # from the nearer end line down to that floor, never over it, and behind a
+            # wall the ground there, just under the deck; under a bridge on supports the
+            # floor is the ground there (:class:`_Below`)
             _r, top, fl = ring_of
             fl = max(fl, float(under[i]))
             sp, tp = top.st(*vx.xy)
             run = min(sp, 1.0 - sp) * _hyp(top.u)
             ab = top.z_st(0.0 if sp < 0.5 else 1.0, min(1.0, max(0.0, tp))) - bank * run
+            if v in walled and shipped:
+                ab = max(ab, min(g, top.z_st(min(1.0, max(0.0, sp)), min(1.0, max(0.0, tp)))
+                                 - float(law.tables.structures.walled_plate.under_clearance_m)))
             cut = min(cut, fl) if fv else max(fl, ab)
             out[v] = round(cut, 4)
             continue

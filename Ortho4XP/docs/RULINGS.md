@@ -12012,3 +12012,9 @@ RULE. A test app is built only after the finished tiles were looked over from a 
 Asked on PHPA (1.0.651) "When every runway end has the same published height but the lidar shows a clear slope, should we follow the lidar?", with the recommendation to trust the lidar there "for the runway ends as well as the ground. Airports with different heights for each end would stay as they are.", the owner (Noah) answered, verbatim, 2026-12-31T01:11Z (read by the coordinator, passed to the lane): "Yes".
 
 RULE. Where every runway end of an airport is published at one height and its lidar shows a clear slope between them, neither the ground is corrected to those heights nor are the runway's ends pinned at them: both follow the lidar. Ends published at different heights, and one height over level lidar, stay under 2026-11-14l. Test: `tests/test_inset_threshold_correction.py` (`one_height`); the figures: `elevation_access/threshold_correction.py`.
+
+## 2026-12-31a — OWNER: AN AIRPORT'S HEIGHT FILE IS NEVER IGNORED, ONLY ITS UNDEFINED OR DEFAULT PARTS (restates 2026-12-25a; replaces 2026-12-21d where a file outlines no model)
+
+Owner (Noah), verbatim, 2026-12-31T03:11Z (read by the coordinator, passed to the lane): "We definitely don't want to ignore the height map for airports that have one, just the parts that were undefined, or MSFS defaults seemed like they might not be helpful."
+
+RULE. His heights are used wherever the file defines them; what it does not define, and MSFS default terrain he did not shape, is ours. Airside pavement is still solved first and never moved by his ground. Test: `tests/auto_patch_v2/test_authored_ground.py::test_his_heights_are_used_wherever_the_file_defines_them` (an expected failure until the owner says whether 2026-12-24c still leaves out what stands near none of his models).

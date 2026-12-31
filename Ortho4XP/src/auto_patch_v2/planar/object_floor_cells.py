@@ -36,6 +36,7 @@ import typing as _t
 
 import numpy as np
 import shapely
+import shapely.affinity
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from shapely.ops import substring, unary_union
@@ -231,7 +232,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
                          f"({s.polygon.area:.1f} m2)")
         plans += [(s, k, q) for k, q in enumerate(parts)]
         of[i] = parts
-    faces = _wall_faces(g)
+    faces = _wall_faces(g, law)
     plans, through = _roads_through(airport, plans, lies, law, band, notes, to_ll)
     buried = buried_feet(faces, _surfaces(g, plans, through, (), lies), lies)
     notes += [f"authored_foot_buried: {plans[i][2].intersection(q).area:.0f} m2 of "
@@ -337,9 +338,28 @@ def _surfaces(g, plans, through, roads, lies) -> tuple[Surface, ...]:
     return (*out, *through)
 
 
-def _wall_faces(g) -> tuple[np.ndarray, np.ndarray]:
-    """The upright faces of the models and those the author states, the structure of each."""
-    stated, models = stated_faces(g.of("wall")), g.walls
+def _wall_faces(g, law) -> tuple[np.ndarray, np.ndarray]:
+    """The upright faces of the models and those the author states, the structure of each: his
+    walls, and the ground his bridges end on where lower ground of his runs in under the deck
+    (contract: a bridge is cut down from each end; KPHX 33.434641,-112.006165: no model stands
+    at the edge of the ground under the deck, and the ramp below was filled to it)."""
+    deep = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    ground, cut = [s for s in g.ground() if s.n not in g.added], []
+    near = shapely.STRtree([s.polygon for s in ground])
+    for e in g.bridge_ends:
+        # (as far past the deck's corners as under it: up to the wall beside the bridge)
+        line = e.line.offset_curve(deep if e.low == "left" else -deep)
+        far = 1.0 + 2.0 * deep / line.length
+        xy = shapely.get_coordinates(shapely.affinity.scale(line, far, far).segmentize(1.0))
+        top = np.asarray(e.at(xy), float)
+        foot = top.copy()
+        for i, k in zip(*near.query(shapely.points(xy), predicate="dwithin", distance=_SAME_M),
+                        strict=True):
+            foot[i] = min(foot[i], ground[k].at(xy[i:i + 1])[0])
+        if (top - foot).max() > RIM_M:
+            cut.append(_dc.replace(e, pts=tuple(map(tuple, xy.tolist())), z=tuple(top.tolist()),
+                                   z2=tuple(foot.tolist())))
+    stated, models = stated_faces([*g.of("wall"), *cut]), g.walls
     return stated if models is None else tuple(
         np.concatenate(q) for q in zip(models, stated, strict=True))
 
@@ -367,8 +387,10 @@ def _to_the_walls(plans: list[tuple], walls: WallBodies, g, lies) -> list[tuple]
     inferred also ends where it was seen to behind one (KPHX 33.436195,-111.999002: 700 m2 of the
     street's level under a terrace)."""
     quads, on = walls.bands(0.0, walls.thick + walls.past)
-    behind, middle = unary_union(quads), 0.5 * (walls.low + walls.high)
-    front = shapely.STRtree(shapely.linestrings(walls.front[walls.pairs]))
+    # (with its whole plan: a thread of the level through a wall where two of its stations are no
+    # pair joined what lies behind to what lies before, KPHX 33.434750,-112.002460)
+    behind, middle = unary_union([*quads, walls.plan]), 0.5 * (walls.low + walls.high)
+    front = shapely.linestrings(walls.front[walls.pairs])
     parts = [(n, p) for n, (s, _k, q) in enumerate(plans) for p in (
         _parts(q.difference(behind if s.n in g.added and s.n in g.roads else walls.plan))
         if q.intersects(behind) else (q,))]
@@ -392,16 +414,21 @@ def _to_the_walls(plans: list[tuple], walls: WallBodies, g, lies) -> list[tuple]
     top, half = np.full((2, count), -np.inf)
     np.maximum.at(top, one, [q.max() for q in z])
 
-    def low_at(tree, of) -> tuple[np.ndarray, np.ndarray]:
-        """``(part, station)``: where a part comes to these walls below their middle."""
-        i, k = tree.query(pieces, predicate="dwithin", distance=_SAME_M)
-        i, k = np.repeat(i, 2), of[k].ravel()
+    def low_at(lines, of) -> tuple:
+        """``(part, station, its line)``: where a part comes to these walls below their middle."""
+        i, k = shapely.STRtree(lines).query(pieces, predicate="dwithin", distance=_SAME_M)
+        i, m = np.repeat(i, 2), np.repeat(k, 2)
+        k = of[k].ravel()
         low = np.array([q.min() for q in z])[i] < middle[k]
-        return i[low], k[low]
-    i, k = low_at(shapely.STRtree(quads), on)
+        return i[low], k[low], m[low]
+    i, k, _m = low_at(quads, on)
     np.maximum.at(half, one[i], middle[k])
     shut = top < half
-    shut[one[low_at(front, walls.pairs)[0]]] = False
+    # (at a wall's front where it stands on the level the wall's foot does, or on a higher one)
+    for a, k, m in zip(*low_at(front, walls.pairs), strict=True):
+        if shut[one[a]] and height(a, shapely.shortest_line(pieces[a], front[m]))[0] > (
+                walls.low[k] - RIM_M):
+            shut[one[a]] = False
     left: list[list] = [[] for _ in plans]
     for (n, p), gone in zip(parts, shut[one], strict=True):
         left[n].append(None if gone else p)

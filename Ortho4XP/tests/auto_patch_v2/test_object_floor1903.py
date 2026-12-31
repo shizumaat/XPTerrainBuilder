@@ -276,7 +276,9 @@ def _apron_pins(*, role="apron", level=102.0, added=True, deck=False, shift=0.5,
            faces={0: N(role="object_pad", ref=fid, ring=(0, 1, 2, 3), holes=()),
                   1: N(role=role, ref="p1", ring=(0, 1, 2, 3), holes=())})
     pins = {r.v: (r.lo, r.hi) if hasattr(r, "lo") else (r.z, r.z)
-            for r in COF.object_floor_pins(pm, LAW, None if route is None else N(
+            for r in COF.object_floor_pins(pm, LAW, N(
+                icao="", frame=N(transformers=lambda: (None, lambda x, y: (x, y))),
+                taxi_nodes={}, taxi_edges=()) if route is None else N(
                 taxi_nodes={0: N(xy=(-90.0, 20.0)), 1: N(xy=(route, 20.0))},
                 taxi_edges=(N(a=0, b=1),)))}
     return pins, COF.STATS["object_floor_pins"]["author_pad_apron_pins"]

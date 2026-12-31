@@ -124,8 +124,12 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     # first: where two share an edge a little apart in height, the first is the
     # ground there, as it is in plan)
     order = [fid for fid in floors if fid in by_floor and floors[fid].kind != UNDER_ROAD]
-    under, held = _kept_airside(planar, law, airport, floors, order, law_clearance,
-                                kept_from_low(planar, law, airport, {k: floors[k] for k in order}))
+    g = planar.authored_ground
+    pads = set() if g is None else {s.n for s in g.of("pad") if s.n not in g.roads}
+    under, held = _kept_airside(
+        planar, law, airport, floors, order, law_clearance,
+        kept_from_low(planar, law, airport, {k: floors[k] for k in order}, {
+            k for k in order if floors[k].kind == AUTHORED and _shape_n(k) in pads}))
     over = _over_a_road(planar, law)
     rows += held
     STATS["object_floor_pins"]["author_pad_apron_pins"] = len(held)

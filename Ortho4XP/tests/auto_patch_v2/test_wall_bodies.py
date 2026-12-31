@@ -16,7 +16,7 @@ from auto_patch_v2.law.tables import pavement_roles, road_family_roles
 from auto_patch_v2.model.stage_one import stage_one
 from auto_patch_v2.model.structures import WALL_BODY_REF, WALL_GROUND_REF
 from auto_patch_v2.planar import wall_bodies as wb
-from auto_patch_v2.planar.object_floor_cells import _to_the_walls
+from auto_patch_v2.planar.object_floor_cells import _to_the_walls, _wall_faces
 
 LAW = Law.for_airport("ZZZZ")
 LOW, HIGH = 695.0, 700.0
@@ -1266,3 +1266,29 @@ def test_a_fault_of_the_cut_stops_the_harness_and_warns_in_the_app(monkeypatch, 
     assert f"{report.touching(True)[1][0].at[0]:.6f}" in said
     # (a folded map is not taken: the airport is graded without its walls)
     assert (arr.faces, left) == (([], None) if folded else (faces, standing))
+
+
+@pytest.mark.parametrize("ours", [False, True])
+def test_the_ramp_under_a_bridge_stays_open_to_the_ground_its_deck_ends_on(ours):
+    """KPHX 33.434641,-112.006165: his ramp runs in under a small bridge, where no model stands
+    at the edge of the ground its deck ends on; the two shared that edge and the ramp was filled
+    1.6 m.  A level we inferred there makes no such edge."""
+    ramp, landing = shapely.box(-10, -40, 10, -2), shapely.box(-10, -2, 10, 0)
+    shapes = [Shape("floor", 0, n, tuple(p.exterior.coords)[:-1], (z,) * 4)
+              for n, (p, z) in enumerate(((ramp, LOW), (landing, HIGH)))]
+    end = Shape("bridge end", 0, 2, ((-10.0, 0.0), (10.0, 0.0)), (HIGH, HIGH), low="right")
+    g = types.SimpleNamespace(ground=lambda: shapes, added={1, 0} if ours else {1}, walls=None,
+                              bridge_ends=(end,), of=lambda *_kinds: ())
+    faces = _wall_faces(g, LAW)
+    ground = [wb.Surface(f"object_floor:ag0.{s.n}", 0, s.polygon, s.triangles(), 0.0)
+              for s in shapes]
+    walls = wb.read(faces, ground, [], Dem(ramp), {}, LAW)
+    assert (walls is None) == ours
+    if ours:
+        return
+    out, _report = wb.cut([(s.polygon, region("object_pad", g_.ref, s.polygon))
+                           for s, g_ in zip(shapes, ground, strict=True)], walls, ground, Dem(ramp),
+                          region)
+    low, high = (shapely.union_all([p for p, r in out if r.ref.startswith(g_.ref)])
+                 for g_ in ground)
+    assert low.area == pytest.approx(ramp.area, abs=0.5) and low.distance(high) > 0.4

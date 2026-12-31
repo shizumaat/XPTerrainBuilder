@@ -88,13 +88,14 @@ def _carried(planar: PlanarMap) -> dict[int, bool]:
     return out
 
 
-def kept_from_low(planar: PlanarMap, law, airport: Airport, floors: _t.Mapping[str, _t.Any]
-                  ) -> set[int]:
+def kept_from_low(planar: PlanarMap, law, airport: Airport, floors: _t.Mapping[str, _t.Any],
+                  pads: _t.Collection[str] = ()) -> set[int]:
     """The points where low ground meets pavement and states no height.  LOW GROUND GIVES
     AIRCRAFT PAVEMENT NO HEIGHT (owner RULINGS 2026-12-30a): one on a floor over :data:`BARE_M`
-    under the pavement's own survey, past the walls' smear where one was read, is the pavement's (KPHX
-    33.434579,-111.992583: an apron 5 m down between two pieces of a wall).  4B: one past a
-    wall's end, on a road or a lot that lies on the wall's high side, is its."""
+    under the pavement's own survey, past the walls' smear where one was read, is the
+    pavement's (KPHX 33.434579,-111.992583: an apron 5 m down between two pieces of a wall); one
+    of the ``pads`` under a building is no low ground, and the pavement meets it.  4B: one past
+    a wall's end, on a road or a lot that lies on the wall's high side, is its."""
     walls, air = planar.walls, set(airside_paved_roles(law))
     ends = walls is not None and walls.ends.any() and cKDTree(
         np.r_[walls.front[walls.ends], walls.back[walls.ends]])
@@ -107,7 +108,8 @@ def kept_from_low(planar: PlanarMap, law, airport: Airport, floors: _t.Mapping[s
         his = {f.ref.split("#")[0] for f in faces if _is_floor(f)} & set(floors)
         beside = [f for f in faces if f.role in paved and not _is_floor(f)] if any(
             map(_is_floor, faces)) else []
-        level = min((float(on_triangles(floors[r].faces, [x.xy])[0]) for r in his), default=np.inf)
+        level = min((float(on_triangles(floors[r].faces, [x.xy])[0]) for r in his.difference(pads)),
+                    default=np.inf)
         at_end = bool(beside) and ends and ends.query(x.xy)[0] < _PAST_END_M
         for f in beside:
             if not (f.role in air and level < np.inf or at_end and f.role not in air):

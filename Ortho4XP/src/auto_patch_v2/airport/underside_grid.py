@@ -38,6 +38,7 @@ from .obj8 import ObjGeometry, parse_obj8, stand_in
 from .pack_trees import flat_trees
 from .pool import map_files
 from .road_ways import low_roads, off_ground
+from .wall_sides import side_ground
 
 __all__ = ["Area", "among", "drawn_low", "floor_pads", "floors_of", "ground_model", "on_columns",
            "on_roads", "one_level", "under_tracks", "undersides_of", "ways_off", "with_lead", "with_pads"]
@@ -122,6 +123,23 @@ def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
         return None
 
 
+class _Survey(_t.NamedTuple):
+    """The survey over a model, in its axes, as the ground of ``wall_sides``."""
+
+    of: _t.Callable
+
+    def z_many(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return self.of(np.c_[x, y])
+
+
+def _is_ground(h: float, stands: float, survey: _t.Callable[[], float], storey: float) -> bool:
+    """IS THE GROUND THERE?  Whether it is at the height ``h`` a model is drawn at: within a
+    ``storey`` of the height the pack ``stands`` it at, or where the ``survey`` is, within a
+    storey of ``h`` and nearer to it than to that height."""
+    return abs(h - stands) <= storey or (
+        abs((at := survey()) - h) < min(abs(at - stands), storey))
+
+
 def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
               wall: float = 0.0, stands: float = 0.0
               ) -> tuple[list[tuple[_t.Any, "float | np.ndarray"]], np.ndarray]:
@@ -145,7 +163,11 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     by the model's own x and z) is within a storey of it and nearer to it than to that
     height: floors, wall feet and the far end of a ramp; and so is what lies lower with over
     half of its plan open to the sky, which our ground would hide (KLAX 33.941249,-118.378706:
-    a railway's trench, walls and beams alone).  Else it is a cellar, a foundation or a deck
+    a railway's trench, walls and beams alone); and what stands on the upper side of a step
+    the survey blurs: past the blur the ground is there on one side, and under it already
+    over the lower one (GEML 35.273535,-2.952199: a wall's top; under KATL's bridges the
+    survey is no higher than at either side).  A garage's deck against a hillside, level with
+    the ground above it, is read as ground too.  Else it is a cellar, a foundation or a deck
     (MEASURED SPJC -12.031057,-77.113781: a road's side walls drawn 9 m into level
     ground were pits; KBUR 34.195452,-118.353234: a canopy's roof was ground; KATL
     33.645029,-84.449953: a bridge the pack hangs 8.5 m up).  A model that has nothing on
@@ -189,10 +211,10 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
                 floor[i, j] = higher[i, j]
                 foot[i, j] = np.where(foot[i, j] < -storey, np.inf, foot[i, j])
 
-    def there(h: float, i: np.ndarray, j: np.ndarray) -> bool:
-        """Whether the ground is at the height ``h`` the model has over the cells ``i, j``."""
-        return abs(h - stands) <= storey or (
-            abs((at_ := ground(i, j)) - h) < min(abs(at_ - stands), storey))
+    def there(h: float, at_: float) -> bool:
+        """Whether the ground, the survey ``at_`` there, is at the height ``h`` of the model."""
+        return _is_ground(h, stands, lambda: at_, storey)
+
     z = np.where(floor <= foot + _TERRACE_M, floor, foot)
     known = np.isfinite(z)
     cell = tuple(((p[:, [0, 2]] - corner) / CELL_M).astype(int).T)
@@ -263,14 +285,22 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
 
     @functools.lru_cache(maxsize=None)
     def stood(k: int) -> bool:
-        """Whether floor ``k`` is :func:`there`, a ramp where it is furthest from the zero, or
-        low and :func:`seen`."""
+        """Whether floor ``k`` is :func:`there`, a ramp where it is furthest from the zero;
+        or low and :func:`seen`; or high, at the upper side of a step the survey blurs."""
         q, h = cells[k], level[k]
         if on_ramp[q[0]]:
             h = high[q][np.argmax(np.abs(high[q] - stands))]
             q = q[np.abs(high[q] - h) <= _TERRACE_M]
         ij = [i[q] for i in at_known]
-        return there(h, *ij) or h < min(stands, ground(*ij)) and seen(k)
+        if there(h, at_ := ground(*ij)):
+            return True
+        if h < at_:
+            return h < stands and seen(k)
+        plan = np.zeros(size, bool)
+        plan[tuple(ij)] = True
+        sides = (side_ground(_Survey(survey), q, h - at_) for q in
+                 polygon_parts_with_area(_cells(plan, corner).simplify(0.75 * CELL_M)))
+        return any(at_ - low > ON_LEVEL_M and there(h, high) for low, high in sides)
 
     if not (on := reached(stood)):
         return [], np.zeros((0, 3))
@@ -287,7 +317,8 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     at_foot = [i[order] for i in np.nonzero(feet)]
     for q in np.split(np.arange(len(order)), np.flatnonzero(np.diff(beside)) + 1):
         if len(q) and (k := int(beside[q[0]])) not in ramp and (
-                h := np.median(down[q])) < level[k] and there(h, *(i[q] for i in at_foot)):
+                h := np.median(down[q])) < level[k] and there(
+                    h, ground(*(i[q] for i in at_foot))):
             level[k] = h
     # (one floor however many rooms it is drawn as: the largest first)
     levels: list[float] = []
@@ -726,7 +757,28 @@ def _level(seam: tuple, mine: np.ndarray) -> tuple["float | None", int, tuple]:
              round(float(v.max()), 3)))
 
 
-def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
+def _really_ground(a: Area, level: float, dem, storey: float) -> np.ndarray:
+    """Which of the undersides ``a.over`` bound our ground: what is over where the pack stands
+    the models, over the survey, or where the ground is (:func:`_is_ground`), and what goes
+    on from such a one with no step over a terrace, as a ramp under the survey does (MEASURED
+    LSGG 46.235391,6.113765, the customs road going down under the exhibition hall)."""
+    plans, high = [q for _h, q in a.over], np.array([h for h, _q in a.over], float)
+    stood = min({m[2] for m in a.rows if m is not None} or {0.0})
+    real = (high > stood) | (np.abs(high - stood) <= storey)
+    if real.all():
+        return real
+    for k in np.nonzero(~real)[0]:
+        xy = shapely.get_coordinates(plans[k])
+        at = float(np.nanmedian(np.asarray(dem.z_many(xy[:, 0], xy[:, 1]), float))) - level
+        real[k] = at <= high[k] or _is_ground(high[k], stood, lambda at=at: at, storey)
+    i, j = shapely.STRtree(plans).query(plans, "intersects")
+    near = np.abs(high[i] - high[j]) <= _TERRACE_M
+    _n, one = connected_components(sparse.coo_matrix(
+        (np.ones(near.sum()), (i[near], j[near])), shape=(len(plans), len(plans))))
+    return np.isin(one, one[real])
+
+
+def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> Ground:
     """``ground`` with one flat pad under each patch models stand on, and what
     our ground stays under as derived decks (:meth:`Ground.limits`).  A patch
     with a level is at it and moves with his structure; one with none, of
@@ -738,9 +790,13 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     below it, at the survey under its origin (MEASURED x1: such pins put two
     levels 12.7 / 17.1 / 22.3 m apart on one place at KMRY / KPHX / KDFW).  An
     origin off its pad, of a model with no height of its own, is given a disc of
-    it, never inside another pad.  Each pad's record is :attr:`Ground.pads`; the models
-    whose height we took so, over what they keep our ground under, are
-    :attr:`Ground.assumed`."""
+    it, never inside another pad.  Below where the pack stands a model, and where no ground
+    of his gives the level, our ground stays under it only if the ground is there
+    (:func:`_really_ground`, ``storey``): a sheet or a pier's foot drawn far under level ground
+    is seen by nobody, and a road took it for its floor (MEASURED CYYC 51.148307,-113.991924,
+    4 m under a light; RJTT 35.617619,139.834077, piers to 70 m).  Each pad's record is
+    :attr:`Ground.pads`; the models whose height we took so, over what they keep our ground
+    under, are :attr:`Ground.assumed`."""
     n = max((s.n for s in ground.shapes), default=-1)
     # (what stands on floors of its own has its pads: :func:`floors_of`)
     have = {s.structure for s in ground.shapes if s.n in ground.added}
@@ -796,10 +852,13 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                          "own_shift": a.level is not None and of not in his, "clash": 0.0}
                          ] if parts else [])
         limits: list[int] = []
-        for h, q in a.over:
+        # (his ground says where the ground is)
+        real = np.ones(len(a.over), bool) if ground.stated and a.level is not None else \
+            _really_ground(a, level, dem, storey)
+        for (h, q), there in zip(a.over, real, strict=True):
             # (far over the survey nothing of ours comes near it)
             xy = shapely.get_coordinates(q)
-            if q.area >= _SPECK_M2 and level + h < np.nanmax(
+            if there and q.area >= _SPECK_M2 and level + h < np.nanmax(
                     np.asarray(dem.z_many(xy[:, 0], xy[:, 1]), float)) + _FAR_M:
                 limits += add("deck", q, round(level + h, 3))
         if a.level is None and limits:

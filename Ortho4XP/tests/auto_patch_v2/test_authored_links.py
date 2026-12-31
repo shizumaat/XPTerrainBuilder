@@ -315,6 +315,22 @@ def test_only_fences_and_free_walls_are_thin(tmp_path):
         assert AL._standing(pack, ground, np.zeros(0), LAW).thin == {(NAME, 0), (NAME, 1)}
 
 
+def test_a_fence_down_a_hillside_is_a_fence(tmp_path):
+    """LIRF 41.812690,12.269138: 2.8 km of fence in one model over ground that falls 11 m:
+    as high as the hill, its lowest foot far under its zero, and our ground dug to it.
+    A row of cars down the same hill is none, nor one in the air."""
+    model(tmp_path / "fence.obj", *(
+        (30 * k, 0, 30 * k + 29, 0.2, 2.0 - k, -k) for k in range(12)))
+    model(tmp_path / "cars.obj", *(
+        (30 * k, 0, 30 * k + 1.8, 4.5, 1.5 - k, -k) for k in range(12)))
+    text = "\n".join(["OBJECT_DEF fence.obj", "OBJECT_DEF cars.obj", "OBJECT 0 0 0 0",
+                      "OBJECT 1 0 90 0", "OBJECT_AGL 0 0 200 20 0"])
+    ground = Ground("", "f", "", (), {NAME: DsfRows("s", 3, 0, {})}, outlines=())
+    pack = AL._Pack(ground, str(tmp_path), {NAME: text}, lambda lon, lat: (lon, lat), LAW, 1)
+    with pack.at_work(1):
+        assert AL._standing(pack, ground, np.zeros(0), LAW).thin == {(NAME, 0)}
+
+
 def test_his_ramp_goes_with_the_ground_it_is_near_and_cars_with_their_garage(tmp_path):
     """A ramp of his down from the ground a hall stands on is of that hall, and so
     are the approach across the gap of a bridge (KPHX 33.43777,-112.03251, 14 m) and

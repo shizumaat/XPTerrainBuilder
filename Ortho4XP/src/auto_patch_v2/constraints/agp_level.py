@@ -158,8 +158,9 @@ def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
             off.setdefault(structure_said(r), []).append(z - min(max(
                 z, -math.inf if r.lo is None else r.lo), math.inf if r.hi is None else r.hi))
     # (what moves as another does goes with it: its own contacts ask for nothing)
-    off = {k: v for k, v in off.items() if k not in g.led}
-    off |= {k: off[lead] for k, lead in g.led.items() if lead in off}
+    led = dict(g.led)
+    off = {k: v for k, v in off.items() if k not in led}
+    off |= {k: off[lead] for k, lead in g.led if lead in off}
     by = {k: round(m, 3) for k, v in off.items() if abs(m := float(np.median(v))) > _ON_IT_M}
     return _dc.replace(cs, pins=with_structures_moved(cs.pins, by),
                        bands=with_structures_moved(cs.bands, by)) if by else cs, by
@@ -182,16 +183,16 @@ def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, f
 
     from ..geom.triangulate import carried_by
     from ..model.platform import stage_air_vertices
-    air = stage_air_vertices(pm, law)
+    air, led = stage_air_vertices(pm, law), dict(g.led)
     edge: dict[int, set[int]] = {}
     for r in cs.pins:
         if (k := structure_said(r)) is not None and r.v not in air:
-            edge.setdefault(k, set()).add(int(r.v))
+            edge.setdefault(led.get(k, k), set()).add(int(r.v))
     d, most = law.tables.emit.design, float(law.tables.structures.building_pad.native_hang_m)
     floors: dict[int, list] = {}
     for s in g.ground():
         if s.n in g.added and s.z:
-            floors.setdefault(g.led.get(s.structure, s.structure), []).append(s)
+            floors.setdefault(led.get(s.structure, s.structure), []).append(s)
     out = {}
     for k, own in sorted(floors.items()):
         zs = [q for s in own for q in s.z]
@@ -219,7 +220,7 @@ def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, f
                 float(np.nanpercentile(hangs, _HANGS_PCT)) - most,
                 float(np.median(gap)) + most)) > _ON_IT_M:
             out[k] = -round(over, 3)
-    return out
+    return out | {k: out[lead] for k, lead in g.led if lead in out}
 
 
 def pad_deltas(planar, law, levels: _t.Mapping[int, float], rep: dict) -> dict[str, float]:

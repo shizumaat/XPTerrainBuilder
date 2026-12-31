@@ -1559,7 +1559,8 @@ def _joined(ground: Ground, law) -> tuple[tuple[int, int], ...]:
     for k, q in by.items():
         if 2.0 * shapely.area(q).sum() > thick * shapely.length(q).sum():
             of, plans = of + [k] * len(q), plans + q
-    met = shapely.STRtree(plans).query(plans, "dwithin", distance=_TOUCH_M).T.tolist()
+    met = shapely.STRtree(plans).query(np.array(plans, object), "dwithin",
+                                       distance=_TOUCH_M).T.tolist()
     return tuple(sorted({(of[i], of[j]) for i, j in met if of[i] < of[j]}))
 
 

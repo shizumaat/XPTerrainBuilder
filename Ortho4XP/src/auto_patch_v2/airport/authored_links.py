@@ -1474,9 +1474,10 @@ def _parted(bits: np.ndarray, one: np.ndarray, pads: _t.Sequence[Shape], storey:
     """Per plan its structure, of a model of several complexes (:func:`_several`): each
     with a pad (``pads``) is one, numbered from ``first`` on, that with the most of them its
     ``home``; one that has none rides the nearest.  One of several floors, a ``storey``
-    apart, stays with the ``home`` (in doubt it is one complex, 2026-12-24a): which of them its ground
-    is at, its author's height says alone (MEASURED GEML 35.283867,-2.960566: a building
-    on a hillside went 6 m into the ground, its upper floor laid on it)."""
+    apart, stays with the ``home`` (in doubt it is one complex, 2026-12-24a): which of
+    them its ground is at, its author's height says alone (MEASURED GEML
+    35.283867,-2.960566: a building on a hillside went 6 m into the ground, its upper floor
+    laid on it)."""
     of_pad = one[shapely.STRtree(bits).nearest([s.polygon for s in pads])]
     held, level = np.isin(one, of_pad), np.array([min(s.z) for s in pads])
     whose, near = one[held], shapely.STRtree(bits[held])

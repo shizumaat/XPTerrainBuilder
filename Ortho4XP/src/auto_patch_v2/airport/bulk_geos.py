@@ -90,7 +90,8 @@ def intersecting_pairs(a: _t.Sequence, b: _t.Sequence) -> tuple[np.ndarray, np.n
     tree = shapely.STRtree(bb)
     qi, ti = tree.query(aa)                       # envelope candidates
     if qi.size:
-        ok = np.asarray(shapely.intersects(aa[qi], bb[ti]), dtype=bool)
+        shapely.prepare(bb)                       # (few of them, each asked of many)
+        ok = np.asarray(shapely.intersects(bb[ti], aa[qi]), dtype=bool)
         qi, ti = qi[ok], ti[ok]
     order = np.lexsort((qi, ti))
     return qi[order], ti[order]

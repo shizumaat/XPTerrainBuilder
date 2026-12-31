@@ -156,15 +156,23 @@ def stand_in(path: str) -> bool:
     """Is the model drawn from afar alone -- the detail range its first
     triangles are under starts past its anchor (an empty range from zero may
     come before it)?"""
-    near = 0.0
     with open(path, "rb") as fh:
-        for ln in fh:
-            word = ln.split(None, 2)
-            if word and word[0] == b"ATTR_LOD" and len(word) > 1:
-                near = float(word[1])
-            elif word and word[0] == b"TRIS":
-                return near > 0.0
+        data = fh.read()
+    # (found, not read line by line: the tables before the first triangles are most of a file)
+    for i in _keywords(data, b"TRIS"):
+        near = [data[k:data.find(b"\n", k)].split() for k in _keywords(data, b"ATTR_LOD", i)]
+        return ([0.0] + [float(w[1]) for w in near if len(w) > 1])[-1] > 0.0
     return False
+
+
+def _keywords(data: bytes, word: bytes, end: "int | None" = None) -> _t.Iterator[int]:
+    """Where a line of ``data`` (before ``end``) begins with ``word``, indented or not."""
+    i, end = data.find(word), len(data) if end is None else end
+    while 0 <= i < end:
+        if not data[data.rfind(b"\n", 0, i) + 1:i].strip() and (
+                not data[i + len(word):i + len(word) + 1].strip()):
+            yield i
+        i = data.find(word, i + 1)
 
 
 def parse_obj8(path: str, at_rest: dict[str, float] | bool = False) -> ObjGeometry:

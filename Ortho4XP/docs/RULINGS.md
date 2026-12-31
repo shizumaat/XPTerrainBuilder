@@ -12012,3 +12012,15 @@ RULE. A test app is built only after the finished tiles were looked over from a 
 Asked on PHPA (1.0.651) "When every runway end has the same published height but the lidar shows a clear slope, should we follow the lidar?", with the recommendation to trust the lidar there "for the runway ends as well as the ground. Airports with different heights for each end would stay as they are.", the owner (Noah) answered, verbatim, 2026-12-31T01:11Z (read by the coordinator, passed to the lane): "Yes".
 
 RULE. Where every runway end of an airport is published at one height and its lidar shows a clear slope between them, neither the ground is corrected to those heights nor are the runway's ends pinned at them: both follow the lidar. Ends published at different heights, and one height over level lidar, stay under 2026-11-14l. Test: `tests/test_inset_threshold_correction.py` (`one_height`); the figures: `elevation_access/threshold_correction.py`.
+
+## 2026-12-30g — OWNER: KEEP THE GRADING CODE THE APP HAS AND REFINE IT; NEW PIECES JOIN ONE AT A TIME (withdraws "delete the old wall code" of 2026-12-30)
+
+Owner (Noah), verbatim, 2026-12-31T03:12Z: "Do we need to restore grading code we removed then? KPHX was very close, just some small glitch's by walls, so maybe further refinement is the answer? Just felt like we have been going in circles for months now." Asked whether to keep the current wall code and refine it place by place, 03:15Z: "If the fable agent agrees that's the most efficient path to an optimal solution". The reviewer agreed (`walls2/FABLE_REVIEW3B_1230.md`, ROUND 4).
+
+RULE. The app's grading code is the base. A new piece joins it alone, and stays only if every place that was right before is still right on finished ground; each of the owner's walls is judged by itself, never by an average. No mechanism is replaced as a whole.
+
+## 2026-12-30h — OWNER: AN AUTHOR'S HEIGHT FILE IS NEVER IGNORED; ONLY ITS UNDEFINED OR DEFAULT PARTS ARE (restates 2026-12-25a; #2504)
+
+Owner (Noah), verbatim, 2026-12-31T03:11Z: "We definitely don't want to ignore the height map for airports that have one, just the parts that were undefined, or MSFS defaults seemed like they might not be helpful."
+
+RULE. The author's heights are used wherever the author's file defines them; parts the file leaves undefined, and MSFS default terrain the author did not shape, stay ours.

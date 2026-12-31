@@ -143,8 +143,10 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     columns 2.4 m over the next one is none).  What is more than a ``storey`` from the
     height the pack ``stands`` it at is on the ground where the ``survey`` (over the zero,
     by the model's own x and z) is within a storey of it and nearer to it than to that
-    height: floors, wall feet and the far end of a ramp.  Else it is a cellar, a foundation
-    or a deck (MEASURED SPJC -12.031057,-77.113781: a road's side walls drawn 9 m into level
+    height: floors, wall feet and the far end of a ramp; and so is what lies lower with over
+    half of its plan open to the sky, which our ground would hide (KLAX 33.941249,-118.378706:
+    a railway's trench, walls and beams alone).  Else it is a cellar, a foundation or a deck
+    (MEASURED SPJC -12.031057,-77.113781: a road's side walls drawn 9 m into level
     ground were pits; KBUR 34.195452,-118.353234: a canopy's roof was ground; KATL
     33.645029,-84.449953: a bridge the pack hangs 8.5 m up).  A model that has nothing on
     the ground but the feet of walls, each no wider than a ``wall``, has no floor: they are
@@ -230,15 +232,6 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     pairs = pairs[np.abs(level[pairs[:, 0]] - level[pairs[:, 1]]) <= _TERRACE_M]
     at_known, on_ramp = np.nonzero(known), ramps[known]
 
-    @functools.lru_cache(maxsize=None)
-    def stood(k: int) -> bool:
-        """Whether floor ``k`` is :func:`there`: a ramp where it is furthest from the zero."""
-        q, h = cells[k], level[k]
-        if on_ramp[q[0]]:
-            h = high[q][np.argmax(np.abs(high[q] - stands))]
-            q = q[np.abs(high[q] - h) <= _TERRACE_M]
-        return there(h, *(i[q] for i in at_known))
-
     def reached(ok: _t.Callable) -> set[int]:
         """The floors at or under the zero that are ``ok``, and what steps up from them."""
         on: set[int] = set()
@@ -247,18 +240,41 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
             on |= more
             more = {int(q) for a_, b_ in pairs for q, r in ((a_, b_), (b_, a_)) if int(r) in more}
         return on
-    drawn, on = reached(lambda k: True), reached(stood)
-    if not on:
-        return [], np.zeros((0, 3))
+    drawn = reached(lambda k: True)
     # (each scan of the grid is made once for all floors: LOWS has thousands on 4 km2)
     first = np.zeros(_n + 1, int)       # (the last: no floor)
     first[lab.ravel()[::-1]] = np.arange(lab.size)[::-1]
-    ramp = {k: ramps.flat[first[k]] for k in on if ramps.flat[first[k]]}
     mine = np.isin(lab, list(drawn))
     whole = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(mine, 2), iterations=2)
                                       )[2:-2, 2:-2]
     near = ndimage.distance_transform_edt(~mine, return_distances=False, return_indices=True)
     of_ = np.where(whole, lab[tuple(near)], -1)
+
+    @functools.lru_cache(maxsize=1)
+    def cover() -> np.ndarray:
+        """Per cell the highest face that is no wall."""
+        return -lowest(_spread(t[up > _LEVEL] * (1, -1, 1), _UP))
+
+    def seen(k: int) -> bool:
+        """Whether over half of the plan of floor ``k`` has nothing of the model over it."""
+        plan = whole & (of_ == k)
+        return plan.sum() * CELL_M ** 2 >= _LANDING_M2 and 2 * (plan & (
+            cover() <= np.where(lab == k, z, level[k]) + _TERRACE_M)).sum() > plan.sum()
+
+    @functools.lru_cache(maxsize=None)
+    def stood(k: int) -> bool:
+        """Whether floor ``k`` is :func:`there`, a ramp where it is furthest from the zero, or
+        low and :func:`seen`."""
+        q, h = cells[k], level[k]
+        if on_ramp[q[0]]:
+            h = high[q][np.argmax(np.abs(high[q] - stands))]
+            q = q[np.abs(high[q] - h) <= _TERRACE_M]
+        ij = [i[q] for i in at_known]
+        return there(h, *ij) or h < min(stands, ground(*ij)) and seen(k)
+
+    if not (on := reached(stood)):
+        return [], np.zeros((0, 3))
+    ramp = {k: ramps.flat[first[k]] for k in on if ramps.flat[first[k]]}
     whole &= np.isin(of_, list(on))     # (and what is filled beside one that is off the ground)
     mine &= whole
     of_[~whole] = -1

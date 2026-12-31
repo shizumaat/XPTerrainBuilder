@@ -876,8 +876,14 @@ _POSTS = [q for x in (0, 26) for z in (0, 26) for q in _walls(x, z, x + 1, z + 1
     (_slab(0, 0, 30, 20, 0, 0) + _slab(0, 20, 30, 40, -4, -4) + _slab(0, 40, 30, 60, -8, -8),
      lambda z: -np.clip((z // 20) * 4, 0, 8), 0.0, [-8.0, -4.0, 0.0]),
     (_slab(0, 0, 40, 20, 6, 6) + _walls(0, 0, 40, 20, -6, 6), -6.5, 0.0, [-6.0]),
-    # a yard no ground is near (KATL 33.63987,-84.461402)
-    (_slab(0, 0, 30, 30, 0, 0) + _slab(30, 0, 60, 30, -14, -14), -9.0, 0.0, [0.0])])
+    # a floor over a yard no ground is near
+    (_slab(0, 0, 30, 30, 0, 0) + _slab(30, 0, 60, 30, -14, -14) + _slab(30, 0, 60, 30, 5, 5),
+     -9.0, 0.0, [0.0]),
+    # KLAX 33.941249,-118.378706: a trench of walls and beams, no floor (each
+    # beam a floor of its own); a hall's footing
+    (_walls(0, 0, 10, 60, -7.5, 1) + [q for z in range(6, 60, 8) for q in _slab(
+        0, z, 10, z + 1, 0, 0)], 0.0, 0.0, [-7.5, 0.0]),
+    (_walls(0, 0, 10, 60, -7.5, 1) + _slab(0, 0, 10, 60, 1, 1), 0.0, 0.0, [])])
 def test_a_height_a_storey_off_is_ground_where_the_survey_is_there(model, ground, stands, want):
     from auto_patch_v2.airport.underside_grid import floors_of
     floors, _feet = floors_of(np.array(model, float), lambda q: ground(np.asarray(q)[:, 1]) if (

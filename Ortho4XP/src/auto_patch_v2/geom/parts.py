@@ -196,8 +196,9 @@ class GrowingArea:
         """Unite the area with ``g``."""
         if not (self.steady and self._added(g)):
             parts = self._current(np.arange(len(self.parts)))
-            make = shapely.multipolygons if _is_polygon(parts).all() else shapely.geometrycollections
-            self._take(shapely.get_parts((make(parts) if len(parts) > 1 else parts[0]).union(g)))
+            area = parts[0] if len(parts) == 1 else shapely.multipolygons(parts) \
+                if _is_polygon(parts).all() else shapely.geometrycollections(parts)
+            self._take(shapely.get_parts(area.union(g)))
 
     def _added(self, g) -> bool:
         """``add`` on the parts it concerns, or ``False``."""
@@ -227,7 +228,7 @@ class GrowingArea:
         if how != _CLEAN:
             same = self._as_they_were(self.parts[k], got, at, turns)
             sure = np.append(same, False)[at]
-            if not self._passes(got[~sure]).all():
+            if not sure.all() and not self._passes(got[~sure]).all():
                 return False
         rest = np.delete(np.arange(len(b)), k)
         order = np.argsort(np.r_[rest, np.append(k, len(b))[at]], kind="stable")

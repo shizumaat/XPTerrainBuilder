@@ -502,8 +502,11 @@ class StepAtWall:
                 runs[-1] = np.r_[runs[-1], runs.pop(0) + r.length]
             above += [shapely.ops.substring(line, max(0.0, t[0] - 0.5 * self.step),
                                             t[-1] + 0.5 * self.step) for t in runs]
+        # (on the grid: a run that starts within a rounding of a corner it comes back to is
+        # refused by the one-sided buffer, MEASURED RJTT)
         return out, ways, _area(*(shapely.make_valid(q.buffer(
-            -self.thick, single_sided=True, join_style="mitre")) for q in above))
+            -self.thick, single_sided=True, join_style="mitre"))
+            for q in shapely.set_precision(above, _GRID_M, mode="pointwise")))
 
     def _over(self, other: _Strip, strip: _Strip) -> bool:
         """Is ``other`` a strip beside a level a step above the one ``strip`` is at?"""

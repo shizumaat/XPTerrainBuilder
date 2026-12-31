@@ -934,11 +934,13 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     carries the seed's keys and the between-levels report under
     ``between_levels``.  ``stage1``: the map they were solved on, where that is
     another (``pipeline/stage_one_map.StageOne``)."""
-    from .agp_level import REPORT_KEY, datum_rewrite, restand
+    from .agp_level import REPORT_KEY, datum_rewrite, restand, sloped_to_pavement
     wide: dict[int, float] = {}
     cs, stood = restand(planar, cs, levels, law, stage1, wide)
+    cs, banked = sloped_to_pavement(planar, cs, levels, law)
     cs, rep = _reach_seed(planar, law, cs, levels)
     rep["restood"], rep["authored_touch_spread"] = stood, wide
+    rep["authored_banked"] = banked
     # spec 2026-11-25 §3.2 (step 3): a road meeting a two-floor unit's
     # frontage ramps from its groundside floor (``constraints/frontage_ramp``)
     from .frontage_ramp import REPORT_KEY as _FR

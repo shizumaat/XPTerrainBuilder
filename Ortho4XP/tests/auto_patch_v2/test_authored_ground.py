@@ -3898,3 +3898,32 @@ def test_the_knife_of_his_ground_is_the_ground_he_drew(world, far):
     left = sum(shapely.Polygon(c.ring, c.holes).area for c in got if c.ref.startswith("lot"))
     plan = shapely.union_all([shapely.Polygon(q) for q in his])
     assert left == pytest.approx(1050.0 ** 2 - plan.area, abs=0.5)
+
+
+@pytest.mark.parametrize("over, at, cls, ours, outlined, want", [
+    (2.4, 1.0, "level pad", False, False, 0.33),    # a cliff at the apron's edge: a bank
+    (-2.4, 1.0, "level pad", False, False, -0.33),
+    (2.4, 4.0, "sloped lot", False, False, 1.32),
+    (2.4, 20.0, "level pad", False, False, 2.4),    # (the bank has got there)
+    (-6.0, 1.0, "level pad", False, False, -6.0),   # another floor
+    (-2.4, 1.0, "cut", False, False, -2.4),         # walls hold it
+    (2.4, 1.0, "level pad", True, False, 2.4),      # a building's own pad
+    (2.4, 1.0, "level pad", False, True, 2.4),      # a file that outlines its models
+])
+def test_his_ground_slopes_to_the_pavement_it_ends_at(law, over, at, cls, ours, outlined, want):
+    """EFHK 60.313817,24.974022: 2.3 m up within 2 m of the apron, whose file outlines no
+    model and whose pavement takes no height of his."""
+    from auto_patch_v2.constraints.agp_level import sloped_to_pavement
+    from auto_patch_v2.model.structures import AUTHORED_LEVEL
+    xy = {0: (0.0, 0.0), 1: (40.0, 0.0), 2: (40.0, 30.0), 3: (0.0, 30.0), 4: (20.0, -at)}
+    s = N(n=7, structure=2, cls=cls)
+    pm = N(authored_ground=N(all_ride=not outlined, ground=lambda: [s],
+                             on_road=lambda q: q.cls in ("cut", "sloped lot")),
+           vertices={v: N(xy=q) for v, q in xy.items()}, ring_vertices=lambda r: r,
+           faces={0: N(role="apron", ring=(0, 1, 2, 3), holes=())})
+    pin = Pin(4, 50.5 + over, Source("object_floor", "his pad" if ours else AUTHORED_LEVEL,
+                                     ("object_floor:ag2.7", "x")))
+    # (the apron falls 1 m along its edge: 50.5 beside the point)
+    cs, n = sloped_to_pavement(pm, ConstraintSet(pins=(pin,)), {0: 50.0, 1: 51.0, 2: 51.0,
+                                                               3: 50.0}, law)
+    assert cs.pins[0].z == pytest.approx(50.5 + want) and n == (want != over)

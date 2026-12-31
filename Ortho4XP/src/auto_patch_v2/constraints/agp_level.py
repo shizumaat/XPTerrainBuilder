@@ -33,10 +33,15 @@ import numpy as np
 from ..law import Law
 from ..model.agp_group import AgpGroup, group_of_input
 from ..model.planar import PlanarMap
-from ..model.structures import MODELS_CONTACT, structure_said, with_structures_moved
+from ..model.structures import (
+    AUTHORED_LEVEL,
+    MODELS_CONTACT,
+    structure_said,
+    with_structures_moved,
+)
 
 __all__ = ["REPORT_KEY", "datum_rewrite", "final_zero", "hung", "pad_deltas", "published_groups",
-           "restand", "stack_zero"]
+           "restand", "sloped_to_pavement", "stack_zero"]
 
 #: a building this near the airside as solved is on it (m)
 _ON_IT_M = 0.05
@@ -186,6 +191,52 @@ def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float], law: "Law
     by = {k: round(m, 3) for k, v in off.items() if abs(m := float(np.median(v))) > _ON_IT_M}
     return _dc.replace(cs, pins=with_structures_moved(cs.pins, by),
                        bands=with_structures_moved(cs.bands, by)) if by else cs, by
+
+
+def sloped_to_pavement(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float], law: Law
+                       ) -> tuple[_t.Any, int]:
+    """HIS GROUND COMES DOWN, OR UP, TO OUR PAVEMENT ON A BANK (after :func:`restand`):
+    ``(cs, points moved)`` with each level the file states, at a pack whose file outlines no
+    model, no farther off the locked airside's edge (``levels``) than ``[design]
+    bank_slope`` reaches from it.  Such a structure has one change of height and the
+    pavement none of his, so what is left between the two has to slope (MEASURED EFHK
+    60.313817,24.974022: 2.3 m up within 2 m of the apron, 370 m of such edges).  Never his
+    cut, ramp or road (:meth:`Ground.on_road`: walls hold those), nor ground a storey
+    off, another floor."""
+    if (g := getattr(pm, "authored_ground", None)) is None or not g.all_ride:
+        return cs, 0
+    import shapely
+
+    from ..law.tables import airside_paved_roles, storey_m
+    from .object_floor import _shape_n
+    level = {s.n for s in g.ground() if s.cls == "sloped lot" or not g.on_road(s)}
+    paved, sides, rim = airside_paved_roles(law), set(), set()
+    for f in pm.faces.values():
+        if f.role in paved:
+            for ring in (f.ring, *f.holes):
+                vs = pm.ring_vertices(ring)
+                for e in zip(vs, (*vs[1:], vs[0])):
+                    side = frozenset(e)
+                    (rim.remove if side in sides else rim.add)(side)
+                    sides.add(side)
+    rim = [tuple(e) for e in rim if len(e) == 2 and e <= levels.keys()]
+    his = [k for k, r in enumerate(cs.pins) if r.source.ruling == AUTHORED_LEVEL
+           and len(r.source.inputs) > 1 and r.v not in levels
+           and _shape_n(r.source.inputs[0]) in level]
+    if not rim or not his:
+        return cs, 0
+    lines = shapely.linestrings([[pm.vertices[v].xy for v in e] for e in rim])
+    at = shapely.points([pm.vertices[cs.pins[k].v].xy for k in his])
+    i, k = shapely.STRtree(lines).query_nearest(at, all_matches=False)
+    a, b = np.array([[levels[v] for v in e] for e in rim])[k].T
+    edge = a + (b - a) * shapely.line_locate_point(lines[k], at[i], normalized=True)
+    far = shapely.distance(lines[k], at[i]) * float(law.tables.emit.design.bank_slope)
+    pins, n = list(cs.pins), 0
+    for j, z, room in zip(np.array(his)[i].tolist(), edge.tolist(), far.tolist(), strict=True):
+        r = pins[j]
+        if room < abs(r.z - z) < storey_m(law):
+            pins[j], n = _dc.replace(r, z=z + math.copysign(room, r.z - z)), n + 1
+    return _dc.replace(cs, pins=tuple(pins)), n
 
 
 def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, float],

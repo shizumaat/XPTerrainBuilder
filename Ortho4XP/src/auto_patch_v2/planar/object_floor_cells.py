@@ -36,7 +36,6 @@ import typing as _t
 
 import numpy as np
 import shapely
-import shapely.affinity
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from shapely.ops import substring, unary_union
@@ -347,10 +346,10 @@ def _wall_faces(g, law) -> tuple[np.ndarray, np.ndarray]:
     ground, cut = [s for s in g.ground() if s.n not in g.added], []
     near = shapely.STRtree([s.polygon for s in ground])
     for e in g.bridge_ends:
-        # (as far past the deck's corners as under it: up to the wall beside the bridge)
-        line = e.line.offset_curve(deep if e.low == "left" else -deep)
-        far = 1.0 + 2.0 * deep / line.length
-        xy = shapely.get_coordinates(shapely.affinity.scale(line, far, far).segmentize(1.0))
+        # (in under the deck at one end of the line, along, and out again at the other)
+        line = shapely.LineString(np.concatenate([e.pts[:1], shapely.get_coordinates(
+            e.line.offset_curve(deep if e.low == "left" else -deep)), e.pts[-1:]]))
+        xy = shapely.get_coordinates(line.segmentize(1.0))
         top = np.asarray(e.at(xy), float)
         foot = top.copy()
         for i, k in zip(*near.query(shapely.points(xy), predicate="dwithin", distance=_SAME_M),

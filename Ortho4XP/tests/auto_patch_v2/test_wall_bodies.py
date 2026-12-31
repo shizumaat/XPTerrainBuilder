@@ -1292,3 +1292,14 @@ def test_the_ramp_under_a_bridge_stays_open_to_the_ground_its_deck_ends_on(ours)
     low, high = (shapely.union_all([p for p, r in out if r.ref.startswith(g_.ref)])
                  for g_ in ground)
     assert low.area == pytest.approx(ramp.area, abs=0.5) and low.distance(high) > 0.4
+
+
+@pytest.mark.parametrize("gap, metres", [(1.8, 0.0), (6.0, 5.0)])
+def test_two_walls_ends_with_no_room_between_never_let_the_ground_touch(gap, metres):
+    """KPHX 33.434650,-112.006226: a taxiway met the ramp under its bridge for 0.5 m, a metre from
+    either end.  (In a gap with room it does, and the build stops on it.)"""
+    _w, _f, report = case(STRAIGHT, [t for a, b in ((-30, -gap / 2), (gap / 2, 30)) for t in solid(
+        [(a, 0), (b, 0)], 0.5, HIGH)], [lot(STRAIGHT, role="junction")],
+        edge=[(-30, 0.4), (-gap / 2, 0.4), (gap / 2, 0), (30, 0)])
+    assert report.touching(True)[0] == pytest.approx(metres, abs=0.3)
+    assert bool(wb.faults(report)) == (metres > 0.0)

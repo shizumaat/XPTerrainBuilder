@@ -1599,9 +1599,15 @@ def _parted_ends(faces, sides: _Sides, near: list[int], body) -> tuple[dict[int,
             return [q for q in shapely.get_parts(shapely.line_merge(shapely.union_all([
                 g for g in shapely.get_parts(met.intersection(within)) if g.length > 0.0])))
                 if q.length > 1e-6 and q.dwithin(here, 1e-4)] if not met.is_empty else []
+        def tip_of(line, here=here):
+            return max((shapely.Point(q.coords[k]) for q in line for k in (0, -1)),
+                       key=here.distance, default=here)
         line = from_here(disc)
-        ends = [shapely.Point(q.coords[k]) for q in line for k in (0, -1)]
-        tip = max(ends, key=here.distance, default=here)
+        tip = tip_of(line)
+        # (nor do they meet between two ends that leave no room for a metre before each: KPHX
+        # 33.434650,-112.006226, 0.5 m of a taxiway on the ramp under its bridge)
+        if len(both := from_here(here.buffer(2.0 * MEET_M))) and tip_of(both).dwithin(body, APART_M):
+            line, tip, disc = both, tip_of(both), here.buffer(2.0 * MEET_M)
         if tip.dwithin(body, APART_M) and line:     # (it runs along the wall, or to the next)
             # (all of its way there: a hair of a road down the back of a wall went by 1.3 m a
             # turn and outlasted them, KMRY 36.591339,-121.857266)

@@ -240,11 +240,13 @@ def test_round_trip_publishes_station_caps_and_reads_zero(synthetic, law, tmp_pa
     # width (0.56, 0.56, 0.57, 0.48 m), so it is the near-ring RULE, not
     # its width.  ``frontage_near_miss`` is a REPORTED RESIDUAL family,
     # not one of ``verify.census.DEFECT_KEYS``.
+    # RULINGS 2026-12-31b: the apron leans with its ground up to its legal slope, so the flat
+    # pad is 0.78 m off the other end (0.57 while the apron preferred 1 %).
     misses = rows["frontage_near_miss"]
     assert len(misses) <= 1, misses
     for m in misses:
         assert m["roles"] == "apron|building" and m["side"] == "airside", m
-        assert m["magnitude_m"] <= 0.60, m
+        assert m["magnitude_m"] <= 0.80, m
     # the near-miss pad sits at its frontage level, not the DEM terrace
     near = next(f for f in pm.faces.values() if f.ref == "pad_near")
     apron = next(f for f in pm.faces.values() if f.ref == "apron1")
@@ -278,7 +280,7 @@ def test_round_trip_publishes_station_caps_and_reads_zero(synthetic, law, tmp_pa
     assert len(miss_s) == 2, miss_s
     for m in miss_s:
         assert m["roles"] == "apron|building" and m["side"] == "airside", m
-        assert m["magnitude_m"] <= 0.60, m
+        assert m["magnitude_m"] <= 0.80, m
 
 
 def test_verify_reader_flags_a_published_cap_looser_than_the_walk(synthetic, law):

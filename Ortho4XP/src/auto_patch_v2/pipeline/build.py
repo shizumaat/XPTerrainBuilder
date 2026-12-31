@@ -872,7 +872,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     from .connected_pavement import connected_pavement_rewrite, with_released_roads
 
     def _stage2_rewrite(lv):
-        cs2, rep = reach_seed_rewrite(pm, law, cs, lv)
+        cs2, rep = reach_seed_rewrite(pm, law, cs, lv, _s1)
         # RULINGS 2026-11-19s: a generated deck takes the no-bridge airside
         # as given -- its top, its fixed ring and its floor
         cs2, s2 = floor_follow_rewrite(pm, cs2, lv, _s1, law,

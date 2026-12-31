@@ -924,7 +924,7 @@ def road_join_rows(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
 
 
 def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
-                       levels: _t.Mapping[int, float]
+                       levels: _t.Mapping[int, float], stage1: _t.Any = None
                        ) -> tuple[ConstraintSet, dict[str, _t.Any]]:
     """THE STAGE-2 REWRITE of the groundside road (§20b's
     ``stage2_rewrite``): the reach seed (27a (11), :func:`_reach_seed`)
@@ -932,11 +932,13 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     and the strip beside a higher road (:func:`strip_to_road_rewrite`)
     — all read stage 1's solved airside levels as constants.  The report
     carries the seed's keys and the between-levels report under
-    ``between_levels``."""
+    ``between_levels``.  ``stage1``: the map they were solved on, where that is
+    another (``pipeline/stage_one_map.StageOne``)."""
     from .agp_level import REPORT_KEY, datum_rewrite, restand
-    cs, stood = restand(planar, cs, levels)
+    wide: dict[int, float] = {}
+    cs, stood = restand(planar, cs, levels, law, stage1, wide)
     cs, rep = _reach_seed(planar, law, cs, levels)
-    rep["restood"] = stood
+    rep["restood"], rep["authored_touch_spread"] = stood, wide
     # spec 2026-11-25 §3.2 (step 3): a road meeting a two-floor unit's
     # frontage ramps from its groundside floor (``constraints/frontage_ramp``)
     from .frontage_ramp import REPORT_KEY as _FR

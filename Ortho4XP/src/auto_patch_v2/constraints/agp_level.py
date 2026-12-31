@@ -143,12 +143,33 @@ def _to_lead(pm: PlanarMap, g, cs: _t.Any, levels: _t.Mapping[int, float]
     return out
 
 
-def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
+def _to_airside(pm: PlanarMap, stage1, law: Law) -> dict[int, tuple[float, float]]:
+    """``{structure: (metres, their spread)}`` from where it stands to the aircraft
+    pavement as solved, at a pack whose file outlines no model: nothing of his is on the
+    map that was solved on, so the pavement is at no height of his
+    (``geom/authored_ground.airside_fit``)."""
+    from ..geom.authored_ground import airside_fit
+    from ..geom.triangulate import stage_surface
+    from ..law.tables import airside_stage_roles, ground_fit_figures
+    from ..model.deck_withheld import FILL_MARK
+    g, paved = pm.authored_ground, airside_stage_roles(law)
+    fit = airside_fit(g, lambda xy: stage_surface(
+        stage1, xy, lambda f: f.role in paved and FILL_MARK not in f.ref,
+        float(law.tables.emit.identity.weld_spacing_m)), **ground_fit_figures(law))
+    return {k: (m - pm.authored_shift.get(k, 0.0), wide) for k, (m, wide) in fit.items()}
+
+
+def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float], law: "Law | None" = None,
+            stage1: _t.Any = None, wide: "dict[int, float] | None" = None
             ) -> "tuple[_t.Any, dict[int, float]]":
     """A BUILDING MEETS THE AIRSIDE AS SOLVED (between the stages): each structure of a
     pack that ships no ground moved by what the locked airside (``levels``) keeps off
-    its contacts, the median over them, with every level it states; and of any pack each
-    pad that follows another (``airport/underside_grid.with_lead``) to that one's level."""
+    its contacts, the median over them, with every level it states; each of one whose file
+    outlines no model by what the map solved first (``stage1``) keeps off his ground's edge
+    or his models there (:func:`_to_airside`; ``wide`` takes the structures that spread
+    over ``pad_terrace_floor_m``: one change of height each, so the rest of it is off);
+    and of any pack each pad that follows another (``airport/underside_grid.with_lead``)
+    to that one's level."""
     if (g := getattr(pm, "authored_ground", None)) is None:
         return cs, {}
     off = _to_lead(pm, g, cs, levels)
@@ -157,6 +178,11 @@ def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
             z = float(levels[r.v])
             off.setdefault(structure_said(r), []).append(z - min(max(
                 z, -math.inf if r.lo is None else r.lo), math.inf if r.hi is None else r.hi))
+    if stage1 is not None and g.stated and not g.holds_airside:
+        for k, (m, spread) in _to_airside(pm, stage1, law).items():
+            off[k] = [m]
+            if wide is not None and spread > float(law.tables.emit.terrace.pad_terrace_floor_m):
+                wide[k] = round(spread, 3)
     by = {k: round(m, 3) for k, v in off.items() if abs(m := float(np.median(v))) > _ON_IT_M}
     return _dc.replace(cs, pins=with_structures_moved(cs.pins, by),
                        bands=with_structures_moved(cs.bands, by)) if by else cs, by

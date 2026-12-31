@@ -667,6 +667,55 @@ def test_the_airside_is_solved_off_his_ground_where_his_file_outlines_no_model(
         assert stage1.report["stage1_joined_on_edge"] >= 1
 
 
+def test_his_ground_moves_to_the_airside_as_solved(patch, tmp_path, off_his):
+    """MEASURED EFHK 60.3164,24.9681: a terminal's ramp and hotel 2.3 to 4.2 m over the
+    apron.  His level beside the apron goes with everything on it to the pavement at its
+    edge, by one change of height, and no point of the pavement moves."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    w, air, stage1 = _on_his_ground(tmp_path, patch, _pad_at(900, *BESIDE, FIELD + 3.0), lambda _: [
+        Shape("deck", 7, 901, ((0, 900), (9, 900), (9, 909)), (FIELD + 9.0,) * 3, (FIELD + 8.0,) * 3)])
+    assert max(abs(z - off_his[p]) for p, z in air.items()) <= 0.001
+    to_xy = w.airport.frame.transformers()[0]
+    edge = shapely.LineString([to_xy(BESIDE[0], BESIDE[3]), to_xy(BESIDE[2], BESIDE[3])])
+    met = w.on(edge, AIR, near=0.3)
+    level = FIELD + 3.0 + w.pm.authored_shift[7]
+    assert len(met) >= 2 and level == pytest.approx(np.median(list(met.values())), abs=0.06)
+    pad = [s for s in w.pm.authored_ground.ground() if s.n == 900][0].polygon.buffer(0.05)
+    on = [w.z[v] for v, x in w.pm.vertices.items()
+          if pad.covers(shapely.Point(x.xy)) and edge.distance(shapely.Point(x.xy)) > 1.0]
+    assert on and np.allclose(on, level, atol=0.02)
+
+
+@pytest.mark.parametrize("why, want", [
+    ("his edge", -0.4), ("a wall between", None), ("his road", None), ("a bridge of his", None),
+    ("our pad beside his", -0.4), ("our pad alone", 2.6), ("his model on it", -0.5)])
+def test_what_says_how_far_his_ground_is_off_the_airside(why, want):
+    """His edge first; ours only where he shaped none; then his models' lowest points; a
+    wall, a road of his or a bridge's end says nothing."""
+    from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape, airside_fit
+    ring = ((0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0))
+    ours = ((0.0, 20.0), (20.0, 20.0), (20.0, 40.0), (0.0, 40.0))
+    his = Shape("pad", 1, 0, ring, (10.4,) * 4, cls="road strip" if why == "his road" else "")
+    shapes, more = [his], {}
+    if why == "a wall between":
+        shapes.append(Shape("wall", 1, 1, ((20.0, 0.0), (20.0, 40.0)), (10.4,) * 2, (9.0,) * 2))
+    elif why.startswith("our pad"):
+        shapes.append(Shape("pad", 1, 2, ours, (7.4,) * 4))
+        shapes, more = shapes[why == "our pad alone":], {"added": frozenset({2})}
+    elif why == "a bridge of his":
+        more = {"bridge_ends": (Shape("bridge end", 1, 3, ring[:2], (10.4,) * 2, low="left"),)}
+    elif why == "his model on it":
+        shapes, more = [], {"placed": tuple(Placed(
+            "a", (k,), "m", 0.0, 0.0, (30.0, 5.0), 10.0, 0.5, 9.0, (x, 5.0), over, False, 0.0,
+            "his ground", 1) for k, (x, over) in enumerate(((30.0, 0.0), (31.0, 6.0), (-9.0, 0.0))))}
+
+    def level(xy):                                           # the pavement: east of 20
+        return np.where(xy[:, 0] >= 19.99, 10.0, np.nan)
+    got = airside_fit(Ground("", "", "", tuple(shapes), {}, outlines=(), **more), level,
+                      step=2.0, pad_floor=0.5)
+    assert {k: round(m, 3) for k, (m, _s) in got.items()} == ({} if want is None else {1: want})
+
+
 @pytest.mark.parametrize("outlines, same", [(None, True), ((shapely.box(0, 0, 9, 9),), True),
                                             ((), False)])
 def test_the_airside_leaves_out_his_ground_only_where_he_outlines_no_model(outlines, same):

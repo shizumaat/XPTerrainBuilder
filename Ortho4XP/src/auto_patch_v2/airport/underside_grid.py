@@ -733,6 +733,27 @@ def _level(seam: tuple, mine: np.ndarray) -> tuple["float | None", int, tuple]:
              round(float(v.max()), 3)))
 
 
+def _really_ground(a: Area, level: float, dem, storey: float) -> np.ndarray:
+    """Which of the undersides ``a.over`` bound our ground: what is over where the pack stands
+    the models, over the survey, or where the ground is (:func:`_is_ground`), and what goes
+    on from such a one with no step over a terrace, as a ramp under the survey does (MEASURED
+    LSGG 46.235391,6.113765, the customs road going down under the exhibition hall)."""
+    plans, high = [q for _h, q in a.over], np.array([h for h, _q in a.over], float)
+    stood = min({m[2] for m in a.rows if m is not None} or {0.0})
+    real = (high > stood) | (np.abs(high - stood) <= storey)
+    if real.all():
+        return real
+    for k in np.nonzero(~real)[0]:
+        xy = shapely.get_coordinates(plans[k])
+        at = float(np.nanmedian(np.asarray(dem.z_many(xy[:, 0], xy[:, 1]), float))) - level
+        real[k] = at <= high[k] or _is_ground(high[k], stood, lambda at=at: at, storey)
+    i, j = shapely.STRtree(plans).query(plans, "intersects")
+    near = np.abs(high[i] - high[j]) <= _TERRACE_M
+    _n, one = connected_components(sparse.coo_matrix(
+        (np.ones(near.sum()), (i[near], j[near])), shape=(len(plans), len(plans))))
+    return np.isin(one, one[real])
+
+
 def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> Ground:
     """``ground`` with one flat pad under each patch models stand on, and what
     our ground stays under as derived decks (:meth:`Ground.limits`).  A patch
@@ -747,8 +768,8 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> G
     origin off its pad, of a model with no height of its own, is given a disc of
     it, never inside another pad.  Below where the pack stands a model, and where no ground
     of his gives the level, our ground stays under it only if the ground is there
-    (:func:`_is_ground`, ``storey``): a sheet or a pier's foot drawn far under level ground is
-    seen by nobody, and a road took it for its floor (MEASURED CYYC 51.148307,-113.991924,
+    (:func:`_really_ground`, ``storey``): a sheet or a pier's foot drawn far under level ground
+    is seen by nobody, and a road took it for its floor (MEASURED CYYC 51.148307,-113.991924,
     4 m under a light; RJTT 35.617619,139.834077, piers to 70 m).  Each pad's record is
     :attr:`Ground.pads`; the models whose height we took so, over what they keep our ground
     under, are :attr:`Ground.assumed`."""
@@ -806,15 +827,14 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> G
                          "own_shift": a.level is not None and of not in his, "clash": 0.0}
                          ] if parts else [])
         limits: list[int] = []
-        stood = {m[2] for m in a.rows if m is not None} or {0.0}
-        said = ground.stated and a.level is not None    # (his ground says where the ground is)
-        for h, q in a.over:
+        # (his ground says where the ground is)
+        real = np.ones(len(a.over), bool) if ground.stated and a.level is not None else \
+            _really_ground(a, level, dem, storey)
+        for (h, q), there in zip(a.over, real, strict=True):
             # (far over the survey nothing of ours comes near it)
             xy = shapely.get_coordinates(q)
-            z = np.asarray(dem.z_many(xy[:, 0], xy[:, 1]), float) - level
-            if q.area >= _SPECK_M2 and h < np.nanmax(z) + _FAR_M and (
-                    said or h > min(stood) or _is_ground(h, min(stood, key=lambda s: abs(h - s)),
-                                                 lambda z=z: float(np.nanmedian(z)), storey)):
+            if there and q.area >= _SPECK_M2 and level + h < np.nanmax(
+                    np.asarray(dem.z_many(xy[:, 0], xy[:, 1]), float)) + _FAR_M:
                 limits += add("deck", q, round(level + h, 3))
         if a.level is None and limits:
             assumed += [(m[0], tuple(m[1]), x, y, round(level + m[2], 3), tuple(limits))

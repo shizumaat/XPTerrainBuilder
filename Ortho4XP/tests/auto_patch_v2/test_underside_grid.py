@@ -105,20 +105,24 @@ def test_a_sunken_road_is_kept_clear_and_a_cellar_under_a_floor_is_not_dug(tmp_p
     ("sheet", None, 96.5, True),        # ... the road of an underpass: the survey is there
     ("pier", 0.0, 100.0, False),        # a bridge's pier drawn 23 m into the ground
     ("sheet", -4.0, 104.0, True),       # the pack itself stands it that low
+    ("ramp", None, 100.0, True),        # a road going down under a hall
     ("deck", -1.5, 100.0, True)])       # a bridge over a cut the survey does not show
 def test_what_is_drawn_deep_under_level_ground_is_no_road_of_ours(
         tmp_path, what, over, survey, kept):
     """CYYC 51.148307,-113.991924: a sheet 80 m wide 4 m under a guard light, our ground cut
-    to it beside the runway; RJTT 35.617619,139.834077: the piers of a bridge."""
+    to it beside the runway; RJTT 35.617619,139.834077: the piers of a bridge.  LSGG
+    46.235391,6.113765: a road that goes down to 5 m under the survey stays, to its end."""
     def survey_at(x, y):
         return np.where(np.hypot(x, y) < 2.0, 100.0, survey)
     g, got = areas(tmp_path, [(what, 0, 0, over)], **{what: {
         "sheet": [(3, 3, 63, 43, -4.0 if over is None else 0.0)],
         "pier": [(3, 3, 40, 13, 6.0), (10, 5, 20, 9, -23.0)],
+        "ramp": [(3 + 5 * k, 3, 8 + 5 * k, 13, -0.4 * k) for k in range(13)],
         "deck": [(3, 3, 40, 13, 0.0)]}[what]})
     low = [s for s in with_pads(g, got, SimpleNamespace(z_many=survey_at), 3.0).limits()
            if min(s.z2) < 99.0]
     assert bool(low) is kept
+    assert what != "ramp" or min(min(s.z2) for s in low) == pytest.approx(95.2, abs=0.3)
 
 
 def test_only_large_models_off_the_author_s_ground_are_read(tmp_path):

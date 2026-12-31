@@ -269,6 +269,23 @@ def test_a_skirt_keeps_clear_of_a_retaining_wall():
 
 # ── a pad's kerb (with_pad_kerbs) ───────────────────────────────────────
 
+@pytest.mark.parametrize("off, why", ((1e-7, "folded"), (0.1, None)))
+def test_a_skirt_whose_toe_stands_on_its_own_edge_as_written_is_not_drawn(off, why):
+    """LOWS 47.8037347,13.0368598: the toe the skirt beside it gave its end stood on the
+    edge; simple in metres, a self-touch in the patch, and verify refused the airport."""
+    from auto_patch_v2.emit.fall_skirt import _drawn
+    from shapely.geometry import Polygon
+    s = _square(10.0)
+    xy_of = {v.id: _xy(v.ll) for v in s.vertices}
+    toes = [(20.0, -5.0, 8.0), (30.0, -off, 10.0)]
+    poly = Polygon([t[:2] for t in toes] + [xy_of[1], xy_of[0]])
+    assert poly.is_valid
+    left = {}
+    got = _drawn([([(0, 1)], toes, poly)], s, {(0, 1): 0}, xy_of, _airport(lambda x, y: 0.0),
+                 LAW, [(Polygon([(0, 900), (9, 900), (9, 909)]), 0.0, "far", None)], left)
+    assert left == {(0, 1): why} and len(got) == (why is None)
+
+
 def _pad_on_apron(west: float, added: bool = True,
                   pad=((0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0))):
     """An apron round a pad (a 20 m square) of level 5, its west rim at ``west``."""

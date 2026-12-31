@@ -69,6 +69,7 @@ from ..model.road_yield import is_band_zone_ref
 from ..model.structures import AUTHORED_MARK, CHANNEL_FLOOR_ROLE, OBJECT_FLOOR_REF
 from .graded import KERB_KIND, RIM_KIND, z_decimals
 from .osm_adapter import _in_seam_band
+from .ring_fold import ring_is_simple, written_at
 from .surface import GradedSurface, SurfaceBreakline, SurfaceFace, SurfaceVertex
 
 __all__ = ["SKIRT_PREFIX", "SkirtReport", "with_fall_skirt", "with_pad_kerbs"]
@@ -482,7 +483,7 @@ def _hugged(toes: list, dem, step: float, bar: float) -> list:
     return out
 
 
-def _drawn(cand: list, faces, edges, xy_of, airport, law: Law, keep: list[tuple],
+def _drawn(cand: list, surface: GradedSurface, edges, xy_of, airport, law: Law, keep: list[tuple],
            left: dict) -> list:
     """The candidates ``(edges, toes, polygon)`` that stand clear of every
     keep-out, of each other and, with each toe, of every solved vertex (two
@@ -490,7 +491,8 @@ def _drawn(cand: list, faces, edges, xy_of, airport, law: Law, keep: list[tuple]
     reasons."""
     import shapely
     probes = [c[2].buffer(-_TOUCH_M) for c in cand]
-    owner = [faces[edges[c[0][0]]] for c in cand]
+    owner = [surface.faces[edges[c[0][0]]] for c in cand]
+    ll_of = {v.id: v.ll for v in surface.vertices}
     why = _in_the_way(probes, [(c[0][0][0], *(b for _a, b in c[0])) for c in cand],
                       [f.role in ROAD_ROLES for f in owner], xy_of, keep)
     dem, to_ll = airport.dem, airport.frame.transformers()[1]
@@ -500,7 +502,11 @@ def _drawn(cand: list, faces, edges, xy_of, airport, law: Law, keep: list[tuple]
     for i, (_chain, toes, poly) in enumerate(cand):
         c = to_ll(*poly.centroid.coords[0])
         lls = [to_ll(*t[:2]) for t in toes]
-        if not poly.is_valid or probes[i].is_empty:
+        # (as written: MEASURED LOWS 47.8037347,13.0368598, the toe a vertex has from the
+        # skirt beside it stood on this one's own edge, a hair inside in metres alone)
+        ring = written_at([(b, a) for a, b in (
+            *lls, *(ll_of[b] for _a, b in _chain[::-1]), ll_of[_chain[0][0]])], surface)
+        if not poly.is_valid or probes[i].is_empty or not ring_is_simple(ring):
             why[i] = "folded"
         elif why[i] is None and len(solved.query(shapely.points([t[:2] for t in toes]),
                                                  predicate="dwithin", distance=near)[0]):
@@ -604,7 +610,7 @@ def with_fall_skirt(surface: GradedSurface, airport, law: Law,
         cand = _candidates(_toes(todo, surface.faces, xy_of, z_of, dem, law,
                                  (np.array(ends), np.array(levels)), slope, meet, tight, left, rep),
                            shared, xy_of, dem, law)
-        for chain, toes, poly in _drawn(cand, surface.faces, edges, xy_of, airport, law, keep,
+        for chain, toes, poly in _drawn(cand, surface, edges, xy_of, airport, law, keep,
                                         left) if cand else ():
             for t in toes:
                 if t not in ids:

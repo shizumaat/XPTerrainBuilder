@@ -38,8 +38,8 @@ import typing as _t
 import numpy as np
 import shapely
 
-from ..airport.wall_sides import joined_rows
 from ..geom import exact
+from ..geom.authored_ground import joined_rows
 from ..law import Law
 from ..model.constraints import ConstraintSet, Diff, Linear, Pin, Row, row_vertices
 from ..model.planar import PlanarMap

@@ -234,12 +234,15 @@ def _sha256(path: "str | None") -> str:
 
 
 def modelled(pack_root: str, texts: _t.Mapping[str, str],
-             to_xy: _t.Callable[[float, float], tuple[float, float]]) -> tuple[Ground, list[str]]:
+             to_xy: _t.Callable[[float, float], tuple[float, float]],
+             ours: _t.Callable = lambda lonlat: [True] * len(lonlat)) -> tuple[Ground, list[str]]:
     """``(ground, warnings)`` of a pack that ships none: the rows of its pristine DSF
     dumps ``texts`` and no ground of the author's (``Ground.stated``); every level is
     read off his models (``airport/authored_links``), but of the ones the pack's
     :data:`LISTED_NAME` lists: their shapes are its, heights over the model's own
-    zero, whatever lies under its origin."""
+    zero, whatever lies under its origin.  ``ours`` says of placements at ``(lon, lat)``
+    which are this airport's (MEASURED KSEA, a pack of five airports: 5,400 pads of ours
+    at Renton and Paine Field)."""
     objects, at = {}, {}
     for name, text in sorted(texts.items()):
         lines = text.splitlines()
@@ -253,7 +256,10 @@ def modelled(pack_root: str, texts: _t.Mapping[str, str],
         path = pristine_dsf_path(os.path.join(pack_root, *name.split("/")))
         # (a row at a height of the author's stays at it)
         objects[name] = DsfRows(_sha256(path), len(rows),
-                                sum(t[0] == KIND_MSL for _i, _l, t in rows), {})
+                                sum(t[0] == KIND_MSL for _i, _l, t in rows), {}, others=tuple(
+                                    i for (i, _l, _t), ok in zip(rows, ours([(
+                                        float(t[2]), float(t[3])) for _i, _l, t in rows]),
+                                        strict=True) if not ok))
     path, raw, doc = _listed_in(pack_root)
     said = hashlib.sha256(raw + "".join(
         [d.sha256 for d in objects.values()] + [t for _n, t in sorted(texts.items())]).encode())
@@ -545,8 +551,9 @@ def outlined(ground: Ground, models: "Models") -> Ground:
     own = []
     for name in sorted(ground.objects):
         alone: dict[tuple, list[int]] = {}      # (the converter split a model's file)
+        others = frozenset(ground.objects[name].others)
         for r, t in models.rows(name).items():
-            if t[0] == KIND_MSL and (name, r) not in has:
+            if t[0] == KIND_MSL and r not in others and (name, r) not in has:
                 alone.setdefault(tuple(t[2:]), []).append(r)
         own += [(name, tuple(rows)) for rows in alone.values()]
     new = [(p, of) for p, of in zip(models.plans(own), own, strict=True)

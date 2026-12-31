@@ -297,8 +297,11 @@ class _Pack:
         for dsf in sorted(ground.objects):
             lines = texts.get(dsf, "").splitlines()
             defs = [s.split(None, 1)[1].strip() for s in lines if s.startswith("OBJECT_DEF ")]
+            others = frozenset(ground.objects[dsf].others)
             for r, _l, t in placement_rows(lines):
                 name = defs[int(t[1])]
+                if r in others:
+                    continue
                 if not name.lower().endswith(".obj"):
                     self.other += 1
                     continue

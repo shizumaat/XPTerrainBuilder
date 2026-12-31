@@ -52,13 +52,12 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points, substring, unary_union
 
-from ..geom.authored_ground import NEAR_M
 from ..geom.parts import as_one, polygon_parts_with_area
 from ..geom.rotated_rect import rectangle_axes
 from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear_m
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
-           "joined_rows", "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground",
+           "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground",
            "overhang", "ramps_between", "short_of_walls", "side_ground", "upper_ground"]
 
 
@@ -780,16 +779,6 @@ def crosses_wall(a, b, walls: _t.Sequence[WallSides], boxes=None) -> bool:
         if seg.intersects(w.core):
             return True
     return False
-
-
-def joined_rows(walls: _t.Sequence[WallSides]) -> tuple[WallSides, ...]:
-    """For :func:`crosses_wall`: one wall per row of ``walls`` that goes on from model to
-    model, its ``poly`` and ``core`` the row's (between two models' own there is a slit)."""
-    plan = unary_union([w.poly for w in walls]).buffer(
-        0.5 * NEAR_M, join_style="mitre").buffer(-0.5 * NEAR_M, join_style="mitre")
-    return tuple(_dc.replace(next(w for w in walls if w.poly.intersects(p)), poly=p,
-                             core=p.buffer(-min(0.5, p.area / (2.0 * p.length))))
-                 for p in getattr(plan, "geoms", [plan]) if not p.is_empty)
 
 
 def smear_sampler(sample: _t.Callable[[np.ndarray, np.ndarray], np.ndarray],

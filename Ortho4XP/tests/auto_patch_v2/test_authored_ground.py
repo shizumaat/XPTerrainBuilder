@@ -3273,7 +3273,7 @@ NATIVE = "Earth nav data/+10+020/+10+020.dsf"
 
 
 def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), ways=(),
-            **models):
+            ours=lambda at: [True] * len(at), **models):
     """``(ground, warnings, log)`` of a pack of ``models`` (``name -> (slabs or text,
     (x, y))``), 1e-5 of a degree a metre, no file but the ``listed`` one, among the
     mapped ``ways``; the survey is ``100 + rise``."""
@@ -3297,7 +3297,7 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
 
     def to_xy(lon, lat):
         return lon * 1e5, lat * 1e5
-    ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy)
+    ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy, ours)
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
     ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, ways, (), (),
                            Law.for_airport(ICAO), dem)
@@ -3311,6 +3311,21 @@ def _pad(structure, z, *ring):
     return {"type": "Feature", "properties": {"kind": "pad", "structure": structure, "z": z},
             "geometry": {"type": "Polygon", "coordinates": [
                 [[x * 1e-5, y * 1e-5] for x, y in (*ring, ring[0])]]}}
+
+
+def test_a_model_nearer_another_airport_of_the_pack_is_left_to_that_one(tmp_path):
+    """KSEA, one pack for five airports (2026-12-31): its patch graded Renton and Paine Field."""
+    def near(lonlat):
+        return [lon * 1e5 < 500.0 for lon, _lat in lonlat]
+    two = {"hall": (HALL, (0.0, 0.0)), "far": (HALL, (1000.0, 0.0))}
+    (tmp_path / "both").mkdir()
+    (tmp_path / "ours").mkdir()
+    both = _native(tmp_path / "both", **two)[0]
+    g = _native(tmp_path / "ours", ours=near, **two)[0]
+    assert {p.name for p in both.placed} == {"hall.obj", "far.obj"}
+    assert {p.name for p in g.placed} == {"hall.obj"}
+    assert g.objects[NATIVE].others == (1,) and g.objects[NATIVE].rows == 3
+    assert max(x for s in g.shapes for x, _y in s.ring) < 500.0
 
 
 def test_a_building_of_a_pack_with_no_file_stands_on_the_floors_it_is_drawn_with(tmp_path):

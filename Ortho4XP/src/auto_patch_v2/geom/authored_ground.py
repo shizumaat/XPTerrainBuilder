@@ -30,7 +30,7 @@ from .parts import parts_met, polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 
 __all__ = ["Shape", "Deck", "DsfRows", "Ground", "Bend", "NEAR_M", "STEP_M", "SLOPE",
-           "on_triangles", "ground_fit", "undersides",
+           "on_triangles", "ground_fit", "undersides", "joined_rows",
            "ROLE_OF", "PAD_ROLE"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
@@ -328,7 +328,8 @@ class DsfRows:
     ``OBJECT_MSL`` rows its dump has, and per structure the runs
     ``(first, last)`` of rows that move with it; ``joined`` its rows over the
     ground that do, ``(row, his height of its origin)``; ``over`` the fixed rows he
-    placed over his ground, and how far: the file worked their heights out."""
+    placed over his ground, and how far: the file worked their heights out; ``others`` the
+    rows of another airport the pack serves (``airport/object_window``), which its build reads."""
 
     sha256: str
     rows: int
@@ -336,6 +337,17 @@ class DsfRows:
     fixed: _t.Mapping[int, tuple[tuple[int, int], ...]]
     joined: _t.Mapping[int, tuple[tuple[int, float], ...]] = _dc.field(default_factory=dict)
     over: _t.Mapping[int, float] = _dc.field(default_factory=dict)
+    others: tuple[int, ...] = ()
+
+
+def joined_rows(walls: _t.Sequence) -> tuple:
+    """Of ``walls`` (``airport/wall_sides.WallSides``) one wall per row of them that goes on
+    from model to model, its ``poly`` and ``core`` the row's (between two models' own there is a slit)."""
+    plan = shapely.union_all([w.poly for w in walls]).buffer(
+        0.5 * NEAR_M, join_style="mitre").buffer(-0.5 * NEAR_M, join_style="mitre")
+    return tuple(_dc.replace(next(w for w in walls if w.poly.intersects(p)), poly=p,
+                             core=p.buffer(-min(0.5, p.area / (2.0 * p.length))))
+                 for p in getattr(plan, "geoms", [plan]) if not p.is_empty)
 
 
 class Placed(_t.NamedTuple):

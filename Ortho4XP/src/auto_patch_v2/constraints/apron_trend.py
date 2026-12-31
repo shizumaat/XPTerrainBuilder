@@ -54,9 +54,9 @@ import numpy as np
 import shapely
 
 from ..airport.dem import on_survey
-from ..airport.wall_sides import crosses_wall, joined_rows
+from ..airport.wall_sides import crosses_wall
 from ..geom import exact
-from ..geom.authored_ground import NEAR_M
+from ..geom.authored_ground import NEAR_M, joined_rows
 from ..geom.diameter import plan_diameter as _diameter_m
 from ..geom.trend import dem_many
 from ..law import Law

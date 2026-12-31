@@ -600,19 +600,35 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
             with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
                 texts[os.path.relpath(_dsf.dsf_path_in_pack(sel.root, *_t1), sel.root)
                       .replace(os.sep, "/")] = _fh.read()
-    if from_models and any("OBJECT" in text for text in texts.values()):
-        # no file: the same path, on the ground his models are drawn for (owner
-        # 2026-12-25T15:10Z)
-        ground, _warn = _authored.modelled(sel.root, texts, to_xy)
-        for _line in (_authored.log_line(icao, ground),
-                      *(f"[authored-ground] {icao}: WARNING {w}" for w in _warn)):
-            print(_line)
-    n_fac = n_obj = n_agp = n_lot = 0
     # THE ADMISSION GATE (RULINGS 2026-09-06a): the tile DSF carries EVERY
     # airport's pavement pages; a page is this airport's only within
     # ``identity.dsf_pavement_admission_m`` of its own apt.dat extent.
     own_extent = _own_extent(runways, pavements, boundaries,
                              law.tables.emit.identity.dsf_pavement_admission_m)
+    # beta 5 (#1653): the old ``radius_deg`` box is KEPT beside the
+    # extent, so nothing a build read before is dropped; the rival-
+    # airport guard that would retire it is filed after beta 5
+    box_deg = inputs.radius_deg
+    box_xy = _window.box_xy(to_xy, lat0, lon0, box_deg)
+    window = _window.Window(
+        icao, own_extent, _object_pack.region_in(apt, to_xy),
+        _window.rivals(_window.pack_apt_dat(sel.root) if sel.custom else None, icao,
+                       (lat0, lon0), to_xy,
+                       box_xy if own_extent is None else own_extent.union(box_xy)))
+
+    def ours(lonlat) -> _t.Sequence[bool]:
+        return window.admits([to_xy(*p) for p in lonlat], also=[
+            abs(la - lat0) <= box_deg and abs(lo - lon0) <= box_deg for lo, la in lonlat])
+    if from_models and any("OBJECT" in text for text in texts.values()):
+        # no file: the same path, on the ground his models are drawn for (owner
+        # 2026-12-25T15:10Z)
+        ground, _warn = _authored.modelled(sel.root, texts, to_xy, ours)
+        for _line in (_authored.log_line(icao, ground),
+                      *(f"[authored-ground] {icao}: WARNING {w}" for w in _warn)):
+            print(_line)
+        rep.objects_outside_extent, rep.objects_nearer_other_airport = (
+            window.n_outside, window.n_rival)
+    n_fac = n_obj = n_agp = n_lot = 0
     # THE LIBRARY INDEX, read-only (M4b): ``lib/...`` placements resolve
     # through v1's cached merged index; absent = unresolved.  Read BEFORE
     # the polygons: the pavement gate asks an abbreviation-named ``.pol``
@@ -642,28 +658,13 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
     buildings.extend(polys.buildings)
     dsf_pavements, pol_sheets = polys.pavements, polys.sheets
     n_fac, n_lot, n_far = polys.n_fac, polys.n_lot, polys.n_far
-    window = None
     for mark, dump in dumps:
         # #1653: the placements inside the airport's OWN extent (the
         # pages' admission extent), each given to the nearest airport of
         # its pack — never a degree box about the reference point
         placed = [(i, pl) for i, pl in enumerate(dump.placements)
                   if pl.def_path.lower().endswith((".obj", ".agp"))]
-        # beta 5 (#1653): the old ``radius_deg`` box is KEPT beside the
-        # extent, so nothing a build read before is dropped; the rival-
-        # airport guard that would retire it is filed after beta 5
-        r = inputs.radius_deg
-        in_box = [abs(pl.lat - lat0) <= r and abs(pl.lon - lon0) <= r
-                  for _i, pl in placed]
-        if window is None:
-            box_xy = _window.box_xy(to_xy, lat0, lon0, r)
-            reach = box_xy if own_extent is None else own_extent.union(box_xy)
-            window = _window.Window(
-                icao, own_extent, _object_pack.region_in(apt, to_xy),
-                _window.rivals(_window.pack_apt_dat(sel.root) if sel.custom else None,
-                               icao, (lat0, lon0), to_xy, reach))
-        admitted = window.admits([to_xy(pl.lon, pl.lat) for _i, pl in placed],
-                                 also=in_box)
+        admitted = ours([(pl.lon, pl.lat) for _i, pl in placed])
         rep.objects_outside_extent = window.n_outside
         rep.objects_nearer_other_airport = window.n_rival
         for (i, pl), ok in zip(placed, admitted, strict=True):

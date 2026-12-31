@@ -4926,3 +4926,10 @@ for _stage in ("shapes", "constraints.zone_bands", "constraints.strip_transverse
                "constraints.assembly"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
         "model.deck_bank model.deck_carve")}))
+
+# lwallapron (2026-12-31): two walls that go on from model to model are one
+# (``constraints/structure_wall_step`` asks ``geom/authored_ground.joined_rows``)
+for _stage in ("road_ramp", "road_contact", "road_coverage_join", "wall_terrace",
+               "landing_runout", "kerb_frontage_level"):
+    _stage = f"constraints.{_stage}"
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("geom.authored_ground")}))

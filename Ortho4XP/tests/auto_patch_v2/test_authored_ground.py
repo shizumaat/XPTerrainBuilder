@@ -4056,7 +4056,7 @@ def test_two_models_of_one_building_keep_their_authors_storey(tmp_path):
 
 @pytest.mark.parametrize("outside", [False, True])
 def test_a_road_beside_the_houses_of_a_town_drawn_as_one_model_has_no_step(
-        patch, tmp_path, outside):
+        patch, monkeypatch, tmp_path, outside):
     """The same through the build: a street 1 m from six houses over 2 km, the model begun
     on a hill 8 m over them (LOWS: 1,004 steps, 87 % of them beside such a house); on the
     airport's own ground, and ``outside`` it, where they have no pad."""
@@ -4082,8 +4082,8 @@ def test_a_road_beside_the_houses_of_a_town_drawn_as_one_model_has_no_step(
         yield OsmWay(-10, "airport_small_roads", (
             (x + 40.0, y - 164.0), (x + 2180.0, y - 164.0)), False, {"highway": "service"})
     patch.setattr(dem, "DemSampler", lambda fr, *_a, **_k: hill(fr.transformers()[0]))
-    if not outside:                             # (what the ground is kept by: ``reads``)
-        patch.setattr(load, "_own_extent", lambda *_a: shapely.box(-1e4, -1e4, 1e4, 1e4))
+    if not outside:                             # (``patch`` is the whole module's)
+        monkeypatch.setattr(load, "_own_extent", lambda *_a: shapely.box(-1e4, -1e4, 1e4, 1e4))
     w = build(tmp_path, patch, doc=None, dem=hill, roads=street)
     g, law = w.airport.authored_ground, Law.for_airport(ICAO)
     pads = [s for s in g.ground() if s.n in g.added]

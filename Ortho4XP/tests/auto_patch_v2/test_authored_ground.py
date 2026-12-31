@@ -3325,7 +3325,7 @@ def test_a_model_nearer_another_airport_of_the_pack_is_left_to_that_one(tmp_path
     assert {p.name for p in both.placed} == {"hall.obj", "far.obj"}
     assert {p.name for p in g.placed} == {"hall.obj"}
     assert g.objects[NATIVE].others == (1,) and g.objects[NATIVE].rows == 3
-    assert max(x for s in g.shapes for x, _y in s.ring) < 500.0
+    assert max(x for s in g.shapes for x, _y in s.pts) < 500.0
 
 
 def test_a_building_of_a_pack_with_no_file_stands_on_the_floors_it_is_drawn_with(tmp_path):

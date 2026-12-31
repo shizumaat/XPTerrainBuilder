@@ -1102,7 +1102,11 @@ def carried_off(classification, decks, law) -> tuple[_t.Any, list[str]]:
     strip (``deck_bridge._walled_trench``) inside its ring -- so the faces
     under a span are the trench's only, never a taxiway or apron cell over
     the floor (MEASURED KORD I-190: 12 / 7 pavement vertices inside the two
-    spans' floor strips)."""
+    spans' floor strips).
+
+    A PAD THE DECK'S ROAD RUNS UNDER is taken as the pavement is: what stands on it
+    stands on the deck (MEASURED EFHK 60.326091,24.950742: the pads of the author's
+    portals lay across the road at both ends of its tunnel, up to 1.2 m over it)."""
     from ..law.tables import rolled_on_roles
     from .cell_knife import knife_cells
     from .deck_bridge import deck_polygon, walled_span_cuts
@@ -1119,8 +1123,13 @@ def carried_off(classification, decks, law) -> tuple[_t.Any, list[str]]:
         p = Polygon(c.ring, c.holes) if len(c.ring) >= 3 else Polygon()
         polys.append(p if p.is_valid else p.buffer(0.0))
     air = rolled_on_roles(law)
-    cells, n = knife_cells(classification.cells, polys, knife, law, (), cut_pads=False,
-                           mark="generated_deck_cut", cuts=lambda c: c.role in air)
+    under = [LineString(line).intersection(deck_polygon(d))
+             for d in gen if is_generated(d) for _i, _tags, line in d.covered]
+    crossed = {c.id for c, p in zip(classification.cells, polys, strict=True)
+               if c.role == "building" and any(p.intersection(ln).length > 1.0 for ln in under)}
+    cells, n = knife_cells(classification.cells, polys, knife, law, (), cut_pads=True,
+                           mark="generated_deck_cut",
+                           cuts=lambda c: c.role in air or c.id in crossed)
     return (_dc.replace(classification, cells=tuple(cells)),
-            [f"generated decks: {n} airside cell(s) cut under {len(gen)} deck ring(s) "
-             f"(spec 2123 A3) and {len(spans)} walled span(s) (walled frames W8)"])
+            [f"generated decks: {n} cell(s), {len(crossed)} of them pad(s), cut under "
+             f"{len(gen)} deck ring(s) (spec 2123 A3) and {len(spans)} walled span(s) (walled frames W8)"])

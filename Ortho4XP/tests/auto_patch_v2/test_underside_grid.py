@@ -634,6 +634,22 @@ def test_a_model_whose_height_we_took_is_recorded_with_its_row(tmp_path, over):
     assert bool(with_pads(ground, got, Dem()).assumed) is (over is not None)
 
 
+def test_a_model_over_an_open_cut_is_taken_at_the_ground_beside_it(tmp_path):
+    """EFHK 60.329820,24.959412: the portals of a road under a taxiway are one model, its zero
+    over the cut the survey shows open there.  Its slabs lie on the ground at the cut's edge
+    and carry it: what it keeps our ground under is that far under them, not under the road,
+    also where that is a part of the model far from them (60.326091,24.950742: rock banks)."""
+    class Cut:
+        def z_many(self, x, y):
+            return np.where(np.abs(np.asarray(y)) < 8.0, 92.0, 100.0)
+    slabs = [(-40, -30, -20, 30, 0.0), (20, -30, 40, 30, 0.0), (44, 10, 60, 16, -3.0),
+             (300, 10, 316, 16, -4.0)]
+    g, got = areas(tmp_path, [("portals", 0, 0, None)], portals=slabs)
+    held = with_pads(g, got, Cut())
+    assert {s.z2[0] for s in held.limits()} == {97.0, 96.0}
+    assert [p["survey"] for p in held.pads] == [92.0]
+
+
 def test_a_line_of_fences_alone_is_no_area_and_beside_a_body_it_changes_nothing(tmp_path):
     """KPHX 33.436725,-112.005223: barriers beside his ground, 2 m lower, had a pad at it;
     a line that closes on a hall stays on the hall's patch, its level and plan as they were."""

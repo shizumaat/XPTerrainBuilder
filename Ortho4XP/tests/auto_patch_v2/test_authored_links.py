@@ -600,12 +600,16 @@ def test_the_ground_under_a_station_at_the_end_of_a_track_is_at_its_walls(tmp_pa
         assert rec["station"][2] == off
 
 
-@pytest.mark.parametrize("origin,limit,rows", [
-    ((60.0, 5.0), 1, [[0, 105.0]]), ((5.0, 5.0), 1, []), ((60.0, 5.0), 2, []),
-    ((60.0, 5.0), 9, [])])
-def test_a_model_off_our_map_over_it_is_written_at_the_height_we_took(origin, limit, rows):
+@pytest.mark.parametrize("origin,limit,ground,rows", [
+    ((60.0, 5.0), 1, 104.0, [[0, 105.0]]), ((5.0, 5.0), 1, 104.0, []),
+    ((60.0, 5.0), 2, 104.0, []), ((60.0, 5.0), 9, 104.0, []),
+    ((5.0, 5.0), 1, 96.0, [[0, 105.0]])])
+def test_a_model_we_took_at_a_height_its_origin_has_not_is_written_at_it(
+        origin, limit, ground, rows):
     """On our map the model stands on our ground, over none of it nothing of ours is under
-    it, and a limit since dropped holds nothing down: each stays on the ground.  Of two heights
+    it, and a limit since dropped holds nothing down: each stays on the ground.  Over a cut
+    of ours, a storey under the height we took (EFHK 60.329820,24.959412: the portals of a
+    tunnel), it is written like one off our map.  Of two heights
     one model was taken at the higher clears both; a row his structure moves keeps that."""
     from auto_patch_v2.constraints.authored_ground import _assumed
     from auto_patch_v2.model.planar import Edge, EdgeKind, Face, PlanarMap, Vertex
@@ -621,7 +625,7 @@ def test_a_model_off_our_map_over_it_is_written_at_the_height_we_took(origin, li
     g = Ground("", "f", "", (deck(1, 30.0), deck(2, 50.0)), {NAME: DsfRows(
         "s", 2, 0, {}, {1: ((1, 90.0),)})}, assumed=((NAME, (0, 1), *origin, 104.0, (limit,)),
                                                     (NAME, (0,), *origin, 105.0, (limit,))))
-    got = _assumed(pm, g)
+    got = _assumed(pm, g, dict.fromkeys(range(4), ground), LAW)
     assert [q[1:] for q in got if q[1] == 0] == rows
     entry = seat_rows(g, {1: 0.5}, assumed=got)["dsfs"][NAME]
     assert entry["joined"] == [*rows, [1, 90.5]] and "moves" not in entry

@@ -804,7 +804,7 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
             *(("end", e, (*e.pts, *(np.array(e.pts[::-1]) + _END_M * outward(e.pts, e.low))))
               for e in g.bridge_ends))]
     out["tracks"] = _tracks(g, of, to_ll)
-    out["assumed"] = _assumed(pm, g)
+    out["assumed"] = _assumed(pm, g, z, law)
     return out | _models(pm, g, of, z, law, to_ll, dem)
 
 
@@ -852,23 +852,25 @@ def _tracks(g: Ground, of: _t.Mapping[int, float], to_ll) -> list[dict]:
     return out
 
 
-def _assumed(pm: PlanarMap, g: Ground) -> list[list]:
-    """``[DSF, row, height]`` of every model that states no height, stands on ground we do
-    not draw and hangs over ground we do: our ground stays under it as it would stand on
-    the survey at its origin (``Ground.assumed``), the simulator would drop it on the mesh
-    there.  MEASURED KPDX 45.576659,-122.561270: 0.29 m lower, our road through its deck.
+def _assumed(pm: PlanarMap, g: Ground, z, law: Law) -> list[list]:
+    """``[DSF, row, height]`` of every model that states no height, hangs over ground we draw
+    and has its origin off that ground, or where that ground is a storey under it (MEASURED
+    EFHK 60.329820,24.959412: the portals of a tunnel, their origin over our cut for its
+    road, 8 m under the taxiway beside them): our ground stays under it at the height we took
+    for it (``Ground.assumed``), the simulator would drop it on the mesh there.  MEASURED KPDX 45.576659,-122.561270: 0.29 m lower, our road through its deck.
     A model of many files stands as one, at the highest any of them was taken at."""
     if not g.assumed:
         return []
     from .unrouted_pavement import _face_poly
     ours = shapely.STRtree([p for f in pm.faces if (p := _face_poly(pm, f)) is not None])
+    low = _ours(pm, z, np.array([q[2:4] for q in g.assumed], float), None) + storey_m(law)
 
     def drawn(shape) -> bool:
         return len(ours.query(shape, predicate="intersects")) > 0
     over = {s.n for s in g.limits() if drawn(s.polygon)}
     out: dict[tuple[str, int], float] = {}
-    for dsf, rows, x, y, h, limits in g.assumed:
-        if not over.isdisjoint(limits) and not drawn(shapely.Point(x, y)):
+    for (dsf, rows, x, y, h, limits), sunk in zip(g.assumed, low, strict=True):
+        if not over.isdisjoint(limits) and (sunk <= h or not drawn(shapely.Point(x, y))):
             out |= {(dsf, r): max(h, out.get((dsf, r), h)) for r in rows}
     return sorted([dsf, r, h] for (dsf, r), h in out.items())
 

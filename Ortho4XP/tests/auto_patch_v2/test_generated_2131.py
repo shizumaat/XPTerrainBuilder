@@ -3,6 +3,7 @@ the open approaches, a generated deck witnesses its bore's ends; #2132
 X-Plane's own art).  Headless: ``tmp_path`` and a fake X-Plane install."""
 from __future__ import annotations
 
+import dataclasses
 import os
 import types
 
@@ -11,6 +12,7 @@ from auto_patch_v2.airport import deck_skin
 from auto_patch_v2.airport import generated_pack as gen
 from auto_patch_v2.airport.deck_obj8 import DeckSkin, deck_obj8_text
 from auto_patch_v2.airport.obj8 import parse_obj8
+from auto_patch_v2.classify.roles import Cell
 from auto_patch_v2.law.tables import load_default
 from auto_patch_v2.model.structures import DeckBridge
 from auto_patch_v2.planar import deck_generated as dg
@@ -187,3 +189,25 @@ def test_a_deck_over_a_small_road_and_a_motorway_has_one_floor():
     shared = dg._shared_depths([small, big], LAW, R)
     assert shared == {"-1": dg._depth_m(LAW, (big,)), "-2": dg._depth_m(LAW, (big,))}
     assert dg._cut_reach([small], LAW, shared).area > dg._cut_reach([small], LAW).area
+
+
+def test_a_pad_across_the_road_under_a_generated_deck_is_the_decks():
+    """EFHK 60.326045,24.951115: the pads of the author's tunnel portals lay across the road
+    under our deck and stood in its cut.  A pad the road does not pass under stays whole."""
+    ring = box(-20.0, -15.0, 20.0, 15.0)
+    road = ("-1", (("highway", "service"), ("tunnel", "yes")), ((-60.0, 0.0), (60.0, 0.0)))
+    db = DeckBridge("o4gen_t", "r", (), tuple(ring.exterior.coords[:-1]), (), (), 0.0, 0.0,
+                    -6.0, 30.0, witness=dg.GENERATED_WITNESS, covered=(road,))
+
+    def pad(i, ref, q):
+        return Cell(i, "building", ref, tuple(q.exterior.coords)[:-1], (), None, None,
+                    "airside", "building", {})
+    cells = (pad(0, "portal", box(15.0, -12.0, 26.0, 12.0)), pad(1, "hut", box(0.0, 8.0, 9.0, 14.0)))
+    out, _notes = dg.carried_off(_Classified(cells), (db,), LAW)
+    left = {c.ref: Polygon(c.ring) for c in out.cells}
+    assert left["portal"].bounds == (20.0, -12.0, 26.0, 12.0) and left["hut"].area == 54.0
+
+
+@dataclasses.dataclass
+class _Classified:
+    cells: tuple

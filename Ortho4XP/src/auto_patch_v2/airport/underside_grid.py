@@ -71,6 +71,9 @@ _SPECK_M2 = 4.0
 #: an underside this far over the survey (m) asks nothing of ground that is
 #: never over the survey there
 _FAR_M = 1.0
+#: the level of what stands on a pad of ours: the upper quarter of the survey along its
+#: edge (as ``planar/lidar_road`` reads the ground round a portal)
+_BESIDE_Q = 75
 #: a point's kind: of a face seen from above, from below, of a wall
 _UP, _DOWN, _FOOT = 0, 1, 2
 #: the structure of a shape of ours no structure of the file moves
@@ -661,12 +664,21 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     new: list[Shape] = []
     pads: list[dict] = []
     assumed: list[tuple] = []
+    # (a model on a pad of ours is at the ground along the pad's edge, all of it: its zero
+    # may lie over a cut the survey shows open.  MEASURED EFHK 60.326091,24.950742 and
+    # 60.329820,24.959412: the portals and rock banks of a road under a taxiway, 7 m low)
+    stood: dict[tuple[float, float], float] = {}
     for k in [*keep, *sorted(set(range(len(areas))) - set(keep))]:
         a = areas[k]
         if not len(a.origins):
             continue
         survey = float(np.nanmedian(np.asarray(dem.z_many(*a.origins.T), float)))
-        level = round(a.level if a.level is not None else survey, 3)
+        if k in keep and a.level is None:
+            beside = float(np.nanpercentile(_under(a.stands, 0.0, dem), _BESIDE_Q))
+            stood.update((o, beside) for o in map(tuple, a.origins.tolist()))
+        at = [stood[o] for o in map(tuple, a.origins.tolist()) if o in stood]
+        beside = float(np.nanmedian(at)) if at else survey
+        level = round(a.level if a.level is not None else beside, 3)
         if not np.isfinite(level):
             continue
         of = _held(ground, a) if a.level is not None else _NONE

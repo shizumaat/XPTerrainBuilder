@@ -47,6 +47,7 @@ from .chords import abeam_stations, densify, densify_within, ring_lines, station
 from .lidar_road import survey_road_trenches
 from .mouth_strip import mouth_strips
 from .end_barriers import end_barriers
+from .road_wall_witness import road_witness
 from .road_yield import road_carriageways, rsa_carriageways
 from .seam_carry import carries, centre_lines, graticule_xy, held_ways, joined_ways
 from .terrain_edge import EdgeReport, road_edges
@@ -439,7 +440,7 @@ def build_arrangement(airport: Airport, classification: Classification,
                               airport, law, carriageways, region),
                           band_setbacks(tuple(getattr(airport, "retaining_walls", ())
                                               or ())),
-                          _end_barriers(airport)):
+                          _end_barriers(airport), lambda: road_witness(airport, law)):
         regions.append(Region("graded_strip", z.ref, z.polygon, z.code_number,
                               z.code_letter, role_side(law, "graded_strip"),
                               "zone", z.zone, z.edge_kind, z.quay,

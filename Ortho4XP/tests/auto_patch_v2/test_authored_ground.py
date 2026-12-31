@@ -3274,7 +3274,7 @@ NATIVE = "Earth nav data/+10+020/+10+020.dsf"
 
 
 def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), ways=(),
-            ours=lambda at: [True] * len(at), **models):
+            ours=lambda at: [True] * len(at), own=None, **models):
     """``(ground, warnings, log)`` of a pack of ``models`` (``name -> (slabs or text,
     (x, y))``), 1e-5 of a degree a metre, no file but the ``listed`` one, among the
     mapped ``ways``; the survey is ``100 + rise``."""
@@ -3301,7 +3301,7 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
     ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy, ours)
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
     ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, ways, (), (),
-                           Law.for_airport(ICAO), dem)
+                           Law.for_airport(ICAO), dem, own=own)
     return ground, warn, said
 
 
@@ -3901,6 +3901,28 @@ def test_only_buildings_get_pads_and_the_rest_sits_on_our_ground(tmp_path):
     assert not [s for s in g.shapes if s.z] and len(b.low) == len(cars)
     assert b.at([(x + 2.0, y + 1.0) for x, y in cars], np.array(rec["moves_mm"]) / 1000.0
                 ) == pytest.approx([rise(x + 2.0, y) - 0.1 for x, y in cars], abs=0.05)
+
+
+def test_a_house_outside_the_airport_sits_on_the_terrain_without_a_pad(tmp_path):
+    """MEASURED LOWS 47.804961,13.004181 (2026-12-31): 3,458 houses of a city, one model, were
+    given a pad each.  Of three alike, the one on the airport's own ground and the one on a
+    slope keep theirs; the third is as it was drawn, on the terrain at its place."""
+    from auto_patch_v2.constraints.authored_ground import _tracks
+
+    def rise(x, y):
+        x = np.asarray(x, float)
+        return np.interp(x, [0, 300, 400, 1000], [0.0, 0.0, 5.0, 5.0]) + 0.1 * np.clip(
+            x - 700.0, 0.0, 100.0)
+    town = [q for x in (0, 500, 720) for q in _solid(x, 0, 20, 100, 8.0)]
+    own = shapely.box(-50, -50, 100, 150)
+    g, *_said = _native(tmp_path, rise=rise, own=own, town=(town, (0.0, 0.0)))
+    at = sorted(s.polygon.centroid.x for s in g.shapes if s.n in g.added)
+    assert at == [pytest.approx(10, abs=1), pytest.approx(730, abs=1)]
+    b, = g.tracks
+    rec, = _tracks(g, dict.fromkeys(np.unique(b.parts).tolist(), 0.0), lambda x, y: (y, x),
+                   lambda xy: 100.0 + rise(*np.asarray(xy).T))
+    assert b.at([(502.0, 5.0), (518.0, 95.0)], np.array(rec["moves_mm"]) / 1000.0
+                ) == pytest.approx([5.0, 5.0], abs=0.05)
 
 
 def test_the_glass_of_a_tower_and_the_parts_of_a_bus_stay_together(tmp_path):

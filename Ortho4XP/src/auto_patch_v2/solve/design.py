@@ -328,6 +328,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
                            lambda f: f.role in paved and FILL_MARK not in f.ref,
                            float(law.tables.emit.identity.weld_spacing_m))
         locked.update((v, float(z)) for v, z in zip(new, on, strict=True) if z == z)
+        stage1.report["stage1_joined_on_edge"] = int(np.isfinite(on).sum())
         stage1.report["airside_unlocked"] = len(air - locked.keys())
     cs_gen, fixed2, free2, follow2 = cs, dict(locked), frozenset(), frozenset()
     if stage2_rewrite is not None:

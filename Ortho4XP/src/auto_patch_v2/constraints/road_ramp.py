@@ -871,7 +871,11 @@ def airside_joins(planar: PlanarMap, law: Law) -> frozenset[int]:
     RULINGS 2026-09-30be — the apron cap is HARD everywhere — under the free-
     road ruling and airside-is-king: "Why would a road EVER move airside?
     It should be welded to airside"): the §37 (9) join vertices that lie
-    on a §20b STAGE-1 (airside pavement) face — on its ring or inside it.
+    on a §20b STAGE-1 (airside pavement) face — on its ring or inside it —
+    and those on a held pad's datum column (``model.platform.datum_vertices``),
+    which stage 1 solves with the apron the pad is welded to.  MEASURED LSGL
+    46.541612,6.618779: a road met the core ribbon at the corner of a hangar's
+    pad farthest from its apron, and the pin stopped the airport.
 
     Such a vertex is AIRSIDE, not road: it takes the airside's solved value
     and the road conforms to it, so it is NOT pinned at the core ribbon's
@@ -891,11 +895,13 @@ def airside_joins(planar: PlanarMap, law: Law) -> frozenset[int]:
     if not joins:
         return frozenset()
     from ..law.tables import airside_stage_roles
+    from ..model.platform import datum_vertices
     air = airside_stage_roles(law)
+    datums = set(datum_vertices(planar, law).values())
     return frozenset(
         v for v in joins
-        if any(planar.faces[f].role in air
-               for f in planar.vertices[v].incident_faces))
+        if v in datums or any(planar.faces[f].role in air
+                              for f in planar.vertices[v].incident_faces))
 
 
 def road_join_rows(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:

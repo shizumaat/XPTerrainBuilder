@@ -25,7 +25,7 @@ from .design_roles import (airside_stage_vertices, groundside_pin_rulings,
 from .rows import _Reduction, _reduce
 
 __all__ = ["LOCK", "held_as", "level_lines", "level_rows",
-           "levels_off", "stage_one_entry", "stage_split", "stage_two_levels"]
+           "levels_off", "refused_lines", "stage_one_entry", "stage_split", "stage_two_levels"]
 
 
 #: the head of what an earlier stage solved (``[design] level_ranks``)
@@ -84,12 +84,14 @@ def level_rows(cs: ConstraintSet, law: Law) -> list["Pin | Band"]:
 
 
 def stage_one_entry(planar: PlanarMap, cs: ConstraintSet, law: Law,
-                    air: _t.AbstractSet[int]
+                    air: _t.AbstractSet[int], refused: "list | None" = None
                     ) -> tuple[ConstraintSet, list[tuple[str, tuple[float, float]]]]:
     """WHAT STATES A LEVEL ON THE AIRSIDE IN STAGE 1 (``[design]
     stage1_level_tiers``; docs/SEATING-CONTRACT.md, "The order"): a level of
     another tier on a vertex of ``air`` RAISES and is named -- nothing is locked
-    yet, so the pavement would bend to it.  On the fill of a withheld deck
+    yet, so the pavement would bend to it; with a list ``refused`` (the airport's
+    build) it is left out and listed there, a counted warning the harness fails on:
+    one bad level costs no airport its patch.  On the fill of a withheld deck
     (``model/deck_withheld.FILL_MARK``) its two ends alone state one
     (``stage1_fill_tiers``): the author's ground there is what the deck spans.
     Returned: ``cs`` without any other, and those, who and where
@@ -110,6 +112,10 @@ def stage_one_entry(planar: PlanarMap, cs: ConstraintSet, law: Law,
             tiers[key] = _t.cast(int, level_rank(law, r))
         if (k := tiers[key]) not in may:
             x, y = planar.vertices[r.v].xy
+            if refused is not None:
+                refused.append((f"{d.level_tiers[k]} [{_said(r)}]", (x, y)))
+                off.add(id(r))
+                continue
             raise ValueError(
                 f"stage 1: a level of tier {d.level_tiers[k]!r} on the airside at vertex {r.v} "
                 f"({x:.2f}, {y:.2f}): {r.source.generator} [{ruling_head(r)}] of "
@@ -212,6 +218,14 @@ def level_lines(off: _t.Sequence[_LevelOff], of: int, pm: PlanarMap, to_ll: _t.C
                               "pavement left out, not its ends'", *(
             "{} at {:.6f},{:.6f}".format(who, *to_ll(*xy)) for who, xy in on_fill[:10])]))
     return out
+
+
+def refused_lines(refused: _t.Sequence, to_ll: _t.Callable) -> list[str]:
+    """The levels :func:`stage_one_entry` refused, in the one line the user is warned
+    with, its first ten; none: no line."""
+    return ["; ".join([f"{len(refused)} height(s) that may not set the runways, taxiways or "
+                       "aprons left out", *("{} at {:.6f},{:.6f}".format(who, *to_ll(*xy))
+                                            for who, xy in refused[:10])])] if refused else []
 
 
 def stage_split(planar: PlanarMap, cs: ConstraintSet, law: Law,
@@ -418,7 +432,8 @@ def stage_one_on(stage1: _t.Any, law: Law, solve1: _t.Callable, yield_heads
     strip_rep = None
     with stage1.scope():
         stage1.cs, stage1.on_fill = stage_one_entry(
-            stage1.pm, stage1.cs, law, airside_stage_vertices(stage1.pm, law))
+            stage1.pm, stage1.cs, law, airside_stage_vertices(stage1.pm, law),
+            stage1.refused)
         pm1, cs1, got, pass1a, yielded1 = stage_one(stage1.pm, stage1.cs, law,
                                                     stage1.hold, solve1)
         drop, levels1 = got[2], got[4]

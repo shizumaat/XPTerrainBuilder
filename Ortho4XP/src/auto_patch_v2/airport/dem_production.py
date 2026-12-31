@@ -287,6 +287,9 @@ class _BakedTile:
     (``O4_DEM_Utils.DEM.alt_vec_baked``, reproduced vectorised so the
     array is read once and the core object is released)."""
 
+    #: (a tile of a capture taken before the field was kept has none)
+    inset_fields: _t.Mapping = {}
+
     def __init__(self, lat: int, lon: int, alt_dem: np.ndarray,
                  x0: float, x1: float, y0: float, y1: float,
                  inset_provenance: list | None = None,

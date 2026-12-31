@@ -16,6 +16,7 @@ from auto_patch_v2.solve.design_stage import (
     held_as,
     level_lines,
     levels_off,
+    refused_lines,
     stage_one_entry,
     stage_one_on,
     stage_split,
@@ -185,6 +186,22 @@ def test_a_level_of_another_tier_on_the_airside_stops_stage_one(law, flat_field)
         stage_split(flat_field, ConstraintSet(pins=(*ok, Pin(v, 90.0, CUT))), law)
 
 
+def test_the_app_leaves_such_a_level_out_and_warns(law, flat_field):
+    """LSGL 46.541612,6.618779, app 1.0.651: one road's height cost the airport its patch."""
+    from auto_patch_v2.solve.design_roles import airside_stage_vertices
+    v = min(airside_stage_vertices(flat_field, law))
+    s1 = NS(pm=flat_field, hold=None, strips=None, scope=nullcontext, report={},
+            to_full=lambda v: v, refused=[], on_fill=[],
+            cs=ConstraintSet(pins=(Pin(v, 90.0, CUT), Pin(v, 100.0, SEAM))))
+    stage_one_on(s1, law, lambda _pm, cs: (NS(z={}), NS(), frozenset(), {}, {}, {}), frozenset())
+    assert s1.cs.pins == (Pin(v, 100.0, SEAM),) and len(s1.refused) == 1
+    line, = refused_lines(s1.refused, lambda x, y: (y, x))
+    assert line.startswith("1 height(s)") and "cut [" in line and refused_lines([], None) == []
+    s1.refused, s1.cs = None, ConstraintSet(pins=(Pin(v, 90.0, CUT),))
+    with pytest.raises(ValueError, match="'cut' on the airside"):       # (a harness build)
+        stage_one_on(s1, law, None, frozenset())
+
+
 def test_the_first_solves_tiers_are_tiers(law):
     d = law.tables.emit.design
     assert set(d.stage1_fill_tiers) < set(d.stage1_level_tiers) < set(d.level_tiers)
@@ -212,7 +229,7 @@ def test_his_floor_at_a_bridges_corner_never_reaches_the_first_solve(law, flat_f
     corner, other = pm.ring_vertices(fill.ring)[:2]
     end = Source("deck_anchor", "structures.deck end line anchor", ())
     s1 = NS(pm=pm, hold=None, strips=None, scope=nullcontext, report={}, to_full=lambda v: v,
-            cs=ConstraintSet(pins=(Pin(corner, 94.3, HIS), Pin(other, 100.0, end))))
+            refused=None, cs=ConstraintSet(pins=(Pin(corner, 94.3, HIS), Pin(other, 100.0, end))))
     seen = []
 
     def solve1(_pm, cs):

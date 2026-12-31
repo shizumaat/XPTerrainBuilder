@@ -710,8 +710,9 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                 out.append(n)
                 z = () if h is None else _between(level_of, of, np.array(pts), p, h, a.sunk) \
                     if kind == "pad" else (h,) * len(pts)
-                new.append(Shape(kind, int(ground.parts_of(of, pts[:1])[0]), n, pts, z, z if kind == "deck" else _to_feet(
-                    a.feet, np.array(pts), z), derived=kind == "deck"))
+                new.append(Shape(kind, int(ground.parts_of(of, pts[:1])[0]), n, pts, z,
+                                 z if kind == "deck" else _to_feet(
+                                     a.feet, np.array(pts), z), derived=kind == "deck"))
             return out
         if k in keep:
             plan, disc, inside = _discs(a, k, keep, plans, laid)

@@ -482,3 +482,26 @@ def test_the_ground_goes_to_the_lines_of_a_wall_that_holds_it(thick, back, foot)
         assert plans[1].symmetric_difference(was[1]).area < 0.01
     # (and with no such wall the surface is what it was)
     assert WW.wall_welded(surf, planar, NS(icao="XXXX", frame=FRAME), LAW, print).surface is surf
+
+
+def test_a_strip_stays_only_along_the_face_it_was_drawn_at():
+    """KPHX 33.436156,-111.998474: the higher ground stood up to 0.14 m off a wall that holds
+    it, in a strip round the whole building drawn at a model's face 19 m further on."""
+    surf = _surface([("object_pad", FLOOR, box(0, -20, 60, 0), 0.0),
+                     ("service_road", "dsf:1", box(0, 1, 60, 20), 3.0)],
+                    [(WALL, [(0, 0), (0, 1), (60, 1), (60, 0)], 3.0)])
+    face = np.array(_wall((20, 0.5), (0, 0.5), -1.0, 9.0), float)
+    planar = NS(basins=[], authored_shift={1: 0.0}, authored_ground=NS(
+        walls=(face, np.ones(len(face), int))))
+    walls = _holding(Polygon([(30, 0.2), (55, 0.2), (55, 0.3), (30, 0.3)]))
+    without, held = (WW.wall_welded(surf, planar, NS(
+        icao="XXXX", frame=FRAME, retaining_walls=w), LAW, lambda _s: None) for w in ((), walls))
+    old, new = _plans(without.surface), _plans(held.surface)
+    assert without.lines and held.lines == without.lines
+    road = Polygon([(x, -y) for x, y in new[1].exterior.coords])
+    assert -_reach(road, 40.0) == pytest.approx(0.7, abs=2e-3)
+    assert new[1].symmetric_difference(old[1]).intersection(box(0, -9, 20, 9)).area < 1e-6
+    # (an author's level ends where he drew it; no edge has a corner at the other's height)
+    assert new[0].symmetric_difference(old[0]).area < 1e-6
+    z = {v.id: v.z for v in held.surface.vertices}
+    assert [{z[i] for i in f.ring} for f in held.surface.faces] == [{0.0}, {3.0}]

@@ -756,7 +756,7 @@ class StepAtWall:
         """The ground on the lines of the walls that hold it (owner 2026-12-30: exact on
         either side of the wall, no point shared across it): nothing lies in the room of the
         step, the lower ground goes on to the front, the higher to the back.  What is drawn
-        at a wall of the models stays as it is, and so do aircraft pavement and the part of a
+        at a face of the models stays as it is, and so do aircraft pavement and the part of a
         floor or a pad in the wall."""
         lines = [(w.lower_face, w.back_face) for w in self.holding]
         plans = [shapely.make_valid(Polygon([*a.coords, *b.coords])) for a, b in lines]
@@ -767,8 +767,11 @@ class StepAtWall:
             self.ids.append(f)
             self.plan[f] = self.was[f] = _gridded(self.plans[f])
         self.tree = shapely.STRtree([self.plan[f] for f in self.ids])
-        done = [s.plan for s in self.strips if s.faces]
-        kept = _area(*(g.buffer(self.thick, join_style="mitre") for g in done))
+        # (of a strip drawn at a wall of the models, what lies along the faces it was drawn at)
+        beside = [_both(s.plan, _area(*(LineString(q).buffer(self.thick) for f in s.faces
+                                        for q in (f.face, f.high))))
+                  for s in self.strips if s.faces]
+        kept = _area(*(g.buffer(self.thick, join_style="mitre") for g in beside))
         for slot in polygon_parts_with_area(room):      # (a row of walls that go on)
             row = [q for q, g in zip(lines, plans, strict=True) if g.intersects(slot)]
             sides = [_less(_as_one([self._front([q.reverse()]) for q in side]), room)
@@ -794,13 +797,16 @@ class StepAtWall:
             for k, side in enumerate(sides):
                 free = _less(side, _area(kept, *(self.plan[f] for f in self._about(side))))
                 for cap in ("flat", "square"):      # (then what is left between two of them)
-                    for f in (f for f in by if on[f] == k):
+                    # (an author's level ends where he drew it, on this side of a wall too)
+                    for f in (f for f in by if on[f] == k
+                              and not self.ref[f].startswith(OBJECT_FLOOR_REF)):
                         free = self._on_to(f, free, cap)
         for s in self.strips:                       # (a rim goes with the ground it bounds)
-            if s.rims and not s.faces and s.plan.dwithin(room, self.step):
-                near = _both(s.plan.buffer(self.step, join_style="mitre"), room)
+            if s.rims and s.plan.dwithin(room, self.step):
+                self.replanned.add(id(s))
+                near = _less(_both(s.plan.buffer(self.step, join_style="mitre"), room), kept)
                 s.plan = _less(_area(s.plan, near), _area(*(
-                    self.plan[f] for f in self._about(s.plan)), kept))
+                    self.plan[f] for f in self._about(s.plan))))
 
     def _on_to(self, f: int, free, cap: str):
         """``free`` less what of it the face ``f`` goes on over: straight out of its edge."""
@@ -830,6 +836,7 @@ class StepAtWall:
     def drawn(self):
         """The surface with every strip at its walls; the same object where none is."""
         self.strips, self.missed, self.held = self._strips(), [], set()
+        self.replanned: set[int] = set()
         if not self.strips and not self.holding:
             return self.surface
         self.over = shapely.STRtree([s.plan for s in self.strips])
@@ -931,6 +938,17 @@ class StepAtWall:
                     self.z[i] = z
                     break
 
+    def _level_on_changed(self, ends: _t.Collection[int], new: _t.Mapping[int, list]) -> None:
+        """A corner of a strip, ``ends``, on an edge the changed faces ``new`` have now is at
+        that edge's height, not at the rim's (MEASURED KPHX 33.436166,-111.994450: 5.7 m)."""
+        ends = sorted(set(ends).difference(i for v in new.values() for q in v for i in q))
+        edges = [e for f in sorted(new) for q in new[f] for e in _closed(q)]
+        tree = shapely.STRtree([self._line(e) for e in edges])
+        for i in ends:
+            on = tree.query(Point(self.xy[i]), "dwithin", distance=1.5 * _GRID_M)
+            if len(on):
+                self.z[i] = self._height([edges[k] for k in on.tolist()], self.xy[i])
+
     def _through(self, ids: _t.Sequence[int], fresh: list[int], tree) -> list[int]:
         """The ring ``ids`` through every new vertex on its edges."""
         out = []
@@ -957,6 +975,8 @@ class StepAtWall:
                         if i >= self.first})
         self._level_with_still(fresh, new, {i for f in self.held & new.keys() for q in new[f]
                                             for i in q})
+        self._level_on_changed({i for k, v in bounds.items() if id(drawn[k]) in self.replanned
+                                for q in v for i in q if i >= self.first}, new)
         tree = shapely.STRtree([Point(self.xy[i]) for i in fresh])
         for f in self.ids:
             rings = new.get(f, old[f])

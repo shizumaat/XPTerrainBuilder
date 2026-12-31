@@ -2599,7 +2599,7 @@ def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan
     stays on its low side, 5 m round it.  A model that has an outline, one on
     our ground and one off his ground get none, nor does any of a file that
     states no outlines."""
-    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.geom.authored_ground import DsfRows, Ground, Shape
     _box_obj(tmp_path / "wall.obj", 6.4, 0.2, 0.0, 6.0)
     dump = "OBJECT_DEF wall.obj\n" + "".join(
         "%s 0 %d %d%s 0\n" % r for r in (
@@ -2607,7 +2607,8 @@ def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan
             ("OBJECT", 40, 10, ""), ("OBJECT_MSL", 200, 0, " 100")))
     low = Shape("pad", 0, 0, ((0, 0), (60, 0), (60, 30), (0, 30)), (100.0,) * 4, cls="level pad")
     has = shapely.box(20, 0, 26.4, 0.2)
-    g = Ground("", "", "", (low,), {"a.dsf": 4}, outlines=(has,), outline_rows=(("a.dsf", (1,)),))
+    g = Ground("", "", "", (low,), {"a.dsf": DsfRows("", 4, 3, {})}, outlines=(has,),
+               outline_rows=(("a.dsf", (1,)),))
     models = AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
     got = AG.outlined(g, models)
     assert got.outline_rows == (("a.dsf", (1,)), ("a.dsf", (0,)))
@@ -3273,7 +3274,7 @@ NATIVE = "Earth nav data/+10+020/+10+020.dsf"
 
 
 def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), ways=(),
-            **models):
+            ours=lambda at: [True] * len(at), **models):
     """``(ground, warnings, log)`` of a pack of ``models`` (``name -> (slabs or text,
     (x, y))``), 1e-5 of a degree a metre, no file but the ``listed`` one, among the
     mapped ``ways``; the survey is ``100 + rise``."""
@@ -3297,7 +3298,7 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
 
     def to_xy(lon, lat):
         return lon * 1e5, lat * 1e5
-    ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy)
+    ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy, ours)
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
     ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, ways, (), (),
                            Law.for_airport(ICAO), dem)
@@ -3311,6 +3312,21 @@ def _pad(structure, z, *ring):
     return {"type": "Feature", "properties": {"kind": "pad", "structure": structure, "z": z},
             "geometry": {"type": "Polygon", "coordinates": [
                 [[x * 1e-5, y * 1e-5] for x, y in (*ring, ring[0])]]}}
+
+
+def test_a_model_nearer_another_airport_of_the_pack_is_left_to_that_one(tmp_path):
+    """KSEA, one pack for five airports (2026-12-31): its patch graded Renton and Paine Field."""
+    def near(lonlat):
+        return [lon * 1e5 < 500.0 for lon, _lat in lonlat]
+    two = {"hall": (HALL, (0.0, 0.0)), "far": (HALL, (1000.0, 0.0))}
+    (tmp_path / "both").mkdir()
+    (tmp_path / "ours").mkdir()
+    both = _native(tmp_path / "both", **two)[0]
+    g = _native(tmp_path / "ours", ours=near, **two)[0]
+    assert {p.name for p in both.placed} == {"hall.obj", "far.obj"}
+    assert {p.name for p in g.placed} == {"hall.obj"}
+    assert g.objects[NATIVE].others == (1,) and g.objects[NATIVE].rows == 3
+    assert max(x for s in g.shapes for x, _y in s.pts) < 500.0
 
 
 def test_a_building_of_a_pack_with_no_file_stands_on_the_floors_it_is_drawn_with(tmp_path):
@@ -3590,6 +3606,49 @@ def test_the_ground_behind_a_wall_stands_over_the_apron_as_solved():
     assert _over_the_foot(pm, held, at, None, {"apron"})(4, 16.0, src, round_it) is round_it
 
 
+@pytest.mark.parametrize("low, high, zero, over", [
+    # the bottom on the low ground, the top 0.8 m over the high ground
+    ((10.0, 10.0), (11.4, 11.4), 10.0, []),
+    # the ground falls along the row: on it at its lowest, under it at the other end
+    ((10.6, 10.0), (11.4, 11.4), 10.0, []),
+    # a step taller than the wall: its top at the high ground, the place named
+    ((10.0, 10.0), (13.0, 13.0), 10.8, [0.8, 0.8])])
+def test_a_wall_stands_on_the_low_ground_and_a_row_keeps_its_joints(
+        monkeypatch, low, high, zero, over):
+    """Owner 2026-12-31T17:45Z.  Two walls 2.2 m tall end to end at x = 30, the second one's
+    model drawn 0.3 m lower where they meet: it stands 0.3 m higher, in one line with it."""
+    import auto_patch_v2.constraints.authored_ground as CG
+    from auto_patch_v2.airport.wall_class import WallComponent
+    walls = [WallComponent((shapely.box(x, 0.0, x + 30.0, 0.4),), 2.2, n, 0, top_y=2.2 - d,
+                           seat_z=5.0, crest=(((x, 0.2, 2.2 - d), (x + 30.0, 0.2, 2.2 - d)),))
+             for x, n, d in ((0.0, "a", 0.0), (30.0, "b", 0.3))]
+    held = tuple(SimpleNamespace(
+        resource=w.resource, poly=w.pieces[0],
+        lower_face=shapely.LineString([(x, 0.0), (x + 30.0, 0.0)]),
+        upper_face=shapely.LineString([(x + 30.0, 0.4), (x, 0.4)]))
+        for w, x in zip(walls, (0.0, 30.0), strict=True))
+    monkeypatch.setattr(CG, "_ours", lambda _pm, _z, at, _dem: np.where(
+        at[:, 1] < 0.2, np.where(at[:, 0] < 30.0, *low), np.where(at[:, 0] < 30.0, *high)))
+    g = SimpleNamespace(stood=walls, retaining=held, placed=[
+        SimpleNamespace(name=w.resource, z=5.0, agl=0.0, over=np.inf, group=k + 1,
+                        xy=(30.0 * k + 15.0, 0.2)) for k, w in enumerate(walls)])
+    got, listed = CG._walls_stood(None, g, None, None, [0.0, 0.0])
+    assert got[1][0] + 5.0 == pytest.approx(zero, abs=1e-6)
+    assert got[2][0] - got[1][0] == pytest.approx(0.3, abs=1e-6)
+    assert [o for _i, o in listed] == pytest.approx(over, abs=0.01)
+    # (the second holds nothing, beside ground 0.3 m lower: no bottom over that)
+    g.retaining = held[:1]
+    monkeypatch.setattr(CG, "_ours", lambda _pm, _z, at, _dem: np.where(
+        at[:, 0] < 30.0, np.where(at[:, 1] < 0.2, 10.6, 11.4), np.where(
+            at[:, 1] < 0.2, 10.3, 11.0)))
+    got, listed = CG._walls_stood(None, g, None, None, [0.0, 0.0])
+    assert got[1][0] + 5.0 == pytest.approx(10.3, abs=1e-6) and not listed
+    # (one that holds nothing: where the simulator drops it)
+    g.retaining = ()
+    got, listed = CG._walls_stood(None, g, None, None, [9.0, np.nan])
+    assert got == {1: [4.0]} and not listed
+
+
 def test_a_native_building_meets_the_airside_as_solved():
     """KBIL 45.8034,-108.5323: the airside stood 1.2 m under a building's survey height
     (its grades outrank it): the building goes down to it with every level it states,
@@ -3611,6 +3670,22 @@ def test_a_native_building_meets_the_airside_as_solved():
     assert [b.lo for b in got.bands] == [48.8, 48.8, 48.8, 50.0]
     pm.authored_ground.stated = True
     assert restand(pm, cs, {1: 48.8}) == (cs, {}) and restood(pm, {}) is pm
+
+
+def test_a_patch_is_stamped_with_the_shifts_the_record_holds(monkeypatch):
+    """KPHX 2026-12-31: buildings stood again after the shifts were recorded were in the
+    patch's stamp, so every next build of an unchanged airport graded it again."""
+    import inspect
+
+    from auto_patch_v2.constraints import authored_ground as ag
+    from auto_patch_v2.model.planar import PlanarMap
+    from auto_patch_v2.pipeline import emit_stage
+    monkeypatch.setattr(ag, "with_shift", lambda pm, of: pm)
+    pm = ag.restood(PlanarMap("T", {}, {}, {}, {}, authored_shift={4: 1.5, 5: 0.25}), {4: -1.2})
+    assert pm.authored_shift == {4: pytest.approx(0.3), 5: 0.25}
+    assert pm.authored_recorded == {4: 1.5, 5: 0.25}
+    assert ag.restood(pm, {5: 1.0}).authored_recorded == {4: 1.5, 5: 0.25}
+    assert "pm.authored_recorded or pm.authored_shift" in inspect.getsource(emit_stage.emit)
 
 
 def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():

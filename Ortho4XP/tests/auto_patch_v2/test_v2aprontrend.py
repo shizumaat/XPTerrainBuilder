@@ -43,15 +43,17 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
 from auto_patch_v2.classify.roles import Cell, Classification
 from auto_patch_v2.constraints import generate
-from auto_patch_v2.constraints.apron_trend import (apron_trend_block,
-                                                   apron_trend_targets,
-                                                   with_apron_trend)
+from auto_patch_v2.constraints.apron_trend import (
+    apron_trend_block,
+    apron_trend_targets,
+    with_apron_trend,
+)
 from auto_patch_v2.constraints.runway_chord import with_runway_chord
 from auto_patch_v2.constraints.surface_trend import surface_trend_of
 from auto_patch_v2.constraints.taxi_trend import with_taxi_trend
@@ -341,6 +343,100 @@ def test_a_twenty_metre_corner_is_held_by_the_grade_law_not_the_trend(law):
     rise = float(zs.max() - zs.min())
     run = float(xs.max() - xs.min())
     assert rise / run <= 0.016, f"the built body runs at {100 * rise / run:.2f} %"
+
+
+# ── the low side of a retaining wall (owner RULINGS 2026-12-31c) ─────────
+
+def _at_a_wall(law, length, high_side, low_ground):
+    """An apron of ``length`` whose far edge ends at a wall 2.2 m tall, on ground at 700
+    that comes to ``low_ground`` there over 60 m, solved with the low ground at the wall's
+    foot and without: ``(pm, z, z without, edge)``."""
+    import shapely
+    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.airport.wall_sides import SideGround, sides_on_ground
+    _a, r = _airport(law, None)
+    wall = shapely.Polygon(_rect(r, -30.0, 700.3, 30.0, 700.7))
+    far = shapely.Polygon(_rect(r, -length / 2, 701.0, length / 2, 760.0))
+    apron = shapely.Polygon(_cells(r, length)[1].ring)
+    up = apron if high_side else far
+
+    class _Dip(_CornerDem):
+        def z(self, x, y):
+            off = 1.0 - min(1.0, wall.distance(shapely.Point(x, y)) / 60.0)
+            return 700.0 + (0.0 if high_side else (low_ground - 700.0) * off)
+    airport, _r = _airport(law, _Dip())
+
+    class _Step:
+        @staticmethod
+        def z_many(x, y):
+            on = shapely.distance(shapely.points(x, y), up) < shapely.distance(
+                shapely.points(x, y), far if high_side else apron)
+            return np.where(on, low_ground + 1.4, low_ground)
+    held, _rows = sides_on_ground((WallComponent((wall,), 2.2, "w", 0, top_y=2.2,
+                                                 seat_z=low_ground - 0.8),),
+                                  [SideGround("airside", apron)], _Step, 0.5, 1.0)
+    assert len(held) == 1
+    pm, z, _rep, _fit = _solve(law, _dc.replace(airport, retaining_walls=held),
+                               _cells(r, length))
+    _pm, plain, _rep, _fit = _solve(law, _dc.replace(airport, retaining_walls=tuple(
+        _dc.replace(w, paved_foot=None) for w in held)), _cells(r, length))
+    edge = [v for v in _apron_vertices(pm)
+            if shapely.Point(pm.vertices[v].xy).distance(wall) < 1.0]
+    assert edge
+    return pm, z, plain, edge
+
+
+@pytest.mark.parametrize("length", [APRON_LEN, 100.0])
+def test_an_apron_comes_down_to_the_foot_of_the_wall_it_ends_at(law, length):
+    """KBIL 45.803680,-108.541540: the lot 1.4 m over the low ground, the apron's smooth
+    surface 0.9 m over it.  The apron's edge stands on the low ground, inside its grade; the
+    runway does not move."""
+    pm, z, plain, edge = _at_a_wall(law, length, False, 699.1)
+    assert min(float(plain[v]) for v in edge) > 699.4
+    assert max(abs(float(z[v]) - 699.1) for v in edge) < 0.2
+    assert (np.asarray(z) - plain).max() < 0.05
+    for f in pm.faces.values():
+        ring = list(pm.ring_vertices(f.ring))
+        if f.role == "runway":
+            assert max(abs(float(z[v] - plain[v])) for v in ring) < 0.01
+        if f.role == "apron":
+            for a, b in zip(ring, ring[1:] + ring[:1], strict=True):
+                run = math.dist(pm.vertices[a].xy, pm.vertices[b].xy)
+                assert abs(float(z[a] - z[b])) <= 0.0151 * run + 0.005
+
+
+@pytest.mark.parametrize("high_side, low_ground", [(False, 700.3), (True, 698.6)])
+def test_an_apron_already_low_or_on_top_of_a_wall_stays(law, high_side, low_ground):
+    _pm, z, plain, _edge = _at_a_wall(law, APRON_LEN, high_side, low_ground)
+    assert np.abs(np.asarray(z) - plain).max() < 1e-6
+
+
+def test_a_foot_vertex_snapped_into_the_next_piece_of_a_bent_wall_comes_down(law):
+    """KBIL 45.803986,-108.542058: at the bend the apron's vertex lies 0.2 m inside the
+    next wall's plan; it comes to the foot like its neighbours, and nothing behind the wall
+    does, not even straight through the joint of the two."""
+    import shapely
+    from auto_patch_v2.airport.wall_sides import WallSides
+    from auto_patch_v2.constraints.apron_trend import _down_to_walls
+
+    def piece(*ring):      # its foot first
+        plan, foot = shapely.Polygon(ring), shapely.LineString(ring[:2])
+        return WallSides(plan, 1.3, 3.0, None, foot.buffer(3.0).difference(plan),
+                         core=plan.buffer(-0.25), lower_face=foot,
+                         upper_face=shapely.LineString(ring[2:]),
+                         paved_foot=((0.0, 699.0), (foot.length, 699.0)))
+    held = (piece((63.41, -419.67), (63.71, -408.48), (62.71, -408.45), (62.41, -419.65)),
+            piece((63.65, -408.69), (65.84, -404.85), (64.98, -404.36), (62.78, -408.2)))
+    airport, _r = _airport(law, _CornerDem())
+    fit = _down_to_walls(SimpleNamespace(authored_ground=None), law,
+                         _dc.replace(airport, retaining_walls=held, dem=SimpleNamespace(
+                             z=lambda _x, _y: 699.0)))
+    at = np.array([(63.5, -408.5), (63.5, -418.0), (90.0, -410.0), (62.5, -408.5),
+                   (40.0, -408.4), (40.0, -415.0)])
+    assert held[1].poly.contains(shapely.Point(at[0]))
+    got = fit(at, np.full(len(at), 700.0))
+    assert got[:2] == pytest.approx(699.0, abs=0.01) and 699.0 < got[2] < 700.0
+    assert (got[3:] == 700.0).all()
 
 
 # ── spec §56 (10) R4, step 4F: a held pad's datum column ────────────────

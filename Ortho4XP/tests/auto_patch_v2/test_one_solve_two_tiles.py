@@ -195,6 +195,10 @@ LIGHT: dict[str, "frozenset[str] | None"] = {
         "log_line", "path_in", "paved", "read", "refused")),
     "airport/authored_links.py": frozenset(("reads", "_objects")),
     "airport/file_readings.py": frozenset(("file_shas", "_file_sha")),
+    # (which rows of the pack are another of its airports': the pack's own apt.dat)
+    "airport/object_pack.py": frozenset(("region_in", "_runway_rect")),
+    "airport/object_window.py": frozenset(("Window.__init__", "_parsed", "box_xy",
+                                           "pack_apt_dat", "rivals")),
     "airport/obj8.py": frozenset(("library_index_path", "read_library_index")),
     # (the mapped ways ended at his ground, MEASURED KPHX: 0.2 s over 9,713 ways)
     "airport/road_ways.py": frozenset(("off_ground",)),

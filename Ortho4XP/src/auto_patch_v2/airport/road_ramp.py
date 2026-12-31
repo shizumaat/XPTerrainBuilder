@@ -2058,6 +2058,8 @@ class WallPiece(_t.NamedTuple):
     #: how far the wall reaches under the ground it holds back
     #: (``WallComponent.retained_top_y``), ``None`` where that is not stated
     footing_m: float | None = None
+    #: the ground between it and a higher wall close behind (``WallSides.terrace``)
+    terrace: _t.Any = None
 
 
 def wall_pieces(airport: Airport | None, cfg=None) -> tuple[WallPiece, ...]:
@@ -2078,7 +2080,8 @@ def wall_pieces(airport: Airport | None, cfg=None) -> tuple[WallPiece, ...]:
         # (a pack that ships its ground: its walls are read with its cells)
         return tuple(WallPiece(w.poly, w.height_m, w.resource, True, False, w.upper_face,
                                w.top_profile, w.lower_face, w.foot_profile, w.lower,
-                               w.low_side) for w in sides if w.low_side == ON_GROUND)
+                               w.low_side, terrace=w.terrace)
+                     for w in sides if w.low_side == ON_GROUND)
     from .wall_class import wall_class_components
     out = []
     for c in wall_class_components(airport, cfg):
@@ -2385,9 +2388,10 @@ def wall_terraces(pm: PlanarMap, law: Law, walls: _t.Sequence[WallPiece],
                   "reseat_z": getattr(w, "reseat_z", None),
                   "fill_drop_m": getattr(w, "fill_drop_m", None),
                   "footing_m": getattr(w, "footing_m", None),
-                  "lower_band": [[tuple(c) for c in part.exterior.coords]
-                                 for part in nonempty_polygon_parts(w.lower_band)]
-                  if getattr(w, "lower_band", None) is not None else None,
+                  **{k: None if getattr(w, k, None) is None else [
+                      [tuple(c) for c in part.exterior.coords]
+                      for part in nonempty_polygon_parts(getattr(w, k))]
+                     for k in ("lower_band", "terrace")},
                   "lots": lots, "pairs": pairs,
                   "foot_lots": {v: z for i, z in sorted(foot_lots.items())
                                 for v in _face_vertices(pm, i) if v not in pad_v}}

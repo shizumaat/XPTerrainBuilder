@@ -500,13 +500,18 @@ def wall_release(planar: PlanarMap, law: Law, cs: ConstraintSet,
     seated = _reseat_seats(planar, law, held)
     faces: dict[int, list] = {}
     beside = _ground_beside(planar, held, xy, ltree)
-    over_foot = _over_the_foot(planar, held, xy, htree, pave)
+    terrace = _on_the_terrace(planar, held, xy, ltree)
+    over_foot = _over_the_foot(planar, held, xy, htree, pave, terrace)
     for v, (tz, ruling) in sorted(tops.items()):
         if v in beyond:
             continue
         src = Source("wall_terrace", ruling, (f"vertex:{v}",))
-        row = beside(v, src)
-        if ruling == WALL_TOP_RULING:
+        front = terrace(v, src, None)
+        if isinstance(front, Band):
+            bands.append(front)
+            continue
+        row = front or beside(v, src)
+        if ruling == WALL_TOP_RULING and front is None:
             row = over_foot(v, tz, src, row)
         if row is not None:
             linears.append(row)
@@ -608,6 +613,10 @@ def _inside(planar: PlanarMap, v: int, face) -> tuple[float, float]:
             shapely.Point(p).buffer(TOP_FACE_M))
     return p if near.is_empty else near.representative_point().coords[0]
 
+
+#: a point this near a terrace lies on it: half the identity grid's step, and less than a
+#: wall and its step are wide
+_ON_IT_M = 0.5
 
 #: how far a road or lot looks for the ground in front of it and the wall behind:
 #: a cap on the search's cost, never a bar (KPHX: 1,766 vertices at 60 m, 1,852 at 100)
@@ -758,17 +767,21 @@ def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
         p for v, p in sorted(pins.items()) if v not in senior | free))), rep
 
 
+def _is_ground(f) -> bool:
+    """Whether the face ``f`` is ground a wall's strips read: none of them, no void."""
+    from ..model.wall_reach import is_wall_slope_ref
+    return f.role != "retaining_wall" and not is_wall_slope_ref(f.ref)
+
+
 def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls
                    ) -> _t.Callable[[int, Source], "Linear | None"]:
     """``(vertex, source)`` -> its row to the ground beside the walls read by the
     ground that lies there (``wall_zone.carried``: every face but the walls' own
     strips and voids); ``None`` for every other wall's vertex."""
-    from ..model.wall_reach import is_wall_slope_ref
     from .wall_zone import carried
     if not any(w.low_side == ON_GROUND for w in held):
         return lambda v, src: None
-    ends, edges = _edges_of(planar, xy, lambda f: f.role != "retaining_wall"
-                            and not is_wall_slope_ref(f.ref))
+    ends, edges = _edges_of(planar, xy, _is_ground)
     reach = max(w.reach for w in held)
 
     def row(v: int, src: Source) -> "Linear | None":
@@ -778,7 +791,8 @@ def _ground_beside(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
 
 
 def _over_the_foot(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls,
-                   pave: _t.Collection[str]) -> _t.Callable[..., "Linear | None"]:
+                   pave: _t.Collection[str], terrace: _t.Callable = lambda *_a: None
+                   ) -> _t.Callable[..., "Linear | None"]:
     """``(vertex, its wall's top there, source)`` -> the row that stands the open ground
     behind a wall over the airside AS SOLVED at its foot, by the height the wall holds
     (its top over its foot, as both are read): of a pack that ships no ground
@@ -786,8 +800,9 @@ def _over_the_foot(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
     survey would take the step with it (MEASURED KBIL 45.803677,-108.541235: 0.46 m of
     1.0).  ``beside``: the vertex's row to the ground on its own side, kept
     with no airside at the foot and wherever it is one (not where what it
-    reads is nearer the low face: a wall 1 m thick is passed round its end)."""
-    from .wall_zone import carried, face_foot, face_top
+    reads is nearer the low face: a wall 1 m thick is passed round its end).  Behind the
+    second of two close walls it stands so over their ``terrace``."""
+    from .wall_zone import face_top
     if walls is None:
         return lambda v, top, src, beside: beside
     ends, edges = _edges_of(planar, xy, lambda f: f.role in pave)
@@ -802,15 +817,59 @@ def _over_the_foot(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tup
                                       for u, c in beside.terms if u != v))
             if w.upper_face.distance(read) <= w.lower_face.distance(read):
                 return beside
-        s_ = w.lower_face.project(shapely.Point(xy[v]))
-        at = w.lower_face.interpolate(s_).coords[0]
-        foot = face_foot([w], at)
-        out = shapely.offset_curve(w.lower_face, -0.1)      # (off the face, on its side)
-        if foot is None or out.is_empty:
+        foot, got = _at_the_foot(v, w, xy[v], walls, ends, edges, w.smear, src)
+        if got is None and foot is not None:
+            got = terrace(v, src, w.lower_face.interpolate(w.lower_face.project(
+                shapely.Point(xy[v]))))
+        if not isinstance(got, Linear):
             return beside
-        got = carried(v, out.interpolate(out.project(shapely.Point(at))).coords[0], walls,
-                      ends, edges, w.smear, src)
-        return beside if got is None else _dc.replace(got, lo=top - foot, hi=top - foot)
+        return _dc.replace(got, lo=got.lo + top - foot, hi=got.hi + top - foot)
+    return row
+
+
+def _at_the_foot(v: int, w, p: tuple[float, float], walls, ends, edges, reach: float,
+                 src: Source) -> "tuple[float | None, Linear | None]":
+    """``(the foot, the row)`` of the wall ``w`` straight across from ``p``: its foot there
+    as read, and ``v`` level with the ground on that side (``wall_zone.carried``)."""
+    import shapely
+
+    from .wall_zone import carried, face_foot
+    at = w.lower_face.interpolate(w.lower_face.project(shapely.Point(p)))
+    foot, out = face_foot([w], at.coords[0]), shapely.offset_curve(w.lower_face, -0.1)
+    if foot is None or out.is_empty:                        # (off the face, on its side)
+        return foot, None
+    return foot, carried(v, out.interpolate(out.project(at)).coords[0], walls, ends, edges,
+                         reach, src)
+
+
+def _on_the_terrace(planar: PlanarMap, held: _t.Sequence, xy: _t.Mapping[int, tuple], walls
+                    ) -> "_t.Callable[..., Linear | Band | None]":
+    """``(vertex, source, place)`` -> what holds a vertex of the ground between two close
+    walls (``RetainingLine.terrace``; with a ``place``, what stands there) at the FRONT
+    wall's top (owner 2026-12-29, "3B"): that top over the ground before the wall as
+    solved, so it moves with it; the top as read where no ground lies there; ``None`` for
+    every other vertex."""
+    import shapely
+
+    from .wall_zone import face_top
+    fronts = [w for w in held if w.terrace is not None and w.lower_face is not None]
+    if not fronts:
+        return lambda v, src, place: None
+    ends, edges = _edges_of(planar, xy, _is_ground)
+    reach = max(w.reach for w in held)
+
+    def row(v: int, src: Source, place) -> "Linear | Band | None":
+        p = place or shapely.Point(_inside(planar, v, planar.faces[
+            next(iter(planar.vertices[v].incident_faces))]))
+        w = next((w for w in fronts if w.terrace.distance(p) <= _ON_IT_M
+                  and w.upper_face.distance(p) < w.lower_face.distance(p)), None)
+        if w is None:
+            return None
+        on = shapely.Point(xy[v]) if place is None else place
+        top = face_top([w], w.upper_face.interpolate(w.upper_face.project(on)).coords[0])
+        foot, got = _at_the_foot(v, w, on.coords[0], walls, ends, edges, reach, src)
+        return Band(v, top, top, src) if got is None else _dc.replace(
+            got, lo=top - foot, hi=top - foot)
     return row
 
 

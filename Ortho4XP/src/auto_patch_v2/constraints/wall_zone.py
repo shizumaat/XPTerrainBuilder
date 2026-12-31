@@ -107,6 +107,9 @@ class RetainingLine(_t.NamedTuple):
     fill_drop_m: float | None = None
     #: how far the wall reaches under its top profile, ``None`` where unread
     footing_m: float | None = None
+    #: the ground between it and a higher wall close behind, at this one's top
+    #: (``WallSides.terrace``)
+    terrace: _t.Any = None
 
 
 def retaining_lines(walls: _t.Mapping[int, _t.Mapping]) -> list[RetainingLine]:
@@ -136,7 +139,8 @@ def retaining_lines(walls: _t.Mapping[int, _t.Mapping]) -> list[RetainingLine]:
                                  None if r.get("reseat_z") is None
                                  else float(r["reseat_z"]),
                                  None if r.get("fill_drop_m") is None
-                                 else float(r["fill_drop_m"]), r.get("footing_m")))
+                                 else float(r["fill_drop_m"]), r.get("footing_m"),
+                                 _band(r.get("terrace"))))
     return out
 
 

@@ -179,13 +179,13 @@ def _angle_diff(a: float, b: float) -> float:
 
 
 def _straight_runs(segs: list[tuple[LineString, int]], parallel_deg: float, t_max: float
-                   ) -> list[list[int]]:
+                   ) -> _t.Iterator[list[int]]:
     """A vertical component split into STRAIGHT RUNS: its plan segments
     clustered by bearing (within ``parallel_deg``) and, within a bearing,
     by proximity (segments closer than a wall's plan thickness ``t_max``
     are one wall: its two faces and their joins) — a welded U-shaped
     kerb yields its two side walls and its end wall apart.  Each run is
-    a list of indices into ``segs``."""
+    a list of indices into ``segs``, found when it is asked for."""
     clusters: list[tuple[float, list[int]]] = []
     lines = np.empty(len(segs), dtype=object)
     lines[:] = [seg for seg, _t in segs]
@@ -196,7 +196,6 @@ def _straight_runs(segs: list[tuple[LineString, int]], parallel_deg: float, t_ma
                 break
         else:
             clusters.append((b, [k]))
-    runs: list[list[int]] = []
     # the scalar ``seg.buffer``'s own arguments, over the whole component at
     # once (#362; ``quad_segs`` is the METHOD's default, not the ufunc's)
     bufs = shapely.buffer(lines, t_max / 2.0, quad_segs=16, cap_style="flat",
@@ -212,8 +211,7 @@ def _straight_runs(segs: list[tuple[LineString, int]], parallel_deg: float, t_ma
             continue
         cut = np.nonzero(np.diff(pi))[0] + 1
         for grp in np.split(qi, cut):
-            runs.append([idx[q] for q in grp.tolist()])
-    return runs
+            yield [idx[q] for q in grp.tolist()]
 
 
 def _plan_polys(v: np.ndarray, tris: np.ndarray, mat: _t.Sequence[float],

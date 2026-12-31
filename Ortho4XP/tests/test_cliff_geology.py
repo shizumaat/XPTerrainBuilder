@@ -46,13 +46,14 @@ def test_the_map_tiles_cover_the_tile():
 
 def _answer(zxy):
     """A map tile of water in its west half and basalt in its east half."""
+    from elevation_access.gdal_support import memory_vector_driver
     from osgeo import gdal, ogr, osr
     web = osr.SpatialReference()
     web.ImportFromEPSG(3857)
     side = 2 * 20037508.342789244 / 2 ** zxy[0]
     (west, north) = (zxy[1] * side - 20037508.342789244,
                      20037508.342789244 - zxy[2] * side)
-    source = gdal.GetDriverByName("MEM").Create(
+    source = gdal.GetDriverByName(memory_vector_driver().GetName()).Create(
         "", 0, 0, 0, gdal.GDT_Unknown)
     layer = source.CreateLayer("units", web, ogr.wkbPolygon)
     for field in ("name", "lith", "descrip"):
@@ -78,6 +79,7 @@ def _answer(zxy):
 
 
 def test_the_map_is_asked_once_and_kept(tile, monkeypatch):
+    pytest.importorskip("osgeo")
     asked = []
     monkeypatch.setattr(GEOLOGY, "_map_tiles", lambda lat, lon: [
         (10, 163, 380)])

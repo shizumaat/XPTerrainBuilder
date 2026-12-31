@@ -329,7 +329,8 @@ def test_only_a_square_with_a_cliff_gets_sharper_photos(tmp_path, monkeypatch):
     assert not COVER.cliff_squares(tile, 18)
 
 
-def test_the_cliffs_do_not_need_the_airports_own_elevation():
+def test_the_cliffs_do_not_need_the_airports_own_elevation(monkeypatch):
+    monkeypatch.setattr(SHARP.LEVEL, "has_gdal", True)
     assert SHARP._enabled(types.SimpleNamespace(
         approach_rings="off", airport_elevation_insets="None",
         elevation_level="90"))

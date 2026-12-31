@@ -836,6 +836,61 @@ def test_a_ramp_between_its_walls_is_a_floor_of_its_own_down_to_its_yard():
     assert not any(np.ndim(h) for _q, h in built(-0.2, 2.0)[0])     # (22 m2: a kerb)
 
 
+def _slab(x0, z0, x1, z1, near, far):
+    a, b, c, d = (x0, near, z0), (x1, near, z0), (x1, far, z1), (x0, far, z1)
+    return [(a, b, c), (a, c, d)]
+
+
+def test_a_ramp_is_the_lowest_of_the_decks_over_it():
+    """KATL 33.641512,-84.415051: a garage's sloping decks lie one over the other, and the
+    ground under the lowest went up to any of them.  The deck over it may reach past it."""
+    from auto_patch_v2.airport.underside_grid import floor_pads, floors_of
+    t = _slab(-30, 0, 0, 40, 0.0, 0.0) + _slab(0, 0, 20, 40, -1.2, 2.2)
+    alone = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)[0]
+    for up in (3.5, 7.0, 10.5):
+        t += _slab(0, 0, 20.9, 40, up - 1.2, up + 2.2)
+    floors, feet = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)
+    (ramp,), (want,) = ([h for _q, h in f if np.ndim(h)] for f in (floors, alone))
+    assert np.array_equal(ramp, want) and ramp[..., 2].max() == 2.2
+    assert max(z for s in floor_pads(floors, feet, [False] * len(floors), 0.5)
+               for z in s.z) <= 2.2
+
+
+def _walls(x0, z0, x1, z1, foot, top):
+    c = [(x0, z0), (x1, z0), (x1, z1), (x0, z1), (x0, z0)]
+    return [q for (a, b), (e, f) in zip(c, c[1:]) for q in (
+        ((a, foot, b), (e, foot, f), (e, top, f)), ((a, foot, b), (e, top, f), (a, top, b)))]
+
+
+_POSTS = [q for x in (0, 26) for z in (0, 26) for q in _walls(x, z, x + 1, z + 1, 0.0, 4.0)]
+
+
+@pytest.mark.parametrize("model, ground, stands, want", [
+    # SPJC -12.031057,-77.113781: a road on side walls drawn 9 m into level ground, a hall by it
+    (_slab(0, 0, 30, 60, 0, 0) + _slab(40, 0, 52, 60, 5, 5) + _walls(40, 0, 44, 60, -8.8, 5)
+     + _walls(48, 0, 52, 60, -8.8, 5), 0.0, 0.0, [0.0]),
+    # KBUR 34.195452,-118.353234: a roof on posts; KATL 33.645029,-84.449953: a deck 8.5 m up
+    (_slab(0, 0, 27, 27, 4, 4) + _POSTS, 0.0, 0.0, []),
+    (_slab(0, 0, 60, 14, 0, 0) + _walls(0, 0, 60, 14, -1, 1), -8.5, -8.5, []),
+    # a terraced hall down a slope the survey goes down with, and a hall on walls as deep
+    (_slab(0, 0, 30, 20, 0, 0) + _slab(0, 20, 30, 40, -4, -4) + _slab(0, 40, 30, 60, -8, -8),
+     lambda z: -np.clip((z // 20) * 4, 0, 8), 0.0, [-8.0, -4.0, 0.0]),
+    (_slab(0, 0, 40, 20, 6, 6) + _walls(0, 0, 40, 20, -6, 6), -6.5, 0.0, [-6.0]),
+    # a floor over a yard no ground is near
+    (_slab(0, 0, 30, 30, 0, 0) + _slab(30, 0, 60, 30, -14, -14) + _slab(30, 0, 60, 30, 5, 5),
+     -9.0, 0.0, [0.0]),
+    # KLAX 33.941249,-118.378706: a trench of walls and beams, no floor (each
+    # beam a floor of its own); a hall's footing
+    (_walls(0, 0, 10, 60, -7.5, 1) + [q for z in range(6, 60, 8) for q in _slab(
+        0, z, 10, z + 1, 0, 0)], 0.0, 0.0, [-7.5, 0.0]),
+    (_walls(0, 0, 10, 60, -7.5, 1) + _slab(0, 0, 10, 60, 1, 1), 0.0, 0.0, [])])
+def test_a_height_a_storey_off_is_ground_where_the_survey_is_there(model, ground, stands, want):
+    from auto_patch_v2.airport.underside_grid import floors_of
+    floors, _feet = floors_of(np.array(model, float), lambda q: ground(np.asarray(q)[:, 1]) if (
+        callable(ground)) else np.full(len(q), ground), 3.0, 0.05, 2.0, stands)
+    assert sorted(h for _q, h in floors) == want
+
+
 @pytest.mark.parametrize("spread, level", [(900, None), (0, 95.0)])
 def test_a_track_that_only_passes_a_hangar_says_nothing_of_its_pad(tmp_path, spread, level):
     """KPHX 33.436019,-112.015159: two piers of a track 1 km long stood by a hangar with
@@ -894,12 +949,12 @@ def test_the_seam_and_the_floors_look_at_each_plan_and_cell_once(monkeypatch):
 def test_a_wall_s_own_foot_is_no_floor(wide, floors):
     """KATL 33.638654,-84.417116, a pack with no ground of its own: an apron's wall 336 m
     long, its foot 6 m under its zero, was lifted 18 m.  A hall as open below stands on
-    its walls."""
+    its walls where the survey is at their foot."""
     from auto_patch_v2.airport.underside_grid import floors_of
     x = np.array([(0, 0), (60, 0), (60, wide), (0, wide), (0, 0)], float)
     top, foot = (np.insert(x, 1, y, axis=1) for y in (8.0, -6.0))
     quads = [(top[0], top[1], top[2], top[3]),
              *((foot[k], foot[k + 1], top[k + 1], top[k]) for k in range(4))]
     t = np.array([q for a, b, c, d in quads for q in ((a, b, c), (a, c, d))])
-    got, _feet = floors_of(t, lambda q: np.zeros(len(q)), 3.0, 0.05, 2.0)
+    got, _feet = floors_of(t, lambda q: np.full(len(q), -6.0), 3.0, 0.05, 2.0)
     assert len(got) == floors

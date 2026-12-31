@@ -6,7 +6,7 @@ handed-over app's, one airport, 1-2 minutes, before every app (owner 2026-12-30,
         [--pack PACK_DIR] [--json OUT] [--top 8]
 
 Each DIR holds a build's or a replay's (``v2_solve_replay.py --emit``)
-``ICAO.graded.json`` and the patch's ``.axes.json``.  Six checks, PASS or FAIL each:
+``ICAO.graded.json`` and the patch's ``.axes.json``.  Seven checks, PASS or FAIL each:
 
 1. ``places`` -- step / part / gap / bank / flat / no ground at every metre of the
    owner's walls (``owner_walls.json``), of every step the author's height file states,
@@ -17,6 +17,9 @@ Each DIR holds a build's or a replay's (``v2_solve_replay.py --emit``)
 5. ``steep`` -- new ground rising over 1 m in under 2 m, at no wall and no model.
 6. ``defects`` -- the verify DEFECT families the app refuses an airport for, through the
    engine's own gate (``verify.census.defect_gate``, ``pipeline.verify_stage.with_folds``).
+7. ``edges`` -- at every metre with a step of the walls that hold ground, how far the ground
+   on either side ends from the wall's own lines (owner 2026-12-30: exact, no point shared
+   across a wall); what is off them is listed with what holds it there.
 
 A FAIL is a PLACE that passed in the base and fails now (6 is absolute); an average is
 printed and never judged, and what is only different is listed as such.
@@ -74,6 +77,13 @@ NO_PAVEMENT = frozenset({"graded_strip", "object_pad", "building", "tunnel_trenc
                          "tunnel_ramp", "service_road", "groundside_pavement", "parking_lot"})
 #: two products' points this near are one point
 SAME_M = 0.02
+#: ground this near the line it is drawn to is on it
+ON_M = 0.01
+#: how far in from its line the ground of one side is read: under the narrowest step
+IN_M = 0.45
+#: what the drawer moves for no wall, or drew by another rule (``emit/wall_rim_out``)
+HELD = ("aircraft pavement", "a strip beside a runway or a taxiway",
+        "a floor that goes on in the wall", "a step drawn at a model's own face")
 
 
 # -- one product ---------------------------------------------------------------
@@ -658,10 +668,133 @@ def defects(base: Product, new: Product) -> Check:
     return out
 
 
+# -- the edges at a wall -------------------------------------------------------
+
+@dc.dataclass
+class Edges:
+    """The ground at every metre of one side of the walls: how far out of the line (``-``:
+    in the wall) it begins, its face, and the metre's place and way out."""
+
+    at: np.ndarray
+    out: np.ndarray
+    off: np.ndarray
+    face: np.ndarray
+
+
+def _metres(line) -> tuple[np.ndarray, np.ndarray]:
+    """``(place, way out: right of the line)`` at every metre of it."""
+    s = np.arange(0.5, max(line.length, 0.51), 1.0)
+    at, a, b = (shapely.get_coordinates(shapely.line_interpolate_point(line, np.clip(
+        s + d, 0.0, line.length))) for d in (0.0, -ON_M, ON_M))
+    d = (b - a) / np.hypot(*(b - a).T)[:, None]
+    return at, np.c_[d[:, 1], -d[:, 0]]
+
+
+def _edges(p: Product, tree, at: np.ndarray, out: np.ndarray) -> Edges:
+    """Where the ground of ``p`` that lies out of each metre begins (nan: none in 2 m)."""
+    rays = shapely.linestrings(np.stack([at - IN_M * out, at + 2.0 * out], axis=1))
+    front = shapely.linestrings(np.stack([at + 0.05 * out, at + 2.0 * out], axis=1))
+    i, f = tree.query(front, predicate="intersects")
+    keep = shapely.length(shapely.intersection(front[i], p.plans[f])) > 0.05
+    i, f = i[keep], f[keep]
+    on, k = shapely.get_coordinates(shapely.intersection(rays[i], p.plans[f]), return_index=True)
+    d = ((on - at[i[k]]) * out[i[k]]).sum(axis=1)
+    off, face = np.full(len(at), np.nan), np.full(len(at), -1)
+    for q in np.argsort(-d, kind="stable"):
+        off[i[k[q]]], face[i[k[q]]] = d[q], f[k[q]]
+    return Edges(at, out, off, face)
+
+
+def _shared(p: Product, rooms: list) -> np.ndarray:
+    """The points of ``p`` by a wall, off its ends, with faces on both sides of it."""
+    pts = shapely.STRtree(shapely.points(p.xy))
+    of: dict[int, set] = {}
+    for f, rings in enumerate(p.rings):
+        for r in rings:
+            for i in r.tolist():
+                of.setdefault(i, set()).add(f)
+    got = set()
+    for front, back, room in rooms:
+        near = pts.query(room, predicate="dwithin", distance=SAME_M)
+        s = shapely.line_locate_point(front, pts.geometries[near])
+        for i in near[(s > STEP_M) & (s < front.length - STEP_M)].tolist():
+            about = pts.geometries[i].buffer(GAP_M)
+            # (what of a face is there without the point is no ground of it)
+            here = shapely.union_all([q for f in of.get(i, ()) for q in shapely.get_parts(
+                p.plans[f].intersection(about)) if q.dwithin(pts.geometries[i], SAME_M)])
+            sides = {k for k, q in enumerate((front, back)) if here.intersection(
+                shapely.make_valid(q.buffer(-GAP_M, single_sided=True))).difference(
+                    room).area > SAME_M}
+            if len(sides) > 1:
+                got.add(i)
+    return p.xy[sorted(got)].reshape(-1, 2)
+
+
+def _held_by(p: Product, e: Edges) -> np.ndarray:
+    """What keeps the ground off its line at each metre."""
+    refs = np.array([str(f["ref"]) for f in p.doc["faces"] if len(f["ring"]) >= 3] + [""])
+    strip = np.array([r == "graded_strip" for r in p.role] + [False]) & ~np.char.startswith(
+        refs, "adjacent_ground:wall:")
+    models = [_dense(np.c_[p.fr.enter(*np.array(r["face"], float).T)])
+              for r in p.side.get("wall_lines") or ()]
+    by_model = cKDTree(np.concatenate(models)).query(e.at)[0] < WALL_M if models else \
+        np.zeros(len(e.at), bool)
+    floor = np.char.startswith(refs[e.face].astype(str), "object_floor") & (e.off < 0.0)
+    return np.select([e.face < 0, np.append(p.paved, False)[e.face], strip[e.face], floor,
+                      by_model], ["no ground", *HELD], "nothing known")
+
+
+def wall_edges(base: Product, new: Product) -> Check:
+    """Check 7: both products at the lines the candidate records."""
+    out = Check("edges at the walls", [])
+    rows = [r for r in new.side.get("retaining_walls") or () if r.get("back_ll")]
+    if not rows:
+        out.said.append("no wall that holds ground is recorded")
+        return out
+    lines = [[shapely.LineString(np.c_[base.fr.enter(*np.array(r[k], float).T)])
+              for k in ("front_ll", "back_ll")] for r in rows]
+    rooms = [(a, b, shapely.make_valid(shapely.Polygon([*a.coords, *b.coords])))
+             for a, b in lines]
+    inner = shapely.union_all([q for *_l, q in rooms]).buffer(-2.0 * ON_M)
+    trees = [shapely.STRtree(p.plans) for p in (base, new)]
+    for k, name in enumerate(("low", "high")):
+        at, way = (np.concatenate(v) for v in zip(*(_metres(q[k]) for q in lines), strict=True))
+        other = shapely.STRtree([q[1 - k] for q in lines])
+        across = shapely.get_coordinates(shapely.get_point(shapely.shortest_line(
+            shapely.points(at), other.geometries[other.nearest(shapely.points(at))]), 1))
+        z = [new.at(q)[0] for q in (at + way, across - way)]
+        # (a wall in or against another: the step is at the outer line of the two)
+        use = (np.abs(z[0] - z[1]) >= STEP_M) & ~shapely.intersects(inner, shapely.points(at))
+        at, way, across = at[use], way[use], across[use]
+        b, c = (_edges(p, t, at, way) for p, t in zip((base, new), trees, strict=True))
+        on = [np.abs(e.off) <= ON_M for e in (b, c)]
+        why = _held_by(new, c)
+        free = ~np.isin(why, HELD) | on[1]
+        out.said += [f"{name} edge within 1 cm: {on[0].sum()} -> {on[1].sum()} of {len(at)} m, "
+                       f"{100.0 * on[1][free].mean() if free.any() else 100.0:.0f}% of the "
+                       f"{free.sum()} m nothing holds off", *(
+                           f"{name} edge off at {w}: {n} m" for w, n in zip(
+                               *np.unique(why[~on[1]], return_counts=True), strict=True))]
+        out.lost += _stretches(base.fr, f"{name} edge", at, on[0] & ~on[1], why, 1.0)
+        out.differ += _stretches(base.fr, f"{name} edge off its line", at, ~on[1], [
+            f"{w}, {d:+.2f} m" for w, d in zip(why, c.off, strict=True)], 1.0)
+        if k == 0:
+            far = np.hypot(*(across - at).T)
+            gap = [np.nanmedian(far + e.off + _edges(p, t, across, -way).off) if len(at)
+                   else math.nan for e, p, t in zip((b, c), (base, new), trees, strict=True)]
+    out.said.append(f"gap in the ground, median: {gap[0]:.2f} -> {gap[1]:.2f} m")
+    was, now = (_shared(p, rooms) for p in (base, new))
+    out.said.append(f"points with ground on both sides of a wall: {len(was)} -> {len(now)}")
+    for q in now:
+        row = _place(base.fr, q, "a point shared across a wall", 1.0)
+        (out.differ if len(was) and cKDTree(was).query(q)[0] <= STEP_M else out.lost).append(row)
+    return out
+
+
 # -- one airport ---------------------------------------------------------------
 
 def compare(base: Product, new: Product, walls=(), rows=(), pack: str = "") -> list[Check]:
-    """The six checks, in their order."""
+    """The seven checks, in their order."""
     out = [at_walls(base, new, list(walls))]
     his, his_new, why = author_ground(pack, base, new) if pack else (None, None, "no pack folder")
     known = [np.c_[base.fr.enter(*np.array(w["at"], float)[:, :2].T)] for w in walls]
@@ -672,7 +805,8 @@ def compare(base: Product, new: Product, walls=(), rows=(), pack: str = "") -> l
     out.append(author_used(base, new, his, his_new) if his is not None else
                Check("author's ground", [why], [] if "no " in why else
                      [_place(base.fr, base.xy.mean(axis=0), why, 1.0)]))
-    return [*out, pavement(base, new), steep(base, new, known), defects(base, new)]
+    return [*out, pavement(base, new), steep(base, new, known), defects(base, new),
+            wall_edges(base, new)]
 
 
 def report(icao: str, checks: list[Check], top: int) -> list[str]:
@@ -682,7 +816,7 @@ def report(icao: str, checks: list[Check], top: int) -> list[str]:
     for c in checks:
         out.append(f"  {'PASS' if c.ok else 'FAIL'}  {c.name:32s} lost {len(c.lost):3d}  "
                    f"different {len(c.differ):3d}  " + "; ".join(c.said[:2] if len(c.said) < 3
-                                                                 else [f"{len(c.said)} walls"]))
+                                                                 else [f"{len(c.said)} lines"]))
     for c in checks:
         if len(c.said) > 2:
             out += [f"  -- {c.name}", *(f"       {s}" for s in c.said)]

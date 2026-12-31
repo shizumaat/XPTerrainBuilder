@@ -216,3 +216,25 @@ def test_the_lane_along_the_wall_under_the_storey_is_an_airside_service_road():
                                  evidence=lanes[0][4])
     assert cell_region(cell).service_lane and not cell_region(
         types.SimpleNamespace(**{**vars(cell), "evidence": {}})).service_lane
+
+
+def test_an_edge_whose_buffer_crosses_itself_is_read_off_the_snap_grid():
+    """An apron's edge cut on the snap grid carries its precision into its own
+    buffer, whose outline GEOS can hand back crossing itself; the overlay then
+    refused it (LDSP and KRDU: the whole airport lost)."""
+    from auto_patch_v2.classify.reachability import _road_along
+    from shapely import GEOSException, set_precision
+    from shapely.geometry import LineString, Polygon
+
+    apron = set_precision(Polygon([(68, 45), (39, 19), (37, 67), (49, 86), (61, 82),
+                                   (58, 63), (71, 69), (78, 59)]), 1.0)
+    face = Polygon([(99.26, 53.8), (90.07, 20.45), (70.68, 27.48), (62.53, 22.41),
+                    (55.47, 46.58), (52.32, 69.42), (58.41, 73.51), (86.3, 79.19)])
+    reach = float(RULES.lot.narrow_road_width_m)
+    broken = [r for r in (reach, 8.0) if not apron.buffer(r).is_valid]
+    assert broken, "the edge no longer shows the fault"
+    rules = SimpleNamespace(service=RULES.service, cells=RULES.cells,
+                            lot=SimpleNamespace(narrow_road_width_m=broken[0]))
+    with pytest.raises(GEOSException):
+        face.intersection(apron.buffer(broken[0]))
+    assert _road_along(face, apron, [LineString([(60, 30), (90, 70)])], rules).is_valid

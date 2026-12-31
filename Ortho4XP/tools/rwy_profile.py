@@ -111,9 +111,7 @@ def _target_profile(rw, law, stations, dems, klass=None):
                                         float(law.tables.emit.design.runway_profile_window_m)))
         # THE BUILD'S OWN GATE (RULINGS 2026-12-09a (1)): where the DEM does
         # not read the runway, the target is the straight chord
-        why, _bend = trend_gate(c, law, rw.code_number, rw.code_letter, klass)
-        if why:
-            c = _dc.replace(c, trend=None, refused=why)
+        c = trend_gate(c, law, rw.code_number, rw.code_letter, klass)
     return c
 
 

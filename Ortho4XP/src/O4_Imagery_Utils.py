@@ -2165,11 +2165,13 @@ def _wanted_by(tile):
 
 class StandIn(NamedTuple):
     """The photo a texture shows for one that did not arrive (#2503):
-    ``path``, ``provider`` it is from, ``coarser``: of a lower zoom."""
+    ``path``, ``provider`` it is from, ``coarser``: of a lower zoom than
+    asked, ``finer``: of a higher one."""
 
     path: str
     provider: str
     coarser: bool
+    finer: bool = False
 
 
 #: The provider asked first for a stand-in.
@@ -2178,10 +2180,14 @@ STAND_IN_PROVIDER = "BI"
 
 def find_stand_in(tile, til_x_left, til_y_top, zoomlevel, provider_code, ask):
     """The :class:`StandIn` for this texture's photo, or ``None``: Bing at the
-    same zoom, the same source at a coarser one, then any photo of the square
-    the cache holds, the sharpest first.  Each is a photo under its OWN name,
+    same zoom, the same source at a coarser one, or at the next finer one (an
+    on-demand tile has no coarser tier), then any photo of the square the
+    cache holds, the sharpest first.  Each is a photo under its OWN name,
     so the missing one stays missing.  ``ask(what, fetch)`` runs ``fetch``
-    unless ``what`` (a provider, at its zoom or coarser) has gone silent."""
+    unless ``what`` (a provider, at its zoom or another) has gone silent."""
+    def zoom(code, drop):
+        return PLACEHOLDER.fetch_zoom(zoomlevel, drop, providers_dict[code])
+
     def at(code, drop):
         """That photo when the cache holds it with something to show."""
         path = os.path.join(*_source_jpeg_location(
@@ -2192,12 +2198,14 @@ def find_stand_in(tile, til_x_left, til_y_top, zoomlevel, provider_code, ask):
         if path in refused or photo_state(path) != "present":
             return None
         with Image.open(path) as image:
-            return None if _is_white(image) else StandIn(
-                path, code, drop > wanted)
+            if _is_white(image):
+                return None
+        (has, asked) = (zoom(code, drop), zoom(code, wanted))
+        return StandIn(path, code, has < asked, has > asked)
 
     def fetched(code, drop):
         attributes = (til_x_left, til_y_top, zoomlevel, code)
-        arrived = ask((code, drop > wanted), lambda: build_jpeg_ortho(
+        arrived = ask((code, drop != wanted), lambda: build_jpeg_ortho(
             tile, *attributes, drop=drop))
         return at(code, drop) if arrived else None
 
@@ -2207,8 +2215,13 @@ def find_stand_in(tile, til_x_left, til_y_top, zoomlevel, provider_code, ask):
              if code in providers_dict
              and code not in local_combined_providers_dict]
     tries = [(fetched, code, wanted) for code in plain if code != provider_code]
-    tries += [(fetched, code, drop) for code in plain if code == provider_code
-              for drop in sorted(TIERS.TIER_DROPS) if drop > wanted]
+    if provider_code in plain:
+        # one drop per zoom: below a source's coarsest zoom they share a photo
+        zooms = {zoom(provider_code, drop): drop for drop in TIERS.TIER_DROPS}
+        own = zoom(provider_code, wanted)
+        tries += [(fetched, provider_code, zooms[z]) for z in (
+            *sorted((z for z in zooms if z < own), reverse=True),
+            *sorted(z for z in zooms if z > own)[:1])]
     tries += [(at, code, drop) for drop in sorted(TIERS.TIER_DROPS)
               for code in plain if (code, drop) != (provider_code, wanted)]
     return next((found for get, code, drop in tries

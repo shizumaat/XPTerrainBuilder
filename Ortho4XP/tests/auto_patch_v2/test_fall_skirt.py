@@ -6,13 +6,17 @@ road; no solver row."""
 from __future__ import annotations
 
 import dataclasses as _dc
+import math
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import numpy as np
 import pytest
+import shapely
 from auto_patch_v2.emit.fall_skirt import (
     SKIRT_PREFIX,
     SkirtReport,
+    _in_the_way,
     with_fall_skirt,
     with_pad_kerbs,
 )
@@ -355,3 +359,41 @@ def test_a_replay_reads_the_kerbs_ground(tmp_path, monkeypatch):
     faces = PatchFaces(patch, _ll(10.0, 10.0), 200.0, dem=lambda _la, _lo: float("nan"))
     read = [faces.at(*_ll(x, 10.0))[0] for x in (0.25, 1.0, 10.0)]
     assert read == pytest.approx([4.5, 5.0, 5.0], abs=0.01)
+
+
+def test_what_stands_in_a_skirt_s_way_is_what_a_distance_to_each_says():
+    """Each keep-out is indexed once, not read whole for every skirt: the same
+    first thing in the way, at the stand-off's own width too."""
+    rng = np.random.default_rng(4)
+    ring = [(300.0 * math.cos(t), 300.0 * math.sin(t)) for t in np.linspace(0.0, 6.28, 900)]
+    holes = [list(shapely.box(x, y, x + 30.0, y + 30.0).exterior.coords)
+             for x in range(-180, 180, 45) for y in range(-180, 180, 45)]
+    keep = [(shapely.Polygon(ring, holes), 1.0, "another face", frozenset({0})),
+            (shapely.box(-400.0, 290.0, 400.0, 420.0), 0.0, "runway zone", None),
+            (shapely.LineString([(-400.0, -312.0), (400.0, -309.0)]), 4.0, "road or rail", None)]
+    for x, y in rng.uniform(-330.0, 330.0, (60, 2)):
+        keep.append((shapely.box(x, y, x + 9.0, y + 9.0), 1.0, "building", None))
+    at = rng.uniform(-330.0, 330.0, (400, 2))
+    probes = [shapely.box(x, y, x + w, y + 2.0) for (x, y), w in
+              zip(at, rng.uniform(0.0, 5.0, 400), strict=True)]
+    # (exactly a stand-off away, and no skirt at all)
+    probes += [shapely.box(-179.0 + k * 45.0, -179.0, -170.0 + k * 45.0, -170.0) for k in range(8)]
+    probes.append(shapely.Polygon())
+    crests = [(k % 3, k % 3 + 1) for k in range(len(probes))]
+    road = [k % 2 == 0 for k in range(len(probes))]
+    xy_of = {k: (float(x), float(y)) for k, (x, y) in enumerate(rng.uniform(-9.0, 9.0, (4, 2)))}
+
+    want: list[str | None] = [None] * len(probes)
+    tree = shapely.STRtree([k[0] for k in keep])
+    for i, j in zip(*tree.query(probes, predicate="dwithin", distance=[4.0] * len(probes)),
+                    strict=True):
+        geom, off, what, on = keep[j]
+        if want[i] is not None or probes[i].distance(geom) >= off > 0.0:
+            continue
+        own = not on.isdisjoint(crests[i]) if on is not None else (
+            what == "road or rail" and road[i]
+            and shapely.LineString([xy_of[v] for v in crests[i]]).distance(geom) < off)
+        if not (own or off == 0.0) or probes[i].intersects(geom):
+            want[i] = what
+    got = _in_the_way(probes, crests, road, xy_of, keep)
+    assert got == want and len(set(got)) == 5

@@ -74,7 +74,7 @@ import shapely
 from ..law.model import Law
 from ..law.tables import role_cap, role_side
 from .graded import z_decimals
-from .ring_fold import folded, refuse_moves_that_fold
+from .ring_fold import collapsed, crossed_at, folded, refuse_moves_that_fold
 from .surface import GradedSurface
 
 __all__ = ["SIDECAR_KEYS", "PatchPaths", "PatchFiles", "write_patch", "render_patch",
@@ -960,10 +960,7 @@ def weld_to_shore(surface: GradedSurface, law: Law,
         kept = prune(ids, closed)
         if len(kept) != len(ids):
             dropped_from[(what, oid)] = kept
-    rep.stranded = sum(1 for i in interior
-                       if any(i in ids for _, _, ids in seqs))
-    # a dropped vertex is still counted stranded above only if it survived;
-    # recompute against what the prune kept
+    # stranded: what of ``interior`` the prune kept
     kept_any: set[int] = set()
     for what, oid, ids in seqs:
         kept_any.update(dropped_from.get((what, oid), ids))
@@ -1105,7 +1102,11 @@ def _fold_culprits(ids: _t.Sequence[int], remap: _t.Mapping[int, int],
     every merge the ring carries (#1275)."""
     sub = {i: remap[i] for i in ids}
     cand = sorted({u for i, u in sub.items() if u != i}, key=key)
-    for t in cand:
+    ring = collapsed(ids, sub)
+    # (a refused merge changes the edges at its survivor and no other)
+    reach = [{ring[(k + n) % len(ring)] for k in place for n in (0, 1)}
+             for place in crossed_at([pxy[i] for i in ring], surface)]
+    for t in (t for t in cand if all(t in ends for ends in reach)):
         trial = {i: (i if u == t else u) for i, u in sub.items()}
         if not folded([ids], trial, pxy, surface):
             return {t}
@@ -1235,17 +1236,15 @@ def merge_sub_spacing(surface: GradedSurface, law: Law,
     # refused, as the chain merge above is; the segment stays as written.
     # Each pass reverts at least one merge, so the loop ends.
     closed_seqs = [ids for _w, _o, ids, closed in seqs if closed]
-    while True:
-        bad = folded(closed_seqs, remap, pxy, surface)
-        if not bad:
-            break
+    todo = closed_seqs
+    while bad := folded(todo, remap, pxy, surface):
         roots: set[int] = set()
         for k in bad:
-            roots |= _fold_culprits(closed_seqs[k], remap, pxy, key, surface)
-        for i, t in remap.items():
-            if t in roots:
-                remap[i] = i
+            roots |= _fold_culprits(todo[k], remap, pxy, key, surface)
+        back = {i for i, t in remap.items() if t in roots}
+        remap.update((i, i) for i in back)
         rep.fold_refused += len(roots)
+        todo = [ids for ids in closed_seqs if not back.isdisjoint(ids)]
     if all(t == i for i, t in remap.items()):
         return surface
 

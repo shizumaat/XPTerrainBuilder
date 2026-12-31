@@ -39,10 +39,12 @@ from ..geom.coons_patch import CoonsPatch, edge_profiles
 from ..geom.deck_frame import deck_frame as _deck_frame
 from ..geom.exact import hypot
 from ..model.constraints import Pin, Source
+from ..model.deck_bank import bank_past_m
 from ..model.planar import stood
 from ..model.structures import AUTHORED_LEVEL
 from ..model.structures import BRIDGE_GEN as GEN
 from .edge_floor import DECK_FLOOR
+from .object_floor import CEILING_RULING
 
 __all__ = ["floor_follow_rewrite"]
 
@@ -252,14 +254,26 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
         crests = [Pin(v, z, Source(GEN, CREST_RULING, ())) for v, z in crest.items()]
         pins = [Pin(v, z, Source(GEN, CUT_RULING, ())) for v, z in cut.items() if v not in crest]
     ground = getattr(pm, "authored_ground", None)
-    if ground is not None and cut:
+    slab = in_slab(pm, decks, patches, law) if ground is not None and law is not None else None
+    if slab and (under := [(n, b) for n, b in enumerate(cs.bands)
+                           if b.source.ruling == CEILING_RULING]):
+        # what runs on past a bridge's end meets its top there, however far its model
+        # reaches over that end: its slab is no road over the ground at it (MEASURED KPHX
+        # 33.436054,-112.003450: a service road 2 m down at the end of a taxiway's bridge)
+        xy = [pm.vertices[b.v].xy for _n, b in under]
+        met = {n for (n, _b), up, q in zip(
+            under, slab(xy, [b.hi for _n, b in under]), xy, strict=True)
+               if up and any(_past_end(p, q, bank_past_m(law)) for p in patches.values())}
+        cs = _dc.replace(cs, bands=tuple(b for n, b in enumerate(cs.bands) if n not in met))
+        rep["ends_met"] = len(met)
+    if slab and cut:
         # ... and his ground under a face that is not his states his level too,
         # but on the road under a bridge what is up in the bridge
         his, xy = Source(GEN, AUTHORED_LEVEL, ()), [pm.vertices[v].xy for v in cut]
         lies = [math.nan if h is None else stood(pm, *h)
                 for h in ground.standing(xy, snap_margin_m(law))]
         pins += [Pin(v, round(z, 4), his) for v, z, up in zip(
-            cut, lies, in_slab(pm, decks, patches, law)(xy, lies), strict=True) if z == z and not (
+            cut, lies, slab(xy, lies), strict=True) if z == z and not (
                 up and low & {pm.faces[f].role for f in pm.vertices[v].incident_faces})]
     pins = [*crests, *pins]
     free.update(cut)
@@ -285,6 +299,13 @@ def floor_follow_rewrite(pm, cs, levels: _t.Mapping[int, float], stage1=None, la
             1 for f in cs2.flats if set(f.group) & set(cut))
         cs2 = _dc.replace(cs2, flats=flats, linears=linears)
     return cs2, _StageTwo(rep, fixed, frozenset(free), tops)
+
+
+def _past_end(patch: CoonsPatch, xy, reach: float) -> bool:
+    """Is ``xy`` past an end of the deck, no farther than ``reach`` from it?"""
+    s, t = patch.st(*xy)
+    return (0.0 < max(-s, s - 1.0) * hypot(*patch.u) <= reach
+            and max(-t, t - 1.0) * hypot(*patch.w) <= reach)
 
 
 def _tin(stage1, opened) -> "_t.Callable | None":

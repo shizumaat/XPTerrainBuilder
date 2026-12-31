@@ -138,7 +138,8 @@ class Shape:
     tool: str = ""
     author_shape: "int | None" = None
     blend_m: "float | None" = None
-    #: what that shape is and its slope (:meth:`Ground.classes`)
+    #: what that shape is and its slope (:meth:`Ground.classes`); of a bridge's end
+    #: :data:`RAISED`
     cls: str = ""
     grade: float = 0.0
 
@@ -813,6 +814,10 @@ class Ground:
 #: the step the survey is read at outside the end of a bridge (m)
 _END_STEP_M = 2.0
 
+#: :attr:`Shape.cls` of the end of a bridge the file had under his ground at a height it
+#: worked out, raised to it (``airport/authored_links._Heights``)
+RAISED = "raised"
+
 
 def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, storey: float
                ) -> dict[int, tuple[float, float]]:
@@ -850,7 +855,7 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, sto
                 n = max(1, int(math.ceil(ln.length / step)))
                 xy = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n,
                                                             normalized=True))
-                off.append(dem.z_many(*xy.T) - s.at(xy))
+                off.append(survey_off(g, s, xy, dem, cap))
         return _middle(np.concatenate(off))
     for k, shapes in by.items():
         rim = shapely.MultiPolygon(polygon_parts_with_area(shapely.union_all(
@@ -897,18 +902,43 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, sto
     return {k: out.get(k, (0.0, math.inf)) for k in g.moving()}
 
 
+def survey_off(g: Ground, s: Shape, xy: np.ndarray, dem, cap: float) -> np.ndarray:
+    """How far the survey is over the height of ``s`` at the points ``xy`` of it; by a
+    bridge that was raised to his ground (:data:`RAISED`), over what it says outside the
+    end, where it shows the taxiway and not the cut's bank (:func:`_outside`; MEASURED
+    KDFW 32.889483,-97.059902: 3 to 5 m)."""
+    z = dem.z_many(*xy.T)
+    ends = [e for e in g.bridge_ends if e.structure == s.structure and e.cls == RAISED
+            ] if s.kind == "contact" else []
+    if ends:
+        mid = np.array([np.mean(e.pts, axis=0) for e in ends])
+        far = hypot_array(*(mid[:, None] - mid).T)
+        np.fill_diagonal(far, np.inf)
+        off = hypot_array(*(mid[:, None] - xy).transpose(2, 0, 1))
+        for k, e in enumerate(ends):
+            at = (off.argmin(axis=0) == k) & (off[k] <= far[k].min())
+            if at.any():
+                z[at] = np.nanmax(_outside(e, xy[at], far[k].min(), dem, cap), axis=0)
+    return z - s.at(xy)
+
+
+def _outside(e: Shape, xy, span: float, dem, cap: float) -> np.ndarray:
+    """Per step out from the bridge end ``e``, as far as the bridge is long (``span``),
+    the height that pavement no steeper than a taxiway comes down to at each of ``xy``
+    from the survey there: at the end's edge the survey dips into the cut it spans
+    (MEASURED KDFW: 3 m)."""
+    far, out = np.arange(0.0, span + _END_STEP_M, _END_STEP_M), outward(e.pts, e.low)
+    return np.array([dem.z_many(*(np.array(xy) + d * out).T) - cap * d for d in far])
+
+
 def _ends_terrain(ends: _t.Sequence, dem, cap: float) -> tuple[float, float]:
     """``(median, spread)`` over the ``ends`` of one bridge of how far the
-    pavement that meets each stands over the deck there: the lowest that pavement
-    no steeper than a taxiway can come down to from the survey anywhere outside
-    the end, as far out as the bridge is long -- at its edge the survey dips into
-    the cut it spans (MEASURED KDFW: 3 m)."""
+    pavement that meets each stands over the deck there: the highest that
+    :func:`_outside` says for the most of it."""
     mid = np.array([np.mean(e.pts, axis=0) for e in ends])
     span = float(hypot_array(*(mid[:, None] - mid).T).max())
-    far = np.arange(0.0, span + _END_STEP_M, _END_STEP_M)
-    return _middle(np.array([np.nanmax([np.nanmedian(dem.z_many(*(
-        np.array(e.pts) + d * outward(e.pts, e.low)).T)) - cap * d for d in far]) - np.mean(e.z)
-        for e in ends]))
+    return _middle(np.array([np.nanmax(np.nanmedian(
+        _outside(e, e.pts, span, dem, cap), axis=1)) - np.mean(e.z) for e in ends]))
 
 
 def _middle(d: np.ndarray) -> tuple[float, float]:

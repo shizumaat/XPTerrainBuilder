@@ -108,7 +108,9 @@ def test_where_no_height_is_stated_the_lot_is_its_survey_inside_the_caps():
     src = Source("test", "common.roles longitudinal", ())
     cs = ConstraintSet.from_rows([Diff(v, v + 1, 0.05, 10.0, src) for v in range(5)])
     level = np.array([90.0, 90.0, 101.5, 100.5, 102.0, np.nan])
-    survey = types.SimpleNamespace(z_many=lambda x, y: level[np.rint(x / 10.0).astype(int)])
+
+    def survey(x, _y):
+        return level[np.rint(x / 10.0).astype(int)]
     was = Solution((100.0,) * 6, Status.OPTIMAL, None)
     calls = []
 
@@ -127,6 +129,46 @@ def test_where_no_height_is_stated_the_lot_is_its_survey_inside_the_caps():
     level[5] = 102.0                                   # every one known: nothing to solve
     sol, rep = run()
     assert sol.z[5] == 102.0 and calls == [[5]] and rep["kept"]
+
+
+def test_a_lot_at_a_wall_takes_its_own_side_s_ground_past_the_smear():
+    """KBIL 45.803600,-108.534784: the survey draws a wall's 1.2 m step as a slope 4 m wide,
+    and the lot at its foot stood 0.6 m up on it: every vertex is its own side's."""
+    import types
+
+    import numpy as np
+    import shapely
+    from auto_patch_v2.airport.wall_sides import WallSides, _wall_faces
+    from auto_patch_v2.model.constraints import ConstraintSet
+    from auto_patch_v2.model.wall_reach import ON_GROUND
+    from auto_patch_v2.pipeline import lot_follow as lf
+    law = Law.for_airport("SYNT")
+    wall = shapely.box(-0.2, -50.0, 0.2, 50.0)
+    up, low = sorted(_wall_faces(wall), key=lambda f: f.centroid.x)
+    w = WallSides(wall, 1.2, 3.0, shapely.box(-3.2, -50.0, -0.2, 50.0),
+                  shapely.box(0.2, -50.0, 3.2, 50.0), 1.2, "w", None, up,
+                  ((0.0, 101.2), (100.0, 101.2)), low, ((0.0, 100.0), (100.0, 100.0)), ON_GROUND)
+    at = [-9.0, -0.7, 0.2, 0.7, 9.0, 40.0]
+    faces = {1: types.SimpleNamespace(id=1, role="parking_lot", ref="l", ring=(0, 1, 2, 3, 4),
+                                      holes=())}
+    pm = types.SimpleNamespace(
+        faces=faces, ring_vertices=tuple, road_terrace={}, preferred_z={}, islands=(),
+        authored_ground=types.SimpleNamespace(stated=False), lot_ground=None,
+        vertices=[types.SimpleNamespace(xy=(x, 0.0), key=(45.0, x), dem_z=100.0) for x in at])
+
+    def smeared(xs, _ys):
+        return 100.6 - 0.6 * np.clip(np.asarray(xs) / 2.0, -1.0, 1.0)
+    airport = types.SimpleNamespace(retaining_walls=(w,), dem=types.SimpleNamespace(
+        survey=lambda _m: types.SimpleNamespace(z_many=smeared), z_many=smeared))
+    mp = pytest.MonkeyPatch()
+    mp.setattr(lf, "hung", lambda *_a: {})
+    try:
+        _cs, z, rep = lf.with_buildings(pm, ConstraintSet.from_rows([]), [90.0] * 6, law,
+                                        airport, None)
+    finally:
+        mp.undo()
+    assert rep["on_survey"] == 5
+    assert [z[v] for v in range(5)] == pytest.approx([101.2, 101.2, 100.0, 100.0, 100.0])
 
 
 def test_the_cap_window_is_every_cap_chain_from_a_constant():

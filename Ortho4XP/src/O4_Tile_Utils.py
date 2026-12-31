@@ -916,7 +916,8 @@ def _stand_in_row(stand_ins):
     the first :data:`PLACES_NAMED` places."""
     shown = Counter(
         ("Bing (BI)" if s.provider == IMG.STAND_IN_PROVIDER else s.provider)
-        + (" at a lower zoom level" if s.coarser else "")
+        + (" at a lower zoom level" if s.coarser else
+           " at a higher zoom level" if s.finer else "")
         for s in stand_ins.values())
     places = ["%.3f, %.3f" % GEO.gtile_to_wgs84(x + 8, y + 8, zl)
               for (x, y, zl, _code) in sorted(stand_ins)[:PLACES_NAMED]]

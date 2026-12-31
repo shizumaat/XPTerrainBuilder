@@ -19,7 +19,12 @@ Three readings, each against a number the law states:
     27 of 28 runways at <= 0.74 m); a gully or an embankment the DEM
     predates is not (KMSO -5.9 / +4.6 m).  Failing it, the DEM does not
     read the runway: the target is the least-curvature profile through
-    the pins (the straight chord, §21.2 (2)).
+    the pins (the straight chord, §21.2 (2)).  ONE LOCAL BUMP is no
+    failing: where every sample over the limit lies within one
+    ``[design] runway_curve_baseline_m``, the stretch the K law is read
+    over, the trend is the fit to the others (:func:`_past_one_bump`;
+    MEASURED LPPT 02/20: 1.04 m over 72 m of a runway 3,118 m long that the
+    lidar else reads, and the straight chord lay 4.9 m under it).
 (b) BEND: the target bends no more than ``[design] runway_trend_bend_max_k``
     x the K law at the K reading (the ``[design] runway_curve_baseline_m``
     second difference, ``law.tables.runway_vertical_curve_bound`` at that
@@ -38,27 +43,37 @@ Three readings, each against a number the law states:
     linear correction would otherwise TILT a DEM shape that contradicts the
     pins to meet them.  Failing it, the chord, as (a).
 
-:func:`trend_gate` returns why the trend is refused (``""``: it stands)
-and the (b) reading in words for the report.
+:func:`trend_gate` returns the chord with the trend it may keep, why its
+trend is refused (``""``: it stands) and the (b) reading in words.
 """
 from __future__ import annotations
 
+import dataclasses as _dc
 import typing as _t
 
+from ..geom.trend import Trend, trend_of
 from ..law import Law
 from ..law.tables import runway_vertical_curve_bound
 
 __all__ = ["trend_gate"]
 
 
-def _relief(trend) -> float:
-    """The largest |sample - fit| over the samples the trend was fitted to."""
-    worst = 0.0
-    for s, z in zip(trend.s, trend.z, strict=True):
-        t = trend.at(s)
-        if t is not None:
-            worst = max(worst, abs(z - t))
-    return worst
+def _off(trend: Trend) -> list[tuple[float, float, float]]:
+    """``(|sample - fit|, station, sample)`` over the samples the trend was fitted to."""
+    return [(abs(z - trend.at(s)), s, z) for s, z in zip(trend.s, trend.z, strict=True)]
+
+
+def _past_one_bump(trend: Trend, limit: float, baseline: float) -> Trend:
+    """``trend`` fitted without the samples over ``limit`` off it, again until none is,
+    where they all lie within one ``baseline``; else ``trend`` as it is."""
+    got, out = trend, []
+    while over := [s for d, s, _z in _off(got) if d > limit]:
+        out += over
+        rest = [(s, z) for d, s, z in _off(got) if d <= limit]
+        got = trend_of(rest, trend.window_m)
+        if got is None or max(out) - min(out) > baseline:
+            return trend
+    return got
 
 
 def _bend(c, baseline: float, step: float) -> tuple[float, float]:
@@ -81,25 +96,26 @@ def _bend(c, baseline: float, step: float) -> tuple[float, float]:
 
 def trend_gate(c: _t.Any, law: Law, code_number: int | None, code_letter: str | None,
                ground_class: str | None, yield_k_m: float | None = None
-               ) -> tuple[str, str]:
-    """``(refused, bend)`` for runway chord ``c`` (module docstring):
-    ``refused`` says why its trend may NOT be its target (``""`` where the
-    DEM reads the runway); ``bend`` names a target over the bend limit,
-    which stays the target, held to K by the hard rows.
+               ) -> _t.Any:
+    """Runway chord ``c`` with the trend it may take as its target (module
+    docstring): none where ``refused`` says why the DEM does not read the
+    runway, else ``bend`` names a target over the bend limit, which stays
+    the target, held to K by the hard rows.
 
     ``c`` is a ``runway_chord._Chord`` carrying a trend; ``ground_class``
     is the airport's DEM source class (``law.inset_class.ground_class``;
     unknown reads ``coarse``); ``yield_k_m`` the K a steep runway's
     junction curves yielded to (RULINGS 2026-10-26n)."""
-    tr = c.trend
-    if tr is None:
-        return "", ""
+    if c.trend is None:
+        return c
     d = law.tables.emit.design
     why: list[str] = []
-    relief = _relief(tr)
-    if relief > float(d.runway_trend_relief_max_m):
-        why.append(f"centreline DEM relief {relief:.2f} m over "
-                   f"{float(d.runway_trend_relief_max_m):.2f}")
+    limit, base = float(d.runway_trend_relief_max_m), float(d.runway_curve_baseline_m)
+    tr = _past_one_bump(c.trend, limit, base)
+    c = _dc.replace(c, trend=tr)
+    relief = max(_off(tr))[0]
+    if relief > limit:
+        why.append(f"centreline DEM relief {relief:.2f} m over {limit:.2f}")
     t0, t1 = tr.at(c.s0), tr.at(c.s1)
     if t0 is not None and t1 is not None:
         tilt = abs((c.z1 - c.z0) - (t1 - t0))
@@ -107,8 +123,9 @@ def trend_gate(c: _t.Any, law: Law, code_number: int | None, code_letter: str | 
         if tilt > tol:
             why.append(f"DEM rise between the pins off theirs by {tilt:.2f} m "
                        f"(over {tol:.1f}, {ground_class or 'coarse'} DEM)")
+    if why:
+        return _dc.replace(c, trend=None, refused="; ".join(why))
     bend = ""
-    base = float(d.runway_curve_baseline_m)
     kb = runway_vertical_curve_bound(law, base, code_number, code_letter,
                                      yield_k_m=yield_k_m)
     if kb:
@@ -116,4 +133,4 @@ def trend_gate(c: _t.Any, law: Law, code_number: int | None, code_letter: str | 
         if g > float(d.runway_trend_bend_max_k) * kb:
             bend = (f"target bends {100.0 * g:.2f} pp per {base:.0f} m at s {s:.0f} "
                     f"({g / kb:.1f} x K): held to K by the hard rows")
-    return "; ".join(why), bend
+    return _dc.replace(c, bend=bend)

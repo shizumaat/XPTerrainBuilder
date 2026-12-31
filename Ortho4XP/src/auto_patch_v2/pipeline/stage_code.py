@@ -4906,3 +4906,9 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
             "airport.dsf_additions airport.pack_climate airport.pack_trees "
             "airport.pack_trees_map")}))
+
+# lkphx (2026-12-30): what a bridge's floor frees is known by the floors' own ceiling
+# (``constraints/deck_floor_follow`` names ``constraints/object_floor``)
+CODE_MODULES["emit"] = tuple(sorted({
+    *CODE_MODULES["emit"], *CODE_MODULES["constraints.object_floor"],
+    "auto_patch_v2.constraints.object_floor"}))

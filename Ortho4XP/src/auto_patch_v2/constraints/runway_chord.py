@@ -382,9 +382,8 @@ def _chords(pm: PlanarMap, law: Law, airport: Airport
         c = _Chord(a_xy, ux, uy, st[p0], st[p1], pins[p0], pins[p1], span=(0.0, L))
         if not degraded:
             c = _dc.replace(c, trend=_trend(vw, chains, rw.id, c, pm, window, inside))
-            why, bend = trend_gate(c, law, rw.code_number, rw.code_letter, klass,
-                                   getattr(caps.get(rw.id), "curve_k_m", None))
-            c = _dc.replace(c, trend=None, refused=why) if why else _dc.replace(c, bend=bend)
+            c = trend_gate(c, law, rw.code_number, rw.code_letter, klass,
+                           getattr(caps.get(rw.id), "curve_k_m", None))
         if at_field:
             c = _crest_at_field(c, float(field), step)
         chords[rw.id] = c

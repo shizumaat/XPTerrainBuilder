@@ -79,6 +79,8 @@ SKIRT_PREFIX = "fall_skirt:"
 #: the margin a skirt face is shrunk by before the keep-out test, so the
 #: crest edge it shares with its own face never reads as an overlap
 _TOUCH_M = 0.05
+#: how near a stand-off's own width a distance is measured, not looked up
+_HAIR_M = 1e-6
 #: bisection steps refining a toe between two march stations
 _BISECT = 10
 #: a station whose toe lies inside the skirt of an edge turning towards it
@@ -266,20 +268,33 @@ def _in_the_way(probes: list, crests: list[tuple[int, ...]], own_road: list[bool
     """What each skirt face (shrunk: ``probes``) may not enter, or ``None``.
     The stand-off is dropped where the crest itself is inside it: against a
     face or a rim it shares a vertex with, and against a road face's own
-    mapped line -- there only the thing itself is kept clear of."""
+    mapped line -- there only the thing itself is kept clear of.
+
+    A keep-out is indexed once and asked for each probe by it: a zone all round the
+    airport was read whole for every one (made-up, 117,000 vertices: 51 s of 65)."""
     import shapely
     from shapely.geometry import LineString
-    tree = shapely.STRtree([k[0] for k in keep])
     out: list[str | None] = [None] * len(probes)
-    grown = np.array([max(k[1] for k in keep)] * len(probes))
-    for i, j in zip(*tree.query(probes, predicate="dwithin", distance=grown), strict=True):
+    geoms, offs = np.array([k[0] for k in keep]), np.array([k[1] for k in keep], float)
+    shapely.prepare(geoms)
+    some = np.flatnonzero(~shapely.is_empty(probes))
+    most = offs.max() * np.array([-1.0, -1.0, 1.0, 1.0])
+    at, by = shapely.STRtree(geoms).query(
+        shapely.box(*(shapely.bounds(probes)[some] + most).T))
+    at = some[at]
+    pair = geoms[by], np.array(probes)[at]
+    # (the index may round a distance otherwise than ``distance`` does: that one
+    # tells where the two could differ)
+    near = shapely.dwithin(*pair, offs[by] + _HAIR_M) | (offs[by] == 0.0)
+    inside, met = shapely.dwithin(*pair, offs[by] - _HAIR_M), shapely.intersects(*pair)
+    for i, j, sure, meets in zip(at[near], by[near], inside[near], met[near], strict=True):
         geom, off, what, on = keep[j]
-        if out[i] is not None or probes[i].distance(geom) >= off > 0.0:
+        if out[i] is not None or not sure and probes[i].distance(geom) >= off > 0.0:
             continue
         own = not on.isdisjoint(crests[i]) if on is not None else (
             what == "road or rail" and own_road[i]
             and LineString([xy_of[v] for v in crests[i]]).distance(geom) < off)
-        if (own or off == 0.0) and not probes[i].intersects(geom):
+        if (own or off == 0.0) and not meets:
             continue
         out[i] = what
     return out

@@ -218,7 +218,7 @@ def test_discard_removes_jpegs_records_and_base_textures(tile):
     _check(build_dir, Server(_same), now=1000.0)
     removed = FRESH.discard_tile_imagery(LAT, LON, build_dir, "TST", ZL,
                                          providers={"TST": _provider()})
-    assert removed == {"jpegs": 1, "textures": 1}
+    assert removed == {"jpegs": 1, "textures": 1, "kept": 0}
     assert not os.path.exists(jpeg) and not os.path.exists(FRESH._record_path(jpeg))
     left = os.listdir(os.path.join(build_dir, "textures"))
     assert left == [n for n in left if n.endswith("_airport_fade.dds")] and left
@@ -246,7 +246,7 @@ def test_update_reaches_the_airports_sharper_squares(tile):
     sharp = _sharper_square(build_dir)
     removed = FRESH.discard_tile_imagery(LAT, LON, build_dir, "TST", ZL,
                                          providers={"TST": _provider()})
-    assert removed == {"jpegs": 2, "textures": 2}
+    assert removed == {"jpegs": 2, "textures": 2, "kept": 0}
     assert not any(os.path.exists(path) for path in (jpeg, *sharp))
 
 
@@ -285,7 +285,7 @@ def test_the_mac_app_shows_the_same_update_words():
 
     kit = Path(__file__).resolve().parents[2] / "Sources" / "SceneryKit"
     swift = (kit / "ImageryFreshness.swift").read_text(encoding="utf-8")
-    for text in (QTFRESH.UPDATE_TITLE, QTFRESH.UPDATE_HELP,
+    for text in (QTFRESH.UPDATE_TITLE, QTFRESH.UPDATE_HELP, QTFRESH.UPDATE_LATER,
                  FRESH.UPDATE_CONFIRM_TITLE, FRESH.UPDATE_CONFIRM_TEXT):
         assert '"%s"' % text in swift
     client = (kit / "OrthoEngineClient.swift").read_text(encoding="utf-8")

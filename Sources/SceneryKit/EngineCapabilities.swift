@@ -103,6 +103,8 @@ public struct O4EngineCapabilities: Equatable, Sendable {
     public static let insetProviders = "inset_providers"
     /// The Detail choice "Only these" (#2397): `detail_airports`.
     public static let detailAirports = "detail_airports"
+    /// "Update Imagery" (#2511): `enqueue_build`'s `fresh_imagery`.
+    public static let freshImagery = "fresh_imagery"
     /// The Airports card's checkboxes (owner 2026-12-22).
     public static let airportChoice = "airport_choice"
 

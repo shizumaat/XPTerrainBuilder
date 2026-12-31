@@ -4679,11 +4679,12 @@ class MainWindow(QMainWindow):
         return "%s Set it in Settings, or run Help ▸ Run setup assistant." % (
             problem or "Your X-Plane folder has no runway data (CIFP).")
 
-    def start_build(self):
+    def start_build(self, _checked=False, fresh_imagery=()):
         """Build the selected tiles — or queue them into the run in
         progress (the map and the Build box stay live during builds).
         Built tiles are left out only by the visible Skip switch, never
-        under imagery on demand (#2043, :mod:`O4_Qt_Build_OnDemand`)."""
+        under imagery on demand (#2043, :mod:`O4_Qt_Build_OnDemand`).
+        ``fresh_imagery``: "Update Imagery"'s tiles (#2511)."""
         blocked = self.xplane_block_reason()
         if not self._building:
             blocked = blocked or self.plan_panel.blocking_reason()
@@ -4730,7 +4731,7 @@ class MainWindow(QMainWindow):
             self._status("All selected tiles are already built.")
             return
         do_vector = self.chk_vector.isChecked()
-        do_imagery = self.chk_imagery.isChecked()
+        do_imagery = self.chk_imagery.isChecked() or bool(fresh_imagery)
         do_overlays = False             # the engine adds it (#2021)
         if not (do_vector or do_imagery or do_overlays):
             self._status("Choose at least one build step.")
@@ -4755,6 +4756,8 @@ class MainWindow(QMainWindow):
         }
         if overrides:
             settings["overrides"] = overrides
+        if fresh_imagery:
+            settings["fresh_imagery"] = list(fresh_imagery)
         self._start_run(todo, settings)
 
     # ------------------------------------------------------------------
@@ -5026,7 +5029,7 @@ class MainWindow(QMainWindow):
 
     def _queue_into_running_build(self, todo, provider, zoomlevel,
                                   do_vector, do_imagery, do_overlays,
-                                  overrides=None):
+                                  overrides=None, fresh_imagery=None):
         """Append a batch to the run in progress; it starts as soon as
         the orchestrator has capacity for it.
 
@@ -5037,11 +5040,12 @@ class MainWindow(QMainWindow):
             todo,
             lambda tiles, policy: self._queue_into_running_build_now(
                 tiles, provider, zoomlevel, do_vector, do_imagery,
-                do_overlays, policy, overrides))
+                do_overlays, policy, overrides, fresh_imagery))
 
     def _queue_into_running_build_now(self, todo, provider, zoomlevel,
                                       do_vector, do_imagery, do_overlays,
-                                      boundary_policy=None, overrides=None):
+                                      boundary_policy=None, overrides=None,
+                                      fresh_imagery=None):
         fresh = [t for t in todo if not self._tile_in_active_run(t)]
         if not fresh:
             self._status(
@@ -5056,6 +5060,8 @@ class MainWindow(QMainWindow):
         }
         if overrides:
             settings["overrides"] = dict(overrides)     # #818
+        if fresh_imagery:
+            settings["fresh_imagery"] = list(fresh_imagery)     # #2511
         self._requeue_into_run(fresh, settings, boundary_policy)
 
     def _requeue_into_run(self, tiles, settings, boundary_policy=None):
@@ -5706,6 +5712,8 @@ class MainWindow(QMainWindow):
         resume of it must use."""
         for tile in tiles:
             self._run_settings[tile] = dict(settings)
+            # asked for once: a resume does not download it all again
+            self._run_settings[tile].pop("fresh_imagery", None)
 
     def _start_held_tiles(self):
         """Re-queues still held for a stop the engine never confirmed when
@@ -5752,7 +5760,7 @@ class MainWindow(QMainWindow):
                     todo, settings["provider"], settings["zoomlevel"],
                     settings["do_vector"], settings["do_imagery"],
                     settings["do_overlays"], policy,
-                    settings.get("overrides"))
+                    settings.get("overrides"), settings.get("fresh_imagery"))
                 self._start_resume_batches(rest)
         else:
             def proceed(todo, policy, settings=settings, rest=rest):
@@ -6496,28 +6504,24 @@ class MainWindow(QMainWindow):
             self._status(reason)
 
     def _update_tile_imagery(self, tile):
-        """The imagery check's "Update Imagery" (#1666): confirm, remove the
-        tile's downloaded imagery, then rebuild it — never during a run."""
-        if self._building:
-            self._status("Wait for the current run to finish, then update the imagery.")
-            return
+        """The imagery check's "Update Imagery" (#1666, #2511): confirm, then
+        rebuild the tile with its imagery downloaded again; the engine
+        removes the old imagery when that step starts."""
         import O4_Imagery_Freshness as FRESH
         if not ASK.confirm(self, FRESH.UPDATE_CONFIRM_TITLE,
                            FRESH.UPDATE_CONFIRM_TEXT, QTFRESH.UPDATE_TITLE):
             return
-        from o4_engine.imagery_commands import discard_for_info
-        reason = self.rebuild_patch_tile(
-            FNAMES.short_latlon(*tile),
-            before_start=lambda: discard_for_info(self._built.get(tuple(tile))))
+        reason = self.rebuild_patch_tile(FNAMES.short_latlon(*tile),
+                                         fresh_imagery=True)
         if reason:
             self._status(reason)
 
     # ------------------------------------------------------------------
-    def rebuild_patch_tile(self, tile_key, before_start=None):
+    def rebuild_patch_tile(self, tile_key, fresh_imagery=False):
         """The patch box's "Rebuild tile": select the tile and build it
         through the Build box's own path (its recorded source and zoom);
-        the sentence why not, or None.  ``before_start()`` runs once the
-        build is certain to start (outside a run only), just before it."""
+        the sentence why not, or None.  ``fresh_imagery``: its imagery is
+        downloaded again, also when the tile is already in the run."""
         tile = FNAMES.parse_tile_key(tile_key)
         if tile is None:
             return None
@@ -6529,16 +6533,13 @@ class MainWindow(QMainWindow):
             return ("This tile can't be rebuilt now. Turn off “Skip already-built "
                     "tiles” and try again.")
         if not self._building:
-            if before_start is not None:
-                before_start()
-            self.start_build()
+            self.start_build(fresh_imagery=[tuple(tile)] if fresh_imagery else ())
             return None
-        if before_start is not None:
-            return "Wait for the current run to finish."
         # #1322: a build is running — the tile joins it, with the source
         # and zoom it was built with, unless it is already part of it.
         tile = tuple(tile)
-        if self._tile_in_active_run(tile):
+        in_run = self._tile_in_active_run(tile)
+        if in_run and not fresh_imagery:
             return "This tile is already in this run."
         settings = dict(self._toolbar_settings() or {
             "do_vector": self.chk_vector.isChecked(),
@@ -6552,10 +6553,19 @@ class MainWindow(QMainWindow):
             settings["zoomlevel"] = info.zl
         if not settings.get("provider") or not settings.get("zoomlevel"):
             return "Pick an imagery source and zoom level to build this tile."
+        if fresh_imagery:
+            settings["do_imagery"] = True
+        if in_run:
+            # its row stays: the engine starts only its imagery over (#2511)
+            accepted = self._session.enqueue_build(
+                [tile], custom_build_dir=self.output_dir(),
+                fresh_imagery=[tile], **(self._run_settings.get(tile) or settings))
+            return None if accepted else QTFRESH.UPDATE_LATER
         self._queue_into_running_build(
             [tile], settings["provider"], settings["zoomlevel"],
             settings["do_vector"], settings["do_imagery"],
-            settings["do_overlays"])
+            settings["do_overlays"],
+            fresh_imagery=[tile] if fresh_imagery else None)
         return None
 
     def closeEvent(self, event):

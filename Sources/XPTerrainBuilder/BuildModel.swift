@@ -671,20 +671,6 @@ final class BuildModel: ObservableObject {
             lat: coord.lat, lon: coord.lon, workingDir: base.path)
     }
 
-    /// "Update Imagery"'s removal of the tile's downloaded imagery; the
-    /// engine's sentence when it fails, or nil.
-    func discardTileImagery(_ coord: TileCoord) async -> String? {
-        connectIfNeeded()
-        guard let client, let base = tileBaseFolder else { return "The engine is not running." }
-        do {
-            _ = try await client.discardTileImagery(
-                lat: coord.lat, lon: coord.lon, workingDir: base.path)
-            return nil
-        } catch {
-            return error.localizedDescription
-        }
-    }
-
     /// Which packs' ground X-Plane draws instead of the tile, or the local
     /// meshes it hides (protocol 1.28, #1729). nil when the engine predates
     /// the command or the tile has no folder — the pane then shows nothing.
@@ -1365,7 +1351,8 @@ final class BuildModel: ObservableObject {
             stopPending = []
             if !cancelled, !held.isEmpty {
                 startResumeRun(Self.batchedBySettings(
-                    held.keys.sorted().map { (coord: $0, settings: held[$0]!.settings) }))
+                    held.keys.sorted().map { (coord: $0, settings: held[$0]!.settings) }),
+                    freshImagery: Set(held.filter(\.value.freshImagery).keys))
             }
         case .secretRequest(let requestID, let operation, let sessionName,
                             let account, let secret):
@@ -2015,7 +2002,9 @@ final class BuildModel: ObservableObject {
     /// Batched build: each batch carries its own imagery source and ZL
     /// (enqueue_build keeps per-batch settings). The legacy fallback can't
     /// do per-batch sources and always uses the current build settings.
-    func startBuild(batches: [(tiles: [TileCoord], provider: String, zl: Int)]) {
+    /// `freshImagery`: the tiles whose imagery is downloaded again (#2511).
+    func startBuild(batches: [(tiles: [TileCoord], provider: String, zl: Int)],
+                    freshImagery: Set<TileCoord> = []) {
         guard canBuild else { return }
         lastRunSummary = nil
         if usesProtocol {
@@ -2025,7 +2014,7 @@ final class BuildModel: ObservableObject {
             saveProposedAirports(batches.flatMap(\.tiles))
             startProtocolBuild(batches.map {
                 BuildBatch(tiles: $0.tiles, provider: $0.provider, zl: $0.zl,
-                           overrides: overrides)
+                           overrides: overrides, freshImagery: freshImagery)
             })
         } else {
             startLegacyBuild(batches.flatMap(\.tiles))
@@ -2087,11 +2076,14 @@ final class BuildModel: ObservableObject {
         let zl: Int
         /// `enqueue_build`'s `overrides` (#818); empty sends none.
         var overrides: [String: Bool] = [:]
+        /// `enqueue_build`'s `fresh_imagery` (#2511); empty sends none.
+        var freshImagery: Set<TileCoord> = []
     }
 
     private func sendProtocolBuild(_ batch: BuildBatch, boundaryPolicy: String?) {
         sendProtocolBuild(batch.tiles, provider: batch.provider, zl: batch.zl,
-                          boundaryPolicy: boundaryPolicy, overrides: batch.overrides)
+                          boundaryPolicy: boundaryPolicy, overrides: batch.overrides,
+                          freshImagery: batch.freshImagery)
     }
 
     /// The engine takes `tiles` now: the run opens with them, or they join
@@ -2144,7 +2136,8 @@ final class BuildModel: ObservableObject {
 
     private func sendProtocolBuild(_ tiles: [TileCoord], provider: String, zl: Int,
                                    boundaryPolicy: String?,
-                                   overrides: [String: Bool] = [:]) {
+                                   overrides: [String: Bool] = [:],
+                                   freshImagery: Set<TileCoord> = []) {
         connectIfNeeded()
         guard let client else { return }
         // #1326: a tile whose Stop the engine has not confirmed yet is HELD
@@ -2154,7 +2147,8 @@ final class BuildModel: ObservableObject {
         let todo = split.send
         let settings = TileRunSettings(provider: provider, zl: zl, overrides: overrides)
         for coord in split.hold {
-            heldForStop[coord] = HeldRequeue(settings: settings, boundaryPolicy: boundaryPolicy)
+            heldForStop[coord] = HeldRequeue(settings: settings, boundaryPolicy: boundaryPolicy,
+                                             freshImagery: freshImagery.contains(coord))
         }
         if !todo.isEmpty { openRunOrQueue(todo) }
         // Every enqueue — Build, Queue, Resume, Rebuild — puts the tile's
@@ -2169,15 +2163,9 @@ final class BuildModel: ObservableObject {
         }
         guard !todo.isEmpty else { return }
         console.append("=== Building \(todo.count) tile\(todo.count == 1 ? "" : "s"): \(todo.prefix(8).map { $0.key }.joined(separator: " "))\(todo.count > 8 ? " …" : "") ===")
-        var arguments: [String: Any] = [
-            "tiles": todo.map { [$0.lat, $0.lon] },
-            "provider": provider,
-            "zoomlevel": zl,
-            "custom_build_dir": "",
-            "do_vector": doVector,
-            "do_imagery": doImagery,
-            "do_overlays": doOverlays,
-        ]
+        var arguments = Self.enqueueArguments(
+            todo, provider: provider, zl: zl, freshImagery: freshImagery,
+            steps: (vector: doVector, imagery: doImagery, overlays: doOverlays))
         // Omitted entirely when nil: an engine older than 1.8 rejects
         // unknown keywords, and nil IS "resolve from cfg" there anyway.
         if let boundaryPolicy { arguments["boundary_policy"] = boundaryPolicy }
@@ -2198,6 +2186,43 @@ final class BuildModel: ObservableObject {
                     // The live run already holds every one of these tiles.
                     self.console.append("Already in this run: \(todo.map(\.key).joined(separator: " ")).")
                 }
+            }
+        }
+    }
+
+    /// `enqueue_build`'s arguments. A tile whose imagery is downloaded
+    /// again (#2511) builds its imagery whatever the Build box says; only an
+    /// engine with the capability is ever asked (`updateImagery`).
+    static func enqueueArguments(_ tiles: [TileCoord], provider: String, zl: Int,
+                                 freshImagery: Set<TileCoord>,
+                                 steps: (vector: Bool, imagery: Bool, overlays: Bool))
+        -> [String: Any] {
+        let fresh = tiles.filter(freshImagery.contains)
+        var arguments: [String: Any] = [
+            "tiles": tiles.map { [$0.lat, $0.lon] },
+            "provider": provider,
+            "zoomlevel": zl,
+            "custom_build_dir": "",
+            "do_vector": steps.vector,
+            "do_imagery": steps.imagery || !fresh.isEmpty,
+            "do_overlays": steps.overlays,
+        ]
+        if !fresh.isEmpty { arguments["fresh_imagery"] = fresh.map { [$0.lat, $0.lon] } }
+        return arguments
+    }
+
+    /// Ask the running build to download the imagery of a tile it holds
+    /// again (#2511); false when it cannot take the request now.
+    func updateImageryInRun(_ coord: TileCoord) async -> Bool {
+        guard let client else { return false }
+        let settings = activity.runSettings[coord]
+            ?? TileRunSettings(provider: buildProvider, zl: buildZL)
+        let arguments = Self.enqueueArguments(
+            [coord], provider: settings.provider, zl: settings.zl, freshImagery: [coord],
+            steps: (vector: doVector, imagery: doImagery, overlays: doOverlays))
+        return await withCheckedContinuation { continuation in
+            client.send(command: "enqueue_build", arguments: arguments) { reply in
+                continuation.resume(returning: reply.ok && reply.result?.boolValue == true)
             }
         }
     }
@@ -3056,6 +3081,8 @@ final class BuildModel: ObservableObject {
     struct HeldRequeue: Equatable {
         let settings: TileRunSettings
         let boundaryPolicy: String?
+        /// "Update Imagery" asked for it (#2511).
+        var freshImagery = false
     }
 
     /// Tiles whose Stop the engine has not confirmed yet: its "stopped"
@@ -3131,9 +3158,11 @@ final class BuildModel: ObservableObject {
         if isBuilding {
             sendProtocolBuild([coord], provider: held.settings.provider, zl: held.settings.zl,
                               boundaryPolicy: held.boundaryPolicy,
-                              overrides: held.settings.overrides)
+                              overrides: held.settings.overrides,
+                              freshImagery: held.freshImagery ? [coord] : [])
         } else {
-            startResumeRun([(tiles: [coord], settings: held.settings)])
+            startResumeRun([(tiles: [coord], settings: held.settings)],
+                           freshImagery: held.freshImagery ? [coord] : [])
         }
     }
 
@@ -3186,7 +3215,8 @@ final class BuildModel: ObservableObject {
     /// The Build button's own machinery (`startProtocolBuild`) without its
     /// selection guard: a resumed tile need not still be selected on the
     /// map — not having to re-find it is the whole point.
-    private func startResumeRun(_ batches: [(tiles: [TileCoord], settings: TileRunSettings)]) {
+    private func startResumeRun(_ batches: [(tiles: [TileCoord], settings: TileRunSettings)],
+                                freshImagery: Set<TileCoord> = []) {
         guard engine != nil else { return }
         lastRunSummary = nil
         // A resumed tile starts over: drop its old row and clock so the run
@@ -3200,7 +3230,8 @@ final class BuildModel: ObservableObject {
         // (spec §C.7: every entry point that enqueues).
         startProtocolBuild(batches.map {
             BuildBatch(tiles: $0.tiles, provider: $0.settings.provider,
-                       zl: $0.settings.zl, overrides: $0.settings.overrides)
+                       zl: $0.settings.zl, overrides: $0.settings.overrides,
+                       freshImagery: freshImagery)
         })
     }
 

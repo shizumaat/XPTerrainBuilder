@@ -860,7 +860,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
 
         def derive(law_: _t.Any, dem_: _t.Any) -> tuple:
             got, lines = _links.derived(
-                icao, ground, sel.root, texts, to_xy, dem_, osm_ways, ways, law_)
+                icao, ground, sel.root, texts, to_xy, dem_, osm_ways, ways, pavements,
+                law_)
             models = _authored.Models(got, sel.root, texts, to_xy)
             got, line_ = _undersides.among(
                 _undersides.on_roads(got, osm_ways, dem_, law_), models, dem_, law_)

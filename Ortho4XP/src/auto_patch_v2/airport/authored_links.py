@@ -1719,7 +1719,8 @@ def reads(ground: Ground, root: str, texts: _t.Mapping[str, str], frame, osm_way
 
 
 def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, dem,
-            osm_ways, ways: _t.Sequence, law) -> tuple[Ground, tuple[str, ...]]:
+            osm_ways, ways: _t.Sequence, paved: _t.Sequence, law
+            ) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: the pack's authored ``ground`` as read made the one
     the build takes: what each of his shapes is, as he drew it (owner RULINGS
     2026-12-22b), his ground wherever he shaped it (2026-12-25a), what of it
@@ -1772,8 +1773,8 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     if ground.outlines is not None:
         laps.section("undersides")
         areas = _undersides.undersides_of(root, texts, ground, to_xy,
-                                          float(pad.author_object_pad_m), dem,
-                                          float(pad.low_level_min_step_m), thin)
+                                          float(pad.author_object_pad_m),
+                                          float(pad.low_level_min_step_m), thin, paved)
         laps.section("pads and bridges")
         ground = _authored.bridged(_undersides.with_pads(
             ground, areas, dem, float(pad.low_level_min_step_m),

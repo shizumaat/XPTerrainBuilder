@@ -432,8 +432,8 @@ def floor_pads(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], feet: n
 
 
 def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, to_xy,
-                  reach: float, dem, storey: float, thin: _t.Collection = ()
-                  ) -> tuple[Area, ...]:
+                  reach: float, storey: float, thin: _t.Collection = (),
+                  paved: _t.Iterable = ()) -> tuple[Area, ...]:
     """The areas of the pack's DSF dumps ``texts`` (by DSF) outside ``ground``.  Models
     are one area where they stand on one patch of ground; what only passes
     overhead joins nothing (MEASURED KPHX: the elevated track made one area of
@@ -449,7 +449,9 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     our ground.  MEASURED KPHX 33.436725,-112.005223: 23 concrete barriers in a
     line had a pad 2.4 m under the ground beside it.  What lies at the level over a road
     of the pack's own is a deck and stands on nothing (:func:`_over_a_road`, ``storey``),
-    unless the ground is there (:func:`_off_the_survey`, ``dem``)."""
+    but under the airport's pavements ``paved`` it is the lid of a tunnel, and ground: a road
+    pulls no pavement down (MEASURED ESSA 59.642565,17.921679: an apron 1.3 m low).  The
+    survey does not tell them apart, it has bridges in it (LFPO 48.729641,2.369857)."""
     own = ground.plan
     shapely.prepare(own)
     free = {k for k, apart in ground.unstated().items() if apart <= ON_LEVEL_M}
@@ -473,9 +475,9 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     level = np.zeros(size, bool)
     level[i[on], j[on]] = True
     decks = _over_a_road(pts, i, j, ours, storey)
-    if (level & decks).any():
-        decks &= _off_the_survey(level & decks, on, pts, i, j, dem, np.where(
-            hung, held[:, 0], dem.z_many(*origins.T))[of])
+    if decks.any():
+        k, m = np.nonzero(decks)
+        decks[k, m] = ~shapely.contains_xy(shapely.union_all(_plans_of(paved)), x[k], y[m])
     level &= ~decks
     on &= level[i, j]
     stands = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(level, 2), iterations=2)
@@ -701,19 +703,6 @@ def _over_a_road(pts: np.ndarray, i, j, ours: np.ndarray, storey: float) -> np.n
     out = np.zeros(ours.shape, bool)
     out[known] = ((2 * seen > all_) & (his == 0))[floor]
     return out
-
-
-def _off_the_survey(decks: np.ndarray, on: np.ndarray, pts: np.ndarray, i, j, dem,
-                    zero: np.ndarray) -> np.ndarray:
-    """``decks`` less each patch the ground is at, the survey over it within a terrace of the
-    level (``zero``: per point its model's): the lid of a tunnel is ground.  MEASURED ESSA
-    59.642565,17.921679: freed for the road under it, the lid and the apron on it came down
-    1.3 m to that road."""
-    lab, n = ndimage.label(decks, np.ones((3, 3)))
-    k = on & decks[i, j]
-    off = ndimage.median(np.asarray(dem.z_many(pts[k, 0], pts[k, 1]), float) - zero[k],
-                         lab[i[k], j[k]], np.arange(1, n + 1))
-    return np.r_[False, np.asarray(off) < -_TERRACE_M][lab]
 
 
 def _held_down(p: np.ndarray, i, j, size, level: np.ndarray) -> np.ndarray:

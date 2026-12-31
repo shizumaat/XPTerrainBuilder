@@ -3254,7 +3254,7 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
         return lon * 1e5, lat * 1e5
     ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy)
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
-    ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, dem, ways, (),
+    ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, dem, ways, (), (),
                            Law.for_airport(ICAO))
     return ground, warn, said
 

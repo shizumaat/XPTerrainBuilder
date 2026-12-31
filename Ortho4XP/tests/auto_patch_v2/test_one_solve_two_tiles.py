@@ -301,7 +301,8 @@ def _keep(root: Path, **changed) -> str:
     keep("authored_ground", pack, dem,
          lambda: AL.reads(ground, str(p), texts, frame, ways, taxi, changed.get("paved", ())),
          lambda law_, dem_: AL.derived(
-             "TEST", ground, str(p), texts, to_xy, dem_, ways, taxi, law_))
+             "TEST", ground, str(p), texts, to_xy, dem_, ways, taxi,
+             changed.get("paved", ()), law_))
     return keep.stages["authored_ground"]["state"]
 
 

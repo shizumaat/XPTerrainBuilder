@@ -885,7 +885,9 @@ class ProductionDem:
 
     def _fine_boxes(self, key: tuple[int, int], max_pixel_m: float) -> list:
         """The ``(w, s, e, n, file)`` boxes of tile ``key``'s baked insets with a
-        source pixel of ``max_pixel_m`` or finer (memoised per tile)."""
+        source pixel of ``max_pixel_m`` or finer, the finest first: a reader takes the
+        first that covers (memoised per tile).  MEASURED KMSO: a 10 m survey listed before
+        the 1 m one, its walls and lots read 0.3 m over the ground of the rest."""
         memo = self.__dict__.setdefault("_fine_box_memo", {})
         if (key, max_pixel_m) in memo:
             return memo[(key, max_pixel_m)]
@@ -903,11 +905,11 @@ class ProductionDem:
                     meta = json.load(handle)
                 box = (meta.get("delivered_bounding_box_wgs84")
                        or meta.get("bounding_box_wgs84"))
-                boxes.append((*(float(v) for v in box[:4]), path))
+                boxes.append((px, (*(float(v) for v in box[:4]), path)))
             except (OSError, ValueError, TypeError, IndexError, AttributeError):
                 continue
-        memo[(key, max_pixel_m)] = boxes
-        return boxes
+        memo[(key, max_pixel_m)] = [b for _px, b in sorted(boxes, key=lambda q: q[0])]
+        return memo[(key, max_pixel_m)]
 
     # ── THE WATER WITNESS (owner RULINGS 2026-09-09m; 09o (1)) ──────
     def water_many(self, xs: np.ndarray, ys: np.ndarray

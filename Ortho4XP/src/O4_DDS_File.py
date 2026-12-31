@@ -146,12 +146,16 @@ def mark_stand_in(path: str) -> None:
 
 def is_stand_in(path: str) -> bool:
     """Does the DDS at ``path`` carry :func:`mark_stand_in`'s mark?"""
-    (offset, mark) = _STAND_IN
     try:
         with open(path, "rb") as handle:
-            return handle.read(HEADER_BYTES)[offset:].startswith(mark)
+            return _has_mark(handle.read(HEADER_BYTES))
     except OSError:
         return False
+
+
+def _has_mark(header: bytes) -> bool:
+    (offset, mark) = _STAND_IN
+    return header[offset:].startswith(mark)
 
 
 def _size_and_head(path: str) -> tuple[int, bytes]:
@@ -261,14 +265,21 @@ def build_header(width: int, height: int, fmt: str, mip_count: int) -> bytes:
         caps, 0, 0, 0, 0)
 
 
-def assemble(width: int, height: int, fmt: str, levels) -> bytes:
-    """Header plus the block data of successive levels: a DDS file image."""
+def assemble(width: int, height: int, fmt: str, levels,
+             cut_from: bytes = b"") -> bytes:
+    """Header plus the block data of successive levels: a DDS file image.
+    ``cut_from``: the header of the texture the levels are of, whose
+    stand-in mark (:func:`mark_stand_in`) goes with them."""
     for (w, h), blob in zip(mip_dims(width, height, len(levels)), levels,
                             strict=True):
         if len(blob) != level_size(w, h, fmt):
             raise ValueError(f"level {w}x{h} has {len(blob)} bytes, expected "
                              f"{level_size(w, h, fmt)}")
-    return b"".join((build_header(width, height, fmt, len(levels)), *levels))
+    header = build_header(width, height, fmt, len(levels))
+    if _has_mark(cut_from):
+        (offset, mark) = _STAND_IN
+        header = header[:offset] + mark + header[offset + len(mark):]
+    return b"".join((header, *levels))
 
 
 def parse_header(header: bytes) -> tuple[int, int, str, int]:

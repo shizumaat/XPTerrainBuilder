@@ -332,11 +332,12 @@ def _stations(t: np.ndarray, o: np.ndarray, u: np.ndarray, join_m: float) -> np.
     on = np.isfinite(q).any(axis=1)
     lo, hi = np.nanmin(q[on], axis=1), np.nanmax(q[on], axis=1)
     out: list[list[float]] = []
-    for i in np.lexsort((lo, at[on])).tolist():
-        if out and out[-1][0] == at[on][i] and lo[i] <= out[-1][2] + join_m:
+    at = at[on]
+    for i in np.lexsort((lo, at)).tolist():
+        if out and out[-1][0] == at[i] and lo[i] <= out[-1][2] + join_m:
             out[-1][2] = max(out[-1][2], hi[i])
         else:
-            out.append([at[on][i], lo[i], hi[i]])
+            out.append([at[i], lo[i], hi[i]])
     best: dict[int, list[float]] = {}
     for r in out:
         if r[0] not in best or r[2] - r[1] > best[r[0]][2] - best[r[0]][1]:

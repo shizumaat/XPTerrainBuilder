@@ -740,10 +740,10 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     ours (``Ground.added``) a storey off the pavement, another floor of the
     building (the solve's own test, ``constraints/object_floor._kept_airside``;
     nearer, one surface: the pavement's), or behind a wall model of his
-    (``Ground.retaining``) or a wall a trench ends at (``Ground.shut``: no road comes
-    in there) ``shell_rim_ground_m`` off any ground, and as far under it along a ramp of
-    his between walls (``Ground.between``), and all along where a level goes on to a wall
-    for the road behind it (:attr:`Shape.meets` ``wall``); and of a level of
+    (``Ground.retaining``, ``Ground.parted``) or a wall a trench ends at (``Ground.shut``:
+    no road comes in there) ``shell_rim_ground_m`` off any ground, and as far under it
+    along a ramp of his between walls (``Ground.between``), and all along where a level goes
+    on to a wall for the road behind it (:attr:`Shape.meets` ``wall``); and of a level of
     his that a road or a lot runs beside a storey down (:func:`lies_over`;
     MEASURED KPHX 33.43500,-112.03300: a station's slab 6.4 m over the street
     pulled five roads up to it), and of a pad of ours that has one a storey UP beside
@@ -782,7 +782,7 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     joined = {k: shapely.get_parts(unary_union(v)) for k, v in joined.items()}
     down = shapely.STRtree([ln.buffer(half, cap_style="flat") for ln, half in streets])
     ends_at = unary_union([] if g.shut is None else [g.shut.buffer(band)])
-    stood = unary_union([ends_at, *(w.poly.buffer(_SAME_M) for w in g.retaining)])
+    stood = unary_union([ends_at, *(w.poly.buffer(_SAME_M) for w in (*g.retaining, *g.parted))])
     rim_m = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     past_m = float(law.tables.emit.design.bank_min_width_m)
     behind_pads = _behind_pads(g, plans, areal_part(beside[0].intersection(beside[1])),

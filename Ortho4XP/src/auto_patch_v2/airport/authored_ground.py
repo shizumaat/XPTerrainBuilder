@@ -44,6 +44,7 @@ from ..geom.authored_ground import (
     Ground,
     Shape,
     ground_fit,
+    on_each,
     on_triangles,
     outward,
 )
@@ -1103,9 +1104,7 @@ def _tops(t: np.ndarray, xy: np.ndarray, reach: float = 0.0) -> np.ndarray:
     z = np.full(len(xy), np.nan)
     at, on = shapely.STRtree(shapely.polygons(t[:, :, :2])).query(
         shapely.points(xy), predicate="dwithin", distance=reach)
-    for k in np.unique(on):
-        i = at[on == k]
-        z[i] = np.fmax(z[i], on_triangles(t[[k]], xy[i]))
+    np.fmax.at(z, at, on_each(t[on], xy[at]))
     return z
 
 

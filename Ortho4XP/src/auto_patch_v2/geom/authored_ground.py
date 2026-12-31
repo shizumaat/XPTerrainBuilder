@@ -61,9 +61,12 @@ def on_triangles(faces: np.ndarray, xy, tree: "shapely.STRtree | None" = None) -
     q = np.asarray(xy, float).reshape(-1, 2)
     if tree is None:
         tree = shapely.STRtree(shapely.polygons(faces[:, :, :2]))
-    pts = shapely.points(q)
-    f = faces[tree.nearest(pts)]                            # (m, 3, 3)
-    tri = f[:, :, :2]
+    return on_each(faces[tree.nearest(shapely.points(q))], q)
+
+
+def on_each(f: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """:func:`on_triangles`, each point ``q`` on its own triangle of ``f`` (``(m, 3, 3)``)."""
+    pts, tri = shapely.points(q), f[:, :, :2]
     plans = shapely.polygons(tri)
     near = shapely.get_coordinates(shapely.shortest_line(plans, pts))[::2]
     q = np.where(shapely.contains_xy(plans, q[:, 0], q[:, 1])[:, None], q, near)
@@ -526,6 +529,12 @@ class Ground:
     #: cells (``airport/wall_sides.sides_on_ground``)
     stood: tuple[_t.Any, ...] = ()
     retaining: tuple[_t.Any, ...] = ()
+    #: the walls that are part of a larger model (``WallComponent.over``), and the stretches
+    #: of them that two levels of ground meet at, on the full map alone.  Those say WHERE the
+    #: step is and no height: the ground is parted there (no pad, road or point on both
+    #: sides), each side as high as what lies on it (``planar/author_pads._at_walls``)
+    parts: tuple[_t.Any, ...] = ()
+    parted: tuple[_t.Any, ...] = ()
     #: THE WALLS OF ALL HIS MODELS where a level of the ground ends, a wall that is part of
     #: a larger model too (``airport/authored_ground.with_walls``): ``(the upright solid
     #: triangles as placed (n, 3, 3), the structure each moves with (n,))``

@@ -1203,7 +1203,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
           landings=(), banks=(), railed=(), uncut=(), bridge_ends=(), stood=(),
           roads={3} if "road" in why and "up" not in why and not why.endswith("alone") else (),
-          retaining=(
+          parted=(), retaining=(
               N(poly=shapely.box(39.75, 0.0, 40.25, 8.0)),) * ("model" in why),
           on_road=lambda _s, _e=None: "ramp" in why, of=lambda *k: of.get(k[0], []),
           between={s.key} if "between" in why else (),
@@ -1363,8 +1363,7 @@ def test_a_pad_of_ours_ends_at_the_wall_that_holds_the_upper_level(why, east):
            osm_ways=(), taxi_nodes={}, taxi_edges=(), authored_ground=g,
            frame=N(transformers=lambda: (None, lambda x, y: (x, y))))
     notes = []
-    got = _pads_ended(dataclasses.replace(
-        g, retaining=_at_walls(g, ap, (), Law.for_airport(ICAO), 0.5, notes)), notes, 0.5, 2.0)
+    got = _pads_ended(_at_walls(g, ap, (), Law.for_airport(ICAO), 0.5, notes), notes, 0.5, 2.0)
     assert max(q.polygon.bounds[2] for q in got.ground()) == pytest.approx(east)
     assert len(got.ground()) == 1 + two
     assert bool(got.retaining) == (why in ("by its edge", "at its foot") or two)
@@ -1468,8 +1467,7 @@ def _walled(shapes, added, walls, ways=()):
            taxi_nodes={}, taxi_edges=(), frame=N(transformers=lambda: (None, lambda x, y: (x, y))))
     g = A._banks_flat(g, ap, law, 0.5, notes)
     ap.authored_ground = g
-    return A._pads_ended(dataclasses.replace(
-        g, retaining=A._at_walls(g, ap, (), law, 0.5, notes)), notes, 0.5, 2.0), notes
+    return A._pads_ended(A._at_walls(g, ap, (), law, 0.5, notes), notes, 0.5, 2.0), notes
 
 
 def _box_shape(n, x0, y0, x1, y1, z=(10.0,) * 4, **kw):
@@ -1561,7 +1559,7 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
                 meets="airside")
     of = {"contact": [met]}
     g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
-          between=(), shut=None, on_road=lambda *_s: False, retaining=(), stood=(),
+          between=(), shut=None, on_road=lambda *_s: False, retaining=(), parted=(), stood=(),
           of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(),
           moving=lambda: (1,))
     dem = Dem()
@@ -1589,7 +1587,7 @@ def test_walls_that_end_by_one_another_make_one_line():
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
     g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(), between=(),
-          on_road=lambda *_s: False, shut=None, stood=(),
+          on_road=lambda *_s: False, shut=None, stood=(), parted=(),
           retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
           of=lambda *k: of.get(k[0], []), shapes=(s, *of["contact"]), placed=(),
@@ -1762,12 +1760,13 @@ def test_our_ground_stays_under_a_road_the_pack_draws(world, patch, tmp_path):
     mid, w = 0.5 * (WEST + EAST), 0.00008
     low, high, taxi = 101, 102, 103
 
-    def roads(to_xy):
-        yield _drawn(low, mid - w, mid + w, 9.9983, 9.9986, FIELD - 2.0, to_xy)
-        yield _drawn(high, mid - w, mid + w, 9.9987, 9.99885, FIELD + 8.0, to_xy)
-        # over the taxiway between the runway and structure 1's deck
-        yield _drawn(taxi, WEST - 0.0007, WEST - 0.0005, 10.0011, 10.0012, FIELD - 2.0, to_xy)
-    got = build(tmp_path, patch, drawn=roads)
+    def roads(to_xy, g):
+        return dataclasses.replace(g, shapes=(
+            *g.shapes, _drawn(low, mid - w, mid + w, 9.9983, 9.9986, FIELD - 2.0, to_xy),
+            _drawn(high, mid - w, mid + w, 9.9987, 9.99885, FIELD + 8.0, to_xy),
+            # over the taxiway between the runway and structure 1's deck
+            _drawn(taxi, WEST - 0.0007, WEST - 0.0005, 10.0011, 10.0012, FIELD - 2.0, to_xy)))
+    got = build(tmp_path, patch, ground=roads)
     under = _faces(got, f"object_floor:under_road.{low}")
     shift = got.pm.authored_shift[1]         # the structure whose number it bears
     assert under and all(z <= FIELD - 2.05 + shift + 0.01 for z in _zs(got, under))

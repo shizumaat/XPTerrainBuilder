@@ -993,8 +993,10 @@ def wall_welded(surface: GradedSurface, planar, airport, law: Law,
     ``without_crossings``); the same object, and nothing said, where there is neither."""
     cuts = [c for c in (*planar.basins, *(getattr(planar, "walled_cuts", ()) or ()))
             if getattr(c, "faces", ())]
-    walls = getattr(getattr(planar, "authored_ground", None), "walls", None)
-    holding = [w for w in getattr(airport, "retaining_walls", ()) or ()
+    his = getattr(planar, "authored_ground", None)
+    walls = getattr(his, "walls", None)
+    holding = [w for w in (*(getattr(airport, "retaining_walls", ()) or ()),
+                           *getattr(his, "parted", ()))
                if getattr(w, "back_face", None) is not None]
     if not cuts and walls is None and not holding:
         return _Walled(surface, [], {})

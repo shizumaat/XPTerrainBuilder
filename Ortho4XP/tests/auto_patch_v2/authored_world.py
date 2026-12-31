@@ -124,10 +124,11 @@ def pack(root: Path, doc: "dict | None", apt: "str | None" = None) -> Path:
 
 def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=None,
           buildings=(), south=9.9989603, cache: "Path | None" = None, verify=True,
-          drawn=None, records=False) -> World:
+          ground=None, records=False) -> World:
     """Build the airport in ``tmp`` (module doc).  ``dem``: ``to_xy -> Dem``;
-    ``buildings``: ``to_xy -> the extra footprints``; ``south``: ``_roads``;
-    ``drawn``: ``to_xy -> the undersides our ground stays under``; ``records``: the
+    ``buildings``: ``to_xy -> the extra footprints``; ``roads``:
+    ``to_xy -> other mapped roads``; ``south``: ``_roads``;
+    ``ground``: ``(to_xy, his ground) -> it as the build shall find it``; ``records``: the
     build keeps its stages' records in ``cache`` as the app does."""
     doc = document() if doc == "sample" else doc
     p = pack(tmp, doc, apt)
@@ -140,13 +141,12 @@ def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=Non
         to_xy = a.frame.transformers()[0]
         a = dc.replace(a, dem=dem(to_xy) if dem else Dem(box(to_xy)))
         if roads:
-            a = dc.replace(a, osm_ways=a.osm_ways + tuple(_roads(to_xy, south)))
+            a = dc.replace(a, osm_ways=a.osm_ways + tuple(
+                _roads(to_xy, south) if roads is True else roads(to_xy)))
         if buildings:
             a = dc.replace(a, buildings=a.buildings + tuple(buildings(to_xy)))
-        if drawn:
-            g = a.authored_ground
-            a = dc.replace(a, authored_ground=dc.replace(
-                g, shapes=g.shapes + tuple(drawn(to_xy))))
+        if ground:
+            a = dc.replace(a, authored_ground=ground(to_xy, a.authored_ground))
         got["airport"] = a
         return a, rep
     monkeypatch.setattr(sys.modules[run_build.__module__], "load_with_report", loaded)

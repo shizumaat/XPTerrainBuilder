@@ -30,7 +30,7 @@ from ..airport.deck_signature import is_bridge_way
 from ..airport.dem import on_survey
 from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
 from ..airport.underside_grid import ON_LEVEL_M, sight_m
-from ..airport.wall_sides import SideGround, sides_on_ground
+from ..airport.wall_sides import SideGround, may_hold, sides_on_ground
 from ..classify.rules import load_rules
 from ..classify.sources import taxi_routes
 from ..geom.authored_ground import NEAR_M, SQUARE, Shape, outward
@@ -42,6 +42,7 @@ from ..geom.valid_area import valid_area
 from ..law import Law
 from ..law.tables import family, groundside_ramp_max, is_rigid_role, role_side, storey_m
 from ..model.planar import ROAD_ROLES
+from ..model.stage_one import deriving
 from ..model.wall_reach import wall_reach_m
 from .object_floor_cells import aircraft_pavement, lies_over
 from .reach_after_pads import cut_off_at_decks
@@ -88,24 +89,36 @@ def _sides(g, level: float) -> list[SideGround]:
 
 
 def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
-    """The stretches of ``g``'s walls that hold ground (``Ground.retaining``).
+    """``g`` with the stretches of its walls that hold ground (``Ground.retaining``), and
+    on the full map of those in a larger model (``Ground.parted``; a wall moves no
+    aircraft pavement, so stage 1's map has none).
     Each is counted by its case, and the ones nothing beside them decides are
     listed by place."""
+    parts = () if deriving() else g.parts
     own = unary_union([s.polygon for s in g.ground()])
     lane = float(law.tables.emit.road_profile.lane_width_m)
     rails = road_ways(airport.osm_ways, load_rules().osm_roads.railways)
-    at = shapely.STRtree([p for w in g.stood for p in w.pieces])
+    at = shapely.STRtree([p for w in (*g.stood, *parts) for p in w.pieces])
     roads = [(ln, ln.buffer(half, cap_style="flat").difference(own)) for ln, half in (
         *low_roads(airport.osm_ways, law), *((ln, 0.5 * lane) for _w, ln in rails))
         if len(at.query(ln, predicate="dwithin", distance=max(
-            wall_reach_m(w.height_m) for w in g.stood)))]
+            (wall_reach_m(w.height_m) for w in (*g.stood, *parts)), default=0.0)))]
     ground = _sides(g, level) + [
-        SideGround("airside", p) for p in aircraft_pavement(airport, cells, law, own)[0]] + [
-        SideGround("road", p, line=ln) for ln, p in roads if p.area > 0.0]
+        SideGround("airside", p) for p in aircraft_pavement(airport, cells, law, own)[0]]
     dem = (airport if g.stated else on_survey(airport)).dem
-    walls, rows = sides_on_ground(g.stood, ground, dem, level, 0.5 * float(
-        law.tables.structures.tunnel.object.wall_face_max_thickness_m),
-        gap=float(law.tables.emit.identity.min_distinct_spacing_m))
+    say = {"step": 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m),
+           "gap": float(law.tables.emit.identity.min_distinct_spacing_m)}
+    walls, rows = sides_on_ground(g.stood, ground + [
+        SideGround("road", p, line=ln) for ln, p in roads if p.area > 0.0], dem, level, **say)
+    parted: tuple = ()
+    if parts:                       # (between two heights we give: a road we grade)
+        drawn = unary_union([shapely.make_valid(shapely.Polygon(c.ring, c.holes))
+                             for c in cells if c.role in ROAD_ROLES])
+        ground += [SideGround("road", p, line=ln) for ln, q in roads
+                   for p in [areal_part(q.intersection(drawn))] if p.area > 0.0]
+        parted, more = sides_on_ground(may_hold(parts, ground, dem, level), ground, dem, level,
+                                       known=walls, **say)
+        rows += more
     to_ll = airport.frame.transformers()[1]
     total: dict[str, float] = {}
     for case, m, xy, top, hi, lo in rows:
@@ -116,7 +129,7 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
                 f"{lo:.2f}: no step there")
     notes.append("authored_walls: " + ", ".join(
         f"{case} {m:.0f} m" for case, m in sorted(total.items())))
-    return walls
+    return _dc.replace(g, retaining=walls, parted=parted)
 
 
 def _banks_flat(g, airport, law: Law, level: float, notes: list[str]):
@@ -126,7 +139,7 @@ def _banks_flat(g, airport, law: Law, level: float, notes: list[str]):
     level of the complex (``Ground.levels``), a wall that stands on that level runs along
     most of it, and no mapped road on the ground goes along it: only then is it a ramp."""
     low = [s for s in g.ground() if s.n in g.levels]
-    walls = unary_union([p for w in g.stood if not w.comp for p in w.pieces])
+    walls = unary_union([p for w in g.stood for p in w.pieces])
     at, out = shapely.STRtree([s.polygon for s in low]), []
     ways = [ln for ln, _half in low_roads(airport.osm_ways, law)]
     roads = shapely.STRtree(ways)
@@ -159,6 +172,16 @@ def _under(w, line):
     return line.buffer(wide, cap_style="flat").intersection(w.poly)
 
 
+def _more_below(w, plan) -> "bool | None":
+    """Whether more of ``plan`` lies on the lower side of the wall ``w``, which says where a
+    step is and no height (``Ground.parted``); ``None``: it does not come to the wall."""
+    if not plan.dwithin(w.poly, _SAME_M):
+        return None
+    low, up = (face.buffer(-_LAP_M, single_sided=True, cap_style="flat").intersection(plan).area
+               for face in (w.lower_face, w.upper_face))
+    return low >= up
+
+
 def _low_at(w, z: float) -> bool:
     """Whether the level ``z`` is nearer to that at the wall's foot than at its top."""
     return abs(z - np.mean([t[1] for t in w.top_profile])) >= abs(
@@ -167,7 +190,8 @@ def _low_at(w, z: float) -> bool:
 
 def _pads_ended(g, notes: list[str], level: float, thick: float):
     """``g`` with its pads of ours ended at the walls that hold ground: a pad
-    stays on the side of a wall whose level is the nearer to its own, the lower
+    stays on the side of a wall whose level is the nearer to its own (of a wall in a larger
+    model, on the side more of it is: :func:`_more_below`), the lower
     one going on under the part of the wall it fronts to its upper face (the step is
     in the wall, never in front of it), one of ours under it where the ground in front
     is his.  What is left of a level of the complex (``Ground.levels``) behind the
@@ -193,8 +217,10 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
         off = [limits[i].polygon for i in over.query(s.polygon, predicate="intersects").tolist()
                if min(limits[i].z2) < z]
         buried += unary_union(off).intersection(s.polygon).area
-        low = [w for w in walls if _low_at(w, z)]
-        off += [shapely.union(w.poly, w.lower) for w in walls if not _low_at(w, z)]
+        side = [(w, _low_at(w, z)) for w in walls] + [
+            (w, on) for w in g.parted for on in [_more_below(w, s.polygon)] if on is not None]
+        low = [w for w, on in side if on]
+        off += [shapely.union(w.poly, w.lower) for w, on in side if not on]
         # (a thin model on the face of a thicker wall: the wall behind it is no upper side)
         under = unary_union([_under(w, w.lower_face.intersection(here)) for w in low])
         off += [w.upper.difference(under) for w in low]
@@ -455,9 +481,9 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     if g.outlines is None:
         return g
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
-    if g.stood:
-        g = _banks_flat(g, airport, law, level, notes)
-        g = _dc.replace(g, retaining=_at_walls(g, airport, cells, law, level, notes))
+    if g.stood or g.parts:
+        g = _at_walls(_banks_flat(g, airport, law, level, notes), airport, cells, law, level,
+                      notes)
     thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     polys = [(c.role, shapely.make_valid(shapely.Polygon(c.ring, c.holes))) for c in cells]
     # (the ends of a road's bridge no aircraft reaches: laid last, once all else is as it

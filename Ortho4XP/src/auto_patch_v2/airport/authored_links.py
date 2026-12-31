@@ -56,7 +56,7 @@ from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
 from .wall_class import WallComponent
 from .wall_geometry import _band_polygon, _straight_runs, farthest_ends, wall_stretches
-from .wall_sides import beside_faces, upper_ground
+from .wall_sides import BESIDE_M, beside_faces, upper_ground
 
 __all__ = ["derived", "reads"]
 
@@ -984,7 +984,7 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
                      ground.height if walls else his, dem)
     ground = _dc.replace(ground, tracks=_bends(ground, pack, stand, group, track, ends, walls))
     whole = _stood_walls(pack, ground.placed, law.tables.structures.outline_groups)
-    ground = _dc.replace(ground, stood=(*whole.values(), *_part_walls(
+    ground = _dc.replace(ground, stood=tuple(whole.values()), parts=tuple(_part_walls(
         pack, ground.placed, whole, _railed(pack, stand, [*stand.plans], rails, law), law)))
     return ground, (*((decks,) if decks else ()), *_said(ground, pack, alone, ours, loops, sorted(
         asked[np.isnan(z[asked])], key=lambda k: -pack.size[k]), law,
@@ -1411,10 +1411,11 @@ def _part_walls(pack: _Pack, placed: _t.Sequence[Placed], whole: _t.Container[in
                     [(pack.parts[k],) for _p, k in of], "authored ground: walls in models")
     walls = [WallComponent((shapely.Polygon(q),), hi - lo, p.name, 0, top_y=hi, seat_z=p.z)
              for (p, _k), w in zip(of, got, strict=True) for q, lo, hi in w]
-    walls = [w for w in walls if beside_faces(w.pieces[0]) is not None]
+    by = [beside_faces(w.pieces[0], BESIDE_M) for w in walls]
+    walls = [w for w, q in zip(walls, by, strict=True) if q is not None]
     if not walls:
         return []
-    at = np.array([beside_faces(w.pieces[0]) for w in walls])       # (wall, side, off, place)
+    at = np.array([q for q in by if q is not None])                 # (wall, side, off, place)
     xy = at.reshape(-1, 2)
     tree, of = shapely.STRtree(shapely.points(xy)), []
     for p in placed:

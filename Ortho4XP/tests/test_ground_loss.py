@@ -96,7 +96,7 @@ def test_nothing_lost_passes(pair, monkeypatch):
     _his(monkeypatch)
     got = GL.compare(*pair(), [WALL], [_row(50.0, 23.0)], "a pack")
     assert [c.name for c in got if not c.ok] == []
-    assert len(got) == 9 and not any(c.differ for c in got)
+    assert len(got) == 10 and not any(c.differ for c in got)
 
 
 # -- 1, the places -------------------------------------------------------------

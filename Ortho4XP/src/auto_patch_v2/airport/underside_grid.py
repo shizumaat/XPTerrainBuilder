@@ -129,9 +129,11 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     along their outer edge ``(x, z, height)`` the foot of the wall there.
 
     A floor steeper than a ``lot`` may be is a RAMP from one level to another, with its
-    own triangles ``(x, z, height)`` for a level (MEASURED KMSO 46.919811,-114.084779: 53 m
-    at 7.5 % down to a yard, read as one floor with it at their middle: a pit 3 m deep
-    under the ramp's head, the yard's floor 1 m under the ground).
+    own triangles ``(x, z, height)`` for a level, the lowest there alone (MEASURED KATL
+    33.641512,-84.415051: a garage's decks one over the other, our ground 24 m up on the
+    highest; KMSO 46.919811,-114.084779: 53 m at 7.5 % down to a yard, read as one floor
+    with it at their middle: a pit 3 m deep under the ramp's head, the yard's floor 1 m
+    under the ground).
 
     Per cell the lowest floor, else the foot of a wall with none by it.  Those at or
     under the zero (with none, the lowest) are on the ground, and from each what lies no
@@ -145,8 +147,11 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     33.638654,-84.417116: an apron's wall read as a floor, fitted to the survey 18 m up)."""
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     up = np.abs(n[:, 1]) / np.maximum(np.linalg.norm(n, axis=1), 1e-9)
-    p = _spread(t[up >= _FLAT], _UP, up[up >= _FLAT])
-    p, leans = p[:, :3], p[:, 4] < math.cos(math.atan(lot))
+    flat = t[up >= _FLAT]
+    p = _spread(flat, _UP, np.arange(len(flat)))
+    p, of_face = p[:, :3], p[:, 4].astype(int)
+    slopes = up[up >= _FLAT] < math.cos(math.atan(lot))
+    leans = slopes[of_face]
     e = t[up <= _LEVEL][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2, 3)
     reps = np.clip(np.ceil(2.0 * np.hypot(*(e[:, 1] - e[:, 0])[:, [0, 2]].T)).astype(int), 1, 2000)
     of = np.repeat(np.arange(len(e)), reps + 1)
@@ -258,12 +263,20 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     plans = shapely.coverage_simplify([_cells(own[of_level[q]] == q, corner, of_level[q])
                                        for q in levels], 0.75 * CELL_M)
     i, j = np.nonzero(feet & (foot <= own + _TERRACE_M) & (own < _RAMP))
-    lean = t[(up >= _FLAT) & (up < math.cos(math.atan(lot)))][:, :, [0, 2, 1]]
-    lean = lean[shapely.area(shapely.polygons(lean[:, :, :2])) > _GRAIN_M2]
-    leans = shapely.STRtree(shapely.polygons(lean[:, :, :2]))
-    return [(shapely.make_valid(q), round(v, 3) if v < _RAMP else lean[np.sort(leans.query(
-        q, predicate="intersects"))]) for q, v in zip(plans, levels, strict=True)
-            ], np.c_[corner + CELL_M * (np.c_[i, j] + 0.5), foot[i, j]]
+    lean = flat[:, :, [0, 2, 1]]
+    slopes &= shapely.area(shapely.polygons(lean[:, :, :2])) > _GRAIN_M2
+    low_there = np.abs(p[:, 1] - floor[cell]) <= _TERRACE_M
+
+    def surface(m: int) -> np.ndarray:
+        """The leaning faces that are the lowest over most of what they cover of ramp ``m``."""
+        on_it = ramps[cell] == m
+        all_, low = (np.bincount(of_face[q], minlength=len(flat))
+                     for q in (on_it, on_it & low_there))
+        return lean[slopes & (2 * low > all_)]
+    out = [(shapely.make_valid(q), round(v, 3) if v < _RAMP else surface(ramp[int(v - _RAMP)]))
+           for q, v in zip(plans, levels, strict=True)]
+    return [f for f in out if np.size(f[1])], np.c_[
+        corner + CELL_M * (np.c_[i, j] + 0.5), foot[i, j]]
 
 
 def drawn_low(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], storey: float

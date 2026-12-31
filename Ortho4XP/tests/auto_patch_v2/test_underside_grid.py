@@ -836,6 +836,26 @@ def test_a_ramp_between_its_walls_is_a_floor_of_its_own_down_to_its_yard():
     assert not any(np.ndim(h) for _q, h in built(-0.2, 2.0)[0])     # (22 m2: a kerb)
 
 
+def _slab(x0, z0, x1, z1, near, far):
+    a, b, c, d = (x0, near, z0), (x1, near, z0), (x1, far, z1), (x0, far, z1)
+    return [(a, b, c), (a, c, d)]
+
+
+def test_a_ramp_is_the_lowest_of_the_decks_over_it():
+    """KATL 33.641512,-84.415051: a garage's sloping decks lie one over the other, and the
+    ground under the lowest went up to any of them.  The deck over it may reach past it."""
+    from auto_patch_v2.airport.underside_grid import floor_pads, floors_of
+    t = _slab(-30, 0, 0, 40, 0.0, 0.0) + _slab(0, 0, 20, 40, -1.2, 2.2)
+    alone = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)[0]
+    for up in (3.5, 7.0, 10.5):
+        t += _slab(0, 0, 20.9, 40, up - 1.2, up + 2.2)
+    floors, feet = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)
+    (ramp,), (want,) = ([h for _q, h in f if np.ndim(h)] for f in (floors, alone))
+    assert np.array_equal(ramp, want) and ramp[..., 2].max() == 2.2
+    assert max(z for s in floor_pads(floors, feet, [False] * len(floors), 0.5)
+               for z in s.z) <= 2.2
+
+
 @pytest.mark.parametrize("spread, level", [(900, None), (0, 95.0)])
 def test_a_track_that_only_passes_a_hangar_says_nothing_of_its_pad(tmp_path, spread, level):
     """KPHX 33.436019,-112.015159: two piers of a track 1 km long stood by a hangar with

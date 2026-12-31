@@ -16,6 +16,9 @@ outside the pocket moves and no pair steepens past ``s``.  The locked
 airside gives at most ``[design] level_give_m`` (docs/SEATING-CONTRACT.md, order
 4): under a door higher than that a step is left, reported (``step``).  The levels
 are handed to stage 2 as constants (``stage2_fixed``).
+
+And the locked pavement beside a pad of ours, at a pack whose file outlines no
+model, gives to it by as much and no more (:func:`gives_to_pads`).
 """
 from __future__ import annotations
 
@@ -27,9 +30,11 @@ from ..geom.exact import hypot_array
 from ..law import Law
 from ..law.tables import airside_stage_roles, role_cap
 from ..model.planar import PlanarMap
+from ..model.structures import AUTHORED_CONTACT
+from .agp_level import _airside_at
 from .precedence import view
 
-__all__ = ["REPORT_KEY", "walled_apron_rise"]
+__all__ = ["REPORT_KEY", "gives_to_pads", "walled_apron_rise"]
 
 #: the rewrite's report key (``pipeline/build._stage2_rewrite``)
 REPORT_KEY = "walled_apron"
@@ -63,6 +68,65 @@ def walled_apron_rise(planar: PlanarMap, law: Law, aprons: _t.Sequence[_t.Any],
         rep["pockets"].append(row)
     rep["moved"] = len(out)
     return out, rep
+
+
+def gives_to_pads(planar: PlanarMap, law: Law, cs: _t.Any, levels: _t.Mapping[int, float],
+                  stage1: _t.Any = None) -> tuple[dict[int, float], dict[str, _t.Any]]:
+    """``(vertex -> stage-2 constant, report)``: LOCKED PAVEMENT GIVES TO THE PAD IT MEETS
+    (docs/SEATING-CONTRACT.md, order 4: "Pavement may still give up to 0.5 m where that
+    solves something else, every grade stays legal, and what touches it moves with it"), at a
+    pack whose file outlines no model: there our pads leave the first solve, so the apron was
+    solved without them.  A corner on a pad's contact goes to it by at most ``[design]
+    level_give_m``; the pavement round it follows at the least cap of the roles that move, so
+    no pair of points is steeper than that or than it was.  Runways and pins are not moved."""
+    ground = getattr(planar, "authored_ground", None)
+    meets = [b for b in getattr(cs, "bands", ()) if b.source.ruling == AUTHORED_CONTACT]
+    if ground is None or not ground.all_ride or not meets:
+        return {}, {}
+    move, s_of = _movable(planar, law)
+    move -= {p.v for p in cs.pins}
+    d = law.tables.emit.design
+    most = float(d.level_give_m[d.level_tiers.index("lock")])
+    vs = sorted(s_of)
+    xy = np.array([planar.vertices[v].xy for v in vs], dtype=float).reshape(-1, 2)
+    z1 = np.array([levels.get(v, np.nan) for v in vs], dtype=float)
+    if stage1 is not None and (new := np.isnan(z1)).any():
+        z1[new] = _airside_at(stage1, xy[new], law)
+    at, free = {v: k for k, v in enumerate(vs)}, np.array([v in move for v in vs], dtype=bool)
+    free &= np.isfinite(z1)
+    s, z, asked = min(s_of.values()), z1.copy(), 0
+    # up to the pads over it, then (the same, turned over) down to those under it
+    for sign, short in ((1.0, lambda b, h: b.lo - h if b.lo is not None else 0.0),
+                        (-1.0, lambda b, h: h - b.hi if b.hi is not None else 0.0)):
+        to: dict[int, float] = {}
+        for b in meets:
+            k = at.get(b.v)
+            if k is not None and free[k] and (m := short(b, z1[k])) > d.hard_tol_m:
+                to[k] = max(to.get(k, -np.inf), sign * z1[k] + min(m, most))
+        if not to:
+            continue
+        asked += len(to)
+        k, t = np.fromiter(to, int), np.fromiter(to.values(), float)
+        up = np.maximum(sign * z, -_cone(xy, xy[k], -t, s))
+        held = ~free & np.isfinite(z1)
+        up = np.maximum(sign * z, np.minimum(up, _cone(xy, xy[held], sign * z1[held], s)))
+        z = np.where(free, sign * up, z)
+    off = np.where(free, z - z1, 0.0)
+    on = np.abs(off) > 1e-6
+    return {vs[k]: float(z[k]) for k in np.flatnonzero(on)}, {
+        "corners_off_a_pad": asked, "moved": int(on.sum()), "s": s,
+        "up_m": round(float(off.max(initial=0.0)), 3),
+        "down_m": round(float(-off.min(initial=0.0)), 3)}
+
+
+def _cone(xy: np.ndarray, at: np.ndarray, z: np.ndarray, s: float) -> np.ndarray:
+    """The least of ``z + s * distance`` over the points ``at``, at every ``xy``."""
+    out = np.full(len(xy), np.inf)
+    for j in range(0, len(xy) if len(at) else 0, 1024):
+        d = hypot_array(xy[j:j + 1024, None, 0] - at[None, :, 0],
+                        xy[j:j + 1024, None, 1] - at[None, :, 1])
+        out[j:j + 1024] = (z + s * d).min(axis=1)
+    return out
 
 
 def _movable(planar: PlanarMap, law: Law) -> tuple[set[int], dict[int, float]]:
@@ -120,10 +184,7 @@ def _rise(planar: PlanarMap, wa: _t.Any, L: float, levels: _t.Mapping[int, float
     tgt = np.full(len(vs), L)
     V, on = np.array([xy[v] for v in vs], dtype=float), ~np.isnan(z1)
     if src[0].size:
-        for j in range(0, len(vs), 1024):
-            d = hypot_array(V[j:j + 1024, None, 0] - src[0][None, :, 0],
-                            V[j:j + 1024, None, 1] - src[0][None, :, 1])
-            tgt[j:j + 1024] = np.minimum(L, (src[1][None, :] + s * d).min(axis=1))
+        tgt = np.minimum(L, _cone(V, *src, s))
     # (one the cut minted: what the nearest vertex stage 1 levelled may give)
     near = shapely.STRtree(shapely.points(V[on])).nearest(shapely.points(V))
     top = z1[on][near] + most

@@ -163,3 +163,29 @@ def test_stage_one_never_sees_the_cut(law):
         out, counts = walled_cut(regs, law, ap)
     assert out is regs and counts["walled_pockets"] == 0
     np.testing.assert_equal(counts["walled_m2"], 0.0)
+
+
+@pytest.mark.parametrize("pad, at, all_ride, want", [
+    (10.3, 20, True, 10.3),       # an apron meets the pad beside it
+    (11.4, 30, True, 10.5),       # by half a metre at most
+    (8.6, 30, True, 9.5),
+    (10.3, 10, True, 10.2),       # beside a runway, which holds: by the slope between them
+    (10.3, 20, False, 10.0),      # a file that outlines its models: locked
+])
+def test_locked_pavement_gives_to_a_pad_by_half_a_metre_at_most(
+        law, monkeypatch, pad, at, all_ride, want):
+    """SEATING-CONTRACT, order 4: up to 0.5 m, every grade legal, what touches it follows."""
+    from auto_patch_v2.constraints.object_floor import AUTHORED_CONTACT
+    from auto_patch_v2.model.constraints import Band, ConstraintSet, Source
+    n, step, cap = 60, 2.0, 0.01
+    monkeypatch.setattr(rise_mod, "_movable", lambda _pm, _law: (
+        set(range(1, n)), dict.fromkeys(range(n), cap)))
+    pm = types.SimpleNamespace(
+        vertices={v: types.SimpleNamespace(xy=(v * step, 0.0)) for v in range(n)},
+        authored_ground=types.SimpleNamespace(all_ride=all_ride))
+    z1 = dict.fromkeys(range(n), 10.0)
+    cs = ConstraintSet(bands=(Band(at, pad, pad, Source("object_floor", AUTHORED_CONTACT, ())),))
+    got, _rep = rise_mod.gives_to_pads(pm, law, cs, z1)
+    z = {**z1, **got}
+    assert z[at] == pytest.approx(want) and z[0] == 10.0
+    assert max(abs(z[v] - z[v - 1]) for v in range(1, n)) <= cap * step + 1e-9

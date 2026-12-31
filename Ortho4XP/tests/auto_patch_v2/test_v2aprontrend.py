@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -408,6 +409,34 @@ def test_an_apron_comes_down_to_the_foot_of_the_wall_it_ends_at(law, length):
 def test_an_apron_already_low_or_on_top_of_a_wall_stays(law, high_side, low_ground):
     _pm, z, plain, _edge = _at_a_wall(law, APRON_LEN, high_side, low_ground)
     assert np.abs(np.asarray(z) - plain).max() < 1e-6
+
+
+def test_a_foot_vertex_snapped_into_the_next_piece_of_a_bent_wall_comes_down(law):
+    """KBIL 45.803986,-108.542058: at the bend the apron's vertex lies 0.2 m inside the
+    next wall's plan; it comes to the foot like its neighbours, and nothing behind the wall
+    does, not even straight through the joint of the two."""
+    import shapely
+    from auto_patch_v2.airport.wall_sides import WallSides
+    from auto_patch_v2.constraints.apron_trend import _down_to_walls
+
+    def piece(*ring):      # its foot first
+        plan, foot = shapely.Polygon(ring), shapely.LineString(ring[:2])
+        return WallSides(plan, 1.3, 3.0, None, foot.buffer(3.0).difference(plan),
+                         core=plan.buffer(-0.25), lower_face=foot,
+                         upper_face=shapely.LineString(ring[2:]),
+                         paved_foot=((0.0, 699.0), (foot.length, 699.0)))
+    held = (piece((63.41, -419.67), (63.71, -408.48), (62.71, -408.45), (62.41, -419.65)),
+            piece((63.65, -408.69), (65.84, -404.85), (64.98, -404.36), (62.78, -408.2)))
+    airport, _r = _airport(law, _CornerDem())
+    fit = _down_to_walls(SimpleNamespace(authored_ground=None), law,
+                         _dc.replace(airport, retaining_walls=held, dem=SimpleNamespace(
+                             z=lambda _x, _y: 699.0)))
+    at = np.array([(63.5, -408.5), (63.5, -418.0), (90.0, -410.0), (62.5, -408.5),
+                   (40.0, -408.4), (40.0, -415.0)])
+    assert held[1].poly.contains(shapely.Point(at[0]))
+    got = fit(at, np.full(len(at), 700.0))
+    assert got[:2] == pytest.approx(699.0, abs=0.01) and 699.0 < got[2] < 700.0
+    assert (got[3:] == 700.0).all()
 
 
 # ── spec §56 (10) R4, step 4F: a held pad's datum column ────────────────

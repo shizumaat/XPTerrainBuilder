@@ -54,6 +54,7 @@ import numpy as np
 import shapely
 
 from ..airport.dem import on_survey
+from ..airport.wall_sides import crosses_wall, joined_rows
 from ..geom import exact
 from ..geom.authored_ground import NEAR_M
 from ..geom.diameter import plan_diameter as _diameter_m
@@ -170,10 +171,7 @@ def _down_to_walls(pm: PlanarMap, law: Law, airport: Airport):
     if not walls:
         return None
     grade = _bend_grade(law)
-    # (the models of a row that goes on are one wall)
-    shut = shapely.union_all([w.poly for w in held]).buffer(
-        0.5 * NEAR_M, join_style="mitre").buffer(-0.5 * NEAR_M - 0.01, join_style="mitre")
-    shapely.prepare(shut)
+    rows = joined_rows(held)
     survey = on_survey(airport).dem
 
     def fit(xy: np.ndarray, vals: np.ndarray) -> np.ndarray:
@@ -187,9 +185,8 @@ def _down_to_walls(pm: PlanarMap, law: Law, airport: Airport):
             at += [(int(i), float(o)) for i, o in zip(k, off, strict=True) if o > 0.0]
             most[k] = np.fmax(most[k], off)      # (the survey smears the step at the wall)
         for i, o in at:
-            near = np.flatnonzero(shapely.dwithin(pts, pts[i], o / grade))
-            seen = near[~shapely.intersects(shut, shapely.linestrings(np.stack(
-                [np.broadcast_to(xy[i], (len(near), 2)), xy[near]], axis=1)))]
+            seen = [int(k) for k in np.flatnonzero(shapely.dwithin(pts, pts[i], o / grade))
+                    if k == i or not crosses_wall(xy[i], xy[k], rows)]
             down[seen] = np.maximum(down[seen], o - grade * np.hypot(*(xy[seen] - xy[i]).T))
         return vals - np.fmin(down, most)
     return fit

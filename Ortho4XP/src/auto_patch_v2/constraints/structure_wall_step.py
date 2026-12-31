@@ -38,10 +38,12 @@ import typing as _t
 import numpy as np
 import shapely
 
+from ..airport.wall_sides import joined_rows
 from ..geom import exact
 from ..law import Law
 from ..model.constraints import ConstraintSet, Diff, Linear, Pin, Row, row_vertices
 from ..model.planar import PlanarMap
+from ..model.stage_one import full_map
 from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_WALL_REF, authored_floor_of
 
 __all__ = ["structure_wall_step", "authored_wall_release", "GENERATORS"]
@@ -145,12 +147,21 @@ _PAD_GENERATORS = frozenset({"pads", "platform_collar"})
 
 def author_wall_bands(planar: PlanarMap) -> list[tuple[str, _t.Any]]:
     """``(ref, plan)`` of every wall band of the pack's authored ground,
-    without what a deck covers: the wall is under it."""
+    without what a deck covers: the wall is under it.  Stage 1's map of a pack that ships
+    no ground is cut at no wall: there the full map's walls (``Ground.retaining``), a row
+    one wall, less what a vertex on the identity grid may stand in it by (owner RULINGS
+    2026-12-31c: the two sides of a wall share no point; MEASURED KBIL
+    45.803986,-108.542058: its low apron held to 2 cm of its high one over 1 m)."""
     head = OBJECT_FLOOR_WALL_REF + AUTHORED_MARK
     faces = [f for f in planar.faces.values() if f.role == "retaining_wall"
              and f.ref.startswith(head) and len(f.ring) > 0]
     if not faces:
-        return []
+        full = full_map()
+        ground = None if full is None else full.authored_ground
+        # (:class:`AuthorWalls` takes its 0.1 m off again)
+        return [] if ground is None or ground.stated else [
+            (w.resource, w.core.buffer(0.1, join_style="mitre"))
+            for w in joined_rows(ground.retaining)]
     xy = {v: vx.xy for v, vx in planar.vertices.items()}
     decks = shapely.union_all([s.polygon for s in planar.authored_ground.of("deck")])
     plans = shapely.difference(shapely.make_valid(np.array([

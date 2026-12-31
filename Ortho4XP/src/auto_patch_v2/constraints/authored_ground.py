@@ -35,6 +35,7 @@ import highspy
 import numpy as np
 import shapely
 
+from ..airport.wall_sides import _wall_faces
 from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, ground_fit, outward, survey_off
 from ..geom.exact import dist, hypot_array
 from ..law import Law
@@ -907,21 +908,32 @@ def _models(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
 def _stations(pm: PlanarMap, g, z, dem, wall, held: shapely.STRtree) -> np.ndarray:
     """``(low, high, top)`` every metre along what of ``wall`` holds ground
     (``Ground.retaining``): our solved ground before and behind it, a metre off its faces,
-    and its own top over its zero there (``WallComponent.crest``)."""
+    and its own top over its zero there (``WallComponent.crest``).  Of one that holds none
+    the low ground alone, on the lower of its long sides: a row's bottom is not over it
+    (MEASURED KBIL 45.803721,-108.542116: 0.15 m over the ramp)."""
+    def ours(face, on) -> np.ndarray:
+        off = shapely.offset_curve(face, -_BESIDE_M)
+        return _ours(pm, z, shapely.get_coordinates(off.interpolate(
+            shapely.line_locate_point(off, on))), dem)
     out = [np.empty((0, 3))]
     for i in held.query(wall.pieces[0], predicate="intersects"):
         w = g.retaining[int(i)]
         if w.resource != wall.resource or not w.poly.intersection(wall.pieces[0]).area:
             continue
-        n = max(1, int(w.upper_face.length))
-        on = w.upper_face.interpolate((np.arange(n) + 0.5) / n, normalized=True)
-        at = []
-        for face in (w.lower_face, w.upper_face):
-            off = shapely.offset_curve(face, -_BESIDE_M)
-            at.append(_ours(pm, z, shapely.get_coordinates(off.interpolate(
-                shapely.line_locate_point(off, on))), dem))
-        out.append(np.c_[(*at, _top_of(wall, on))])
+        on = _each_metre(w.upper_face)
+        out.append(np.c_[ours(w.lower_face, on), ours(w.upper_face, on), _top_of(wall, on)])
+    faces = _wall_faces(wall.pieces[0]) if len(out) == 1 else None
+    if faces is not None:
+        on = _each_metre(faces[0])
+        low = min((ours(f, on) for f in faces), key=np.median)
+        out.append(np.c_[low, np.full((len(on), 2), np.nan)])
     return np.concatenate(out)
+
+
+def _each_metre(face) -> np.ndarray:
+    """A point every metre along ``face``."""
+    n = max(1, int(face.length))
+    return face.interpolate((np.arange(n) + 0.5) / n, normalized=True)
 
 
 def _top_of(wall, points) -> np.ndarray:

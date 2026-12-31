@@ -3614,6 +3614,13 @@ def test_a_wall_stands_on_the_low_ground_and_a_row_keeps_its_joints(
     assert got[1][0] + 5.0 == pytest.approx(zero, abs=1e-6)
     assert got[2][0] - got[1][0] == pytest.approx(0.3, abs=1e-6)
     assert [o for _i, o in listed] == pytest.approx(over, abs=0.01)
+    # (the second holds nothing, beside ground 0.3 m lower: no bottom over that)
+    g.retaining = held[:1]
+    monkeypatch.setattr(CG, "_ours", lambda _pm, _z, at, _dem: np.where(
+        at[:, 0] < 30.0, np.where(at[:, 1] < 0.2, 10.6, 11.4), np.where(
+            at[:, 1] < 0.2, 10.3, 11.0)))
+    got, listed = CG._walls_stood(None, g, None, None, [0.0, 0.0])
+    assert got[1][0] + 5.0 == pytest.approx(10.3, abs=1e-6) and not listed
     # (one that holds nothing: where the simulator drops it)
     g.retaining = ()
     got, listed = CG._walls_stood(None, g, None, None, [9.0, np.nan])

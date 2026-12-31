@@ -484,6 +484,22 @@ def test_the_ground_goes_to_the_lines_of_a_wall_that_holds_it(thick, back, foot)
     assert WW.wall_welded(surf, planar, NS(icao="XXXX", frame=FRAME), LAW, print).surface is surf
 
 
+def test_low_ground_round_a_walls_end_does_not_go_on_behind_it():
+    """KBIL 45.803790,-108.542110: a corner of the ramp at a wall's end reached 0.2 m2 past
+    its back; the ramp went on behind the wall and drew the apron's edge there 0.9 m down."""
+    ramp = Polygon([(-10, -20), (0, -20), (0, 0), (1, 0), (1, 0.8), (0.5, 1), (-10, 1)])
+    surf = _surface([("apron", "pav0", box(0, -20, 20, 0), 0.0),
+                     ("service_road", "dsf:1", ramp, 0.0),
+                     ("apron", "pav1", box(0.5, 1, 20, 20), 3.0)], [])
+    airport = NS(icao="XXXX", frame=FRAME, retaining_walls=_holding(
+        Polygon([(0, 0), (20, 0), (20, 0.5), (0, 0.5)])))
+    after = WW.wall_welded(surf, NS(basins=[], authored_shift={}, authored_ground=NS(
+        walls=None)), airport, LAW, lambda _s: None).surface
+    z, apron = {v.id: v.z for v in after.vertices}, after.faces[2].ring
+    assert {z[i] for i, p in zip(apron, _plans(after)[2].exterior.coords[:-1], strict=True)
+            if p[0] > 0.6} == {3.0}
+
+
 def test_a_strip_stays_only_along_the_face_it_was_drawn_at():
     """KPHX 33.436156,-111.998474: the higher ground stood up to 0.14 m off a wall that holds
     it, in a strip round the whole building drawn at a model's face 19 m further on."""

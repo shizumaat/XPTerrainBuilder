@@ -560,14 +560,14 @@ def test_the_sides_stay_apart_where_pavement_leaves_a_hair_of_a_wall(corner, lef
     """KMEM -89.97013,35.05224: of a wall 0.5 m thick a taxiway left 1 cm, less and less: where
     it ended the yard before it and the taxiway behind it had one point."""
     edge = [(x, left + 0.0043 * (x - corner)) for x in (-30.0, corner, 30.0)]
-    taxiway = ("junction", "taxi", shapely.Polygon([(-30, 50), *edge, (30, 50)]))
+    taxiway = ("stub", "taxi", shapely.Polygon([(-30, 50), *edge, (30, 50)]))
     _w, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH + 1.0), [taxiway], pit_to=-60.0)
     assert cut_faults(report) == [] and report.ends == 0
     before = shapely.box(6, -60, 28, 50)    # (further west the taxiway covers all of the wall)
     of = {role: shapely.union_all([p for p, r in faces if r.role == role]).intersection(before)
-          for role in ("object_pad", "junction")}
-    assert of["object_pad"].distance(of["junction"]) > 0.15
-    assert taxiway[2].intersection(before).difference(of["junction"]).area < 1e-3
+          for role in ("object_pad", "stub")}
+    assert of["object_pad"].distance(of["stub"]) > 0.15
+    assert taxiway[2].intersection(before).difference(of["stub"]).area < 1e-3
 
 
 def test_a_corner_of_pavement_that_stays_is_no_other_point_beside_it():
@@ -1112,7 +1112,7 @@ def test_the_side_of_a_track_slab_at_the_foot_of_a_wall_is_not_its_front():
 EVERYWHERE = shapely.box(-30, -40, 30, 40)
 
 
-@pytest.mark.parametrize("role", ["apron"])
+@pytest.mark.parametrize("role", ["apron", "junction"])
 @pytest.mark.parametrize("short", [0.05, 0.22, 0.9])
 def test_rule_1_low_ground_comes_to_the_front_whoever_drew_between(short, role):
     """His floor ends short of the wall with pavement under all: the level the wall's foot stands
@@ -1136,3 +1136,24 @@ def test_rule_1_a_wall_that_stands_on_an_apron_takes_none_of_it():
     faces, report = wb.cut([(pit, region("apron", "pav", pit))], walls, [], Dem(pit), region)
     apron = shapely.union_all([p for p, r in faces if r.role == "apron"])
     assert apron.area == pytest.approx(pit.area, abs=0.01) and not wb.faults(report)
+
+
+def test_rule_1_the_gap_is_the_wall_s_under_a_junction_too():
+    """A junction drawn over the wall's front half loses that and no more, and none of it is on
+    the low ground (KPHX 33.434649,-112.006232); what is of a runway's family keeps all of it."""
+    for role, lost in (("junction", 0.3 * 40.0), ("stub", 0.0)):
+        way = shapely.box(-20, 0.0, 20, 0.3).union(shapely.box(-20, 0.5, 20, 40))
+        _w, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.5, HIGH), [(role, "way", way)])
+        left = shapely.union_all([p for p, r in faces if r.role == role]).area
+        assert way.area - left == pytest.approx(lost, abs=0.05)
+        assert report.under[role] == pytest.approx(12.0, abs=0.05)
+        assert not wb.faults(report)
+
+
+def test_a_wall_that_stands_across_a_junction_stops_the_build():
+    """Contract: a wall never stands across a place where aircraft cross."""
+    whole = shapely.box(-30, -3, 30, 40)
+    for way, stops in ((whole, False), (whole.difference(shapely.box(-3, 0.5, 3, 40)), True)):
+        _w, _f, report = case(STRAIGHT, solid(STRAIGHT, 0.5, HIGH), [("junction", "way", way)],
+                              edge=[(-30, -3), (30, -3)])
+        assert any("stands across way" in f for f in wb.faults(report)) == stops

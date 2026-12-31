@@ -105,8 +105,8 @@ _END_BAR_M = 0.1
 #: a point this near a station is at the wall
 _AT_WALL_M = 1.5
 
-#: airside pavement that loses nothing at a wall (an apron alone ends at one), and of it
-#: what is given nothing either
+#: airside pavement that aircraft roll through, and of it what loses nothing at a wall: the
+#: runway family.  A junction and a connector end at one as an apron does (the gap is the wall's)
 _KEEPS = ("runway", "runway_crossing", "primary_parallel", "secondary_parallel", "stub",
           "junction", "cross_connector")
 _FIXED = _KEEPS[:5]
@@ -1038,6 +1038,9 @@ class CutReport:
     shared: list = _dc.field(default_factory=list)      #: of them on a low and a high face
     folded: int = 0
     lost: dict = _dc.field(default_factory=dict)        #: m2 a pavement that keeps all lost
+    under: dict = _dc.field(default_factory=dict)       #: m2 of what aircraft roll through a wall
+                                                        #: stands on, by role (:data:`_KEEPS`)
+    parted: list = _dc.field(default_factory=list)      #: ... places where one goes on behind it
     off_face: list = _dc.field(default_factory=list)    #: points over 1 cm off a wall's face
     doubles: int = 0            #: pairs of points under ``SAME_M`` apart
     ends: int = 0               #: places where the two sides were parted at a wall
@@ -1574,7 +1577,7 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
     the author's road under it would meet it (KPHX 33.434721,-112.005047, 5.4 m apart)."""
     report = CutReport()
     polys = np.array([p for p, _r in faces], object)
-    keeps = _union([p for p, r in faces if r.role in _KEEPS and p.dwithin(walls.plan, 1.0)])
+    keeps = _union([p for p, r in faces if r.role in _FIXED and p.dwithin(walls.plan, 1.0)])
     body = _left_of(walls.plan, keeps)
     if body.is_empty:
         return faces, report
@@ -1593,9 +1596,7 @@ def cut(faces: list[tuple], walls: WallBodies, surfaces: _t.Iterable[Surface], d
         if faces[i][1].role in _FIXED:
             new[i] = faces[i][0]
             continue
-        p = faces[i][0]
-        if faces[i][1].role not in _KEEPS:
-            p = p.difference(given)
+        p = faces[i][0].difference(given)
         if i in carried:
             p = shapely.union_all([p, carried[i].difference(taken)])
         new[i] = areal_part(p)
@@ -1753,9 +1754,23 @@ def _judge(report: CutReport, faces, out, here, near, walls: WallBodies, sides: 
         sum(p.area for p, _r in here) - shapely.union_all([p for p, _r in here]).area > 0.05)
     for role in _KEEPS:
         was = _union([faces[i][0] for i in near if faces[i][1].role == role])
+        if (on := was.intersection(walls.plan).area) > 0.05:
+            report.under[role] = on
+        if role not in _FIXED:
+            continue
         gone = was.difference(shapely.union_all([p for p, r in here if r.role == role])).area
         if gone > 0.05:
             report.lost[role] = gone
+    # ("a wall never stands across a place where aircraft cross")
+    quads, _on = walls.bands(0.0, SLIVER_M, back=True)
+    behind = shapely.STRtree(quads)
+    for i in near:
+        if faces[i][1].role in _KEEPS and faces[i][0].intersects(walls.plan):
+            parts = [p for p in _parts(faces[i][0].difference(walls.plan), SLIVER_M)
+                     if len(behind.query(p, predicate="intersects"))]
+            if len(parts) > 1:
+                report.parted.append((faces[i][1].ref, min(
+                    parts, key=lambda p: p.area).representative_point().coords[0]))
     # (a wedge past a wall's end is no edge of a model)
     wedge = body.difference(walls.plan.buffer(1e-3))
     pts = np.unique(np.concatenate([np.asarray(r.coords) for p in grounds for r in _rings(p)]
@@ -1792,5 +1807,6 @@ def faults(report: CutReport) -> list[str]:
                    f"the worst {touch[0]}")
     out += [f"{pavement} and {plan} meet at {at}, apart before the walls were cut"
             for pavement, plan, at in report.met]
+    out += [f"a wall stands across {ref}, on either side of {at}" for ref, at in report.parted]
     out += [f"{gone:.1f} m2 of {role} lost at a wall" for role, gone in report.lost.items()]
     return out

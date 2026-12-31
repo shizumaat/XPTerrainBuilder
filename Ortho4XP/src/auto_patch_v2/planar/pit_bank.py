@@ -112,7 +112,7 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         for g in gs:
             if g is None or g.is_empty or not mine.intersects(g):
                 out.append(g)
-            elif rest := [q for q in shapely.get_parts(_areal(g.difference(his(g))))
+            elif rest := [q for q in shapely.get_parts(_areal(g.difference(own)))
                           if not is_hairline(q, hairline_m)]:
                 out.append(shapely.union_all(rest))
         return out

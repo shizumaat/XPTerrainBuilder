@@ -742,14 +742,16 @@ def test_his_ground_moves_to_the_airside_as_solved(patch, tmp_path, off_his):
 
 @pytest.mark.parametrize("why, want", [
     ("his edge", -0.4), ("a wall between", None), ("his road", None), ("a bridge of his", None),
-    ("our pad beside his", -0.4), ("our pad alone", 2.6), ("his model on it", -0.5)])
+    ("his sloped ground", -0.4), ("our pad beside his", -0.4), ("our pad alone", 2.6),
+    ("our pad beside his road", 2.6), ("his model on it", -0.5)])
 def test_what_says_how_far_his_ground_is_off_the_airside(why, want):
-    """His edge first; ours only where he shaped none; then his models' lowest points; a
-    wall, a road of his or a bridge's end says nothing."""
+    """His edge first; then that of our pads under his models; then his models' lowest
+    points; a wall, a road of his or a bridge's end says nothing."""
     from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape, airside_fit
     ring = ((0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0))
     ours = ((0.0, 20.0), (20.0, 20.0), (20.0, 40.0), (0.0, 40.0))
-    his = Shape("pad", 1, 0, ring, (10.4,) * 4, cls="road strip" if why == "his road" else "")
+    his = Shape("pad", 1, 0, ring, (10.4,) * 4, cls=(
+        "road strip" if why.endswith("his road") else "sloped lot" if "sloped" in why else ""))
     shapes, more = [his], {}
     if why == "a wall between":
         shapes.append(Shape("wall", 1, 1, ((20.0, 0.0), (20.0, 40.0)), (10.4,) * 2, (9.0,) * 2))

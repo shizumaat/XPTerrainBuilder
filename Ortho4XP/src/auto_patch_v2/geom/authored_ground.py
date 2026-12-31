@@ -903,27 +903,28 @@ def off_his_ground(airport):
 def airside_fit(g: Ground, level: _t.Callable, *, step: float, pad_floor: float,
                 **_more: float) -> dict[int, tuple[float, float]]:
     """Per structure of a file that outlines no model ``(median, spread p10 to p90)`` of
-    the aircraft pavement as solved (``level`` of points, nan off it) minus his height:
-    along the edge of his ground on it, never a cut's, a bank's, a ramp's or a road's nor
-    where a wall stands (:meth:`Ground.on_road`; of a pad of ours where he shaped none of
-    the structure's); with none there, where the lowest point of one of his models stands
-    on it.  A structure neither is read of is not in it
-    (:func:`ground_fit` seats it), nor one with a bridge, whose end holds the pavement."""
+    the aircraft pavement as solved (``level`` of points, nan off it) minus his height,
+    by the first that meets it: the edge of his ground, never a cut's, a bank's, a ramp's
+    or a road's nor where a wall stands (:meth:`Ground.on_road`; his sloped ground is read:
+    MEASURED NZWN 171,004 m2 beside the runway, down 1.07 m by the terrain alone, 0.63 by
+    its edge); the edge of our pads under his models (there, the terminal 0.7 m below its
+    apron); the lowest point of one of his models on it.  A structure nothing is read of is
+    not in it (:func:`ground_fit` seats it), nor one with a bridge, whose end holds the
+    pavement."""
     firm = {e.structure for e in g.bridge_ends}
-    his = {s.structure for s in g.ground() if s.n not in g.added}
     walls = shapely.union_all([s.line for s in g.of("wall")]).buffer(2.0 * NEAR_M)
-    k, xy, z = [np.zeros(0, int)], [np.zeros((0, 2))], [np.zeros(0)]
+    his, ours = ([(np.zeros(0, int), np.zeros((0, 2)), np.zeros(0))] for _ in range(2))
     for s in g.ground():
-        if s.structure in firm or s.structure in his and s.n in g.added or g.on_road(s):
+        if s.structure in firm or g.on_road(s) and s.cls != "sloped lot":
             continue
         for ln in shapely.get_parts(shapely.boundary(g.own(s)).difference(walls)):
             n = max(1, int(math.ceil(ln.length / step)))
             at = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n, normalized=True))
-            k, xy, z = [*k, np.full(n, s.structure)], [*xy, at], [*z, s.at(at)]
+            (ours if s.n in g.added else his).append((np.full(n, s.structure), at, s.at(at)))
     feet = [p for p in g.placed if p.group not in firm and not p.over > pad_floor]
     out: dict[int, tuple[float, float]] = {}
     for who, at, was in (
-            (np.concatenate(k), np.concatenate(xy), np.concatenate(z)),
+            *(map(np.concatenate, zip(*of, strict=True)) for of in (his, ours)),
             (np.array([p.group for p in feet], int), np.reshape([p.foot_xy for p in feet], (-1, 2)),
              np.array([p.z + p.foot - np.nan_to_num(p.over) for p in feet]))):
         off = level(at) - was if len(at) else was

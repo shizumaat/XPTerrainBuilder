@@ -713,7 +713,8 @@ def restood(pm: PlanarMap, by: "_t.Mapping[int, float] | None") -> PlanarMap:
     if not by:
         return pm
     of = {k: d + by.get(k, 0.0) for k, d in pm.authored_shift.items()}
-    return _dc.replace(with_shift(pm, dict(by)), authored_shift=of)
+    return _dc.replace(with_shift(pm, dict(by)), authored_shift=of,
+                       authored_recorded=pm.authored_recorded or pm.authored_shift)
 
 
 def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,

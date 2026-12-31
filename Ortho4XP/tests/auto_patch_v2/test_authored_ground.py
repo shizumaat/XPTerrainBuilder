@@ -3671,6 +3671,22 @@ def test_a_native_building_meets_the_airside_as_solved():
     assert restand(pm, cs, {1: 48.8}) == (cs, {}) and restood(pm, {}) is pm
 
 
+def test_a_patch_is_stamped_with_the_shifts_the_record_holds(monkeypatch):
+    """KPHX 2026-12-31: buildings stood again after the shifts were recorded were in the
+    patch's stamp, so every next build of an unchanged airport graded it again."""
+    import inspect
+
+    from auto_patch_v2.constraints import authored_ground as ag
+    from auto_patch_v2.model.planar import PlanarMap
+    from auto_patch_v2.pipeline import emit_stage
+    monkeypatch.setattr(ag, "with_shift", lambda pm, of: pm)
+    pm = ag.restood(PlanarMap("T", {}, {}, {}, {}, authored_shift={4: 1.5, 5: 0.25}), {4: -1.2})
+    assert pm.authored_shift == {4: pytest.approx(0.3), 5: 0.25}
+    assert pm.authored_recorded == {4: 1.5, 5: 0.25}
+    assert ag.restood(pm, {5: 1.0}).authored_recorded == {4: 1.5, 5: 0.25}
+    assert "pm.authored_recorded or pm.authored_shift" in inspect.getsource(emit_stage.emit)
+
+
 def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():
     """KRDM 44.2595,-121.1466: a taxiway's strip ran 1.4 m under a building's side wall,
     its pad at its own level and a wall band between.  It comes down until 0.3 m hangs, and

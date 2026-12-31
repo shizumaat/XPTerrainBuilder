@@ -53,6 +53,7 @@ from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 from ..geom.place_matrix import place, placement_matrix, unplace
+from ..geom.underside_map import WALL_M
 from ..model.frame import XY
 from . import frame_entry as _fe
 from .authored_seat import anchor_family_key, lifted_by_own_depth
@@ -95,10 +96,11 @@ class ObjGeometry:
     #: (a geometry built by hand reads as all static).
     animated: np.ndarray = _dc.field(default_factory=lambda: np.zeros(0, dtype=bool))
     #: per solid triangle, whether it was drawn under ``ATTR_layer_group
-    #: terrain`` at a NEGATIVE offset -- before the terrain mesh, so the
-    #: mesh draws over it (a pack's depth-punch trick: a near-invisible quad
-    #: there writes depth over the ground and the mesh drops out over a pit
-    #: drawn under it).  Empty = none known.
+    #: terrain`` at a NEGATIVE offset -- before the terrain mesh -- and is of
+    #: a pack's depth-punch trick: a near-invisible quad there writes depth
+    #: over the ground and the mesh drops out over a pit drawn under it.  A
+    #: building in that layer is as solid as any (:func:`_punches`).  Empty =
+    #: none known.
     under_terrain: np.ndarray = _dc.field(default_factory=lambda: np.zeros(0, dtype=bool))
 
     def tri_animated(self, idx: np.ndarray) -> bool:
@@ -277,7 +279,36 @@ def parse_obj8(path: str, at_rest: dict[str, float] | bool = False) -> ObjGeomet
     if moved:
         verts = np.concatenate([verts] + moved)
     under_t = np.concatenate(under_parts) if under_parts else np.zeros(0, dtype=bool)
-    return ObjGeometry(path, verts, solid, hardness, drp, animated, under_t)
+    geom = ObjGeometry(path, verts, solid, hardness, drp, animated, under_t)
+    return _dc.replace(geom, under_terrain=_punches(geom)) if under_t.any() else geom
+
+
+def _punches(geom: ObjGeometry) -> np.ndarray:
+    """Which of ``geom``'s triangles drawn before the terrain mesh are of a depth punch
+    or its pit: all of them where no upright face rises a wall's height (``WALL_M``)
+    over the zero; else only the level sheets lower than that and the parts as low
+    whose plan box one of them meets.  The mesh hides nothing that stands over the
+    ground, so the layer says nothing of a building (lane cterrainlayer: 22 installed
+    packs draw large models whole in it, and none of their walls was read)."""
+    early = np.flatnonzero(geom.under_terrain)
+    tri = geom.solid[early]
+    p = geom.vertices[tri]
+    n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    upright = np.abs(n[:, 1]) < np.hypot(n[:, 0], n[:, 2])
+    if not (p[upright][:, :, 1] >= WALL_M).any():
+        return geom.under_terrain
+    low = [c for c in solid_components(_dc.replace(
+        geom, solid=tri, hardness=geom.hardness[early], animated=geom.animated[early]))
+        if c.max_y < WALL_M]
+    out = np.zeros(len(geom.solid), dtype=bool)
+    if not low:
+        return out
+    plans = shapely.box(*np.array([np.r_[q.min(0), q.max(0)] for q in (
+        geom.vertices[c.tris][:, :, [0, 2]].reshape(-1, 2) for c in low)]).T)
+    sheets = plans[[not upright[c.idx].any() for c in low]]
+    for k in np.unique(shapely.STRtree(sheets).query(plans, "intersects")[0]):
+        out[early[low[k].idx]] = True
+    return out
 
 
 def _posed(verts: np.ndarray, tri: np.ndarray, pose, moved: list, nv: int):

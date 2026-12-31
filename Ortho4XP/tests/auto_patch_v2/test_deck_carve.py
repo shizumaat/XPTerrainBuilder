@@ -378,6 +378,29 @@ def test_a_bank_never_runs_on_behind_a_wall_at_a_bridge_with_structure_below(bel
     assert 168.0 < got[at[(24.0, -8.0)]] < 173.0              # the side without a wall
 
 
+def test_behind_his_wall_the_ground_is_that_sides_own_up_to_the_wall():
+    """KDFW 32.909262,-97.040104: between the taxiways' ends and his wall under a bridge the
+    ground fell 5 m to the road's level before the wall.  It stands at the wall's top there,
+    at the survey's level behind it, and under the deck at most just under it."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    pm, air = _pm()
+    road = Shape("pad", 0, 0, ((-114.0, -8.0), (114.0, -8.0), (114.0, 8.0), (-114.0, 8.0)),
+                 (165.0,) * 4)
+    wall = Shape("wall", 0, 1, ((-60.0, 8.0), (60.0, 8.0)), (170.5, 170.5))
+    pm.authored_ground = Ground("", "", "", (road, wall), {})
+    pm.authored_shift = {0: 1.0}
+    deck = dataclasses.replace(_deck(), floor_min_m=0.0, foot_y=-6.0)
+    got = carve_levels(pm, [deck], {"o4gen_t": _Top()}, air, {v: 173.0 for v in air}, {},
+                       Law.load(), dem=types.SimpleNamespace(z=lambda _x, _y: 172.5))[0]
+    at = {vx.xy: got.get(v) for v, vx in pm.vertices.items()}
+    assert (at[(24.0, 8.0)], at[(0.0, 8.0)]) == (171.5, 171.5)      # his wall's top, moved
+    assert at[(24.0, 12.0)] == 172.5 and 171.5 < at[(0.0, 12.0)] < 173.0
+    assert at[(0.0, 0.0)] < 168.0
+
+
 @pytest.mark.parametrize("level, floor", [
     (165.0, 165.0),     # the road's ground on either side: carried through
     (166.5, 166.5),

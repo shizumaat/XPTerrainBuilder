@@ -104,7 +104,8 @@ def _at_walls(g, airport, cells, law: Law, level: float, notes: list[str]):
         SideGround("road", p, line=ln) for ln, p in roads if p.area > 0.0]
     dem = (airport if g.stated else on_survey(airport)).dem
     walls, rows = sides_on_ground(g.stood, ground, dem, level, 0.5 * float(
-        law.tables.structures.tunnel.object.wall_face_max_thickness_m))
+        law.tables.structures.tunnel.object.wall_face_max_thickness_m),
+        gap=float(law.tables.emit.identity.min_distinct_spacing_m))
     to_ll = airport.frame.transformers()[1]
     total: dict[str, float] = {}
     for case, m, xy, top, hi, lo in rows:

@@ -1201,7 +1201,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
         FIELD if why.endswith("street") or "between" in why else z,) * 2, meets="airside")
     of = {"contact": [] if "no contact" in why else [kept]}
     g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
-          landings=(), banks=(), railed=(), uncut=(), bridge_ends=(),
+          landings=(), banks=(), railed=(), uncut=(), bridge_ends=(), stood=(),
           roads={3} if "road" in why and "up" not in why and not why.endswith("alone") else (),
           retaining=(
               N(poly=shapely.box(39.75, 0.0, 40.25, 8.0)),) * ("model" in why),
@@ -1226,6 +1226,54 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     assert bool(notes) == bool(walled)
     if why == "a road over the edge":           # (its whole width)
         assert void.distance(shapely.LineString(way.points)) == pytest.approx(4.0)
+
+
+@pytest.mark.parametrize("stands", [True, False])
+def test_a_street_s_wall_goes_on_through_a_gap_his_wall_model_stands_along(stands):
+    """KPHX 33.434682,-112.002761: the survey lies under the apron there, level with the
+    street, and 7.5 m of the street stood up at the apron between two walls."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import _storey_edges
+    street = _box_shape(3, 0.0, 0.0, 40.0, 40.0, kind="floor", cls="road strip")
+    face = shapely.LineString([(40.0, 0.0), (40.0, 40.0)])
+    meets = Shape("contact", 1, 4, tuple(face.coords), (10.0,) * 2, meets="road")
+    held = [N(poly=shapely.box(39.7, a, 40.3, b)) for a, b in ((-1.0, 12.0), (28.0, 41.0))]
+    g = Ground("", "", "", (street, meets), {}, outlines=(), retaining=tuple(held), stood=(
+        N(pieces=(shapely.box(39.7, -1.0, 40.3, 41.0),)),) * stands)
+    # (the apron, 1 m up at its ends in the survey and level with the street between)
+    ap = N(osm_ways=(), dem=N(z_many=lambda x, y: 10.0 + np.where(
+        (np.asarray(x) > 39.0) & (abs(np.asarray(y) - 20.0) > 14.0), 1.0, 0.0)))
+    strip, = _storey_edges(ap, g, [(street, 0, street.polygon)], (
+        shapely.box(40.0, 0.0, 90.0, 40.0), shapely.Polygon()), Law.for_airport(ICAO), 1.0, [],
+        lambda *p: p)
+    gap = shapely.LineString([(40.0, 13.5), (40.0, 26.5)])
+    assert (shapely.union_all(strip).buffer(0.1).covers(gap)) is stands
+
+
+@pytest.mark.parametrize("wide, at_pad", [(2.0, True), (12.0, False)])
+def test_a_narrow_strip_behind_a_wall_is_on_the_level_it_borders(wide, at_pad):
+    """KPHX 33.435977,-112.007004: 2 m of pavement between a terminal's road and the ramp
+    4 m over it read the survey's slope across the wall, and lay in a trench behind it."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.object_floor_cells import _storey_edges
+    road = _box_shape(3, 0.0, 0.0, 40.0, 60.0)
+    ramp = _box_shape(8, 40.0 + wide, 0.0, 60.0, 60.0, (14.5,) * 4, kind="floor", cls="road strip")
+    g = Ground("", "", "", (road, ramp), {}, outlines=(), added=frozenset({3}),
+               roads=frozenset({3}))
+    ap = N(osm_ways=(), dem=N(z_many=lambda x, y: np.interp(x, [38.0, 52.0], [10.0, 14.5])))
+    lot = shapely.box(40.0, 0.0, 40.0 + wide, 60.0)
+    pad, floor = _storey_edges(ap, g, [(s, 0, s.polygon) for s in (road, ramp)], (lot, lot),
+                               Law.for_airport(ICAO), 1.0, [], lambda *p: p)
+    edge = shapely.LineString([(40.0, 5.0), (40.0, 55.0)])
+    assert bool(pad) is at_pad and (not at_pad or shapely.union_all(pad).buffer(0.1).covers(edge))
+    behind = shapely.LineString([(40.0 + wide, 5.0), (40.0 + wide, 55.0)])
+    assert not at_pad or not shapely.union_all(floor).intersects(behind)
 
 
 @pytest.mark.parametrize("why, case, hi, lo", [
@@ -1273,7 +1321,7 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
     wall = WallComponent((shapely.box(39.75, 0.0, 40.25, 60.0),), 6.0, "w", 0, top_y=6.0,
                          seat_z=10.0)
     from types import SimpleNamespace as N
-    walls, rows = sides_on_ground((wall,), ground, N(z_many=z_many), 0.5, 1.0)
+    walls, rows = sides_on_ground((wall,), ground, N(z_many=z_many), 0.5, 1.0, gap=0.5)
     (got, m, _xy, top, high, low), = rows
     assert (got, top) == (case, 16.0) and m == pytest.approx(60.0)
     assert high == pytest.approx(hi)
@@ -1284,6 +1332,8 @@ def test_the_two_sides_of_a_wall_by_the_ground_that_lies_there(why, case, hi, lo
         assert w.upper.centroid.x > 40.0 > w.lower.centroid.x
         # (0.5 m thick: the rest of the metre the step takes lies behind it)
         assert w.poly.bounds[::2] == pytest.approx((39.75, 40.75))
+        # (and the ground is drawn to its own back)
+        assert w.back_face.bounds[::2] == pytest.approx((40.25, 40.25))
 
 
 @pytest.mark.parametrize("why, east", [("by its edge", 28.5), ("a level ground", 40.0),
@@ -1511,7 +1561,7 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
                 meets="airside")
     of = {"contact": [met]}
     g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
-          between=(), shut=None, on_road=lambda *_s: False, retaining=(),
+          between=(), shut=None, on_road=lambda *_s: False, retaining=(), stood=(),
           of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(),
           moving=lambda: (1,))
     dem = Dem()
@@ -1539,7 +1589,7 @@ def test_walls_that_end_by_one_another_make_one_line():
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
     g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(), between=(),
-          on_road=lambda *_s: False, shut=None,
+          on_road=lambda *_s: False, shut=None, stood=(),
           retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
           of=lambda *k: of.get(k[0], []), shapes=(s, *of["contact"]), placed=(),

@@ -19,6 +19,7 @@ from auto_patch_v2.airport.underside_grid import (
     ways_off,
     with_pads,
 )
+from auto_patch_v2.classify.pad_cut_corridor import trim_cut_corridors
 from auto_patch_v2.geom.authored_ground import Bend, Ground, Placed, Shape
 
 
@@ -104,17 +105,25 @@ def test_a_sunken_road_is_kept_clear_and_a_cellar_under_a_floor_is_not_dug(tmp_p
 def test_no_pad_of_ours_covers_a_road_its_models_draw_a_storey_down(tmp_path, step, kept):
     """KMSP 44.876176,-93.241285: the walls of a road into a tunnel stand at the level all
     round it, and the pad on their plan filled it 7 m up; KSLC 40.792044,-111.993602 the
-    same.  A dip of less than a storey stays the pad's."""
+    same. Nor does a building's footprint over the same models. A dip of less than a storey
+    stays the pad's."""
     road = [(10, 4 * k, 20, 4 * k + 4, -step * (k + 1)) for k in range(10)]
     g, got = areas(tmp_path, [("apron", 0, 0, None)], apron=[
         (0, 0, 10, 44, 0.0), (20, 0, 30, 44, 0.0), (10, 40, 20, 44, 0.0),
         (10, -4, 20, 0, 0.0), *road])
-    pads = shapely.union_all([s.polygon for s in with_pads(
+    flat = with_pads(
         g, got, SimpleNamespace(z_many=lambda x, y: 100.0 - step * 9.0 * (
-            (np.asarray(x) > 10) & (np.asarray(x) < 20))), 3.0).shapes if s.kind == "pad"])
+            (np.asarray(x) > 10) & (np.asarray(x) < 20))), 3.0)
+    pads = shapely.union_all([s.polygon for s in flat.shapes if s.kind == "pad"])
     way = shapely.box(11, -39, 19, -1)
     assert pads.intersection(way).area == pytest.approx(way.area if kept else 0.0, abs=1.0)
     assert pads.area > (1200.0 if kept else 880.0)
+    law = SimpleNamespace(tables=SimpleNamespace(structures=SimpleNamespace(
+        tunnel=SimpleNamespace(admitted_values=(), lane_width_m=3.5, default_lanes=2),
+        building_pad=SimpleNamespace(low_level_min_step_m=3.0))))
+    built = shapely.union_all(trim_cut_corridors(
+        [shapely.box(0, -44, 30, 4)], SimpleNamespace(authored_ground=flat), law))
+    assert built.intersection(way).area == pytest.approx(way.area if kept else 0.0, abs=1.0)
 
 
 @pytest.mark.parametrize("what, over, survey, kept", [

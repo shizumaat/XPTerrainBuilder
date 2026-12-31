@@ -4898,6 +4898,13 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
     if "auto_patch_v2.model.structures" in _mods_of:
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.wall_lines")}))
 
+# lramps (2026-12-31): a footprint leaves out the ways the models under it draw
+# (``classify/pad_cut_corridor`` names ``airport/underside_grid.drawn_ways``)
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.classify.pad_cut_corridor" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
+            "airport.dsf_rows airport.underside_grid")}))
+
 # lplants (2026-12-29): a model says something of the ground through one door, which asks
 # whether it is a plant (``airport/underside_grid.ground_model``)
 CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods("airport.underside_grid")}))

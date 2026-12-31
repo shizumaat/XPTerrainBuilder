@@ -787,7 +787,28 @@ def _runs(plans: _t.Sequence, high: np.ndarray) -> np.ndarray:
 def _low_ways(a: Area, real: np.ndarray, storey: float):
     """The plan of what the models of ``a`` draw a ``storey`` or more under their level where
     the ground is (``real``, :func:`_really_ground`), with the ramp down to it."""
-    low = [(h, q) for (h, q), there in zip(a.over, real, strict=True) if there and h < -ON_LEVEL_M]
+    return _deep([p for p, there in zip(a.over, real, strict=True) if there], storey)
+
+
+def drawn_ways(ground: Ground, parts: _t.Sequence, storey: float):
+    """What :func:`with_pads` left out of its pads, for the footprints ``parts`` that others
+    make over the same models (:attr:`Ground.assumed`: each area's level and what it draws):
+    the ways of :data:`LEAST_M2` or more through them (MEASURED KMSP 44.876176,-93.241285 and
+    44.881564,-93.213009: a building's footprint filled both ramps again)."""
+    by, level = {s.n: s for s in ground.shapes}, {}
+    for *_m, z, limits in ground.assumed:
+        level[limits] = min(z, level.get(limits, z))
+    ways = [_deep([(s.z[0] - z, s.polygon) for s in map(by.get, limits) if s and s.z], storey)
+            for limits, z in level.items()]
+    ways = shapely.union_all([w for w in ways if w.area])
+    return shapely.union_all([q for p in parts if ways.area and p.intersects(ways)
+                              for q in polygon_parts_with_area(p.intersection(ways), LEAST_M2)])
+
+
+def _deep(low: _t.Iterable[tuple[float, _t.Any]], storey: float):
+    """The plan of those of ``low`` (height, plan) that are a ``storey`` or more down, with
+    the ramp to them (:func:`_runs`)."""
+    low = [(h, q) for h, q in low if h < -ON_LEVEL_M]
     if not low or min(h for h, _q in low) > -storey:
         return shapely.Polygon()
     high, plans = np.array([h for h, _q in low]), [q for _h, q in low]

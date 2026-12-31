@@ -814,7 +814,7 @@ class Ground:
 _END_STEP_M = 2.0
 
 
-def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
+def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, storey: float
                ) -> dict[int, tuple[float, float]]:
     """Per structure ``(median, spread p10 to p90)`` of DEM minus authored
     height where its ground meets the surroundings at its own level: the
@@ -830,6 +830,10 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     or a cut under his track (:attr:`Ground.railed`), which this fit found: a pad of ours is
     read as it was before one took part of it (MEASURED KPHX: a cut at 33.431704,-112.036386
     lifted a station, its yard and 1 km of track 0.47 m).
+    A complex of a parted model (:attr:`Bend.parts`) of several floors, a ``storey`` apart,
+    that no airside meets moves as the model's largest: which floor its ground is at, its
+    author's height says alone (MEASURED GEML 35.283867,-2.960566: a building on a hillside
+    went 6 m into the ground, its upper floor laid on it).
     The spread is infinite where nothing could be read.  The figures are the law's
     (``law.tables.ground_fit_figures``)."""
     by: dict[int, list] = {}
@@ -876,6 +880,11 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
             lines = [(s, s.polygon.boundary if pick == "floor" else s.line)
                      for s in shapes if s.kind == pick]
         out[k] = read(lines)
+    met = {s.structure for s in g.of("contact") if s.meets == "airside"}
+    for b in (b for b in g.tracks if b.parts is not None):
+        for k in {*np.unique(b.parts).tolist()} & by.keys() - met:
+            if np.ptp([min(s.z) for s in by[k] if s.kind == "pad"] or [0.0]) >= storey:
+                out[k] = out[b.structure]
     feet: dict[int, list] = {}
     for p in g.placed:
         if p.group not in out and not p.over > pad_floor:

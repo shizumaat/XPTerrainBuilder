@@ -1688,7 +1688,7 @@ def bent_splits(dsf: _t.Mapping[str, _t.Any], seats: _t.Sequence[MslSeat], pack_
             geom = obj8_memo.parse(path) if path and os.path.isfile(path) else None
             comps = tuple(range(len(obj8_memo.components(geom)))) if geom is not None else ()
             got = split_obj8(path, [BodyCut(0, comps, warp=warp)], m.resource,
-                             allow_single=True) if comps else None
+                             allow_single=True) if geom is not None else None
             if got is None or len(got.files) != 1 or not got.counts.get("warped"):
                 stiff.append(m.resource)
                 break

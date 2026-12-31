@@ -3562,7 +3562,8 @@ def test_the_houses_of_a_town_drawn_as_one_model_stand_each_on_its_own_ground(tm
     assert p.group == min(s.structure for s in pads) == 1
     assert any("town.obj is 6 complexes" in s for s in said)
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(x, y))
-    of = {k: m for k, (m, _s) in ground_fit(g, dem, step=1.0, pad_floor=1.0, cap=0.015).items()}
+    of = {k: m for k, (m, _s) in ground_fit(g, dem, step=1.0, pad_floor=1.0, cap=0.015,
+                                                 storey=3.0).items()}
     assert of == {s.structure: pytest.approx(-8.0) for s in pads} and g.zeros() == dict.fromkeys(
         of, 108.0)
     # a house moved on its own takes its walls along, the others stay
@@ -3570,9 +3571,16 @@ def test_the_houses_of_a_town_drawn_as_one_model_stand_each_on_its_own_ground(tm
     rec, = _tracks(g, of, lambda x, y: (y, x))
     entry = AG.seat_rows(g, of, {}, [rec])["dsfs"][NATIVE]
     text = "OBJECT_DEF town.obj\nOBJECT_DEF lib/tree\nOBJECT 0 0.0 0.0 0.0\nOBJECT 1 0.0 0.0 0.0"
-    seats, (split,), files, stiff = AG.bent_splits(
-        entry, AG.row_seats(entry, NATIVE, text), str(tmp_path))
+    rows = AG.row_seats(entry, NATIVE, text)
+    seats, (split,), files, stiff = AG.bent_splits(entry, rows, str(tmp_path))
     assert not stiff and seats == () and split.bodies[0].msl_z == 100.0
+    # (LOWS: the lamps of 88 files at one place are a file of their own, without a triangle)
+    (tmp_path / "lamps.obj").write_text("I\n800\nOBJ\n\nPOINT_COUNTS 0 0 0 0\n" + "".join(
+        f"LIGHT_NAMED lamp {x + 5.0} 9.0 -5.0\n" for x in at), encoding="utf-8", newline="\n")
+    lamps = tuple(dataclasses.replace(m, resource="lamps.obj") for m in rows)
+    _s, _split, (lit,), stiff = AG.bent_splits(entry, lamps, str(tmp_path))
+    assert not stiff and [float(ln.split()[3]) for ln in lit.text.splitlines() if ln.startswith(
+        "LIGHT_NAMED")] == [12.0 if x == at[3] else 9.0 for x in at]
     (tmp_path / "cut.obj").write_text(files[0].text, encoding="utf-8", newline="\n")
     v = parse_obj8(str(tmp_path / "cut.obj")).vertices
     for x in at:
@@ -3600,12 +3608,20 @@ def test_a_terminal_whose_parts_only_stand_near_each_other_is_one_complex(tmp_pa
     whole, *_said = _native(tmp_path / "c", rise=rise, terminal=(moves, (0.0, 0.0)))
     assert whole.tracks == () and len({s.structure for s in whole.shapes}) == 1
     # GEML 35.283867,-2.960566: which floor of a house on a hillside its ground is at, its
-    # author's height says alone
+    # author's height says alone: it moves as the halls do, but where an apron meets it
+    from auto_patch_v2.geom.authored_ground import Shape, ground_fit
+    dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(x, y))
     g, *_said = _native(tmp_path / "d", rise=rise, terminal=(
         [*halls(0, 40), (175, 0, 195, 20, 0.0, "walls"), (175, 0, 195, 20, 0.0),
          (195, 0, 215, 20, 0.0, -4.0), (195, 0, 215, 20, -4.0)], (0.0, 0.0)))
-    assert g.tracks == () and len({s.structure for s in g.shapes}) == 1
-    assert {float(min(s.z)) for s in g.shapes} >= {108.0, 103.5}
+    hall, *_steps = sorted(g.shapes, key=lambda s: s.polygon.bounds)
+    slope, = {s.structure for s in _steps}
+    assert hall.structure != slope and {float(min(s.z)) for s in _steps} == {108.0, 103.5}
+    for more, off in ((), 0.0), ((Shape("contact", slope, 99, ((215.0, 0.0), (215.0, -20.0)), (
+            103.5, 103.5), meets="airside"),), -3.5):
+        fit = ground_fit(dataclasses.replace(g, shapes=(*g.shapes, *more)), dem, step=1.0,
+                         pad_floor=1.0, cap=0.015, storey=3.0)
+        assert (fit[hall.structure][0], fit[slope][0]) == (0.0, off)
 
 
 def test_a_road_beside_the_houses_of_a_town_drawn_as_one_model_has_no_step(patch, tmp_path):

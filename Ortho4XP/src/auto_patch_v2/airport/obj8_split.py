@@ -531,7 +531,11 @@ def _read_source(path: str) -> _Source | None:
         elif s:
             commands.append(s)
     if not vt:
-        return None
+        # (a file of lights alone has no table: what follows its counts is drawn)
+        commands = [s for h in header[pc_at + 1:] if (s := h.strip())] if pc_at >= 0 else []
+        if not any(c.split(None, 1)[0] in _POSITIONAL for c in commands):
+            return None
+        header = header[:pc_at + 1]
     return _Source(header, vt, vline, vlight,
                    np.asarray(idx, dtype=np.int64), commands, pc_at)
 
@@ -730,7 +734,8 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
         solids[b.body_id] = pts
         centroid[b.body_id] = (np.concatenate(pts).mean(axis=0) if pts
                                else np.zeros(3))
-    if not body_of_vertex:
+    # (a file of lights alone has no triangle to own: whole, it bends as any)
+    if not body_of_vertex and not (len(bodies) == 1 and bodies[0].warp):
         return SplitResult(pristine_path, (), "no_bodies", counts)
     ids = [b.body_id for b in bodies]
     bands = _band.Bands(bodies, src.vt)
@@ -1157,7 +1162,7 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
         counts["drape_bodies"] = counts.get("drape_bodies", 0) + 1
 
     live = [b for b in bodies if tri_count[b.body_id] or idx_out[b.body_id]
-            or vlight_out[b.body_id]]
+            or vlight_out[b.body_id] or not body_of_vertex]
     if len(live) < 2 and not (allow_single and live):
         return SplitResult(pristine_path, (), "one_body", counts)
 
@@ -1174,6 +1179,8 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
     head = strip_seat_owned(_head_src)
     counts["seat_owned_dropped"] += len(_head_src) - len(head)
     files: list[SplitFile] = []
+    if not body_of_vertex:
+        k = live[0].body_id
     for b in live:
         bid = b.body_id
         body_text: list[str] = list(head)

@@ -193,7 +193,6 @@ def _build_handlers(session: EngineSession) -> Dict[str, Callable]:
     from .inset_providers import inset_providers
     from .flight_commands import flight_handlers, flight_plan_handlers
     from .imagery_commands import (
-        imagery_freshness_discard,
         ondemand_handlers,
         start_imagery_follow,
         start_imagery_freshness,
@@ -413,10 +412,9 @@ def _build_handlers(session: EngineSession) -> Dict[str, Callable]:
         # Tile info's imagery check (protocol 1.27, #1666): replies
         # {"status": "started"} and completes through ImageryFreshnessReady
         # carrying this command's id — the provider requests stay off THIS
-        # thread.  The discard ("Update Imagery") is synchronous file work.
+        # thread.
         "imagery_freshness": lambda **kw: start_imagery_freshness(
             session._emit, **kw),
-        "imagery_freshness_discard": imagery_freshness_discard,
         # Imagery on demand (#1992 P3b, capability imagery_follow): the
         # follow job fetches finer tiers ahead of X-Plane's camera.  Start
         # replies {"status": "started"}; ImageryFollowStatus events follow

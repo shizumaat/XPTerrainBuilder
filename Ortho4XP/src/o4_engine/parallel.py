@@ -1366,7 +1366,7 @@ class ParallelBuildRun:
 
     def enqueue(self, tiles, provider, zoomlevel, custom_build_dir,
                 step_flags, boundary_policy=None, missing_art=None,
-                overrides=None, priority=None):
+                overrides=None, priority=None, fresh_imagery=()):
         """Append a batch of tiles to the LIVE run.
 
         The batch keeps its own build arguments and step selection —
@@ -1387,6 +1387,9 @@ class ParallelBuildRun:
                 overrides=overrides, priority=priority)
             if not admitted:
                 return 0
+            for tile in admitted:
+                if tile in fresh_imagery:
+                    self._session.want_fresh_imagery(tile)
             self._dispatch_locked()
             alive = [child for child in self._children
                      if not child.retired]
@@ -1471,6 +1474,40 @@ class ParallelBuildRun:
             self._reselect[tile] = icaos
         elif self._last_ok.get(tile):
             self._readmit_locked(tile)
+
+    def want_fresh_imagery(self, tile):
+        """"Update Imagery" on a tile of this run (#2511;
+        ``EngineSession._fresh_imagery_in_run``)."""
+        with self._lock:
+            if (self._finished or self._cancel_all
+                    or "imagery" not in self._programs.get(tile, ())):
+                return False
+            child = next((c for c in self._children if c.tile == tile), None)
+            if tile not in self._queue and (
+                    child is None or child.retired or child.cancelling
+                    or child.step_failed):
+                return False
+            self._session.want_fresh_imagery(tile)
+            if child is not None and child.running_step is None:
+                self._rewind_to_imagery_locked(tile)
+                self._dispatch_locked()
+            return True
+
+    def _fresh_imagery_wanted(self, tile):
+        """The tile's next imagery step downloads anew (a bare test
+        session has no such requests)."""
+        return tile in getattr(self._session, "fresh_imagery", ())
+
+    def _rewind_to_imagery_locked(self, tile):
+        """Point a carried tile asked for new imagery back at its imagery
+        step when it is past it; the steps before it stand."""
+        if not self._fresh_imagery_wanted(tile):
+            return
+        imagery = self._programs[tile].index("imagery")
+        if self._next_step_index.get(tile, 0) > imagery:
+            self._next_step_index[tile] = imagery
+            self._percent_high_water.pop(tile, None)
+            self._forget_cache_state_locked(tile)
 
     def _rewind_to_vector_locked(self, tile):
         """Point a carried tile back at its vector step: every step from
@@ -2009,6 +2046,8 @@ class ParallelBuildRun:
             return step_class
         if not cache_aware_admission_enabled():
             return step_class
+        if step_key == "imagery" and self._fresh_imagery_wanted(tile):
+            return step_class           # its cached imagery is thrown away
         if self._fetch_is_cached_locked(tile, step_key):
             return CACHED_STEP_CLASS
         return step_class
@@ -2057,7 +2096,12 @@ class ParallelBuildRun:
         beside = self._objects_beside_locked(child.tile, step_key)
         if beside:
             arguments = dict(arguments, objects_beside=True)
+        fresh = step_key == "imagery" and self._fresh_imagery_wanted(child.tile)
+        if fresh:
+            arguments = dict(arguments, fresh_imagery=[list(child.tile)])
         if child.start_step(step_key, arguments):
+            if fresh:
+                self._session.take_fresh_imagery(child.tile)
             child.objects_beside = beside
             if prefetch:
                 self._class_active["imagery"] += 1
@@ -2780,6 +2824,8 @@ class ParallelBuildRun:
                              >= len(self._programs.get(child.tile, ())))
                 if rerun and not finishing:
                     self._rewind_to_vector_locked(child.tile)
+                elif not finishing:
+                    self._rewind_to_imagery_locked(child.tile)
                 if finishing:
                     # Tile complete (its final BuildDone was forwarded).
                     # The per-tile total the children cannot print (each
@@ -2813,7 +2859,10 @@ class ParallelBuildRun:
                             line = _gateway_line(finished, stale)
                             print(line)
                             self.tile_log_line(finished, line)
-                    if (rerun or stale) and self._last_ok.get(finished):
+                    # new imagery asked for after its last imagery step
+                    # began (#2511): the steps before it are reused
+                    fresh = self._fresh_imagery_wanted(finished)
+                    if (rerun or stale or fresh) and self._last_ok.get(finished):
                         self._readmit_locked(finished)
             if child.tile is None:
                 self._close_imagery_job_locked(child)

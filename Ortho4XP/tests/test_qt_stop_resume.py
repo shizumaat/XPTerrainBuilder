@@ -544,6 +544,38 @@ def test_rebuild_tile_queues_into_the_running_build_once(make_window,
     assert len(make_window.enqueued) == 1
 
 
+@pytest.mark.parametrize("row", [None, "queued", "stopping"])
+def test_update_imagery_during_a_build(make_window, monkeypatch, row):
+    """#2511: "Update Imagery" is taken while a build runs: a tile outside
+    it joins, one in it keeps its row, one still stopping waits for its
+    stop; the request is never part of what a resume repeats."""
+    window = make_window()
+    monkeypatch.setattr(window, "xplane_block_reason", lambda: None)
+    monkeypatch.setattr(GUI.ASK, "confirm", lambda *a, **k: True)
+    window.chk_skip_built.setChecked(False)
+    window._start_run([OTHER] + ([TILE] if row else []), dict(SETTINGS))
+    window._built[TILE] = TINFO.TileInfo(
+        lat=TILE[0], lon=TILE[1], build_dir="", dir_name="",
+        dsf_present=True, provider="GO2", zl=17)
+    if row == "stopping":
+        window._cancel_tile_clicked(TILE)
+    rows = dict(window._progress_states)
+    make_window.enqueued.clear()
+
+    window._update_tile_imagery(TILE)
+
+    if row == "stopping":
+        assert make_window.enqueued == []
+        window._on_tile_state(EV.TileState(
+            lat=TILE[0], lon=TILE[1], state="queued", label="stopped"))
+    [(tiles, kwargs)] = make_window.enqueued
+    assert tiles == [TILE] and kwargs["fresh_imagery"] == [TILE]
+    assert kwargs["do_imagery"] is True
+    if row == "queued":
+        assert window._progress_states == rows
+    assert "fresh_imagery" not in window._run_settings[TILE]
+
+
 def test_stopped_rows_and_their_buttons_survive_the_run_end(window,
                                                             monkeypatch):
     """The 5 s linger ends the run's display, never its rows (#1341):

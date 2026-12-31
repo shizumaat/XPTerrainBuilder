@@ -151,8 +151,7 @@ from typing import Any, Optional
 # 1.27 (2026-11-02, additive, #1666): ``imagery_freshness`` — does the
 # provider still serve the imagery a built tile was made from (the tile
 # info's "Imagery check" row), completed through ImageryFreshnessReady;
-# and ``imagery_freshness_discard``, the "Update Imagery" action's removal
-# of the tile's cached orthophotos before the rebuild.
+# "Update Imagery" is ``enqueue_build``'s ``fresh_imagery`` (#2511).
 # 1.28 (2026-11-02, additive, #1729): ``tile_mesh_order`` — the packs
 # above a tile in X-Plane's scenery order that ship a base mesh for it
 # (``hidden_by``) and the local meshes below it the tile hides
@@ -262,6 +261,7 @@ CAPABILITIES: tuple = (
     "inset_providers",              # 2026-12-07, #2395 Settings inset providers picker
     "detail_airports",              # 2026-12-08, #2397 Detail "Only these" + detail_airports
     "airport_choice",               # 2026-12-22, build_airports choices + rows' graded/default
+    "fresh_imagery",                # 2026-12-31, #2511 enqueue_build fresh_imagery (Update Imagery)
 )
 
 

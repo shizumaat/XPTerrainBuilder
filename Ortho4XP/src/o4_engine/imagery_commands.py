@@ -7,10 +7,8 @@ threads (``O4_Imagery_Sources.check_status``).
 
 ``imagery_freshness`` replies ``{"status": "started"}``; a worker thread
 completes it with ``ImageryFreshnessReady`` carrying the command's id and
-``O4_Imagery_Freshness.tile_freshness``'s answer.  ``imagery_freshness_
-discard`` ("Update Imagery") removes the tile's cached orthophotos and
-base textures so the rebuild the app starts next downloads them again;
-synchronous file work.
+``O4_Imagery_Freshness.tile_freshness``'s answer.  "Update Imagery" is
+``enqueue_build``'s ``fresh_imagery`` (#2511), not a command here.
 
 ``imagery_follow_start`` (#1992 P3b) starts the follow job
 (``o4_engine.imagery_follow``) and replies ``{"status": "started"}`` (or
@@ -245,15 +243,6 @@ def _imagery_freshness(lat: int, lon: int, working_dir: str,
                               force=force, **options)
 
 
-def discard_for_info(info) -> Dict[str, Any]:
-    """"Update Imagery" for one scanned tile: what was removed."""
-    import O4_Imagery_Freshness as FRESH
-    tile = _tile_imagery(info)
-    if tile is None:
-        raise ValueError("imagery_freshness_discard: this tile is not built.")
-    return FRESH.discard_tile_imagery(info.lat, info.lon, *tile)
-
-
 def start_imagery_freshness(emit: Callable[[Any], None], lat: int, lon: int,
                             working_dir: str, force: bool = False,
                             request: Any = None) -> Dict[str, Any]:
@@ -268,12 +257,6 @@ def start_imagery_freshness(emit: Callable[[Any], None], lat: int, lon: int,
 
     threading.Thread(target=work, daemon=True, name="o4-imagery-freshness").start()
     return {"status": "started"}
-
-
-def imagery_freshness_discard(lat: int, lon: int, working_dir: str) -> Dict[str, Any]:
-    """"Update Imagery": what was removed (``jpegs``, ``textures``)."""
-    import O4_Tile_Info as TINFO
-    return discard_for_info(TINFO.tile_info(int(lat), int(lon), working_dir))
 
 
 #: The on-demand commands that land textures: refused while a build runs

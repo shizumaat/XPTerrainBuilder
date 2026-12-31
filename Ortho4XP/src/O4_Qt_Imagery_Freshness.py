@@ -4,8 +4,8 @@
 Whether the provider still serves the imagery the active tile was built
 from (:mod:`O4_Imagery_Freshness`, #1666): "Up to date", "Newer imagery
 available", "Unknown" or "Not checked yet", the reason in the tooltip.
-With newer imagery an "Update Imagery" button asks the window to discard
-the tile's downloaded imagery and rebuild it.  The check may send a few
+With newer imagery an "Update Imagery" button asks the window to rebuild
+the tile with its imagery downloaded again.  The check may send a few
 requests to the provider, so it runs on a latest-wins background probe
 (:class:`O4_Qt_Latest_Probe.LatestProbe`); an answer for a tile no longer
 active is dropped.
@@ -19,11 +19,15 @@ from o4_engine import imagery_commands as CMDS
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
-__all__ = ["ImageryFreshnessRow", "UPDATE_TITLE", "UPDATE_HELP"]
+__all__ = ["ImageryFreshnessRow", "UPDATE_TITLE", "UPDATE_HELP",
+           "UPDATE_LATER"]
 
 UPDATE_TITLE = "Update Imagery"
 UPDATE_HELP = ("Download this tile's imagery again from its source and "
                "rebuild the tile with it.")
+#: The run holds the tile but cannot take the request now (it is being
+#: stopped, or builds without imagery).
+UPDATE_LATER = "This tile's imagery can't be updated now. Try again when its build is done."
 
 def _check(tile, info, should_stop):
     return tile, CMDS.freshness_for_info(info, should_stop=should_stop)

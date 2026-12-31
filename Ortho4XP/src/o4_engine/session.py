@@ -988,6 +988,10 @@ class EngineSession:
         self._tile_overrides: dict = {}
         # tile -> its batch's queue rank (World spec §8.4, build_order).
         self._tile_priority: dict = {}
+        # "Update Imagery" (#2511): the tiles whose next imagery step
+        # downloads anew, and the attempt that last did so.
+        self.fresh_imagery: set = set()
+        self._fresh_imagery_attempts: dict = {}
         # tile -> its build folder (:meth:`tile_build_dir`).
         self._tile_build_dirs: dict = {}
         # Serializes enqueue_build decisions (one view command at a time).
@@ -1050,10 +1054,15 @@ class EngineSession:
                         event.error or "see above")]
                 self.tile_logs.finish((event.lat, event.lon), outcome,
                                       len(event.warnings), closing)
+                if not event.ok:
+                    self.fresh_imagery.discard((event.lat, event.lon))
             elif (isinstance(event, TileState) and event.state == "queued"
                     and event.label == "stopped"):
                 self.tile_logs.finish((event.lat, event.lon), "stopped",
                                       closing=["=== Build stopped. ==="])
+                # an unused request goes with the attempt it was made for
+                if event.attempt >= self.tile_attempt((event.lat, event.lon)):
+                    self.fresh_imagery.discard((event.lat, event.lon))
         except Exception:
             pass
 
@@ -1070,6 +1079,61 @@ class EngineSession:
         """The current attempt number of ``tile``; 0 before its first."""
         with self._lock:
             return self._tile_attempts.get((int(tile[0]), int(tile[1])), 0)
+
+    # ------------------------------------------------------------------
+    # "Update Imagery" (#2511): one request per tile, used when its
+    # imagery step starts
+    # ------------------------------------------------------------------
+    def want_fresh_imagery(self, tile):
+        """The tile's next imagery step downloads its imagery anew.
+        Nothing to do when this attempt already did (a second click)."""
+        if self._fresh_imagery_attempts.get(tile) != self.tile_attempt(tile):
+            self.fresh_imagery.add(tile)
+
+    def take_fresh_imagery(self, tile):
+        """The tile's imagery step starts: use up its request; whether
+        there was one."""
+        if tile not in self.fresh_imagery:
+            return False
+        self.fresh_imagery.discard(tile)
+        self._fresh_imagery_attempts[tile] = self.tile_attempt(tile)
+        return True
+
+    def _fresh_imagery_in_run(self, tile):
+        """Give a tile the live run holds a request: a run past its
+        imagery step runs that step again.  False when the run does not
+        hold it, is stopping it, or builds it without imagery."""
+        parallel_run = self._parallel
+        if parallel_run is not None:
+            return parallel_run.want_fresh_imagery(tile)
+        with self._work_queue_lock:
+            if not self._building or UI.red_flag:
+                return False
+            item = next((i for i in self._work_queue if i[0] == tile), None)
+            if item is None and tile == self._active_tile:
+                item = self._run_items.get(tile)
+            if item is None or not any(s[0] == "imagery" for s in item[4]):
+                return False
+            self.want_fresh_imagery(tile)
+            return True
+
+    def _discard_old_imagery(self, tile):
+        """The imagery step starts: remove the tile's old imagery when
+        "Update Imagery" asked for it."""
+        if UI.red_flag or not self.take_fresh_imagery(
+                (int(tile.lat), int(tile.lon))):
+            return
+        import O4_Imagery_Freshness as FRESH
+        removed = FRESH.discard_tile_imagery(
+            tile.lat, tile.lon, tile.build_dir, tile.default_website,
+            tile.default_zl)
+        UI.vprint(0, "   Update Imagery: removed %d photos and %d textures; "
+                     "downloading them again."
+                  % (removed["jpegs"], removed["textures"]))
+        if removed.get("kept"):
+            UI.vprint(0, "   Update Imagery: kept %d photos on the tile's "
+                         "edge, in use by a neighbour being built."
+                      % removed["kept"])
 
     # ------------------------------------------------------------------
     # Command: scan (streamed; moved from the Qt view 2026-07-15)
@@ -1209,7 +1273,7 @@ class EngineSession:
               slots=None, steps=None, boundary_policy=None,
               boundary_batch=None, missing_art=None, prefetch=None,
               overrides=None, deadline=None, klass=None, token_lent=None,
-              run_meshes=None, objects_beside=None):
+              run_meshes=None, objects_beside=None, fresh_imagery=None):
         """Build the given (lat, lon) tiles.  Returns immediately; progress
         arrives as events.  Only one run at a time.
 
@@ -1253,6 +1317,10 @@ class EngineSession:
         step's object stage may run beside them
         (``O4_Object_Stage_Beside``).  An in-process run decides from its
         own plan.
+
+        ``fresh_imagery`` (#2511, capability of the same name): those of
+        ``tiles`` whose old imagery is removed when their imagery step
+        starts, so it downloads anew ("Update Imagery").
         """
         if self._building:
             return False
@@ -1287,6 +1355,8 @@ class EngineSession:
         if run_meshes is not None and len(tiles or ()) == 1:
             _note_run_meshes(tiles[0], run_meshes)
         self._next_token_lent = token_lent is not False
+        self.fresh_imagery = {(int(t[0]), int(t[1]))
+                              for t in fresh_imagery or ()}
         self._building = True
         try:
             return self._start_run(
@@ -1431,6 +1501,7 @@ class EngineSession:
         OBJECT_STAGE_BESIDE.before_step(tile, key)
         if key == "imagery":
             PREFETCH.adopt_job(tile)
+            self._discard_old_imagery(tile)
         elif key == "vector":
             self._apply_pack_packages(tile)
             self._open_imagery_job(tile, plan)
@@ -1558,7 +1629,8 @@ class EngineSession:
     def enqueue_build(self, tiles, provider, zoomlevel, custom_build_dir,
                       do_vector=True, do_imagery=True, do_overlays=False,
                       slots=None, boundary_policy=None, missing_art=None,
-                      overrides=None, deadline=None, klass=None):
+                      overrides=None, deadline=None, klass=None,
+                      fresh_imagery=None):
         """Build the given tiles, joining a run already in progress.
 
         The single build entry point for interactive views: with no run
@@ -1571,14 +1643,24 @@ class EngineSession:
         batch was started or queued, False when nothing was accepted
         (empty batch, no steps selected, or every tile already part of
         the active run).
+
+        ``fresh_imagery`` ("Update Imagery", see :meth:`build`): one of
+        them already in the run stays there and only its imagery step
+        starts over, once it ends if it is running (#2511).
         """
         tiles = [tuple(tile) for tile in tiles]
+        fresh = {(int(t[0]), int(t[1])) for t in fresh_imagery or ()}
         _note_storage_session(tiles)
         do_overlays = with_auto_overlays(do_vector, do_imagery, do_overlays)
         priority = (_ORDER.rank(klass, deadline)
                     if klass is not None or deadline is not None else None)
         with self._command_lock:
             if self._building:
+                joined = {t for t in fresh if self._fresh_imagery_in_run(t)}
+                fresh -= joined
+                tiles = [t for t in tiles if t not in joined]
+                if joined and not tiles:
+                    return True
                 parallel_run = self._parallel
                 if parallel_run is not None:
                     if parallel_run.enqueue(
@@ -1586,7 +1668,7 @@ class EngineSession:
                             (do_vector, do_imagery, do_overlays),
                             boundary_policy=boundary_policy,
                             missing_art=missing_art, overrides=overrides,
-                            priority=priority):
+                            priority=priority, fresh_imagery=fresh):
                         self._note_overrides(tiles, overrides)
                         _offer_gateway_early(tiles)
                         return True
@@ -1599,7 +1681,7 @@ class EngineSession:
                     appended = self._enqueue_in_process(
                         tiles, provider, zoomlevel, custom_build_dir,
                         do_vector, do_imagery, do_overlays, overrides,
-                        priority)
+                        priority, fresh)
                     if appended:
                         _offer_gateway_early(tiles)
                         return True
@@ -1620,11 +1702,13 @@ class EngineSession:
                 do_vector=do_vector, do_imagery=do_imagery,
                 do_overlays=do_overlays, slots=slots,
                 boundary_policy=boundary_policy, missing_art=missing_art,
-                overrides=overrides, deadline=deadline, klass=klass)
+                overrides=overrides, deadline=deadline, klass=klass,
+                fresh_imagery=fresh)
 
     def _enqueue_in_process(self, tiles, provider, zoomlevel,
                             custom_build_dir, do_vector, do_imagery,
-                            do_overlays, overrides=None, priority=None):
+                            do_overlays, overrides=None, priority=None,
+                            fresh_imagery=()):
         """Append a batch to the live in-process run.
 
         Returns the number of tiles appended; 0 when every tile is
@@ -1650,6 +1734,8 @@ class EngineSession:
                 # old cancel must not stop the new attempt (#1326).
                 self._cancelled_tiles.discard(tile)
                 self.new_tile_attempt(tile)
+                if tile in fresh_imagery:
+                    self.want_fresh_imagery(tile)
                 self._queue_item_locked(
                     (tile, provider, zoomlevel, custom_build_dir, plan))
             if fresh:
@@ -1990,6 +2076,12 @@ class EngineSession:
         run_completed = False
         while not UI.red_flag:
             with self._work_queue_lock:
+                # #2511: asked for once its imagery step had begun
+                ended, self._active_tile = self._active_tile, None
+                if ended in self.fresh_imagery and last_ok.get(ended):
+                    self._requeue_built_locked(
+                        ended, "Tile %s: its imagery is downloaded again."
+                        % FNAMES.short_latlon(*ended))
                 if not self._work_queue:
                     self._run_finished()
                     run_completed = True

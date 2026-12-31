@@ -72,9 +72,10 @@ _FETCH_CAP = 4
 #: The "Update Imagery" confirmation, both apps' words.
 UPDATE_CONFIRM_TITLE = "Update this tile's imagery?"
 UPDATE_CONFIRM_TEXT = (
-    "The imagery downloaded for this tile is removed and the tile is "
-    "rebuilt with what its source serves now. Until the build finishes, "
-    "X-Plane shows this tile without its imagery.")
+    "This tile is rebuilt with what its source serves now. Its old "
+    "imagery is removed when the build starts on the tile's imagery; from "
+    "then until the build finishes, X-Plane shows this tile without its "
+    "imagery.")
 
 LABELS = {
     UP_TO_DATE: "Up to date",
@@ -418,9 +419,10 @@ def discard_tile_imagery(lat: int, lon: int, build_dir: str, provider_code: str,
                          zl: int, providers: Optional[dict] = None) -> Dict[str, int]:
     """"Update Imagery": remove the tile's cached orthophotos of
     ``provider_code`` (with their records) and its converted base textures
-    at every zoom it holds, so the rebuild that follows downloads them
-    again; ``zl`` is the tile's own zoom.
-    ``{"jpegs": n, "textures": m}`` removed.
+    at every zoom it holds, as its imagery step starts, so the step
+    downloads them again; ``zl`` is the tile's own zoom.
+    ``{"jpegs": n, "textures": m, "kept": k}``: removed, and left alone
+    because a neighbour being built reads them (:func:`_in_use_beside`).
 
     An ON-DEMAND tile (#1992 spec §6.3; its imagery manifest says
     ``on_demand`` or ``pinned``) never loses a texture name: each texture
@@ -433,14 +435,18 @@ def discard_tile_imagery(lat: int, lon: int, build_dir: str, provider_code: str,
         import O4_Imagery_Utils as IMG
         providers = IMG.providers_dict
     provider = providers.get(provider_code)
-    removed = {"jpegs": 0, "textures": 0}
+    removed = {"jpegs": 0, "textures": 0, "kept": 0}
     if not provider or not zl:
         return removed
     record = _imagery_record(build_dir, lat, lon)
     if record.get("on_demand") or record.get("pinned"):
         return _discard_on_demand(lat, lon, build_dir, provider_code, int(zl),
                                   provider, record)
+    in_use = _in_use_beside(lat, lon, provider)
     for at, til_x, til_y in _tile_textures(build_dir, provider_code):
+        if in_use(at, til_x, til_y):
+            removed["kept"] += 1
+            continue
         jpeg = os.path.join(
             FNAMES.jpeg_file_dir_from_attributes(lat, lon, at, provider),
             FNAMES.jpeg_file_name_from_attributes(til_x, til_y, at, provider_code))
@@ -454,6 +460,28 @@ def discard_tile_imagery(lat: int, lon: int, build_dir: str, provider_code: str,
             if kind:
                 removed[kind] += 1
     return removed
+
+
+def _in_use_beside(lat: int, lon: int, provider: dict
+                   ) -> Callable[[int, int, int], bool]:
+    """``(zl, til_x, til_y) -> bool``: another tile being built now may
+    read this orthophoto.  A source whose photos neighbours share (its
+    ``imagery_dir`` is not one folder per tile) keeps one photo for a
+    texture across a tile edge, and a photo removed under the neighbour's
+    imagery step fails that step."""
+    if provider.get("imagery_dir") == "normal":
+        return lambda *_texture: False
+    import O4_Geo_Utils as GEO
+    import O4_Machine_Memory as MEMORY
+    others = MEMORY.held_tiles() - {(int(lat), int(lon))}
+
+    def in_use(zl: int, til_x: int, til_y: int) -> bool:
+        north, west = GEO.gtile_to_wgs84(til_x, til_y, zl)
+        south, east = GEO.gtile_to_wgs84(til_x + 16, til_y + 16, zl)
+        return any(south < cell[0] + 1 and north > cell[0]
+                   and west < cell[1] + 1 and east > cell[1]
+                   for cell in others)
+    return in_use
 
 
 def _imagery_record(build_dir: str, lat: int, lon: int) -> Dict[str, Any]:
@@ -488,12 +516,18 @@ def _discard_on_demand(lat: int, lon: int, build_dir: str, provider_code: str,
     import O4_File_Names as FNAMES
     import O4_Imagery_Placeholder as PLACEHOLDER
     tile = SimpleNamespace(lat=lat, lon=lon)
+    zl = int(record.get("zoomlevel") or zl)     # as built, not as asked now
     drop = zl - int(record.get("placeholder_zl") or zl - PLACEHOLDER.DEFAULT_DROP)
     pinned = bool(record.get("pinned"))
-    removed = {"jpegs": 0, "textures": 0, "placeholders": 0, "refetch": 0}
+    removed = {"jpegs": 0, "textures": 0, "kept": 0, "placeholders": 0,
+               "refetch": 0}
+    in_use = _in_use_beside(lat, lon, provider)
     own = os.path.abspath(build_dir)
     users = DDSC.key_users() if pinned else {}
     for at, til_x, til_y in _tile_textures(build_dir, provider_code):
+        if in_use(at, til_x, til_y):
+            removed["kept"] += 1
+            continue
         name = FNAMES.dds_file_name_from_attributes(til_x, til_y, at,
                                                     provider_code)
         full = os.path.join(

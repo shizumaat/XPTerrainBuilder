@@ -14,12 +14,14 @@ with the same reader.  numpy / scipy / GDAL only -- no ``O4_*`` import.
 """
 from __future__ import annotations
 
+import json
 import math
 
 __all__ = [
     "BAR_M", "CAP_M", "MIN_WITNESSES", "DISC_RADIUS_M", "SOFTEN_M",
     "TAPER_M", "BASE_SIGMA_M", "BASE_TOL_M", "BASE_PRIOR", "MATERIALITY_M",
-    "MODEL_B", "disc_median_m", "threshold_readings", "verdict",
+    "MODEL_B", "SLOPE_M", "GRADE_MAX", "LIDAR_PIXEL_M", "ONE_HEIGHT",
+    "lidar_inset", "one_height_on_a_slope", "disc_median_m", "threshold_readings", "verdict",
     "taper", "correction_field", "provenance_record",
 ]
 
@@ -49,13 +51,46 @@ MATERIALITY_M = 0.01
 #: Owner §10 Q1: the base DEM may witness the shape of the correction.
 MODEL_B = True
 
+#: The verdict of an airport whose one published height stands on every
+#: runway end while its lidar shows a slope between them (owner RULINGS
+#: 2026-12-30f): that height is the airport's, no survey of an end.  No
+#: correction, and the runway's end pins take the lidar (``airport/end_pins``).
+ONE_HEIGHT = "one_height"
+#: The ends' lidar heights differ by more than this: a slope, not noise.
+SLOPE_M = 1.5
+#: No runway may climb more than this between its ends (the law's highest
+#: mean slope, ``rulesets.runway.mean_slope_max``): steeper is a bad reading.
+GRADE_MAX = 0.02
+#: The coarsest source pixel that is lidar (the law's
+#: ``flat_site.detector.lidar_credible_max_m``).
+LIDAR_PIXEL_M = 2.0
+
 _M_PER_DEG_LAT = 111_320.0
+
+
+def lidar_inset(inset_path):
+    """Whether the inset's sidecar states a lidar source pixel."""
+    try:
+        with open(str(inset_path)[:-4] + ".json", encoding="utf-8") as handle:
+            meta = json.load(handle)
+        pixel = meta.get("native_resolution_m")
+        pixel = float(meta.get("resolution_m") if pixel is None else pixel)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+    return 0.0 < pixel <= LIDAR_PIXEL_M
 
 
 def disc_median_m(inset_path, lat, lon, radius_m, at_least_one_cell=False):
     """``(median_m, cells)`` of the valid cells of an EPSG:4326 raster
     whose centres lie within ``radius_m`` of (``lat``, ``lon``);
-    ``(None, 0)`` when none does (off the raster, or all no-data).
+    ``(None, 0)`` when none does (off the raster, or all no-data)."""
+    import numpy
+    values = _disc(inset_path, lat, lon, radius_m, at_least_one_cell)
+    return (float(numpy.median(values)), int(values.size)) if values.size else (None, 0)
+
+
+def _disc(inset_path, lat, lon, radius_m, at_least_one_cell):
+    """The heights :func:`disc_median_m` reads.
     ``at_least_one_cell`` widens the disc to half a cell diagonal, so a
     small disc on a coarse inset still holds the cell under the point."""
     import numpy
@@ -63,7 +98,7 @@ def disc_median_m(inset_path, lat, lon, radius_m, at_least_one_cell=False):
 
     dataset = gdal.Open(str(inset_path))
     if dataset is None:
-        return (None, 0)
+        return numpy.zeros(0)
     (x0, dx, _rx, y0, _ry, dy) = dataset.GetGeoTransform()
     band = dataset.GetRasterBand(1)
     nodata = band.GetNoDataValue()
@@ -80,7 +115,7 @@ def disc_median_m(inset_path, lat, lon, radius_m, at_least_one_cell=False):
     r0, r1 = max(row - half_rows, 0), min(row + half_rows + 1,
                                           dataset.RasterYSize)
     if c0 >= c1 or r0 >= r1:
-        return (None, 0)
+        return numpy.zeros(0)
     values = band.ReadAsArray(c0, r0, c1 - c0, r1 - r0).astype(numpy.float64)
     dataset = None
     rows, cols = numpy.mgrid[r0:r1, c0:c1]
@@ -90,42 +125,85 @@ def disc_median_m(inset_path, lat, lon, radius_m, at_least_one_cell=False):
     if nodata is not None:
         valid &= values != nodata
     valid &= values != -32768.0
-    if not valid.any():
-        return (None, 0)
-    return (float(numpy.median(values[valid])), int(valid.sum()))
+    return values[valid]
 
 
 def threshold_readings(inset_path, thresholds, radius_m=DISC_RADIUS_M):
     """Every CIFP ``RW*`` threshold of ``thresholds``
     (``cifp.read_threshold_dicts`` shape) read on the inset FILE, in
     designator order: ``[{runway, lat, lon, elevation_m, inset_m, cells,
-    residual_m}]`` with residual = CIFP - inset disc median.  A threshold
-    whose disc holds no valid cell is not a witness and is left out."""
+    residual_m, one_height, ground}]`` with residual = CIFP - inset disc
+    median.  A threshold whose disc holds no valid cell is not a witness and is
+    left out.  ``one_height``: every end is published at one height and the
+    inset is lidar; ``ground``: the disc is no fill and no water, which a
+    raster holds at one height."""
+    import numpy
     out = []
+    ends = {float(pin["elevation_m"]) for runway, pin in (thresholds or {}).items()
+            if str(runway).upper().startswith("RW")}
+    one_height = len(ends) == 1 and lidar_inset(inset_path)
     for runway in sorted(thresholds or {}):
         if not str(runway).upper().startswith("RW"):
             continue
         pin = thresholds[runway]
-        (median, cells) = disc_median_m(inset_path, pin["lat"], pin["lon"],
-                                        radius_m, at_least_one_cell=True)
-        if median is None:
+        values = _disc(inset_path, pin["lat"], pin["lon"], radius_m, True)
+        if not values.size:
             continue
+        median = float(numpy.median(values))
         elevation = float(pin["elevation_m"])
         out.append({"runway": runway, "lat": float(pin["lat"]),
                     "lon": float(pin["lon"]), "elevation_m": elevation,
-                    "inset_m": median, "cells": cells,
-                    "residual_m": elevation - median})
+                    "inset_m": median, "cells": int(values.size),
+                    "residual_m": elevation - median,
+                    "one_height": one_height,
+                    "ground": bool(values.size > 1 and numpy.ptp(values) > 0.0)})
     return out
 
 
+def _other_end(runway):
+    """``RW09L`` of ``RW27R``."""
+    digits = runway[2:4]
+    side = {"L": "R", "R": "L"}.get(runway[4:5], runway[4:5])
+    return ("RW%02d%s" % ((int(digits) + 17) % 36 + 1, side)
+            if digits.isdigit() else None)
+
+
+def one_height_on_a_slope(readings):
+    """Whether the ends of :func:`threshold_readings` are published at one
+    height while the lidar shows a clear slope between them: over
+    :data:`SLOPE_M`, and no runway read at both ends steeper than
+    :data:`GRADE_MAX` (a runway that is holds a bad reading, and then the
+    published heights are all there is)."""
+    read = {r["runway"].upper().strip(): r for r in readings
+            if r.get("one_height") and r.get("ground")}
+    heights = [r["inset_m"] for r in read.values()]
+    if len(read) < 2 or max(heights) - min(heights) <= SLOPE_M:
+        return False
+    grades = []
+    for name, a in read.items():
+        b = read.get(_other_end(name))
+        if b is not None:
+            length = math.hypot(
+                (a["lat"] - b["lat"]) * _M_PER_DEG_LAT, (a["lon"] - b["lon"])
+                * _M_PER_DEG_LAT * math.cos(math.radians(a["lat"])))
+            grades.append(abs(a["inset_m"] - b["inset_m"]) / max(length, 1.0))
+    return bool(grades) and max(grades) <= GRADE_MAX
+
+
 def verdict(readings):
-    """``{"status": "none"|"apply"|"refused", "why"}`` for one inset's
-    readings (spec §3).  No outlier rejection: the thresholds are hard pins
+    """``{"status": "none"|"apply"|"refused"|"one_height", "why"}`` for one
+    inset's readings (spec §3; :data:`ONE_HEIGHT`).  No outlier rejection: the thresholds are hard pins
     in the solve, so the ground follows the airside there."""
     if len(readings) < MIN_WITNESSES:
         return {"status": "none",
                 "why": f"{len(readings)} threshold witness(es) "
                        f"(< {MIN_WITNESSES})"}
+    if one_height_on_a_slope(readings):
+        heights = [r["inset_m"] for r in readings if r["ground"]]
+        return {"status": ONE_HEIGHT,
+                "why": f"one published height for every runway end, and the "
+                       f"lidar slopes {max(heights) - min(heights):.2f} m "
+                       f"between them"}
     worst = max(abs(r["residual_m"]) for r in readings)
     if worst <= BAR_M:
         return {"status": "none",

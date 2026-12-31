@@ -48,6 +48,7 @@ import typing as _t
 from pathlib import Path
 
 import numpy as np
+from elevation_access.threshold_correction import ONE_HEIGHT
 from O4_Airport_Modes import DEFAULT_MODE as _MODE_VALUED_KEYS
 from O4_Airport_Modes import inset_admits, normalize_mode, resolved_inset_mode
 
@@ -783,6 +784,17 @@ class ProductionDem:
             return None
         rec = t.flat_site_decisions.get(self.icao.upper())
         return dict(rec) if isinstance(rec, dict) else None
+
+    def ends_not_surveyed(self) -> bool:
+        """Whether this airport's published runway-end heights are its one field
+        elevation over sloping lidar: the bake's own verdict on its inset
+        (``elevation_access.threshold_correction.ONE_HEIGHT``)."""
+        lat, lon = self.frame.origin
+        t = self.tile(int(math.floor(lat)), int(math.floor(lon)))
+        return any((e.get("threshold_correction") or {}).get("status") == ONE_HEIGHT
+                   for e in (t.inset_provenance if t is not None else ())
+                   if isinstance(e, dict)
+                   and str(e.get("icao", "")).upper() == self.icao.upper())
 
     def warm_tiles(self) -> frozenset[tuple[int, int]]:
         """The 1° tiles already composed (or seeded) — the rasters a

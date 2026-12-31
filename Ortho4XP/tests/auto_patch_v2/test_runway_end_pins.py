@@ -126,6 +126,21 @@ def test_a_cifp_pin_sits_at_its_own_threshold_not_the_apt_dat_end(law):
 
 # ── WHETHER: verification and resolution (#1342) ─────────────────────────
 
+@pytest.mark.parametrize("sloped", [True, False])
+def test_the_bake_s_verdict_of_one_height_on_a_slope_gives_every_end_to_the_lidar(law, sloped):
+    """RULINGS 2026-12-30f (#2502): the ends off the field elevation, on a runway level by
+    itself (another one of the airport shows the slope):
+    none of (a) to (e) fires, and the bake says (f)."""
+    dem = _Lidar(0.0)
+    dem.ends_not_surveyed = lambda: sloped
+    airport, _pm = _site(law, dem, (704.0, 704.0), elev=720.0)
+    airport, _recs, lines = EP.verify(_cifp_airport(airport), law)
+    ends = airport.runways[0].ends
+    assert [e.pin_source for e in ends] == ["dem" if sloped else "cifp"] * 2
+    assert [e.threshold_elev_m for e in ends] == ([None] * 2 if sloped else [704.0] * 2)
+    assert [e.pin_flags for e in ends] == ["f" if sloped else ""] * 2 and len(lines) == sloped
+
+
 def test_placeholder_cifp_at_the_field_elevation_is_flagged_and_follows_the_dem(law):
     """VNLK / CBR2's class: both CIFP ends = the field elevation; the lidar
     climbs 3 % (36 m over the runway).  Rules (a) and (b) fire; no cache,

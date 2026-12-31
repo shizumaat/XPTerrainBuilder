@@ -10,6 +10,8 @@ owner's words if he retires it.
 | HECA people-mover rail (Taimodels pack) | 30.1146, 31.4045 (slab, approx.) | Rail one connected piece, no step at joints; piers stretched to the ground | C1, C4 | owner 2026-12-18T05:47Z/05:48Z, #2447 |
 | HECA cargo sheds south of the hangars, road -20325 | 30.120982, 31.418118 | Sheds and road on their ground (about 100.7 m), no step in the road; the yard's sheet fence joins no buildings into one group | C1, C9 | coordinator 2026-12-24 (HECA round) |
 | HECA service yard behind the north-west buildings | 30.124702, 31.395563 | The yard is groundside: no level locked by an apron aircraft cannot reach | order 4, C9 | coordinator 2026-12-24 (HECA round) |
+| PHPA parking lot south of the runway (pack lot `dsf:pol3`) | 21.898219, -159.605644 | The lot lies on the ground round it: the survey it is read on is the one the tile was made from (was 4 to 5 m under it in 1.0.651) | C9 | owner 2026-12-30, 1.0.651 |
+| PHPA beach at the west end of the runway | runway 09 end, N21.898072, W159.606196 | The runway falls to the lidar at the beach, no stepped bank under its end (one published height, 24 ft, on both ends over a 5 m slope) | C9 | owner 2026-12-31T01:11Z, #2502, RULINGS 2026-12-30f |
 | CYYZ taxiway M bridge | 43.666851393, -79.624777128 | Deck flush with the taxiway it carries; ends meet the taxiway | C4, C5 | owner 2026-12-18T05:19Z, #2446 |
 | KATL Bridge1 / Bridge2 viaduct and ramp | 33.6371, -84.4577 | Ends meet the road | C4 | owner 2026-12-18T03:36Z |
 | SPJC new terminal and road deck | -12.030507361, -77.115368914 | Terminal one group; glass in place; deck on the terminal | C1, C2 | owner 2026-12-18T05:04Z, #2445 |

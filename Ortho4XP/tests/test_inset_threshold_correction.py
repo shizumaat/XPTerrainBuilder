@@ -7,6 +7,7 @@ The bake runs through ``_plan_threshold_corrections`` and
 ``bake_airport_insets_into_alt_dem``, the production pair.
 """
 
+import json
 import os
 
 import numpy
@@ -310,6 +311,12 @@ def test_one_witness_is_no_correction_and_over_the_cap_is_refused(world):
     assert TC.verdict([{"residual_m": 4.0}])["status"] == "none"
 
 
+def _sidecar(path, pixel_m=1.0):
+    with open(path[:-4] + ".json", "w", encoding="utf-8", newline="\n") as handle:
+        json.dump({"provider": "USGS3DEP", "bounding_box_wgs84": BOX,
+                   "delivered_bounding_box_wgs84": BOX, "native_resolution_m": pixel_m}, handle)
+
+
 # ---------------------------------------------------------------- 8
 def test_the_ring_offset_is_measured_before_the_correction(world):
     _write_inset(_inset_path(), BOX, _level)
@@ -346,20 +353,21 @@ def test_the_vector_step_keys_on_the_inset_airports_cifp(world, tmp_path):
     assert "inset_cifp" in REUSE._KEYS_EQUAL_WHEN_ABSENT
 
 
+def _sidecar(path, pixel_m=1.0):
+    with open(path[:-4] + ".json", "w", encoding="utf-8", newline="\n") as handle:
+        json.dump({"provider": "USGS3DEP", "bounding_box_wgs84": BOX,
+                   "delivered_bounding_box_wgs84": BOX, "native_resolution_m": pixel_m}, handle)
+
+
 # ---------------------------------------------------------------- 8
 def test_the_survey_at_its_own_posting_is_corrected_as_the_bake_is(world):
     """PHPA 21.898219,-159.605644: the bake lifted the inset to its thresholds and the lot's
     own reading of the same file did not: the lot lay 4 to 5 m under the ground round it.
     And a record of what was read changes with the correction."""
-    import json
-
     from auto_patch_v2.airport.dem_production import ProductionDem
     from auto_patch_v2.airport.dem_record import answer_digest
     from auto_patch_v2.model.frame import Frame
-    path = _write_inset(_inset_path(), BOX, _level)
-    with open(path[:-4] + ".json", "w", encoding="utf-8", newline="\n") as handle:
-        json.dump({"provider": "USGS3DEP", "bounding_box_wgs84": BOX,
-                   "delivered_bounding_box_wgs84": BOX, "native_resolution_m": 1.0}, handle)
+    _sidecar(_write_inset(_inset_path(), BOX, _level))
     base = numpy.full((POSTS, POSTS), 10.0)
     (x, y) = (q.ravel() for q in numpy.meshgrid(numpy.arange(0.4021, 0.4579, 0.0007),
                                                 numpy.arange(0.4021, 0.4579, 0.0007)))
@@ -375,3 +383,44 @@ def test_the_survey_at_its_own_posting_is_corrected_as_the_bake_is(world):
         if any(residuals):
             assert (survey.z_many(*at) - _level(x, y)).max() > 5.0
     assert len(set(said)) == 3
+
+
+# ---------------------------------------------------------------- 9
+@pytest.mark.parametrize("why, published, rise_m, pixel_m, status", [
+    ("one height, the lidar slopes", (14.0, 14.0), 6.0, 1.0, "one_height"),
+    ("the same, 14 m off at one end", (14.0, 14.0), 20.0, 1.0, "one_height"),
+    ("one height over level lidar", (15.0, 15.0), 0.6, 1.0, "apply"),
+    ("different heights", (14.0, 13.7), 6.0, 1.0, "apply"),
+    ("one end reads a fill", (14.0, 14.0), 6.0, 1.0, "apply"),
+    ("steeper than a runway", (14.0, 14.0), 90.0, 1.0, "refused"),
+    ("no lidar", (14.0, 14.0), 6.0, 5.0, "apply")])
+def test_one_published_height_over_sloping_lidar_is_no_survey_of_the_ends(
+        world, why, published, rise_m, pixel_m, status):
+    """PHPA (#2502): 24 ft at both ends, the lidar 5 m lower at the beach: the ground was
+    lifted there and stood as a bank."""
+    from auto_patch_v2.airport.dem_production import ProductionDem
+    from auto_patch_v2.model.frame import Frame
+    (west, east) = (0.415, 0.445)
+
+    def values(lon, lat):
+        z = 10.0 + rise_m * (lon - west) / (east - west)
+        return numpy.where(lon > 0.44, 8.0, z) if "fill" in why else z
+    _sidecar(_write_inset(_inset_path(), BOX, values), pixel_m)
+    world["thresholds"] = {"RW09": _threshold(west, 0.43, published[0]),
+                           "RW27": _threshold(east, 0.43, published[1])}
+    base = numpy.full((POSTS, POSTS), 10.0)
+    tile = _bake(world, base)
+    (entry,) = tile.dem.airport_inset_provenance
+    assert entry["threshold_correction"]["status"] == status
+    dem = ProductionDem.over_prep(Frame(ICAO, (0.43, 0.43), 11), ICAO, tile.dem, 0, 0, None)
+    assert dem.ends_not_surveyed() == (status == "one_height")
+    if status == "one_height":
+        assert numpy.array_equal(tile.dem.alt_dem, _bake(world, base, plan=False).dem.alt_dem)
+
+
+def test_the_steepest_runway_and_the_lidar_pixel_are_the_law_s():
+    from auto_patch_v2.law import Law
+    law = Law.for_airport("LFXX")
+    slope = law.ruleset.runway.mean_slope_max
+    assert max(slope.value(code, None) for code in (1, 2, 3, 4)) == TC.GRADE_MAX
+    assert law.tables.flat_site.detector.lidar_credible_max_m == TC.LIDAR_PIXEL_M

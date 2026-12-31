@@ -99,6 +99,11 @@ separately.
 
 **Verdict.**
 - Fewer than 2 witnesses: none.
+- `one_height` (RULINGS 2026-12-30f, #2502): every `RW*` record at one height,
+  the inset lidar (≤ LIDAR_PIXEL_M = 2 m), the ends that read ground (no
+  fill, no water) more than SLOPE_M = 1.5 m apart, and no runway read at both
+  ends steeper than GRADE_MAX = 2 %. Raster untouched, recorded, and the end
+  pins follow the lidar (`airport/end_pins` rule (f)).
 - max|r_i| ≤ BAR_M: none. The bake is byte-identical and no provenance key
   is written.
 - max|r_i| > CAP_M: `refused`. Raster untouched, one loud line, recorded

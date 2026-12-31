@@ -255,8 +255,13 @@ def test_under_a_bridge_the_ground_is_what_its_author_draws_there(slab):
                             stretches=((187.5, 212.5, d.object_id),))
     d = dataclasses.replace(d, carve=dataclasses.replace(d.carve, paths=(p,)))
     tops = {d.object_id: _Top()}
-    got = carve_levels(pm, [d], tops, air, {v: 173.0 for v in air}, {}, law,
-                       dem=types.SimpleNamespace(z=lambda _x, _y: 163.7))[0]
+    at_ = {vx.xy: v for v, vx in pm.vertices.items()}
+    air.add(at_[(40.0, 40.0)])          # pavement beside the cut, over the survey
+    got = carve_levels(pm, [d], tops, air, {v: 173.0 for v in air} | {at_[(40.0, 40.0)]: 168.0},
+                       {}, law, dem=types.SimpleNamespace(z=lambda _x, _y: 163.7))[0]
+    # ... from which the ground falls to the survey at 1:4 (RULINGS 2026-12-23i)
+    assert got[at_[(40.0, 36.0)]] == pytest.approx(167.0)
+    assert got[at_[(60.0, 36.0)]] == pytest.approx(163.7)
     road = {vx.xy[0]: got[v] for v, vx in pm.vertices.items() if v in got and vx.xy[1] == 0.0}
     cap = law.tables.structures.tunnel.ramp_max_grade
     his = 2.0 if slab else 12.5

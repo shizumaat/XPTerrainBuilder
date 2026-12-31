@@ -86,6 +86,7 @@ from ..law.tables import (
 )
 from ..model.airport import Airport
 from ..model.constraints import Linear, Row, Source
+from ..model.deck_carve import CARVE_REF
 from ..model.planar import PlanarMap, portal_foot_vertices
 from .end_lip import natural_bank_vertices
 from .precedence import View, view
@@ -157,6 +158,17 @@ def _structure_floor_vertices(vw: View) -> frozenset[int]:
                   if getattr(spec, "structure", False) and getattr(spec, "value", False))
     return frozenset(v for f in vw.faces_of_role(roles)
                      for ring in [vw.rings[f.id], *vw.holes[f.id]] for v in ring)
+
+
+def _cut_road_vertices(vw: View) -> frozenset[int]:
+    """THE ROAD IN A DECK'S CUT: every vertex of the pavement for no aircraft
+    that lies on the cut's floor.  It stands at the level the taxiway passes
+    over: ground beside it comes down to it, ground farther off than its lip
+    has nothing of it (:func:`_blend_partner`)."""
+    floor = {v for f in vw.pm.faces.values() if str(f.ref).startswith(CARVE_REF + ":")
+             and str(f.ref).split(":")[2].split("#")[0] == "floor" for v in vw.face_vertices(f.id)}
+    return frozenset(v for f in vw.faces_of_role(apron_roles(vw.law) - airside_stage_roles(vw.law))
+                     if not floor.isdisjoint(of := vw.face_vertices(f.id)) for v in of)
 
 
 def _nearest_edge(vw: View, v: int, edges: list, grid: dict, cell: float,
@@ -283,6 +295,8 @@ class _Context:
     #: THE END BOX (RULINGS 2026-10-15c; ``strips.end_band_vertices``): the
     #: vertices the runway-end profile governs — a taxi class floors them only
     end_box: set[int] = _dc.field(default_factory=set)
+    #: the road in a deck's cut (:func:`_cut_road_vertices`)
+    cut_road: frozenset[int] = frozenset()
 
 
 def _context(planar: PlanarMap, law: Law, airport: Airport) -> _Context | None:
@@ -570,7 +584,7 @@ def _context(planar: PlanarMap, law: Law, airport: Airport) -> _Context | None:
     natural = (natural - quay) & natural_bank_vertices(vw)
     return _Context(vw, edges, by_family, cell, reach, half_of, abeam, member, own_law,
                     quay, wall_vertices, pad_rim, _found, tie_pop, rigid_rims,
-                    natural, end_box)
+                    natural, end_box, _cut_road_vertices(vw))
 
 
 def zone_bands(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
@@ -804,7 +818,11 @@ def _blend_partner(ctx: "_Context", v: int, k: int, t: float, d: float
     vertex 2.4 m off the apron took the apron's lip (16c (i)), its
     neighbour 3.35 m away the junction's, a 1.65 m step.  A RUNWAY edge
     blends with its own runway's edges only: its band is built per runway
-    (``_runway_class``) and the strip tie owns the ground beside it."""
+    (``_runway_class``) and the strip tie owns the ground beside it.  NOR
+    IS THE ROAD IN A DECK'S CUT a partner past its own lip.  MEASURED KDFW
+    32.891139,-97.059503: the strip beside a taxiway off a bridge, 176 to 177 by
+    the survey, blended to 172.5 with the road 24 m away in the cut under it
+    (169.8)."""
     blend_m = float(ctx.vw.law.tables.zones.adjacent_ground.reference_blend_m)
     if blend_m <= 0.0:
         return None
@@ -843,7 +861,8 @@ def _blend_partner(ctx: "_Context", v: int, k: int, t: float, d: float
         if exact.hypot(fx - f1[0], fy - f1[1]) <= tol:
             continue                 # the same foot (a shared corner)
         d2 = exact.hypot(x - fx, y - fy)
-        if d2 - d >= blend_m:
+        if d2 - d >= blend_m or (e2[2] == _APRON and ctx.cut_road.issuperset(e2[:2])
+                                 and d2 > ctx.half_of(e2)):
             continue
         key = (e2[5] == e[5], d2)
         if best_key is None or key < best_key:

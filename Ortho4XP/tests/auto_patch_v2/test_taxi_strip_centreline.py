@@ -208,12 +208,20 @@ def test_the_reference_blends_across_a_switch_between_two_pavements(laws):
         by = {"runway": {}, "taxi": {}, "apron": {(0, 0): [1]}}
         by[fam0] = {(0, 0): [0]}
         return types.SimpleNamespace(vw=types.SimpleNamespace(xy=xy, law=law),
-                                     edges=edges, cell=50.0, by_family=by)
+                                     edges=edges, cell=50.0, by_family=by, half_of=lambda _e: 3.0,
+                                     cut_road=cut)
 
+    cut = frozenset()
     got = Z._blend_partner(ctx("taxi"), 9, 0, 0.5, 3.5)
     assert got is not None
     k2, _t2, d2, w2 = got
     assert (k2, d2) == (1, pytest.approx(4.5))
+    # the road in a deck's cut is a partner within its own lip alone (KDFW, 3.9 m)
+    cut = frozenset({2, 3})
+    assert Z._blend_partner(ctx("taxi"), 9, 0, 0.5, 3.5) is None
+    xy[9] = (20.0, 5.5)
+    assert Z._blend_partner(ctx("taxi"), 9, 0, 0.5, 5.5)[0] == 1
+    xy[9], cut = (20.0, 3.5), frozenset()
     assert w2 == pytest.approx(0.5 * (1.0 - 1.0 / blend))
     # another pavement first: a nearer second edge of the vertex's own
     # pavement does not hide it (KBJC v3566)

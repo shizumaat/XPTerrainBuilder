@@ -3177,6 +3177,25 @@ def test_the_survey_at_a_raised_bridge_is_read_past_the_bank_of_its_cut(raised):
     assert moves == pytest.approx(-1.1 if raised else -5.5, abs=0.1)
 
 
+@pytest.mark.parametrize("ground, moves", [("pit", -0.6), ("slope", -1.0), ("stated", -4.6)])
+def test_a_building_in_a_pit_of_the_survey_stands_on_the_ground_round_it(ground, moves):
+    """KMSO 46.919209,-114.084322: the survey was flown over the pit its terminal was dug
+    in, and the terminal and the apron at it stood 0.5 m under the ground round them."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape, ground_fit
+
+    def z_many(x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        if ground == "slope":                                # (3 m down across the building)
+            return 9.0 - 0.05 * x
+        return np.where((abs(x) < 33.0) & (abs(y) < 23.0), 5.4, 9.4)
+    pad = Shape("pad", 1, 0, ((-30, -20), (30, -20), (30, 20), (-30, 20)), (10.0,) * 4)
+    g = Ground("", "", "", (pad,), {}, outlines=(), stated=ground == "stated")
+    (got, _spread), = ground_fit(g, NS(z_many=z_many), step=2.0, pad_floor=1.0, cap=0.015).values()
+    assert got == pytest.approx(moves, abs=0.05)
+
+
 def test_a_landing_does_not_move_the_ground_it_is_laid_at():
     """KPHX's east bridge, all of it, stood 0.35 m lower: the landing hid the edges of his
     pads that said how far the survey lies off them."""

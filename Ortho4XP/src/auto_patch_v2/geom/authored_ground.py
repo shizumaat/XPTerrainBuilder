@@ -789,6 +789,9 @@ class Ground:
 
 #: the step the survey is read at outside the end of a bridge (m)
 _END_STEP_M = 2.0
+#: how far outside a building the ground is read where its edge lies in a hole (m): the
+#: working grid's posting, which smears the hole's side that far
+_ROUND_M = 10.0
 
 #: :attr:`Shape.cls` of the end of a bridge the file had under his ground at a height it
 #: worked out, raised to it (``airport/authored_links._Heights``)
@@ -812,7 +815,8 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     read as it was before one took part of it (MEASURED KPHX: a cut at 33.431704,-112.036386
     lifted a station, its yard and 1 km of track 0.47 m).
     The spread is infinite where nothing could be read.  The figures are the law's
-    (``law.tables.ground_fit_figures``)."""
+    (``law.tables.ground_fit_figures``).  Where a pack states no heights, a building in a
+    pit of the survey (:func:`_dug`) is read outside it."""
     by: dict[int, list] = {}
     ours = {*g.landings, *(s.n for s in g.banks), *g.railed}
     for s in (*(s for s in g.shapes if s.n not in ours), *g.uncut):
@@ -828,7 +832,12 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
                 xy = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n,
                                                             normalized=True))
                 off.append(survey_off(g, s, xy, dem, cap))
+                if s.structure in dug:
+                    off[-1] = _round_a_hole(off[-1], ln, xy, s, dem, dug[s.structure])
         return _middle(np.concatenate(off))
+    dug = {} if g.stated else {k: own for k, shapes in by.items() for own in [shapely.union_all(
+        [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")])]
+        if own.area and _dug(own, dem, step, pad_floor)}
     for k, shapes in by.items():
         rim = shapely.MultiPolygon(polygon_parts_with_area(shapely.union_all(
             [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")]))
@@ -867,6 +876,34 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     for k in g.bridges:
         out[k] = _ends_terrain([e for e in g.bridge_ends if e.structure == k], dem, cap)
     return {k: out.get(k, (0.0, math.inf)) for k in g.moving()}
+
+
+def _round_a_hole(off: np.ndarray, ln, xy: np.ndarray, s: Shape, dem, own) -> np.ndarray:
+    """``off``, the survey over his height at ``xy`` along ``ln``, read :data:`_ROUND_M`
+    outside his ground ``own`` instead (nan: his ground there too)."""
+    by = shapely.line_locate_point(ln, shapely.points(xy))
+    d = shapely.get_coordinates(ln.interpolate(by + 0.5)) - shapely.get_coordinates(
+        ln.interpolate(np.maximum(by - 0.5, 0.0)))
+    n = np.stack([d[:, 1], -d[:, 0]], axis=1) / np.maximum(hypot_array(*d.T), 1e-9)[:, None]
+    out = np.full(len(off), np.nan)
+    for side in (n, -n):
+        at = xy + _ROUND_M * side
+        out = np.where(shapely.intersects_xy(own, *at.T), out, dem.z_many(*at.T) - s.at(xy))
+    return out
+
+
+def _dug(own, dem, step: float, deep: float) -> bool:
+    """Whether the survey was flown over the pit a building stands in: at the edge of his
+    ground ``own`` it lies ``deep`` or more under the lowest of it all round,
+    :data:`_ROUND_M` outside (a slope never does).  MEASURED KMSO 46.919209,-114.084322:
+    4,700 m2 dug 4.7 m deep in 2019 put the terminal, and the apron at it, 0.5 m under
+    the ground round it."""
+    def low(area) -> float:
+        rim = area.boundary
+        z = dem.z_many(*shapely.get_coordinates(rim.interpolate(
+            np.arange(0.0, rim.length, step))).T)
+        return float(np.nanmin(z)) if np.isfinite(z).any() else math.nan
+    return low(own) <= low(own.buffer(_ROUND_M)) - deep
 
 
 def survey_off(g: Ground, s: Shape, xy: np.ndarray, dem, cap: float) -> np.ndarray:

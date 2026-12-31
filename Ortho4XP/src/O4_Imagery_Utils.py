@@ -12,6 +12,7 @@ import time
 import traceback
 from math import ceil, log, pi, tan
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy
 import O4_Cfg_Module_Values as MODULE_VALUES
@@ -19,6 +20,7 @@ import O4_Color_Harmonization as HARMONIZE
 import O4_DDS_Cache as DDSCACHE
 import O4_DDS_Encode as DDSENC
 import O4_DDS_File as DDS
+import O4_DDS_Tiers as TIERS
 import O4_File_Lock as FILE_LOCK
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
@@ -2147,13 +2149,70 @@ def note_orthophoto_download(tile):
             tile.imagery_first_download_at = time.time()
 
 
+def is_background(tile):
+    """Does a World or flight job want ``tile`` (not a build of the user's)?"""
+    return bool(getattr(tile, "background_scenery", False)
+                or getattr(tile, "imagery_on_demand_forced", False))
+
+
 def _wanted_by(tile):
-    """`` for tile +45+009``, or `` for background scenery +45+009`` when a
-    World or flight job wants the photo (the end of a download's line)."""
-    background = (getattr(tile, "background_scenery", False)
-                  or getattr(tile, "imagery_on_demand_forced", False))
-    return " for %s %s" % ("background scenery" if background else "tile",
+    """`` for tile +45+009``, or `` for background scenery +45+009`` (the end
+    of a download's line)."""
+    return " for %s %s" % ("background scenery" if is_background(tile)
+                           else "tile",
                            FNAMES.short_latlon(tile.lat, tile.lon))
+
+
+class StandIn(NamedTuple):
+    """The photo a texture shows for one that did not arrive (#2503):
+    ``path``, ``provider`` it is from, ``coarser``: of a lower zoom."""
+
+    path: str
+    provider: str
+    coarser: bool
+
+
+#: The provider asked first for a stand-in.
+STAND_IN_PROVIDER = "BI"
+
+
+def find_stand_in(tile, til_x_left, til_y_top, zoomlevel, provider_code, ask):
+    """The :class:`StandIn` for this texture's photo, or ``None``: Bing at the
+    same zoom, the same source at a coarser one, then any photo of the square
+    the cache holds, the sharpest first.  Each is a photo under its OWN name,
+    so the missing one stays missing.  ``ask(what, fetch)`` runs ``fetch``
+    unless ``what`` (a provider, at its zoom or coarser) has gone silent."""
+    def at(code, drop):
+        """That photo when the cache holds it with something to show."""
+        path = os.path.join(*_source_jpeg_location(
+            tile, til_x_left, til_y_top, zoomlevel, code, drop=drop))
+        blank = blank_imgs.get(Path(path).parent.parent.name, {})
+        if blank.pop(os.path.basename(path), None):
+            refused.add(path)       # it has white parts of its own
+        if path in refused or photo_state(path) != "present":
+            return None
+        with Image.open(path) as image:
+            return None if _is_white(image) else StandIn(
+                path, code, drop > wanted)
+
+    def fetched(code, drop):
+        attributes = (til_x_left, til_y_top, zoomlevel, code)
+        arrived = ask((code, drop > wanted), lambda: build_jpeg_ortho(
+            tile, *attributes, drop=drop))
+        return at(code, drop) if arrived else None
+
+    refused = set()
+    wanted = _placeholder_drop(tile, STAND_IN_PROVIDER)
+    plain = [code for code in dict.fromkeys((provider_code, STAND_IN_PROVIDER))
+             if code in providers_dict
+             and code not in local_combined_providers_dict]
+    tries = [(fetched, code, wanted) for code in plain if code != provider_code]
+    tries += [(fetched, code, drop) for code in plain if code == provider_code
+              for drop in sorted(TIERS.TIER_DROPS) if drop > wanted]
+    tries += [(at, code, drop) for drop in sorted(TIERS.TIER_DROPS)
+              for code in plain if (code, drop) != (provider_code, wanted)]
+    return next((found for get, code, drop in tries
+                 if (found := get(code, drop)) is not None), None)
 
 
 def build_jpeg_ortho(
@@ -3140,7 +3199,15 @@ def _dds_tool_cmd(source_path, dxt5, dds_partial):
             source_path, dds_partial]
 
 
-def _encode_in_process(source, dxt5, dds_partial, dds_final):
+def _land(dds_partial, dds_final, stand_in):
+    """``DDS.land``, a stand-in's texture marked first (its next build makes
+    it again)."""
+    if stand_in and DDS.is_whole(dds_partial):
+        DDS.mark_stand_in(dds_partial)
+    return DDS.land(dds_partial, dds_final)
+
+
+def _encode_in_process(source, dxt5, dds_partial, dds_final, stand_in=None):
     """ONE in-process encode of ``source`` (a path or the pixels), landed on
     ``dds_final``; ``True`` when the texture is there whole. A failure is
     logged once, by name, and the caller falls back to the subprocess
@@ -3153,7 +3220,7 @@ def _encode_in_process(source, dxt5, dds_partial, dds_final):
                    + " with the subprocess converter.")
         DDS.sweep_partials(dds_final)
         return False
-    if DDS.land(dds_partial, dds_final):
+    if _land(dds_partial, dds_final, stand_in):
         return True
     UI.lvprint(1, "   In-process DDS encoder wrote a short file; converting "
                + os.path.basename(dds_final) + " with the subprocess converter.")
@@ -3280,12 +3347,19 @@ def convert_texture(
     if provider_code in providers_dict:
         (file_dir, jpeg_file_name) = _source_jpeg_location(
             tile, til_x_left, til_y_top, zoomlevel, provider_code, drop=drop)
-    harmonization_field = color_harmonization_field_for_texture(
-        tile, til_x_left, til_y_top, zoomlevel, provider_code
-    )
+        color_filters = providers_dict[provider_code]["color_filters"]
+    # #2503: another photo under this texture's name, as it comes
+    stand_in = getattr(tile, "stand_ins", {}).get(
+        (til_x_left, til_y_top, zoomlevel, provider_code))
+    if stand_in:
+        (file_dir, jpeg_file_name) = os.path.split(stand_in.path)
+        color_filters = providers_dict[stand_in.provider]["color_filters"]
+    harmonization_field = (
+        None if stand_in else color_harmonization_field_for_texture(
+            tile, til_x_left, til_y_top, zoomlevel, provider_code))
     # #2108: capture seams inside the provider's own mosaic are closed
     # (found once per tile and provider; a follow-job tier reads the book)
-    if provider_code in providers_dict:
+    if provider_code in providers_dict and not stand_in:
         CAPTURE_SEAM.attach(tile, provider_code, measure=not follow_tier)
     # #2018: a drape beside another provider's tile blends toward it
     harmonization_field = PROVIDER_BLEND.add_field(
@@ -3293,12 +3367,13 @@ def convert_texture(
     blend_gain = PROVIDER_BLEND.gain_field(tile, til_x_left, til_y_top,
                                            zoomlevel)
     # the provider's own seams under shallow water (owner 2026-11-24)
-    water_mask = _water_seam_mask(tile, til_x_left, til_y_top, zoomlevel)
+    water_mask = (None if stand_in else _water_seam_mask(
+        tile, til_x_left, til_y_top, zoomlevel))
     water_field = None
     if water_mask is not None and harmonization_field is None:
         water_field = color_harmonization_field_for_texture(
             tile, til_x_left, til_y_top, zoomlevel, provider_code, water=True)
-    if (provider_code in local_combined_providers_dict) and (
+    if not stand_in and (provider_code in local_combined_providers_dict) and (
         (provider_code not in providers_dict)
         or not os.path.exists(os.path.join(file_dir, jpeg_file_name))
     ):
@@ -3344,7 +3419,8 @@ def convert_texture(
     # now if provider_code was not in local_combined_providers_dict but
     # color correction is required.
     elif (
-        (providers_dict[provider_code]["color_filters"] != "none")
+        (color_filters != "none")
+        or stand_in
         or masked_texture
         or harmonization_field is not None
         or water_mask is not None
@@ -3352,10 +3428,11 @@ def convert_texture(
         big_image = Image.open(
             os.path.join(file_dir, jpeg_file_name), "r"
         ).convert("RGB")
-        if providers_dict[provider_code]["color_filters"] != "none":
-            big_image = color_transform(
-                big_image, providers_dict[provider_code]["color_filters"]
-            )
+        if stand_in and big_image.width != texture_size:
+            big_image = big_image.resize((texture_size, texture_size),
+                                         Image.Resampling.BICUBIC)
+        if color_filters != "none":
+            big_image = color_transform(big_image, color_filters)
         if harmonization_field is not None:
             big_image = HARMONIZE.apply_color_field(
                 big_image, harmonization_field, gain=blend_gain
@@ -3402,18 +3479,19 @@ def convert_texture(
         dds_partial = DDS.partial_name(dds_final)
         # #839: a texture whose source and converter were seen before is
         # served from the content-keyed cache, byte for byte.
-        cache_key = None if drop else _dds_cache_key(
+        cache_key = None if drop or stand_in else _dds_cache_key(
             file_to_convert, dxt5, inproc)
         if DDSCACHE.serve(cache_key, dds_final):
             inproc_done = cache_served = True
         elif inproc:
-            if _encode_in_process(file_to_convert, dxt5, dds_partial, dds_final):
+            if _encode_in_process(file_to_convert, dxt5, dds_partial,
+                                  dds_final, stand_in):
                 inproc_done = True
             else:  # #900: this texture goes to the subprocess converter
                 file_to_convert, temp_png = _file_for_tool(
                     file_to_convert, png_file_name)
                 erase_tmp_png = erase_tmp_png or temp_png
-                cache_key = None if drop else _dds_cache_key(
+                cache_key = None if drop or stand_in else _dds_cache_key(
                     file_to_convert, dxt5, False)
                 inproc_done = cache_served = DDSCACHE.serve(
                     cache_key, dds_final)
@@ -3496,7 +3574,7 @@ def convert_texture(
     tentative = 0
     while not inproc_done:
         if _run_converter(conv_cmd) and (
-            dds_partial is None or DDS.land(dds_partial, dds_final)
+            dds_partial is None or _land(dds_partial, dds_final, stand_in)
         ):
             break
         tentative += 1
@@ -3516,7 +3594,9 @@ def convert_texture(
             os.path.join(tile.build_dir, "textures", out_file_name),
         )
         time.sleep(1)
-    if dds_final is not None and drop:
+    if stand_in:
+        pass                    # kept in no store: the real one is
+    elif dds_final is not None and drop:
         # a finer on-demand tier (drop 1, 2) is neither a placeholder nor
         # a full texture: it goes to neither store.
         if drop == PLACEHOLDER.drop(tile):

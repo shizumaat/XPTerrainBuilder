@@ -2,12 +2,13 @@ import os
 import time
 import queue
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 import O4_Cfg_Module_Values as MODULE_VALUES
 import O4_UI_Utils as UI
 import O4_DDS_Encode as ENC
 import O4_DDS_File as DDS
 import O4_File_Names as FNAMES
+import O4_Geo_Utils as GEO
 import O4_Rebuild_Cache as REBUILD
 import O4_Imagery_Utils as IMG
 import O4_Imagery_Placeholder as PLACEHOLDER
@@ -44,6 +45,8 @@ skip_converts = False
 #: 40 s a photo, hours a tile).
 SILENT_AFTER = 6
 SILENT_AFTER_S = 180.0
+#: How many places the stand-in warning names.
+PLACES_NAMED = 3
 
 ################################################################################
 def download_textures(
@@ -71,6 +74,7 @@ def download_textures(
     asked = set()
     if tile is not None:
         tile.imagery_textures_asked = asked
+        tile.stand_ins = {}
     progress_lock = threading.Lock()
     progress_state = {"done": 0, "pending": 0, "failed": 0}
     attempts = defaultdict(int)
@@ -86,6 +90,33 @@ def download_textures(
                 and time.monotonic() - since >= SILENT_AFTER_S)
 
     detail_said = [0.0, ""]
+
+    def _ask(source, fetch):
+        """``fetch()`` for a stand-in, unless ``source`` is silent (its own
+        count: a server can fail at one zoom and answer at another)."""
+        with progress_lock:
+            silent.setdefault(source, [0, time.monotonic()])
+            if _is_silent(source):
+                return 0
+        ok = fetch()
+        with progress_lock:
+            if ok:
+                silent[source] = [0, time.monotonic()]
+            else:
+                silent[source][0] += 1
+        return ok
+
+    def _stand_in(attrs):
+        """Put the texture of a photo that did not arrive in the convert
+        queue with a stand-in (#2503); the tile's warning names it."""
+        try:
+            found = IMG.find_stand_in(tile, *attrs, _ask)
+        except Exception as err:
+            UI.vprint(1, f"   No stand-in: {err}")
+            found = None
+        if found is not None and not UI.red_flag:
+            tile.stand_ins[attrs] = found
+            convert_queue.put((tile, *attrs))
 
     def _update_progress_locked():
         finished = progress_state["done"] + progress_state["failed"]
@@ -129,7 +160,6 @@ def download_textures(
 
         should_retry = gave_up = False
         with progress_lock:
-            progress_state["pending"] -= 1
             if ok:
                 progress_state["done"] += 1
                 attempts.pop(attrs, None)
@@ -145,7 +175,6 @@ def download_textures(
                     attempts.pop(attrs, None)
                     progress_state["failed"] += 1
                     failed_sources.add(attrs[3])
-            _update_progress_locked()
         if error is not None and not should_retry and not ok:
             # The LAST attempt's reason, said at every verbosity: a
             # raised download (a refused write, a full disk) otherwise
@@ -171,8 +200,12 @@ def download_textures(
             convert_queue.put((tile, *attrs))
         elif should_retry:
             download_queue.put(attrs)
-            with progress_lock:
-                _update_progress_locked()
+        elif (tile is not None and not UI.red_flag
+              and not IMG.is_background(tile)):
+            _stand_in(attrs)
+        with progress_lock:     # last: at 0 with an empty queue the step ends
+            progress_state["pending"] -= 1
+            _update_progress_locked()
 
         if UI.red_flag:
             interrupted = True
@@ -208,15 +241,6 @@ def download_textures(
     if interrupted or UI.red_flag:
         UI.vprint(1, "Download process interrupted.")
         return 0
-    if progress_state["failed"] and progress_state["done"]:
-        UI.lvprint(
-            0,
-            "WARNING:",
-            progress_state["failed"],
-            "texture(s) failed to download after",
-            max_attempts,
-            "attempts — run step 3 again to retry the missing ones.",
-        )
     if progress_state["done"]:
         UI.vprint(1, " *Download of textures completed.")
     return 1
@@ -654,7 +678,8 @@ def build_tile(tile):
     # supplies them, and the build stays DSF-only as it always was.
     missing = (STAGING.missing_textures(tile)
                if not (skip_downloads or skip_converts) else [])
-    failed = download_stats.get("failed", 0)
+    failed = (download_stats.get("failed", 0)
+              - len(getattr(tile, "stand_ins", None) or ()))
     if failed and (missing or not download_stats.get("done")):
         source = ", ".join(download_stats["failed_sources"])
         UI.lvprint(
@@ -885,9 +910,28 @@ def remove_dsftool_dump_leftovers(tile):
                 except OSError:
                     pass
 
+def _stand_in_row(stand_ins):
+    """The degraded row (``imagery_stand_in``) of ``tile.stand_ins``: how
+    many photos did not arrive and from where, what is shown for them and
+    the first :data:`PLACES_NAMED` places."""
+    shown = Counter(
+        ("Bing (BI)" if s.provider == IMG.STAND_IN_PROVIDER else s.provider)
+        + (" at a lower zoom level" if s.coarser else "")
+        for s in stand_ins.values())
+    places = ["%.3f, %.3f" % GEO.gtile_to_wgs84(x + 8, y + 8, zl)
+              for (x, y, zl, _code) in sorted(stand_ins)[:PLACES_NAMED]]
+    return {
+        "code": "imagery_stand_in", "count": len(stand_ins),
+        "source": ", ".join(sorted({attrs[3] for attrs in stand_ins})),
+        "shown": ", ".join("%d from %s" % (n, name)
+                           for (name, n) in shown.most_common()),
+        "places": "; ".join(places)}
+
+
 def warn_if_imagery_incomplete(tile):
     """End of the imagery step: say once which textures have white parts
-    because the source has no imagery there.
+    because the source has no imagery there, and once which show a stand-in
+    for a photo that did not arrive (:func:`_stand_in_row`).
 
     ``UI.loud_warning`` reaches both UIs' consoles and ``Ortho4XP.log``, and
     the tile's ``BuildDone`` names it as a DEGRADED warning (#853,
@@ -904,6 +948,11 @@ def warn_if_imagery_incomplete(tile):
             "code": "imagery_incomplete", "detail": message,
             "count": len(blank),
             "source": ", ".join(sorted(set(blank.values())))})
+    if getattr(tile, "stand_ins", None):
+        rows.append(_stand_in_row(tile.stand_ins))
+        if UI.engine_session is None:       # else the build's end says it
+            UI.lvprint(0, "WARNING:", FAILURES.render(*FAILURES.fold(
+                FAILURES.from_degraded(rows[-1:]), tile_coords, built=True)))
     UNPATCHED.record_degraded(tile, "imagery", rows)
     return message
 

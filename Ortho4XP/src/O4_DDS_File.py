@@ -38,8 +38,9 @@ import uuid
 import O4_Held_File as HELD
 
 __all__ = ["BLOCK_FORMATS", "HEADER_BYTES", "assemble", "build_header",
-           "expected_size", "full_mip_count", "is_partial_name", "is_whole",
-           "land", "level_offset", "level_size", "mip_dims", "parse_header",
+           "expected_size", "full_mip_count", "is_partial_name",
+           "is_stand_in", "is_whole", "land", "level_offset", "level_size",
+           "mark_stand_in", "mip_dims", "parse_header",
            "partial_name", "read_level", "split_levels", "sweep_partials"]
 
 #: ``"DDS "`` + the 124-byte ``DDS_HEADER``.
@@ -68,6 +69,9 @@ _DDSCAPS_COMPLEX, _DDSCAPS_TEXTURE, _DDSCAPS_MIPMAP = 0x8, 0x1000, 0x400000
 #: count, 11 reserved), DDS_PIXELFORMAT (size, flags, FourCC, 5 masks),
 #: caps 1-4, reserved2 — 128 bytes.
 _HEADER_STRUCT = struct.Struct("<4s7I11I2I4s5I5I")
+#: Written in the header's first reserved words (no reader looks there): the
+#: texture shows another photo than the one its name says (#2503).
+_STAND_IN = (32, b"O4 stand-in\0")
 #: What marks a converter's unfinished output: ``<texture>.<pid>.<token>``
 #: + this.
 _PARTIAL_ENDING = ".partial.dds"
@@ -128,6 +132,26 @@ def is_whole(path: str) -> bool:
         return False
     expected = expected_size(header)
     return size > HEADER_BYTES if expected is None else size >= expected
+
+
+def mark_stand_in(path: str) -> None:
+    """Mark the DDS at ``path``, before it lands, as showing a stand-in for
+    its photo: the next build makes it again
+    (``O4_Imagery_Placeholder.needs_build``)."""
+    (offset, mark) = _STAND_IN
+    with open(path, "r+b") as handle:
+        handle.seek(offset)
+        handle.write(mark)
+
+
+def is_stand_in(path: str) -> bool:
+    """Does the DDS at ``path`` carry :func:`mark_stand_in`'s mark?"""
+    (offset, mark) = _STAND_IN
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(HEADER_BYTES)[offset:].startswith(mark)
+    except OSError:
+        return False
 
 
 def _size_and_head(path: str) -> tuple[int, bytes]:

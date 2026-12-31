@@ -278,6 +278,35 @@ def test_a_refused_move_aside_is_the_same_failure(tmp_path, monkeypatch):
     assert _read(dsf + ".tmp") == b"finished"
 
 
+@pytest.mark.parametrize("found", [True, False], ids=["stand-in", "nothing"])
+def test_a_photo_that_did_not_arrive(tmp_path, monkeypatch, found):
+    """#2503: with a stand-in the tile is finished; with none the new
+    scenery stays out (#901) and the previous one active."""
+    tile = _stub_step(tmp_path, monkeypatch, _encode)
+    tile.texture_mode = "full_ortho"
+    dsf = _dsf_path(tile.build_dir)
+    _write(dsf, b"previous")
+    converted = []
+
+    def encoder(tile, downloads):
+        downloads.put((32, 48, 15, tile.default_website))
+        return _encode(dsf)
+
+    monkeypatch.setattr(DSF, "build_dsf", encoder)
+    monkeypatch.setattr(IMG, "build_jpeg_ortho", lambda *a, **k: 0)
+    monkeypatch.setattr(IMG, "find_stand_in", lambda *a: (
+        IMG.StandIn("other.jpg", "BI", False) if found else None))
+    monkeypatch.setattr(IMG, "convert_texture",
+                        lambda tile, *attrs, **k: converted.append(attrs) or 1)
+    monkeypatch.setattr(TILE.STAGING, "missing_textures",
+                        lambda tile: [] if converted else ["48_32_X15.dds"])
+    UI.engine_session = recorder = _Recorder()
+
+    assert TILE.build_tile(tile) == int(found)
+    assert _read(dsf) == (b"finished" if found else b"previous")
+    assert recorder.named == ([] if found else ["imagery_download_failed"])
+
+
 # ---------------------------------------------------------------------------
 # The wire
 # ---------------------------------------------------------------------------

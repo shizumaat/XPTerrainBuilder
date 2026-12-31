@@ -1,9 +1,11 @@
 """A failed download is never a finished white photo (#2503): a real HTTP
 server on this machine that answers, is down, times out, has nothing there,
-or comes back; and the photo source Automatic takes meanwhile."""
+or comes back; the photo source Automatic takes meanwhile; and the
+stand-ins a tile the user builds is finished with."""
 import http.server
 import io
 import os
+import queue
 import sys
 import threading
 import time
@@ -15,10 +17,14 @@ from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
+import O4_DDS_Cache as DDSCACHE  # noqa: E402
 import O4_File_Names as FNAMES  # noqa: E402
 import O4_Http_Pushback as PUSHBACK  # noqa: E402
 import O4_Imagery_Auto as AUTO  # noqa: E402
+import O4_Imagery_Placeholder as PLACEHOLDER  # noqa: E402
 import O4_Imagery_Utils as IMG  # noqa: E402
+import O4_Tile_Failures as FAILURES  # noqa: E402
+import O4_Tile_Utils as TILE  # noqa: E402
 import O4_UI_Utils as UI  # noqa: E402
 
 ATTRS = (32, 48, 15, "FAKE")            # with drop 3: a 2 x 2-part photo
@@ -40,7 +46,8 @@ def server(monkeypatch, tmp_path):
         def do_GET(self):
             state.asked.append(self.path)
             status = state.answer(self.path)
-            body = _jpeg(state.colour) if status == 200 else b"no"
+            colour = "blue" if self.path.startswith("/BI/") else state.colour
+            body = _jpeg(colour) if status == 200 else b"no"
             self.send_response(status)
             self.send_header("Content-Type",
                              "image/jpeg" if status == 200 else "text/html")
@@ -67,7 +74,12 @@ def server(monkeypatch, tmp_path):
         "timeout": 0.5, "max_threads": 4,
         "resolutions": [156543.03 / 2 ** z for z in range(20)],
         "top_left_corner": [(-20037508.34, 20037508.34)] * 20,
+        "color_filters": "none",
         "url_template": "http://127.0.0.1:%d/{zoom}/{x}/{y}"
+                        % httpd.server_port})
+    monkeypatch.setitem(IMG.providers_dict, "BI", {
+        **IMG.providers_dict["FAKE"], "code": "BI",
+        "url_template": "http://127.0.0.1:%d/BI/{zoom}/{x}/{y}"
                         % httpd.server_port})
     AUTO._ANSWERS.clear()
     yield state
@@ -174,7 +186,6 @@ def automatic(server, monkeypatch):
                         lambda extent, lat, lon: float(lon < 20))
     monkeypatch.setattr(AUTO.time, "sleep", lambda s: None)
     monkeypatch.setattr(AUTO.SOURCES, "STATUS_TIMEOUT_S", 0.5)
-    monkeypatch.setitem(IMG.providers_dict, "BI", {"code": "BI"})
     return server
 
 
@@ -234,3 +245,132 @@ def test_a_drape_with_missing_photos_is_not_drawn(
     else:
         assert RUN.photo_source((45, 9))[0] == "FAKE"
         assert len(warned) == 1 and "FAKE" in warned[0]
+
+
+# --- a tile the user builds: stand-ins ---------------------------------------
+
+
+SQUARES = [(32, 48), (48, 48), (64, 48)]
+
+
+@pytest.fixture
+def build(server, monkeypatch, tmp_path):
+    """``build(code, **tile values)``: the imagery step's downloads and
+    conversions of :data:`SQUARES` (1024 px, from zoom 13); the tile and the
+    step's stats."""
+    monkeypatch.setattr(FNAMES, "data_path",
+                        lambda relative: str(tmp_path / "data" / relative))
+    monkeypatch.setattr(TILE, "SILENT_AFTER_S", 0.0)
+    monkeypatch.setattr(PLACEHOLDER.REGIONS, "tile_on_demand", lambda t: True)
+    monkeypatch.setattr(TILE.UNPATCHED, "record_degraded",
+                        lambda tile, step, rows: setattr(tile, "rows", rows))
+    (tmp_path / "textures").mkdir()
+
+    def run(code="FAKE", **values):
+        tile = types.SimpleNamespace(**{**dict(
+            lat=45, lon=9, build_dir=str(tmp_path), imagery_on_demand=True,
+            placeholder_zl_drop=2, mask_zl=14, default_zl=15, default_website=code,
+            texture_mode="full_ortho", imprint_masks_to_dds=False,
+            sea_nodata_fill=False, color_harmonization=False), **values})
+        (downloads, converts, stats) = (queue.Queue(), queue.Queue(), {})
+        for square in SQUARES:
+            if PLACEHOLDER.needs_build(tile, _dds(tile, square, code)):
+                downloads.put((*square, 15, code))
+        TILE.download_textures(tile, downloads, converts, workers=1,
+                               stats=stats)
+        while not converts.empty():
+            IMG.convert_texture(*converts.get())
+        TILE.warn_if_imagery_incomplete(tile)
+        return tile, stats
+    return run
+
+
+def _dds(tile, square, code="FAKE"):
+    return os.path.join(tile.build_dir, "textures",
+                        FNAMES.dds_file_name_from_attributes(*square, 15, code))
+
+
+def _shows(tile, square, code="FAKE"):
+    with Image.open(_dds(tile, square, code)) as image:
+        (red, green, blue) = image.convert("RGB").getpixel((9, 9))
+        return image.width, ("white" if min(red, green, blue) > 200 else
+                             "blue" if blue > green else "green")
+
+
+def _down(*what):
+    """503 for paths that start with ``what``."""
+    return lambda path: 503 if path.startswith(what) else 200
+
+
+def test_one_missing_photo_is_shown_from_bing(server, build, monkeypatch):
+    stored = []
+    monkeypatch.setattr(DDSCACHE, "store",
+                        lambda key, path: stored.append(os.path.basename(path)))
+    server.answer = _down("/15/50/")                # in the second square only
+    tile, stats = build(imagery_on_demand=False)            # full size
+    assert (stats["done"], stats["failed"]) == (2, 1)
+    assert [_shows(tile, s) for s in SQUARES] == [
+        (4096, "green"), (4096, "blue"), (4096, "green")]
+    assert IMG.photo_state(os.path.join(*IMG._source_jpeg_location(
+        tile, *SQUARES[1], 15, "FAKE"))) == "absent"
+    assert stored == [os.path.basename(_dds(tile, s))
+                      for s in SQUARES if s != SQUARES[1]]
+    assert [PLACEHOLDER.needs_build(tile, _dds(tile, s)) for s in SQUARES] == [
+        False, True, False]
+    # the next build, the source back: only that photo is asked for
+    server.answer, server.asked[:] = (lambda path: 200), []
+    tile, stats = build(imagery_on_demand=False)
+    assert (stats["done"], stats["failed"], tile.rows) == (1, 0, [])
+    assert len(server.asked) == 256
+    assert _shows(tile, SQUARES[1]) == (4096, "green")
+    assert not PLACEHOLDER.needs_build(tile, _dds(tile, SQUARES[1]))
+
+
+def test_a_source_that_goes_down_halfway(server, build):
+    server.answer = lambda path: 503 if (
+        not path.startswith("/BI/") and int(path.split("/")[2]) >= 12) else 200
+    tile, stats = build()
+    assert (stats["done"], stats["failed"]) == (1, 2)
+    assert [_shows(tile, s)[1] for s in SQUARES] == ["green", "blue", "blue"]
+    (warning,) = FAILURES.fold(FAILURES.from_degraded(tile.rows), "+45+009",
+                               built=True)
+    places = "; ".join("%.3f, %.3f" % TILE.GEO.gtile_to_wgs84(x + 8, y + 8, 15)
+                       for (x, y) in SQUARES[1:])
+    assert FAILURES.render(warning) == (
+        "Tile +45+009 was built, but some of its aerial images are "
+        "stand-ins.\n"
+        "2 of its aerial images did not arrive from FAKE (shown instead: 2 "
+        "from Bing (BI)). First places: " + places + ".\n"
+        "Build the tile again later to fetch the real ones.")
+
+
+@pytest.mark.parametrize("code", ["FAKE", "BI"])
+def test_bing_down_too_takes_a_coarser_photo_of_the_source(
+        server, build, code):
+    server.answer = _down("/BI/" if code == "FAKE" else "/BI/13/", "/13/")
+    tile, stats = build(code)
+    assert stats["failed"] == 3 and len(tile.stand_ins) == 3
+    assert {s.provider for s in tile.stand_ins.values()} == {code}
+    assert all(s.coarser for s in tile.stand_ins.values())
+    assert {_shows(tile, s, code)[0] for s in SQUARES} == {1024}
+    assert "white" not in {_shows(tile, s, code)[1] for s in SQUARES}
+    assert tile.rows[0]["shown"] == "3 from %s at a lower zoom level" % (
+        "Bing (BI)" if code == "BI" else code)
+
+
+def test_all_down_takes_a_coarser_photo_from_the_cache_or_nothing(
+        server, build, tile):
+    assert IMG.build_jpeg_ortho(tile, *SQUARES[0], 15, "BI", drop=3) == 1
+    server.answer = lambda path: 503
+    built, stats = build()
+    assert stats["failed"] == 3
+    assert list(built.stand_ins) == [(*SQUARES[0], 15, "FAKE")]
+    assert _shows(built, SQUARES[0]) == (1024, "blue")
+    assert not os.path.exists(_dds(built, SQUARES[1]))      # today's failure
+
+
+def test_background_scenery_gets_no_stand_in(server, build):
+    server.answer = _down("/13/")
+    tile, stats = build(background_scenery=True)
+    assert stats["failed"] == 3 and not tile.stand_ins
+    assert not any(path.startswith("/BI/") for path in server.asked)

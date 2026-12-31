@@ -51,17 +51,21 @@ import time as _time
 import typing as _t
 
 import numpy as np
+import shapely
 
+from ..airport.dem import on_survey
 from ..geom import exact
+from ..geom.authored_ground import NEAR_M
 from ..geom.diameter import plan_diameter as _diameter_m
-from .runway_chord import dem_degraded
-from .surface_trend import cell_samples, surface_trend_of
 from ..geom.trend import dem_many
 from ..law import Law
 from ..law.tables import airside_stage_roles, apron_roles, role_cap
 from ..model.airport import Airport
 from ..model.islands import courtyard_faces
 from ..model.planar import PlanarMap
+from ..model.stage_one import full_map
+from .runway_chord import dem_degraded
+from .surface_trend import cell_samples, surface_trend_of
 
 __all__ = ["ApronTrendReport", "apron_trend_targets", "with_apron_trend",
            "apron_trend_block"]
@@ -131,7 +135,6 @@ def _dry(pm: PlanarMap, airport: Airport):
     """The DEM reader of the cells: no value under a deck over water (#2156:
     the sea under the pier beside an apron is not its ground), nor inside a
     shape of the pack's authored ground."""
-    import shapely
     ground = getattr(pm, "authored_ground", None)
     decks = [shapely.Polygon(d.ring) for d in getattr(pm, "water_decks", ()) or ()]
     if not decks and ground is None:
@@ -144,6 +147,54 @@ def _dry(pm: PlanarMap, airport: Airport):
     return z
 
 
+def _bend_grade(law: Law) -> float:
+    """The grade a trend comes back on after a height it is bent to: half the apron's own."""
+    return 0.5 * min(float(c.longitudinal) for r in sorted(apron_roles(law))
+                     if (c := role_cap(law, r)) is not None and c.longitudinal)
+
+
+def _down_to_walls(pm: PlanarMap, law: Law, airport: Airport):
+    """``fit(xy, vals)``: an apron's trend taken down to the low ground at the foot of
+    every retaining wall it ends at (``WallSides.paved_foot``; owner RULINGS 2026-12-31c:
+    the wall sets the step, and the low ground comes down to its foot, aircraft pavement
+    included), back on the trend where half its own grade has made it up; never up, never
+    through a wall, off the wall never under the survey (an apron as low as its ground
+    stays), a target inside the law's caps like the trend it is; ``None`` without such a
+    wall.  Stage 1's map is cut at no wall and reads the full map's.  MEASURED KBIL
+    45.803680,-108.541540: 0.9 m of apron over the survey at the wall, 0.5 m of a 1.4 m
+    step left."""
+    full = full_map()
+    held = (getattr(airport, "retaining_walls", ()) or () if full is None
+            or pm.authored_ground is None else full.authored_ground.retaining)
+    walls = [w for w in held if w.paved_foot]
+    if not walls:
+        return None
+    grade = _bend_grade(law)
+    # (the models of a row that goes on are one wall)
+    shut = shapely.union_all([w.poly for w in held]).buffer(
+        0.5 * NEAR_M, join_style="mitre").buffer(-0.5 * NEAR_M - 0.01, join_style="mitre")
+    shapely.prepare(shut)
+    survey = on_survey(airport).dem
+
+    def fit(xy: np.ndarray, vals: np.ndarray) -> np.ndarray:
+        pts, down, at = shapely.points(xy), np.zeros(len(xy)), []
+        most = np.fmax(vals - dem_many(survey, xy[:, 0], xy[:, 1]), 0.0)
+        for w in walls:
+            s, z = np.array([q for q in w.paved_foot if q[1] is not None], float).T
+            k = np.flatnonzero(shapely.dwithin(w.lower, pts, NEAR_M) & (
+                shapely.distance(w.lower_face, pts) < shapely.distance(w.upper_face, pts)))
+            off = vals[k] - np.interp(shapely.line_locate_point(w.lower_face, pts[k]), s, z)
+            at += [(int(i), float(o)) for i, o in zip(k, off, strict=True) if o > 0.0]
+            most[k] = np.fmax(most[k], off)      # (the survey smears the step at the wall)
+        for i, o in at:
+            near = np.flatnonzero(shapely.dwithin(pts, pts[i], o / grade))
+            seen = near[~shapely.intersects(shut, shapely.linestrings(np.stack(
+                [np.broadcast_to(xy[i], (len(near), 2)), xy[near]], axis=1)))]
+            down[seen] = np.maximum(down[seen], o - grade * np.hypot(*(xy[seen] - xy[i]).T))
+        return vals - np.fmin(down, most)
+    return fit
+
+
 def _back_to_trend(pm: PlanarMap, law: Law):
     """``fit(vs, xy, vals)``: a body's trend bent to the airside contacts of
     the pack's authored ground standing on it -- each contact's whole height
@@ -154,8 +205,7 @@ def _back_to_trend(pm: PlanarMap, law: Law):
         return None
     top = {v: float(t) for a in pm.deck_anchors if a.absolute
            for v, t in zip(a.stations, a.station_tops, strict=True)}
-    grade = 0.5 * min(float(c.longitudinal) for r in sorted(apron_roles(law))
-                      if (c := role_cap(law, r)) is not None and c.longitudinal)
+    grade = _bend_grade(law)
 
     def fit(vs, xy, vals):
         at = [(k, top[v]) for k, v in enumerate(vs) if v in top]
@@ -215,7 +265,7 @@ def apron_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
             for ring in (f.ring, *f.holes):
                 air_v.update(pm.ring_vertices(ring))
     over = getattr(pm, "water_decks", ()) or getattr(pm, "authored_ground", None) is not None
-    back = _back_to_trend(pm, law)
+    back, to_walls = _back_to_trend(pm, law), _down_to_walls(pm, law, airport)
     passes = [(vs, None) for vs in _apron_bodies(pm, law, air_roles)]
     passes += [(vs, air_v) for vs in bodies]
     for vs, skip in passes:
@@ -224,9 +274,10 @@ def apron_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
         xy = np.asarray([pm.vertices[v].xy for v in vs], dtype=float)
         diam = _diameter_m(xy)
         worst_d = max(worst_d, diam)
-        if diam <= window:
+        small, down = diam <= window, None if skip is not None else to_walls
+        if small and down is None:
             # inside one window the trend IS the plane: the three affine
-            # rows stand, unchanged (spec §8.7 (2))
+            # rows stand, unchanged (spec §8.7 (2)), but in a body a wall takes down
             n_small += 1
             continue
         z = np.asarray([float(pm.vertices[v].dem_z) for v in vs], dtype=float)
@@ -247,6 +298,15 @@ def apron_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
             continue
         n_samples += tr.samples
         vals = tr.at(xy[:, 0], xy[:, 1])
+        if down is not None:
+            if small:                   # (the plane its three rows would give it)
+                a = np.c_[xy - xy.mean(axis=0), np.ones(len(xy))]
+                vals = a @ np.linalg.lstsq(a, z, rcond=None)[0]
+            low = down(xy, vals)
+            if small and (low == vals).all():
+                n_small += 1
+                continue
+            vals = low
         if back is not None:
             vals = back(vs, xy, vals)
         n = 0

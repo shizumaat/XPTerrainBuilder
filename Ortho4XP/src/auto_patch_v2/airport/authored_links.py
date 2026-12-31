@@ -36,6 +36,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Shape, on_triangles
+from ..geom.exact import dist
 from ..geom.fixed_overlay import canonical_union
 from ..geom.place_matrix import anchor_at, place
 from ..geom.rotated_rect import rotated_rectangle
@@ -1017,7 +1018,7 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     unsaid = np.flatnonzero(solid & (~pack.fixed | np.isfinite(pack.said)) & (
         pack.size >= _MATCH_M) & (pack.high > storey_m(law)))
     og = law.tables.structures.outline_groups
-    free = {k: (w[0][0], *w[1:]) for k, w in zip(unsaid.tolist(), pack.each(
+    free = {k: (w[0][0], *w[1:3]) for k, w in zip(unsaid.tolist(), pack.each(
         _as_wall, [(pack.at[k], pack.parts[k], og, ()) for k in unsaid],
         [(pack.parts[k],) for k in unsaid], "authored ground: free walls"), strict=True) if w}
     sure = known.copy()
@@ -1471,12 +1472,28 @@ def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og, bends: tuple = ()
     got = pack.each(_as_wall, [(pack.at[k], pack.parts[k], og, bends) for _i, k in of],
                     [(pack.parts[k],) for _i, k in of], "authored ground: walls")
     return {i: WallComponent(tuple(map(shapely.Polygon, q)), hi - lo, placed[i].name, 0, top_y=hi,
-                             seat_z=placed[i].z)
-            for (i, _k), w in zip(of, got, strict=True) if w is not None for q, lo, hi in [w]}
+                             seat_z=placed[i].z, crest=crest)
+            for (i, _k), w in zip(of, got, strict=True) if w is not None
+            for q, lo, hi, crest in [w]}
 
 
-def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":
-    """``([its rectangle], foot, top)`` of a model that is one straight wall; with
+def _crest(t: np.ndarray, quads: _t.Sequence[np.ndarray]) -> tuple:
+    """``WallComponent.crest`` of the pieces ``quads`` of a wall's triangles ``t``."""
+    v, out = t.reshape(-1, 3), []
+    at = shapely.points(v[:, :2])
+    for q in quads:
+        q = q if dist(q[0], q[1]) >= dist(q[1], q[2]) else np.roll(q, 1, axis=0)
+        ends = []
+        for a, b in ((q[0], q[3]), (q[1], q[2])):
+            near = shapely.dwithin(shapely.LineString((a, b)), at, NEAR_M)
+            top = v[near, 2] if near.any() else v[:, 2]
+            ends.append((*map(float, 0.5 * (a + b)), float(top.max())))
+        out.append(tuple(ends))
+    return tuple(out)
+
+
+def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float, tuple] | None":
+    """``([its rectangle], foot, top, its crest)`` of a model that is one straight wall; with
     ``bends`` (``wall_geometry._straight_runs``' own figures) of one round a corner a
     rectangle per straight piece, end to end (MEASURED KBIL 45.803768,-108.542208: a wall of five
     models, three of them bent, stood at its two ends alone)."""
@@ -1491,7 +1508,7 @@ def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":
     lo, hi = float(t[:, :, 2].min()), float(t[:, :, 2].max())
     plan = t[:, :, :2].reshape(-1, 6)
     if is_wall(plan, lo, hi, og, np.inf, float(np.hypot(*(q[1] - q[0])))):
-        return [q], lo, hi
+        return [q], lo, hi, _crest(t, [q])
     if not bends or not is_wall(plan, lo, hi, og, np.inf):
         return None
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
@@ -1507,7 +1524,8 @@ def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":
     # (one run from end to end: walls that close, or branch, are a building's)
     if not got or meet.sum() != 2 * len(got) - 2 or (meet > 2).any():
         return None
-    return [shapely.get_coordinates(p)[:4] for p in got], lo, hi
+    quads = [shapely.get_coordinates(p)[:4] for p in got]
+    return quads, lo, hi, _crest(t, quads)
 
 
 def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:

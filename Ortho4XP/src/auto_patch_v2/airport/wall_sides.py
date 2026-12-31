@@ -113,6 +113,11 @@ class WallSides:
     #: its right: the wall's own back, and behind a wall thinner than the step in plan the
     #: line that traces its front (:func:`sides_on_ground`); ``None`` for every other wall
     back_face: _t.Any = None
+    #: the survey's low ground at its foot where AIRCRAFT PAVEMENT is what lies there
+    #: (``(s, z)`` along :attr:`lower_face`, ``z`` None at every other station): the level that
+    #: pavement comes down to (owner RULINGS 2026-12-31c; ``constraints/apron_trend``);
+    #: ``None`` with none along it
+    paved_foot: tuple | None = None
 
     def side_of(self, xy) -> str | None:
         """``"upper"`` / ``"lower"`` for a point in one of the bands, else
@@ -440,10 +445,15 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                 plan = piece if len(r) == len(st) and not back else Polygon(
                     [*uf.coords, *lf.coords]).buffer(0.0)
                 core = plan.buffer(-min(0.5, plan.area / (2.0 * plan.length)))
+                order = r[np.argsort(low.st[r])]
+                paved = tuple((s_, float(z_) if on else None) for (s_, _z), z_, on in zip(
+                    foot, low.z[order], (low.name[order] == "airside") & np.isfinite(
+                        low.z[order]), strict=True))
                 out.append(WallSides(plan, hi - lo, smear, high.difference(plan),
                                      deep_.difference(plan), w.top_y, w.resource,
                                      None if core.is_empty else core, uf, tops, lf, foot,
-                                     ON_GROUND, back_face=own))
+                                     ON_GROUND, back_face=own, paved_foot=paved if any(
+                                         z_ is not None for _s, z_ in paved) else None))
     return tuple(out), rows
 
 

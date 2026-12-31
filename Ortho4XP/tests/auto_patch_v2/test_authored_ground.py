@@ -3583,6 +3583,20 @@ def test_the_houses_of_a_town_drawn_as_one_model_stand_each_on_its_own_ground(tm
     _s, _split, (lit,), stiff = AG.bent_splits(entry, lamps, str(tmp_path))
     assert not stiff and [float(ln.split()[3]) for ln in lit.text.splitlines() if ln.startswith(
         "LIGHT_NAMED")] == [12.0 if x == at[3] else 9.0 for x in at]
+    # (HECA 30.115707,31.385191: a radar that turns, in one of a model's 199 files, held the
+    # city to one height: it goes up and down with the house it stands on, about its own axis)
+    turns = "".join(f"ANIM_begin\nANIM_trans {x + 5.0} 9 -5 {x + 5.0} 9 -5\nANIM_rotate 0 1 0 0 "
+                    "90 a\nTRIS 0 3\nANIM_end\n" for x in (at[1], at[3]))
+    (tmp_path / "radar.obj").write_text(
+        "I\n800\nOBJ\n\nPOINT_COUNTS 3 0 0 3\n" + "".join(
+            f"VT {x} {y} 0 0 0 1 0 0\n" for x, y in ((-2, 0), (2, 0), (0, 3)))
+        + "IDX 0\nIDX 1\nIDX 2\n" + turns, encoding="utf-8", newline="\n")
+    _s, _split, (radar,), stiff = AG.bent_splits(entry, tuple(dataclasses.replace(
+        m, resource="radar.obj") for m in rows), str(tmp_path))
+    (tmp_path / "bent.obj").write_text(radar.text, encoding="utf-8", newline="\n")
+    drawn = [parse_obj8(str(tmp_path / f), at_rest=True) for f in ("radar.obj", "bent.obj")]
+    was, now = (g.vertices[g.solid].reshape(-1, 3) for g in drawn)
+    assert not stiff and np.allclose(now - was, [(0, 0, 0)] * 3 + [(0, 3, 0)] * 3, atol=0.002)
     (tmp_path / "cut.obj").write_text(files[0].text, encoding="utf-8", newline="\n")
     v = parse_obj8(str(tmp_path / "cut.obj")).vertices
     for x in at:
@@ -3594,7 +3608,7 @@ def test_the_houses_of_a_town_drawn_as_one_model_stand_each_on_its_own_ground(tm
 def test_a_terminal_whose_parts_only_stand_near_each_other_is_one_complex(tmp_path):
     """Owner RULINGS 2026-12-24a: a large complex keeps its author's heights with one
     change.  Halls that touch, one 15 m off and one another model of the pack ties in are
-    one; so is a model that moves, which no other file can be drawn for."""
+    one."""
     def rise(x, y):
         return np.where(np.abs(np.asarray(x, float)) < 60.0, 8.0, 0.0)
 
@@ -3605,10 +3619,6 @@ def test_a_terminal_whose_parts_only_stand_near_each_other_is_one_complex(tmp_pa
     assert g.tracks == () and len(g.pads) == len({s.structure for s in g.shapes}) == 2
     apart, *_said = _native(tmp_path / "b", rise=rise, terminal=(halls(0, 40, 95, 175), (0.0, 0.0)))
     assert len({s.structure for s in apart.shapes}) == 2
-    moves = (tmp_path / "b" / "terminal.obj").read_text(encoding="utf-8") + (
-        "ANIM_begin\nANIM_rotate 0 1 0 0 90 a\nTRIS 0 3\nANIM_end\n")
-    whole, *_said = _native(tmp_path / "c", rise=rise, terminal=(moves, (0.0, 0.0)))
-    assert whole.tracks == () and len({s.structure for s in whole.shapes}) == 1
     # GEML 35.283867,-2.960566: which floor of a house on a hillside its ground is at, its
     # author's height says alone: it moves as the halls do, but where an apron meets it
     from auto_patch_v2.geom.authored_ground import Shape, ground_fit

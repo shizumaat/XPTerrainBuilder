@@ -1455,8 +1455,7 @@ def _several(pack: _Pack, ids: _t.Sequence[int], apart: float
     """Of each model of ``ids`` that is SEVERAL COMPLEXES (:func:`_complexes`, no part of
     one within ``apart`` of the other, through any standing model of the pack; what lies
     apart follows its own ground, owner RULINGS 2026-12-24a): its plan in pieces and
-    the complex of each.  One that moves is one: its file cannot be bent
-    (``airport/obj8_warp``)."""
+    the complex of each."""
     if not any(pack.size[k] > apart for k in ids):
         return {}
     of = [k for k, p in enumerate(pack.parts) if len(p) and not pack.loose[k]
@@ -1466,7 +1465,7 @@ def _several(pack: _Pack, ids: _t.Sequence[int], apart: float
     bits = np.concatenate([np.zeros(0, object), *plans])
     one = _complexes(bits, apart)
     return {k: (bits[own == k], one[own == k]) for k in ids
-            if len(np.unique(one[own == k])) > 1 and not pack.moving[pack.parts[k]].any()}
+            if len(np.unique(one[own == k])) > 1}
 
 
 def _parted(bits: np.ndarray, one: np.ndarray, pads: _t.Sequence[Shape], first: int, home: int

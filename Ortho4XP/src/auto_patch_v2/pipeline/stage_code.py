@@ -4906,3 +4906,10 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
             "airport.dsf_additions airport.pack_climate airport.pack_trees "
             "airport.pack_trees_map")}))
+
+# lauthor2 (2026-12-30): each structure goes to the airside as solved
+# (``constraints/agp_level``), which reads his ground and the decks stage 1 withholds
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.constraints.agp_level" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
+            "geom.authored_ground model.deck_withheld")}))

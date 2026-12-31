@@ -1439,7 +1439,9 @@ def _is_bank(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray, survey: _t.
     the ``faces`` of their model (how far each looks ``up``) none over the most of them and
     none seen from below under it (MEASURED KPHX 33.436179,-111.991890: the end of the east
     bridge covers 12 % of the bank beside it), an upper edge along the most of their length
-    within ``level`` of the ``survey``, and a foot that is not."""
+    within ``level`` of the ``survey``, and a foot that is not: of our ground there, which
+    lies up to ``STEP_M`` under the faces (MEASURED KPHX, that bank: 50.4 % of its edge, and
+    49.7 % with its complex 1 cm lower, no bank)."""
     if plan.area < _RAMP_M2:
         return False
     near = shapely.intersects(plan, shapely.polygons(faces[:, :, :2]))
@@ -1451,7 +1453,7 @@ def _is_bank(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray, survey: _t.
     a, b, out = _rim(plan)
     mid, long = 0.5 * (a + b), np.hypot(*(b - a).T)
     rises = _climbs(q, mid, out)
-    on = abs(survey(mid) - on_triangles(q, mid)) <= level
+    on = abs(survey(mid) - on_triangles(q, mid)) <= level + STEP_M
     top, foot = rises > SQUARE, rises < -SQUARE
     return bool(2.0 * long[top].sum() > rectangle_axes(plan)[1]
                 and 2.0 * long[top & on].sum() > long[top].sum()

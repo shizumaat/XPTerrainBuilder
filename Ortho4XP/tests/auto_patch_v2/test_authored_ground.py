@@ -1084,7 +1084,8 @@ def test_a_cut_he_dug_for_a_drawn_ramp_has_the_ramp_for_its_floor(why, at_ramp):
     ("a heap, its foot on the ground", False), ("no ground of his in the complex", False),
     ("level", False), ("read as a road, too steep for one", True), ("a road ramp", False),
     ("a slope that bends", True), ("a slope that bulges", True),
-    ("the end of a deck over a part of it", True)])
+    ("the end of a deck over a part of it", True),
+    ("its edge over the survey by 0.53", True), ("its edge over the survey by 0.6", False)])
 def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank):
     """KPHX, the Sky Train west of Terminal 3 (owner, 2026-12-25: "below grade with a sort
     of box around it and embankments on either side"): his floor 4 m down between walls,
@@ -1104,6 +1105,9 @@ def test_a_sloping_solid_whose_top_lies_on_the_ground_is_a_bank_of_his(why, bank
              "bulges": quad(10.0, 14.0, -2.0, -0.25) + quad(14.0, 18.0, -0.25, 0.0),
              "heap": quad(10.0, 18.0, 0.0, 3.0) + quad(18.0, 26.0, 3.0, 0.0)}.get(
                  why.split(",")[0].split()[-1], quad(10.0, 18.0, -2.0, 0.0))
+    if "over the survey" in why:                # (a centimetre of the complex decides none)
+        up = float(why.split()[-1])
+        faces = quad(10.0, 18.0, up - 2.0, up)
     if "underside" in why:
         faces += quad(10.0, 18.0, -2.3, -0.3, up=False)
     if "garage" in why:

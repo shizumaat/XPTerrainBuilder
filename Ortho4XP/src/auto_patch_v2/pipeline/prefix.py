@@ -32,8 +32,9 @@ from ..constraints.runway_yield import yielded_lines
 from ..constraints.taxi_trend import TaxiTrendReport, with_taxi_trend
 from ..emit.road_join import with_road_coverage_join
 from ..geom import item_memo as _items
+from ..geom.authored_ground import off_his_ground
 from ..model import pulse as _pulse
-from ..model.stage_one import full_map
+from ..model.stage_one import deriving, full_map
 from ..planar.build import build as build_planar
 from . import capture_state as _cstate
 from .constraint_records import constraints_stage, strips_stage
@@ -437,6 +438,9 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
         _pulse.tick(heartbeat or what)
     # #2206: the item memos keep the run before this one (``geom/item_memo``)
     _items.next_run()
+    # (stage 1's map: off his ground where that binds no aircraft pavement)
+    bare = off_his_ground(airport) if deriving() else airport
+    airport, on_his = bare, bare is airport
     wall: dict[str, float] = {}
     t = time.perf_counter()
     if cache is not None:
@@ -450,7 +454,7 @@ def run_prefix(airport, cl, law, inputs, pack: PackRead, cache=None, *,
             airport, cl, law, cache=pack.resources, objects=pack.objects,
             object_report=pack.report), None
     wall["planar"] = time.perf_counter() - t
-    if full_map() is not None and pm.authored_ground is not None:
+    if full_map() is not None and pm.authored_ground is not None and on_his:
         # the roads of stage 1's map read the walls of the full map: the main
         # pass's airport brings them, a run ahead started before they were read
         airport = _dc.replace(airport, retaining_walls=full_map().authored_ground.retaining)

@@ -30,7 +30,7 @@ from .parts import parts_met, polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 
 __all__ = ["Shape", "Deck", "DsfRows", "Ground", "Bend", "NEAR_M", "STEP_M", "SLOPE",
-           "on_triangles", "ground_fit", "undersides",
+           "off_his_ground", "on_triangles", "ground_fit", "undersides",
            "ROLE_OF", "PAD_ROLE"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
@@ -546,6 +546,28 @@ class Ground:
         box = shapely.box(*s.polygon.bounds).buffer(1.0, join_style="mitre").bounds
         return s.polygon.difference(shapely.make_valid(shapely.clip_by_rect(self.ours, *box)))
 
+    @property
+    def holds_airside(self) -> bool:
+        """Whether a height of it may bind aircraft pavement: his do under his standing
+        objects alone (owner RULINGS 2026-12-21d), so none does where his file outlines
+        no model.  (A file that states no outlines at all is an older one: it does.)"""
+        return self.stated and (self.outlines is None or bool(self.outlines))
+
+    def without_ground(self) -> "Ground":
+        """What the airside is solved on (:func:`off_his_ground`): itself, but
+        where it can bind no aircraft pavement (:attr:`holds_airside`) his decks and the
+        ends of his bridges alone.  Nothing of his ground, of our pads on it, of the roads
+        read off it nor of what was found of them is on that map, so the pavement comes
+        out the same whatever his levels are (owner RULINGS 2026-12-25a)."""
+        if self.holds_airside or not self.stated:
+            return self
+        none: dict = dict.fromkeys(("added", "roads", "levels", "between", "railed",
+                                    "landings"), frozenset())
+        none.update(dict.fromkeys(("uncut", "pads", "assumed", "banks", "corrected", "stood",
+                                   "retaining", "tracks"), ()), shut=None, walls=None)
+        return _dc.replace(self, shapes=tuple(
+            s for s in self.shapes if s.kind == "deck" and not s.derived), **none)
+
     def of(self, *kinds: str) -> tuple[Shape, ...]:
         """The author's shapes of ``kinds``."""
         return tuple(s for s in self.shapes
@@ -862,6 +884,14 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     for k in g.bridges:
         out[k] = _ends_terrain([e for e in g.bridge_ends if e.structure == k], dem, cap)
     return {k: out.get(k, (0.0, math.inf)) for k in g.moving()}
+
+
+def off_his_ground(airport):
+    """``airport`` as its aircraft pavement is told from the rest and solved
+    (:meth:`Ground.without_ground`): itself wherever a height of his may bind that."""
+    g = getattr(airport, "authored_ground", None)
+    bare = g if g is None else g.without_ground()
+    return airport if bare is g else _dc.replace(airport, authored_ground=bare)
 
 
 def _ends_terrain(ends: _t.Sequence, dem, cap: float) -> tuple[float, float]:

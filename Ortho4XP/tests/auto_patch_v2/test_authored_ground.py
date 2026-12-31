@@ -757,7 +757,9 @@ def test_what_says_how_far_his_ground_is_off_the_airside(why, want):
     if why == "a wall between":
         shapes.append(Shape("wall", 1, 1, ((20.0, 0.0), (20.0, 40.0)), (10.4,) * 2, (9.0,) * 2))
     elif why == "walls all round":
-        shapes.append(Shape("wall", 1, 1, (*ring, ring[0]), (10.4,) * 5, (9.0,) * 5))
+        # (MEASURED EFHK: two such pads among 2,339 shapes stopped the airport)
+        shapes += [Shape("wall", 1, 1, (*ring, ring[0]), (10.4,) * 5, (9.0,) * 5),
+                   Shape("pad", 2, 2, tuple((x - 90.0, y) for x, y in ring), (10.4,) * 4)]
     elif why.startswith("our pad"):
         shapes.append(Shape("pad", 1, 2, ours, (7.4,) * 4))
         shapes, more = shapes[why == "our pad alone":], {"added": frozenset({2})}

@@ -168,6 +168,21 @@ def test_two_fixed_holders_that_disagree_keep_a_row_each():
     assert len(one[4]) == 1
 
 
+def test_a_walls_strip_never_pulls_against_the_ground_behind_the_wall():
+    """KPHX 33.435337,-112.010597: the wall's strip, no ground past it, stands at the level
+    of its foot; the pavement behind it is the apron's, one row, no pull to the foot."""
+    from auto_patch_v2.pipeline.connected_pavement import BEHIND_STEP
+    coords = COORDS + [(11.45, -5.0), (20.0, -5.0), (20.0, -1.45), (11.45, -1.45)]
+    foot = dict.fromkeys(range(8, 12), 92.0)
+    faces = [APRON, PIECE, ("retaining_wall", "object_floor_wall:ag0.6", (8, 9, 10, 11))]
+    _r, _rep, one = _rows(_pm(coords, faces), {**dict.fromkeys(range(4), 96.0), **foot},
+                          behind_step=BEHIND_STEP)
+    assert len(one[4]) == 1 and one[4][0].lo > 95.8
+    # alone beside the pavement it still holds it
+    _r, _rep, one = _rows(_pm(coords, faces[1:]), foot, behind_step=BEHIND_STEP)
+    assert one[4][0].hi < 92.2
+
+
 def test_no_contact_crosses_a_declared_walls_line():
     pm = _pm(COORDS, [("service_road", "small_roads:-7", (0, 1, 2, 3)), PIECE])
     pm.road_terrace = {"wall": {"w": {"line": [(10.4, -5), (10.8, -5), (10.8, 45), (10.4, 45)]}}}

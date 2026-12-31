@@ -707,6 +707,31 @@ def _near(ground):
     return near
 
 
+def _behind_pads(g, plans, lots, wide: float, storey: float) -> list[tuple]:
+    """``(strip, its shape)``: the strips of the ``lots`` less than ``wide`` between a pad
+    of ours on a road level and ground of a complex a ``storey`` over it.  The wall is where
+    our reading of the models ended the pad, and what is behind it is up there: too narrow
+    for a slope, it has no level of its own, and the survey is the wall's blur (MEASURED
+    KPHX 33.435977,-112.007004: 4 m of trench behind the wall of a terminal's road, in
+    front of the ramp it holds)."""
+    low = [(s, q) for s, _k, q in plans if s.n in g.added and s.n in g.roads]
+    if not low or lots.is_empty:
+        return []
+    beside = lots.intersection(unary_union([q for _s, q in low]).buffer(3.0 * wide))
+    open_ = beside.buffer(-0.5 * wide).buffer(0.5 * wide + _SAME_M)
+    tree, out = shapely.STRtree([q for _s, _k, q in plans]), []
+    for strip in _parts(fixed_difference(beside, open_)):
+        rim = strip.buffer(_SAME_M)
+        on = [plans[i][0] for i in tree.query(rim, predicate="intersects")
+              if plans[i][2].boundary.intersection(rim).length > wide]
+        z = [float(np.mean(s.z)) for s in on]
+        k = int(np.argmax(z)) if z else -1
+        if any(s.structure == on[k].structure and s.n in g.added and s.n in g.roads
+               and z[k] - v > storey for s, v in zip(on, z, strict=True)):
+            out.append((strip, on[k]))
+    return out
+
+
 def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str], to_ll) -> list:
     """Per face of ``plans`` the strips inside it (``band`` wide) along the edges
     where pavement (``beside``: any but a road; a road or a lot) meets it at
@@ -729,7 +754,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     2026-12-23; ``Ground.roads``, :func:`low_roads`): a pier's pad has the apron
     come down to it (MEASURED KPHX: 428 m of wall round pier B2).  The heights
     are solved after the map is cut: the pavement's is read off the survey, at
-    the edge and the narrowest bank (``bank_min_width_m``) past it.  A
+    the edge and the narrowest bank (``bank_min_width_m``) past it, but in a strip too
+    narrow for one up behind a wall (:func:`_behind_pads`).  A
     structure that keeps no contact finds its own level round it (its shift):
     what of it stands a storey off that has a wall.
     Where a mapped road crosses the edge it stays open, the road's width and
@@ -759,6 +785,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     stood = unary_union([ends_at, *(w.poly.buffer(_SAME_M) for w in g.retaining)])
     rim_m = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     past_m = float(law.tables.emit.design.bank_min_width_m)
+    behind_pads = _behind_pads(g, plans, areal_part(beside[0].intersection(beside[1])),
+                               past_m, storey_m(law))
     turn = np.arange(8) * np.pi / 4.0
     ring = past_m * np.column_stack([np.cos(turn), np.sin(turn)])
 
@@ -774,6 +802,10 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
             dz = airport.dem.z_many(*at.reshape(-1, 2).T).reshape(at.shape[:2]) - s.at(xy) - lies
             dz[1:][~shapely.contains_xy(beyond, *at[1:].reshape(-1, 2).T).reshape(
                 len(ring), -1)] = 0.0
+            for q, t in behind_pads:
+                on = shapely.dwithin(q, shapely.points(xy), _SAME_M)
+                dz[0, on], dz[1:, on] = t.at(xy[on]) + kept.get(
+                    t.structure, 0.0) - s.at(xy[on]) - kept.get(s.structure, 0.0), 0.0
             return np.take_along_axis(dz, abs(dz).argmax(0)[None], 0)[0]
         # (pavement nearer than the wall is wide leaves no room for a slope;
         # not the side that runs off from where they touch)
@@ -865,7 +897,8 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
         # (his own floor meets the pavement where he drew it, in its reach)
         his = [c.line.buffer(_SAME_M) for c in g.of("contact")
                if s.n not in g.added and c.structure == s.structure and c.line.intersects(edge)]
-        left.append((i, s, rise, edge.difference(unary_union([open_, *his, *out[i]]))))
+        rest = edge.difference(unary_union([open_, *out[i]]))
+        left.append((i, s, rise, rest.difference(unary_union(his)), rest if low else None, on))
     # a wall goes on from its end to the next one, and along a ramp of his to
     # where the levels meet (a pad of ours that is no storey off: the pavement
     # comes to it)
@@ -873,7 +906,16 @@ def _storey_edges(airport, g, plans, beside, law, band: float, notes: list[str],
     # the road level; an apron at a wall's end was to be at a ramp's 342.2 m
     # and, 1 m on, at a pad's 343.4)
     line = unary_union([b for v in out for b in v])
-    for i, s, rise, rest in left:
+    models = unary_union([p.buffer(_SAME_M) for w in g.stood for p in w.pieces])
+    for i, s, rise, rest, whole, on in left:
+        # (and all along a wall model of his that goes on from one to the next, or to
+        # another piece of ground: the survey may lie under an apron his complex holds up.
+        # MEASURED KPHX 33.434682,-112.002761: 7.5 m of a street up at the apron)
+        for ln in _lines(fixed_difference(whole, unary_union([line, on]))) if whole else ():
+            ends = shapely.get_parts(ln.boundary)
+            if ln.length > 2.0 * _SAME_M and models.covers(ln) and ln.dwithin(
+                    line, _SAME_M) and shapely.dwithin(ends, line.union(on), _SAME_M).all():
+                wall(i, ln, float(max(rise(shapely.get_coordinates(ln)), key=abs)))
         for ln in _lines(rest.difference(line)):
             for q, dz in _higher_runs(ln, rise, rim_m, 2.0 * band):
                 if shapely.dwithin(shapely.boundary(q), line, _SAME_M) and (

@@ -2614,9 +2614,12 @@ def _terminate_mesh_process(process):
 
 
 ################################################################################
-def _mesh_with_retries(mesh_cmd, switches_for, min_angle, points=0):
+def _mesh_with_retries(mesh_cmd, switches_for, min_angle, points=0,
+                       what="with the even weights"):
     """Run Triangle4XP, again at lower angles while it fails; whether it
-    finished.  Never retried once cancelled (``UI.red_flag``)."""
+    finished.  Never retried once cancelled (``UI.red_flag``).  The log
+    says how long ``what`` it was run for took."""
+    began = time.time()
     for angle in [min_angle] + [a for a in (8, 6, 4, 2, 0) if a < min_angle]:
         if angle != min_angle:
             UI.vprint(
@@ -2632,6 +2635,8 @@ def _mesh_with_retries(mesh_cmd, switches_for, min_angle, points=0):
         time.sleep(0.3)
         run.poll()
         if run.returncode == 0:
+            UI.vprint(1, "   Triangle4XP, %s: %.1f s."
+                      % (what, time.time() - began))
             return True
     return False
 
@@ -2984,10 +2989,11 @@ def build_mesh(tile):
         preflight.result()                  # a report: it never refuses
     if finished and fitted and not UI.red_flag:
         weight_array.tofile(weight_file)
+        runs = iter(("with the chosen points", "with the missed points"))
         finished = SELECTED.fit(
             fitted, alt_file, poly_file, mesh_cmd[-1],
             lambda points: _mesh_with_retries(
-                mesh_cmd, switches_for, tile.min_angle, points))
+                mesh_cmd, switches_for, tile.min_angle, points, next(runs)))
     # A Stop click during triangulation terminates the child with a
     # non-zero returncode; report cancellation here so it does not look
     # like a quality failure.

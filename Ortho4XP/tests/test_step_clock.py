@@ -326,3 +326,9 @@ def test_more_airports_than_workers_share_them_out():
     assert ATM.wall_range([(60.0, 90.0)] * 4, 2) == (120.0, 180.0)
     assert ATM.wall_range([(60.0, 90.0), (600.0, 900.0)], 2) == (600.0, 900.0)
     assert ATM.wall_range([], 1) == (0.0, 0.0)
+
+
+def test_the_load_s_sections_are_phases_of_their_own():
+    from auto_patch import engine_v2 as E
+    got = E._phase_seconds({"wall_s": {"load": 9.0}, "load_sections": {"the survey": 4.126}})
+    assert got["load"] == 9.0 and got["load: the survey"] == 4.13

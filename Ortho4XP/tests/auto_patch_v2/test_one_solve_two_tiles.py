@@ -185,7 +185,7 @@ LIGHT: dict[str, "frozenset[str] | None"] = {
                                    "trend")),
         *(f"law/{m}.py" for m in ("inset_class", "model", "reference_code", "runway_ends_schema",
                                   "tables", "units", "witness")),
-        "model/airport.py", "model/frame.py",
+        "model/airport.py", "model/clocks.py", "model/frame.py", "model/pulse.py",
         *(f"pipeline/{m}.py" for m in ("front_cache", "stage_code", "xplat")))),
     # (the file, never the models)
     "airport/authored_ground.py": frozenset((

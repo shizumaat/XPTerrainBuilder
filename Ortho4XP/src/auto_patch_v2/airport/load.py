@@ -24,6 +24,7 @@ from ..model.airport import (GAP_SHEET_PREFIX, Airport, Boundary, Building,
                              Runway, RunwayEnd, Startup, Surface, TaxiEdge,
                              TaxiNode)
 from ..model.frame import XY, Frame
+from ..model import clocks as _clocks
 from ..model import helipad as _helipad
 from . import approach as _approach
 from . import apt_dat as _apt
@@ -333,6 +334,9 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
     icao = icao.upper()
     law = law or Law.for_airport(icao)
     rep = LoadReport()
+    # what each of its steps takes, for the log and the build's phase records
+    laps = _clocks.Laps(announce=f"{icao} load")
+    laps.section("apt.dat")
 
     # ── apt.dat ────────────────────────────────────────────────────
     sel, block, apt, bres, frame = read_apt(icao, inputs.xplane_root, law,
@@ -440,6 +444,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
     startups = tuple(Startup(s.name, to_xy(s.lon, s.lat), s.heading_deg, s.kind)
                      for s in apt.startups)
 
+    laps.section("mapped ways")
     # ── OSM ────────────────────────────────────────────────────────
     osm_ways: list[OsmWay] = []
     buildings: list[Building] = []
@@ -547,6 +552,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
               "--refresh-data osm_layers (never a build side effect).")
     rep.buildings_by_source["osm"] = len(buildings)
 
+    laps.section("the pack's file and dumps")
     # ── THE PACK'S AUTHORED GROUND (``airport/authored_ground``, owner
     # 2026-12-20): with the file no placement, facade building or object
     # footprint is read -- the file states the ground -- and every DSF must
@@ -731,6 +737,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
     rep.buildings_by_source["dsf:lot"] = n_lot
     rep.buildings_by_source["dsf:object"] = n_obj
 
+    laps.section("pavement and borrow")
     # ── §42 OBJECT-BASED PAVEMENT (RULINGS 2026-09-13cv) ───────────────
     # The pack's DRAPED OBJ8 ground polygons, per disjoint body, as source
     # polygons beside the ``.pol`` pages: ``airport/object_pavement.py``
@@ -833,6 +840,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         rep.dsf_gap_sheets = len(sheets)
         rep.dsf_gap_sheet_m2 = float(sum(_sheet_area(s) for s in sheets))
 
+    laps.section("the survey")
     # ── DEM ────────────────────────────────────────────────────────
     if inputs.elevation_root and inputs.dem_frame == "production":
         from . import dem_production as _prod
@@ -858,24 +866,42 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         # the record of a stage where the build keeps them (``kept``)
         ways = _netpages.taxi_lines(taxi_nodes, taxi_edges)
 
+        def read() -> dict[str, str]:
+            laps.section("authored ground: its files hashed")
+            try:
+                return _links.reads(ground, sel.root, texts, frame, osm_ways, ways, pavements)
+            finally:
+                laps.section("authored ground: its record, or derived")
+
         def derive(law_: _t.Any, dem_: _t.Any) -> tuple:
             models = _authored.Models(ground, sel.root, texts, to_xy)
             got, lines = _links.derived(
                 icao, ground, sel.root, texts, to_xy, dem_, osm_ways, ways, law_, models)
             models = models.on(got)
+            after = _clocks.Laps(announce=f"{icao} authored ground")
+            after.section("roads and floors")
             got, line_ = _undersides.among(
                 _undersides.on_roads(got, osm_ways, dem_, law_), models, dem_, law_)
+            after.section("ramps")
             got, ramps = _authored.on_ramps(got, models, osm_ways, law_)
+            after.section("columns")
             got, stood = _undersides.on_columns(got, models, osm_ways, law_, pavements)
+            after.section("tracks")
             got, track_ = _undersides.under_tracks(got, models, dem_, law_, pavements)
+            after.section("walls")
             got, walls_ = _authored.with_walls(got, models, law_)
+            after.section("banks")
             got, banks_ = _authored.on_banks(got, models, dem_, law_)
+            after.close()
+            print(f"[authored-ground] {icao}: after it {sum(after.laps.values()):.1f} s: "
+                  f"{after.line()}")
             return got, (*lines, *filter(None, (line_, ramps, stood, track_, walls_, banks_)))
+        laps.section("authored ground: its record, or derived")
         ground, said = derive(law, dem) if kept is None else kept(
-            "authored_ground", sel, dem, lambda: _links.reads(
-                ground, sel.root, texts, frame, osm_ways, ways, pavements), derive)
+            "authored_ground", sel, dem, read, derive)
         for line in said:
             print(f"[authored-ground] {icao}: {line}")
+        laps.section("ways and pavement on his ground")
         osm_ways = _undersides.ways_off(ground, osm_ways)
         buildings = _authored.buildings(ground, buildings)
         if not ground.stated:
@@ -889,6 +915,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
                 2.0 * min(taxi.half_width_faa_m.by_letter.values()),
                 float(st.cutout.wall_corridor.parallel_max_deg),
                 float(st.outline_groups.wall_min_len_m))
+    laps.section("witnesses and runway ends")
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
     if any(e.size_source == "global" or e.kind == "taxiway" for e in apt.taxi_edges):
         pack = _dc.replace(pack, taxi_size_stamp=_borrow.size_stamp(
@@ -954,6 +981,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         airport = _dc.replace(airport, role_overrides=(*airport.role_overrides, *taken))
         rep.role_override_lines = tuple(f"{icao}: a hand-set classification was not "
                                         f"applied: {why}" for why in refused)
+    laps.close()
+    _clocks.keep("load", laps)
     return airport, rep
 
 

@@ -538,8 +538,9 @@ def format_provenance_line(icao: str, *, sha: str, law_sha256: str | None,
 
 
 def _phase_seconds(report: dict, worker: dict | None = None) -> dict:
-    """The v2 report's stage clocks (``wall_s``) and the last stage's own
-    split (``late_cut`` / ``late_map`` / ``late_solve``) — #2206 — with
+    """The v2 report's stage clocks (``wall_s``), the last stage's own
+    split (``late_cut`` / ``late_map`` / ``late_solve``) — #2206 — and the
+    load's (``load: <section>``), with
     the worker's clocks around the build (``worker``: ``wait_slot``,
     ``worker_start``, ``prepare``, ``place``, ``verify_log``; a ``None``
     clock was not taken) and the stage cache's answers (``stage_cache``,
@@ -548,6 +549,8 @@ def _phase_seconds(report: dict, worker: dict | None = None) -> dict:
     clocks = dict(report.get("wall_s") or {})
     late = dict((report.get("late_stage") or {}).get("wall_s") or {})
     clocks.update({f"late_{k}": v for k, v in late.items()})
+    clocks.update({f"load: {k}": round(v, 2)
+                   for k, v in (report.get("load_sections") or {}).items()})
     clocks.update({k: round(float(v), 2) for k, v in (worker or {}).items()
                    if v is not None})
     cache = _stage_cache_answers(report.get("cache"))

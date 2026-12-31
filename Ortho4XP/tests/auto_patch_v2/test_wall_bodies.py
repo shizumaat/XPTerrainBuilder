@@ -1,6 +1,7 @@
 """The walls of the models and the map cut along them (``planar/wall_bodies``): Noah's rules
 of 2026-12-29/30, each on a pit with one wall, in seconds."""
 import dataclasses
+import importlib
 import itertools
 import types
 
@@ -1239,3 +1240,29 @@ def test_rule_4_a_pier_before_a_wall_is_a_part_of_it():
     pier = walls.plan.intersection(shapely.box(-10, -5, 10, -0.02))
     assert pier.bounds == pytest.approx((-1.1, -1.0, 1.7, -0.02), abs=0.01)
     assert pier.area == pytest.approx(2.8 * 0.98, abs=0.03)
+
+
+@pytest.mark.parametrize("folded", [0, 1])
+def test_a_fault_of_the_cut_stops_the_harness_and_warns_in_the_app(monkeypatch, capsys, folded):
+    """Coordinator 2026-12-30: one bad spot does not cost a user the airport's whole grading."""
+    build = importlib.import_module("auto_patch_v2.planar.build")
+    level = shapely.box(-30, -40, 30, 0)
+    walls, faces, report = case(STRAIGHT, solid([(-30, 0), (0.3, 0)], 0.2, HIGH + 1.0),
+                                [lot(STRAIGHT, role="apron")])
+    report.folded = folded
+    monkeypatch.setattr(wb, "cut", lambda *a: (faces, report))
+    airport = types.SimpleNamespace(icao="XXXX", authored_ground=None, dem=Dem(level), frame=types
+                                    .SimpleNamespace(transformers=lambda: (None, lambda x, y: (y, x))))
+    standing = types.SimpleNamespace(bodies=walls, surfaces=[])
+    before = dataclasses.make_dataclass("Arr", ["faces"])([])
+    monkeypatch.setenv("O4_AUTO_PATCH_STRICT", "1")
+    with pytest.raises(wb.WallCutError, match="of aircraft pavement on low ground"):
+        build._cut_at_walls(before, standing, airport, LAW)
+    assert "WARNING" not in capsys.readouterr().out
+    monkeypatch.delenv("O4_AUTO_PATCH_STRICT")
+    arr, left = build._cut_at_walls(before, standing, airport, LAW)
+    said = capsys.readouterr().out
+    assert f"WARNING wall_cut_faults: {1 + folded}, graded all the same" in said
+    assert f"{report.touching(True)[1][0].at[0]:.6f}" in said
+    # (a folded map is not taken: the airport is graded without its walls)
+    assert (arr.faces, left) == (([], None) if folded else (faces, standing))

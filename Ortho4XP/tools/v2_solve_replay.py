@@ -3819,6 +3819,8 @@ def main() -> int:
                 raise SystemExit(_why_not)
         for _ln in _arm_lines:
             print(_ln)
+    # a finding a user's build only warns of fails here, as in every harness build
+    os.environ.setdefault("O4_AUTO_PATCH_STRICT", "1")
     if a.workers is not None:
         print(f"REPLAY ARM [pool] --workers {a.workers}: budget {pool_budget(a.workers)}")
     if os.environ.get("O4_FRAME_ENTRY_DUMP"):

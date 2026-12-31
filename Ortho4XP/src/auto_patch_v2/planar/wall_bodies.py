@@ -39,8 +39,8 @@ from ..law.tables import role_side, storey_m
 from ..model.stage_one import deriving
 from ..model.structures import BARE_M, WALL_BODY_REF, WALL_GROUND_REF
 
-__all__ = ["AIRCRAFT", "CutReport", "Surface", "WallBodies", "WallCutError", "buried_feet", "cut",
-           "faults", "read", "stated_faces"]
+__all__ = ["AIRCRAFT", "CutReport", "Surface", "WallBodies", "WallCutError", "broken", "buried_feet",
+           "cut", "faults", "read", "stated_faces"]
 
 #: the columns of a face stand on one lattice of this step, so stacked courses meet
 STATION_M = 0.5
@@ -1855,16 +1855,21 @@ def _judge(report: CutReport, faces, out, here, near, walls: WallBodies, sides: 
     report.off_face = pts[off > 0.01].tolist()
 
 
-def faults(report: CutReport) -> list[str]:
-    """What the build must stop on, in words: a point on both sides of a wall, a folded
-    face, pavement lost that keeps all of it."""
+def broken(report: CutReport) -> bool:
+    """Is the map cut along the walls no map: a face folded, a point doubled, a hair of ground."""
+    return bool(report.folded or report.doubles > 0 or report.needles)
+
+
+def faults(report: CutReport, place: _t.Callable = tuple) -> list[str]:
+    """What a strict build must stop on, in words: a point on both sides of a wall, a folded
+    face, pavement lost that keeps all of it; ``place``: how a point is written."""
     out = []
     if report.shared:
         out.append(f"{len(report.shared)} point(s) on both sides of a wall, first at "
-                   f"{report.shared[0]}")
+                   f"{place(report.shared[0])}")
     if report.open:
         out.append(f"{len(report.open)} edge(s) of the map at two levels in a gap of a wall, first "
-                   f"at {report.open[0]}")
+                   f"at {place(report.open[0])}")
     if report.doubles > 0:
         out.append(f"{report.doubles} point(s) of the map doubled at a wall")
     if report.folded:
@@ -1873,13 +1878,14 @@ def faults(report: CutReport) -> list[str]:
         h, at = min(report.needles)
         out.append(f"{len(report.needles)} triangle(s) of the ground under "
                    f"{1000.0 * HAIR_M:.0f} mm wide at a wall, the thinnest {1000.0 * h:.2f} mm "
-                   f"at {at}")
+                   f"at {place(at)}")
     long, touch = report.touching(aircraft=True)
     if touch:
         out.append(f"{long:.1f} m of aircraft pavement on low ground, no wall nor slope between, "
-                   f"the worst {touch[0]}")
-    out += [f"{pavement} and {plan} meet at {at}, apart before the walls were cut"
+                   f"the worst {touch[0].high - touch[0].low:.1f} m at {place(touch[0].at)}: "
+                   f"{touch[0].low_ref} under {touch[0].role} {touch[0].ref}")
+    out += [f"{pavement} and {plan} meet at {place(at)}, apart before the walls were cut"
             for pavement, plan, at in report.met]
-    out += [f"a wall stands across {ref}, on either side of {at}" for ref, at in report.parted]
+    out += [f"a wall stands across {ref}, on either side of {place(at)}" for ref, at in report.parted]
     out += [f"{gone:.1f} m2 of {role} lost at a wall" for role, gone in report.lost.items()]
     return out

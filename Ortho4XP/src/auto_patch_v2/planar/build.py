@@ -735,8 +735,13 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
 
 
 def _cut_at_walls(arr, walls, airport: Airport, law: Law):
-    """``arr`` with its faces cut along the ``walls`` (``planar/wall_bodies``); the build
-    stops where the cut has a fault no solve can mend."""
+    """``arr`` with its faces cut along the ``walls`` (``planar/wall_bodies``), and the walls.
+    A fault no solve can mend stops a strict build (every harness build and replay).  In a user's
+    it is a counted warning that names the place, and the airport is graded: an edge at two
+    levels has one, his shape's that comes first at each of its points (``constraints/
+    object_floor``), and the ground slopes from it over the next triangle; pavement on low ground
+    keeps its own height (``kept_from_low``); a cut that left no map is not made at all."""
+    from O4_Unpatched_Airports import strict
     def region(role: str, ref: str, polygon) -> Region:
         return Region(role, ref, polygon, None, None, role_side(law, role), "structure")
     faces, report = wall_bodies.cut(arr.faces, walls.bodies, walls.surfaces,
@@ -751,10 +756,16 @@ def _cut_at_walls(arr, walls, airport: Airport, law: Law):
               f"{BARE_M} m higher, no wall nor slope between: {long:.0f} m"
               + "".join(f"\n    {t.high - t.low:.1f} m at {'%.6f, %.6f' % to_ll(*t.at)}: {t.low_ref} "
                         f"under {t.role} {t.ref}" for t in at[:5]))
-    if (wrong := wall_bodies.faults(report)):
-        raise wall_bodies.WallCutError(f"{airport.icao}: " + "; ".join(wrong),
-                                       (arr.faces, walls, faces, report))
-    return _dc.replace(arr, faces=faces)
+    if (wrong := wall_bodies.faults(report, lambda at: "%.6f, %.6f" % to_ll(*at))):
+        if strict():
+            raise wall_bodies.WallCutError(f"{airport.icao}: " + "; ".join(wrong),
+                                           (arr.faces, walls, faces, report))
+        left = wall_bodies.broken(report)
+        print(f"[{airport.icao}] WARNING wall_cut_faults: {len(wrong)}, graded all the same"
+              + (", without its walls" if left else "") + ": " + "; ".join(wrong))
+        if left:
+            return arr, None
+    return _dc.replace(arr, faces=faces), walls
 
 
 def build(airport: Airport, classification: Classification, law: Law,
@@ -807,7 +818,7 @@ def build(airport: Airport, classification: Classification, law: Law,
                             decks=tuple(decks), seat=seat)
     laps.lap("arrangement")
     if standing is not None:
-        arr = _cut_at_walls(arr, standing, airport, law)
+        arr, standing = _cut_at_walls(arr, standing, airport, law)
         laps.lap("walls")
     stats = BuildStats(grid_m=arr.grid_m, dropped_faces=arr.dropped_faces,
                        structures=sstats, basins=bstats, weld=arr.weld, tunnel_objects=tstats,

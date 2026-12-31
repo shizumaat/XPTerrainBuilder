@@ -835,7 +835,7 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
                 if s.structure in dug:
                     off[-1] = _round_a_hole(off[-1], ln, xy, s, dem, dug[s.structure])
         return _middle(np.concatenate(off))
-    dug = {} if g.stated else {k: own for k, shapes in by.items() for own in [shapely.union_all(
+    dug = {} if getattr(g, "stated", True) else {k: own for k, shapes in by.items() for own in [shapely.union_all(
         [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")])]
         if own.area and _dug(own, dem, step, pad_floor)}
     for k, shapes in by.items():

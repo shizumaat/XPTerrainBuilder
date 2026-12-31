@@ -59,6 +59,7 @@ from ..model.constraints import Linear, Source
 from ..model.planar import (PlanarMap, face_edge_ids as _edges,
                             face_vertex_set as _vertices, is_bank_ref, is_gap_ref,
                             is_sheet_ref, pad_block)
+from ..model.structures import SKIRT_ROLE, authored_floor_of
 
 __all__ = ["GEN", "RULING", "MEETS_RULING", "BehindStep", "Contact",
            "standing_rings", "bound_row", "reach_m", "connected_pavement",
@@ -177,13 +178,17 @@ def standing_rings(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
     road_roles = frozenset(road_family_roles(law))
     from ..model.planar import drop_edges
     walled = drop_edges(planar)
+    # a building's floor read from its model is a pad; an author's own levels
+    # (``Ground.stated``) end where he drew them
+    read = not getattr(getattr(planar, "authored_ground", None), "stated", True)
     segs, meta, road_i, drop_segs, drop_names = [], [], [], [], []
     for f in faces.values():
         if skip(f) or f.role in floors:
             continue
         rc = role_cap(law, f.role)
         cap = min(cap_p, float(rc.longitudinal)) if rc and rc.longitudinal else cap_p
-        pad = is_rigid_role(law, f.role)
+        pad = is_rigid_role(law, f.role) or (
+            read and f.role == SKIRT_ROLE and authored_floor_of(str(f.ref)) is not None)
         for e in _edges(f):
             if e in not_rim:
                 continue

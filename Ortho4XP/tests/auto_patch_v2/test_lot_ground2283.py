@@ -65,6 +65,16 @@ def test_the_strip_up_to_a_wall_is_the_lots_ground_and_holds_none_of_it():
     assert lot_follower_vertices(pm, LAW) == {0, 1}
 
 
+def test_a_pack_piece_is_its_ground_where_the_pack_states_none():
+    """KMSO 46.919790,-114.084430: the strip of paving at the terminal's front."""
+    piece = _face(1, "groundside_pavement", [0, 1, 2])
+    piece.ref = "gap:0"
+    pm = _map([piece, _face(2, "apron", [2, 3, 4])], [10.0] * 5)
+    assert lot_follower_vertices(pm, LAW) == set()
+    pm.authored_ground = types.SimpleNamespace(stated=False)
+    assert lot_follower_vertices(pm, LAW) == {0, 1}
+
+
 def test_a_car_lot_is_its_own_stage():
     """A last-stage car lot already takes its ground in its own stage
     (``constraints/car_lot_follow``): it carries no datum here."""

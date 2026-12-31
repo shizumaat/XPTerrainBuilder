@@ -173,7 +173,12 @@ def _enclosed(wall: np.ndarray, plan: np.ndarray, turn: float) -> np.ndarray:
     opposite ones along and across.  So a hall is whole to its open door, a canopy before
     the wall is none of it, and what a road passes through is open.  MEASURED HECA: 1,834 of
     2,777 pads were strips along such walls, broken at each door."""
-    wall = wall.copy()                  # (no ray slips between two cells corner to corner)
+    # (nor do the posts and plants under a canopy stand round what is there: MEASURED KBIL
+    # 45.804399,-108.537201, 8 m before the terminal's front)
+    run, _n = ndimage.label(wall, np.ones((3, 3)))
+    wall = np.array([False, *(2.0 * CELL_M * max(i.stop - i.start, j.stop - j.start) > SMALL_M
+                              for i, j in ndimage.find_objects(run))])[run]
+    # (no ray slips between two cells corner to corner)
     wall[1:, :-1] |= wall[:-1, :-1] & wall[1:, 1:]
     wall[1:, 1:] |= wall[:-1, 1:] & wall[1:, :-1]
     met = np.array([_meets(wall, plan, turn + k * math.pi / 4.0) for k in range(8)])
@@ -406,18 +411,17 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         # (the levels are read; now each is as wide as the walls that stand on it enclose)
         near = ndimage.distance_transform_edt(~flat_on, return_distances=False, return_indices=True)
         at_level = level[of_[tuple(near)]]
-        stand, inside = foot <= at_level + _TERRACE_M, np.zeros(size, bool)
-        # (nor do the posts and plants under a canopy stand round what is there: MEASURED KBIL
-        # 45.804399,-108.537201, 8 m before the terminal's front)
-        run, _r = ndimage.label(stand, np.ones((3, 3)))
-        stand &= np.array([False, *(2.0 * CELL_M * max(i.stop - i.start, j.stop - j.start)
-                                    > SMALL_M for i, j in ndimage.find_objects(run))])[run]
+        inside = np.zeros(size, bool)
         turn = _main_ways(e, piece[tuple(((e.mean(1)[:, [0, 2]] - corner) / CELL_M
                                           ).astype(int).T)], n_ + 1)
         for m, at_ in enumerate(ndimage.find_objects(piece), 1):
-            if (flat_on[at_] & (one_ := piece[at_] == m)).any():
-                inside[at_] |= _enclosed(stand[at_] & one_, roofed[at_] & one_, turn[m])
-        more = closed(flat_on | inside) & ~whole & (inside | ~roofed)
+            one_, level_ = piece[at_] == m, at_level[at_]
+            # (each level by its own walls: MEASURED KMSO 46.919701,-114.084888, the apron
+            # outside a yard 4.5 m down was its floor)
+            for h in np.unique(level_[flat_on[at_] & one_]):
+                inside[at_] |= (level_ == h) & _enclosed(
+                    one_ & (foot[at_] <= h + _TERRACE_M), one_ & roofed[at_], turn[m])
+        more = ndimage.binary_fill_holes(flat_on | inside) & ~whole & (inside | ~roofed)
         # (a wall before a building, on from its corner, is no floor of it)
         built = np.bincount(piece[whole | more], minlength=n_ + 1) * 2 >= np.bincount(piece.ravel())
         only = (built[piece] & (piece > 0) & flat_on & ~(floor <= foot + _TERRACE_M)

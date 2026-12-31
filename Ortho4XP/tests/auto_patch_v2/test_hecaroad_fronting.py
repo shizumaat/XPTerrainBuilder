@@ -18,6 +18,7 @@ import pytest
 from auto_patch_v2.classify.roles import Cell, Classification
 from auto_patch_v2.constraints import pad_fronting, pads
 from auto_patch_v2.law import Law
+from auto_patch_v2.model.pad_terrace import Terrace
 from auto_patch_v2.planar.build import build
 
 from test_v2frontage import HALF_W, RUN_LEN, _airport, _rect  # noqa: E402
@@ -67,6 +68,17 @@ def _fid(pm, ref):
     return next(f.id for f in pm.faces.values() if f.ref == ref)
 
 
+def _vs(pm, ref):
+    return {v for v, vx in pm.vertices.items() if _fid(pm, ref) in vx.incident_faces}
+
+
+def fronted(pm):
+    """``pm`` with padA's terrace declared, apron B its front (28b)."""
+    pm.registries.terraces[:] = [Terrace("padA", "apronB", "apronA", "apron",
+                                         704.0, 700.0, 1.0, 3.5, ())]
+    return pm
+
+
 def test_the_reach_and_roles_are_law_values(law):
     assert pad_fronting.reach_m(law) == pytest.approx(
         float(law.tables.emit.design.pad_fronting_reach_m))
@@ -86,12 +98,12 @@ def test_a_pad_faces_the_apron_across_bare_ground(law):
 
 def test_a_pavement_face_in_the_gap_blocks_the_relation(law):
     pm, _a = _built(law, _cells(blocker=True))
-    assert pad_fronting.facing(pm, law) == {}
+    assert pad_fronting.facing(fronted(pm), law) == {}
 
 
 def test_an_apron_beyond_the_reach_is_not_faced(law):
     pm, _a = _built(law, _cells(east_gap=pad_fronting.reach_m(law) + 10.0))
-    assert pad_fronting.facing(pm, law) == {}
+    assert pad_fronting.facing(fronted(pm), law) == {}
 
 
 def test_a_touching_apron_at_another_level_is_terraced_and_facing_is_senior(law):
@@ -108,18 +120,14 @@ def test_a_touching_apron_at_another_level_is_terraced_and_facing_is_senior(law)
     rows = pad_fronting.pad_fronting_level(pm, law, airport)
     assert rows and all(r.source.ruling.startswith(pads.LEVEL_RULING + " ")
                         for r in rows)
+    b, padv = _vs(pm, "apronB"), _vs(pm, "padA")
+    for r in rows:                             # one-way: the apron never moves
+        assert set(r.follows) <= padv - b
 
 
-def test_a_pad_that_only_faces_takes_the_faced_edge_as_senior_one_way(law):
-    """No weld: the facing row is the pad's SENIOR level row, one-way with
-    the pad's own vertices as the followers — the apron never moves."""
-    cells = [c for c in _cells() if c.ref != "apronA"]
-    pm, airport = _built(law, cells)
-    pad = _fid(pm, "padA")
-    rows = pad_fronting.pad_fronting_level(pm, law, airport)
-    assert rows and all(r.source.ruling.startswith(pads.LEVEL_RULING + " ")
-                        for r in rows)
-    b = {v for v in pm.vertices if _fid(pm, "apronB") in pm.vertices[v].incident_faces}
-    padv = {v for v in pm.vertices if pad in pm.vertices[v].incident_faces}
-    for r in rows:
-        assert set(r.follows) & b == set() and set(r.follows) <= padv
+def test_a_pad_that_only_faces_an_apron_takes_nothing_of_it(law):
+    """Touching is touching, near is not: no declared terrace, no level row."""
+    pm, airport = _built(law, [c for c in _cells() if c.ref != "apronA"])
+    assert pm.registries.terraces == []
+    assert pad_fronting.facing(pm, law) == {}
+    assert pad_fronting.pad_fronting_level(pm, law, airport) == []

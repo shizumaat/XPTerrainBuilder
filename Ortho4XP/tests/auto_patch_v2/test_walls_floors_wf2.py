@@ -158,16 +158,16 @@ def test_a_pad_never_fronts_an_apron_across_a_walls_fill(law):
 
     from auto_patch_v2.constraints import pad_fronting
     from auto_patch_v2.model.wall_reach import WALL_FILL_MARK, WALL_SLOPE_REF_PREFIX
-    from test_hecaroad_fronting import _built, _cells, _fid
+    from test_hecaroad_fronting import _built, _cells, _fid, fronted
     pm, _a = _built(law, _cells(blocker=True))
     lot = _fid(pm, "lotG")
     pm.faces[lot] = dc.replace(pm.faces[lot], role="graded_strip",
                                ref=f"{WALL_SLOPE_REF_PREFIX}w.obj{WALL_FILL_MARK}0")
-    assert pad_fronting.facing(pm, law) == {}
+    assert pad_fronting.facing(fronted(pm), law) == {}
     pm2, _a = _built(law, _cells(blocker=True))
     lot2 = _fid(pm2, "lotG")
     pm2.faces[lot2] = dc.replace(pm2.faces[lot2], role="graded_strip")
-    assert pad_fronting.facing(pm2, law) != {}          # bare ground: faced
+    assert pad_fronting.facing(fronted(pm2), law) != {}          # bare ground: faced
 
 
 def test_a_pad_never_fronts_an_apron_across_a_walls_cover(law):
@@ -181,10 +181,10 @@ def test_a_pad_never_fronts_an_apron_across_a_walls_cover(law):
 
     from auto_patch_v2.constraints import pad_fronting
     from auto_patch_v2.planar.index import face_polygon
-    from test_hecaroad_fronting import _built, _cells, _fid
+    from test_hecaroad_fronting import _built, _cells, _fid, fronted
     pm, _a = _built(law, _cells(blocker=True))
     lot = _fid(pm, "lotG")
     pm.faces[lot] = dc.replace(pm.faces[lot], role="graded_strip")
-    assert pad_fronting.facing(pm, law) != {}                      # bare ground: faced
+    assert pad_fronting.facing(fronted(pm), law) != {}                      # bare ground: faced
     cover = face_polygon(pm, lot)
-    assert pad_fronting.facing(pm, law, NS(wall_shade=cover)) == {}
+    assert pad_fronting.facing(fronted(pm), law, NS(wall_shade=cover)) == {}

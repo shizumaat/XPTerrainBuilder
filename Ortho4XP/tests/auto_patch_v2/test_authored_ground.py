@@ -1561,6 +1561,7 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
                 meets="airside")
     of = {"contact": [met]}
     g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
+          bridge_ends=(),
           between=(), shut=None, on_road=lambda *_s: False, retaining=(), stood=(),
           of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(),
           moving=lambda: (1,))
@@ -1588,7 +1589,8 @@ def test_walls_that_end_by_one_another_make_one_line():
     z = (FIELD - 5.0,) * 4
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
-    g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(), between=(),
+    g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
+          bridge_ends=(), between=(),
           on_road=lambda *_s: False, shut=None, stood=(),
           retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
@@ -1852,7 +1854,8 @@ def test_a_street_beside_a_slab_takes_the_margin_of_its_pad(why, want):
     line = ((50.0, -20.0), (50.0, 20.0)) if "into" in why else ((-20.0, -1.0), (120.0, -1.0))
     met = Shape("contact", 1, 4, ((0.0, 40.0), (0.0, 45.0)), (
         106.0 if "down" in why else 100.0,) * 2, meets="airside")
-    g = N(outlines=(slab,), landings=(), banks=(), railed=(), uncut=(), added=frozenset(),
+    g = N(outlines=(slab,), landings=(), banks=(), railed=(), uncut=(),
+          bridge_ends=(), added=frozenset(),
           on_road=lambda _s: False, ground=lambda: [s],
           of=lambda _k: [met], shapes=(s, met), placed=(), bridges=(), moving=lambda: (1,))
     ap = N(osm_ways=(N(id=-1, points=line, tags={"highway": "service"}),),
@@ -3151,6 +3154,26 @@ def test_a_road_bridge_s_end_lands_level_and_keeps_off_the_aircraft_pavement():
     assert whole.distance(shapely.box(-5, 2.0, 6, 9)) > 0.5
 
 
+@pytest.mark.parametrize("raised", [True, False])
+def test_the_survey_at_a_raised_bridge_is_read_past_the_bank_of_its_cut(raised):
+    """KDFW 32.889483,-97.059902: two taxiway bridges raised to the taxiways he drew
+    took their whole complex 3.4 m down, to the bank the survey has at their ends."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.geom.authored_ground import RAISED, Ground, Shape, ground_fit
+    # a cut 40 m wide, its banks 10 m, taxiways at 9 on both sides; his deck at 10
+    dem = NS(z_many=lambda x, y: 9.0 - 6.0 * np.clip((30.0 - np.abs(x)) / 10.0, 0.0, 1.0))
+    ends = tuple(Shape("bridge end", 1, 8 + k, ((x, 0.0), (x, 30.0)), (10.0, 10.0), low=low,
+                       cls=RAISED if raised else "")
+                 for k, (x, low) in enumerate(((-20.0, "right"), (20.0, "left"))))
+    met = tuple(Shape("contact", 1, 2 + k, ((x, 0.0), (x, 30.0)), (10.0, 10.0), meets="airside")
+                for k, x in enumerate((-20.0, 25.0)))
+    pad = Shape("pad", 1, 0, ((25.0, 0.0), (60.0, 0.0), (60.0, 30.0), (25.0, 30.0)), (10.0,) * 4)
+    g = Ground("", "", "", (pad, *met), {}, outlines=(), bridge_ends=ends)
+    (moves, _spread), = ground_fit(g, dem, step=2.0, pad_floor=1.0, cap=0.015).values()
+    assert moves == pytest.approx(-1.1 if raised else -5.5, abs=0.1)
+
+
 def test_a_landing_does_not_move_the_ground_it_is_laid_at():
     """KPHX's east bridge, all of it, stood 0.35 m lower: the landing hid the edges of his
     pads that said how far the survey lies off them."""
@@ -3204,10 +3227,11 @@ def test_a_landing_shifts_no_other_number():
 NATIVE = "Earth nav data/+10+020/+10+020.dsf"
 
 
-def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), **models):
+def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), ways=(),
+            **models):
     """``(ground, warnings, log)`` of a pack of ``models`` (``name -> (slabs or text,
-    (x, y))``), 1e-5 of a degree a metre, no file but the ``listed`` one; the survey is
-    ``100 + rise``."""
+    (x, y))``), 1e-5 of a degree a metre, no file but the ``listed`` one, among the
+    mapped ``ways``; the survey is ``100 + rise``."""
     from auto_patch_v2.airport.authored_links import derived
     from auto_patch_v2.law import Law
     from test_underside_grid import model
@@ -3230,7 +3254,7 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
         return lon * 1e5, lat * 1e5
     ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy)
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
-    ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, dem, (), (),
+    ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, dem, ways, (),
                            Law.for_airport(ICAO))
     return ground, warn, said
 
@@ -3299,13 +3323,28 @@ def test_a_wall_holds_ground_where_it_is_drawn_into_it_and_a_tower_stands_on_it(
     a wall's that holds it; so had the girders of KTUS' solar roofs (32.122913,-110.938304),
     as slim as a wall and begun at their zero.  A wall that holds ground is drawn into it."""
     g, *_said = _native(
-        tmp_path, tower=([(0, 0, 11, 11.5, 32.0, "walls")], (0.0, 0.0)),
+        tmp_path, rise=lambda x, y: np.where((np.asarray(x) > 150.0) & (
+            np.asarray(y) < -0.2), -2.0, 0.0),
+        tower=([(0, 0, 11, 11.5, 32.0, "walls")], (0.0, 0.0)),
         girder=([(0, 0, 14.7, 0.7, 6.1, "walls")], (100.0, 0.0)),
         wall=([(0, 0, 17, 0.45, 0.4, -1.8)], (200.0, 0.0)))
     assert [w.resource for w in g.stood] == ["wall.obj"]
     z = {p.name: p.z for p in g.placed}
     assert z.pop("wall.obj") == pytest.approx(99.6, abs=0.01)
     assert set(z.values()) <= {100.0}
+
+
+@pytest.mark.parametrize("low", [0.0, -2.0])
+def test_what_stands_high_over_the_ground_on_either_side_of_it_is_no_wall(tmp_path, low):
+    """LESO 43.374594,-1.791871: the sails of boats, a keel under their zero, and the fronts
+    of houses, a storey under it, were walls: their tops at the ground.  Each stands where
+    it was put, on open water as on the edge of a quay."""
+    g, *_said = _native(
+        tmp_path, rise=lambda x, y: np.where(np.asarray(y) < -0.2, low, 0.0),
+        sail=([(0, 0, 12.7, 0.3, 15.3, -0.35)], (0.0, 0.0)),
+        front=([(0, 0, 17, 0.4, 15.3, -3.0)], (100.0, 0.0)))
+    assert g.stood == () and g.shapes == ()
+    assert not any(r for d in g.objects.values() for r in d.joined.values())
 
 
 def test_a_model_of_no_straight_run_is_no_bent_wall():

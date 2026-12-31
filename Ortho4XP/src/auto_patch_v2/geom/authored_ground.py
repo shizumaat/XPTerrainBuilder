@@ -439,8 +439,10 @@ class Bend:
 
     def at(self, xy, moves: np.ndarray) -> np.ndarray:
         """The move at points, linear between the middles of the cells; off
-        the plan the nearest cell's."""
+        the plan, and of several complexes (:attr:`parts`), the nearest cell's."""
         q = (np.asarray(xy, float).reshape(-1, 2) - self.corner) / self.cell_m - 0.5
+        if self.parts is not None:
+            return moves[self._tree.query(q)[1]]
         lo = np.floor(q)
         u, v = (q - lo).T
         four = (lo[:, None] + [[0, 0], [1, 0], [0, 1], [1, 1]]).reshape(-1, 2)

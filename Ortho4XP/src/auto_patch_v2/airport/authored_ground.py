@@ -1730,8 +1730,8 @@ def bent_splits(dsf: _t.Mapping[str, _t.Any], seats: _t.Sequence[MslSeat], pack_
     at = {m.index: m for m in seats}
     splits, files, stiff = [], {}, []
     for g in dsf.get("bends", ()):
-        warp = (("grid", (*g["corner"], g["cell_m"]), tuple(map(tuple, g["cells"])),
-                 tuple(g["axes"]), g["own"]),)
+        warp = (("parts" if g.get("parted") else "grid", (*g["corner"], g["cell_m"]),
+                 tuple(map(tuple, g["cells"])), tuple(g["axes"]), g["own"]),)
         drawn = []
         for m in (at[int(r)] for r in g["rows"]):
             path = authored_source(os.path.join(pack_root, *m.resource.split("/")))[0]

@@ -39,7 +39,7 @@ A RAIL TRACK TILTED BETWEEN TWO COMPLEXES (owner RULINGS 2026-12-25b,
 (x0, y0, cell), ((i, j, mm), ...), (east, north, east per x, east per z, north
 per x, north per z), D0)``: the move at the middle of each cell of the airport's
 plan, linear between them, less ``D0``, the move the placement's row already
-carries.
+carries; as ``"parts"``, of a model of several complexes, that of the nearest cell.
 
 With no track, no foot, no line and no grid every function here is the
 identity, so an unwarped body's file is byte-identical to the pre-warp
@@ -83,8 +83,8 @@ def _is_track(item: _t.Any) -> bool:
     return len(item) == 2 and item[0] == "track"
 
 
-def _is_grid(item: _t.Any) -> bool:
-    return len(item) == 5 and item[0] == "grid"
+def is_grid(item: _t.Any) -> bool:
+    return len(item) == 5 and item[0] in ("grid", "parts")
 
 
 def _is_line(item: _t.Any) -> bool:
@@ -106,10 +106,11 @@ class Field:
         pts = [np.asarray(t[1], float).reshape(-1, 3) for t in items if _is_track(t)]
         pts = [p for p in pts if p.shape[0] >= 2]
         self._line = self._grid = None
-        for _g, (x0, y0, cell), cells, self._axes, self._own in filter(_is_grid, items):
+        for kind, (x0, y0, cell), cells, self._axes, self._own in filter(is_grid, items):
             q = np.asarray(cells)
             self._mm = q[:, 2] / 1000.0
-            self._grid = Bend(-1, (x0, y0), cell, q[:, :2])
+            self._grid = Bend(-1, (x0, y0), cell, q[:, :2],
+                              parts=q[:, 2] if kind == "parts" else None)
         if pts:
             p = pts[0]
             self._line = shapely.LineString(p[:, :2])
@@ -246,7 +247,7 @@ def warp_digest(items: _t.Sequence[_t.Any]) -> bytes:
             h.update(b"T")
             for q in item[1]:
                 h.update(struct.pack("<3d", *(round(float(v), 3) for v in q)))
-        elif _is_grid(item):
+        elif is_grid(item):
             h.update(b"G" + struct.pack("<10d", *item[1], *item[3], item[4])
                      + np.asarray(item[2], "<i4").tobytes())
         elif item[0] == "path":     # (what each place of a path is raised by, mm)

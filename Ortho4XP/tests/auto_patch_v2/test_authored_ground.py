@@ -3705,10 +3705,10 @@ def test_the_houses_of_a_town_drawn_as_one_model_stand_each_on_its_own_ground(tm
         assert mine[:, 1].min() == pytest.approx(3.0 if x == at[3] else 0.0, abs=0.002)
 
 
-def test_a_terminal_whose_parts_only_stand_near_each_other_is_one_complex(tmp_path):
+def test_only_what_touches_is_one_complex(tmp_path):
     """Owner RULINGS 2026-12-24a: a large complex keeps its author's heights with one
-    change.  Halls that touch, one 15 m off and one another model of the pack ties in are
-    one."""
+    change.  Halls that touch, or that another model of the pack ties in, are one; one
+    across a street of 15 m follows its own ground (2026-12-31a)."""
     def rise(x, y):
         return np.where(np.abs(np.asarray(x, float)) < 60.0, 8.0, 0.0)
 
@@ -3716,13 +3716,13 @@ def test_a_terminal_whose_parts_only_stand_near_each_other_is_one_complex(tmp_pa
         return [q for x in xs for q in ((x, 0, x + 40, 20, 8.0, "walls"), (x, 0, x + 40, 20, 0.0))]
     g, *_said = _native(tmp_path / "a", rise=rise, terminal=(
         halls(0, 40, 95, 175), (0.0, 0.0)), link=(halls(0), (135.0, 0.0)))
-    assert g.tracks == () and len(g.pads) == len({s.structure for s in g.shapes}) == 2
+    assert len(g.pads) == len({s.structure for s in g.shapes}) == 3
     apart, *_said = _native(tmp_path / "b", rise=rise, terminal=(halls(0, 40, 95, 175), (0.0, 0.0)))
-    assert len({s.structure for s in apart.shapes}) == 2
+    assert len({s.structure for s in apart.shapes}) == 3
     # (HECA 30.124402,31.405597: a city 2.5 km across was one along its fences: one beside
     # two of them ties neither to the other, and alone it is no complex)
     fence = [(145, 10, 165, 10.3, 3.0, "walls"), (145, 10, 165, 10.3, 0.0)]
-    for name, more, n in (("f", halls(0, 40, 95, 175), 2), ("g", [], 0)):
+    for name, more, n in (("f", halls(0, 40, 95, 175), 3), ("g", [], 0)):
         g, *_said = _native(tmp_path / name, rise=rise, terminal=([*more, *fence], (0.0, 0.0)))
         assert len({s.structure for s in g.shapes if s.polygon.area > 100.0}) == n
     # (LOWS 47.794931,12.998469: walls whose roof is another file's have a pad, but no plan)

@@ -1549,17 +1549,15 @@ def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:
 
 # ── a pack that ships no ground ──────────────────────────────────────────
 
-def _several(pack: _Pack, ids: _t.Sequence[int], apart: float, thick: float
-             ) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+def _several(pack: _Pack, ids: _t.Sequence[int], thick: float) -> dict[int, tuple[np.ndarray, np.ndarray]]:
     """Of each model of ``ids`` that is SEVERAL COMPLEXES (:func:`_complexes`, no part of
-    one within ``apart`` of the other, through any standing model of the pack; what lies
-    apart follows its own ground, owner RULINGS 2026-12-24a): its plan in pieces and
+    one touches the other, through any standing model of the pack, or is so near that no
+    cell of the grid it is drawn by, :data:`_CELL_M`, tells them apart; what lies across a
+    street follows its own ground, owner RULINGS 2026-12-31a): its plan in pieces and
     the complex of each.  A fence or a free wall (no thicker than ``thick``) goes with the
     one it touches and joins no two (2026-12-24c; MEASURED HECA 30.124402,31.405597:
     along its fences too, a city 2.5 km across, on ground from 71 to 103 m, was one, its
     houses up to 19 m up)."""
-    if not any(pack.size[k] > apart for k in ids):
-        return {}
     of = [k for k, p in enumerate(pack.parts) if len(p) and not pack.loose[k]
           and pack.high[k] >= _LOOSE_H_M and pack.size[k] >= _undersides.SMALL_M]
     plans = [shapely.get_parts(q) for q in _plans(pack, of)]
@@ -1567,7 +1565,7 @@ def _several(pack: _Pack, ids: _t.Sequence[int], apart: float, thick: float
     bits = np.concatenate([np.zeros(0, object), *plans])
     wide = 2.0 * shapely.area(bits) > thick * shapely.length(bits)
     one = np.full(len(bits), -1)
-    one[wide] = _complexes(bits[wide], apart)
+    one[wide] = _complexes(bits[wide], np.sqrt(2.0) * _CELL_M)
     one = _led(one, bits)
     alone = one < 0
     one[alone] = one.max(initial=-1) + 1 + _complexes(bits[alone], _TOUCH_M)
@@ -1666,8 +1664,7 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
             walls[deep[i]] = w
     placed, stood, shapes, pads, outlines, rows_of, drawn = [], [], [], [], [], [], []
     count = {"by the file": 0, "by their models": 0}
-    apart = float(pad.complex_apart_m)
-    several, tracks, last = _several(pack, ids, apart, thick), [], len(pack.rows)
+    several, tracks, last = _several(pack, ids, thick), [], len(pack.rows)
     for k in ids:
         said = said_of.get(next((n for r in pack.rows[k][1]
                                  for n in [listed.get((pack.rows[k][0], r))] if n is not None), -1))
@@ -1737,12 +1734,12 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                          "models": 1, "outside": 0, "in_other": 0, "own_shift": False,
                          "clash": 0.0})
         if of.min() < of.max():
-            # (no point of one complex reads a cell of another: they are four cells apart)
+            # (no point of one complex is nearest a cell of another: :func:`_several`)
             corner, cells = _cells(shapely.union_all(
-                [*several[k][0], *(s.polygon for s in level)]), apart / 4.0)
-            tracks.append(Bend(k + 1, corner, apart / 4.0, cells, len(placed), tuple(
+                [*several[k][0], *(s.polygon for s in level)]), _CELL_M)
+            tracks.append(Bend(k + 1, corner, _CELL_M, cells, len(placed), tuple(
                 map(float, a)), parts=part(shapely.points(
-                    np.array(corner) + (cells + 0.5) * apart / 4.0))))
+                    np.array(corner) + (cells + 0.5) * _CELL_M))))
         placed.append(as_placed(k, float(zero[k]), float(pack.foot[k] + pack.over[k])))
     ground = _dc.replace(ground, placed=tuple(placed), stood=tuple(stood), pads=tuple(pads),
                          shapes=tuple(shapes), added=frozenset(
@@ -1761,8 +1758,8 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
         f"cut for them ({sum(q.area for _k, q, *_h in drawn):.0f} m2), our ground "
         f"{law.tables.structures.basin.floor_clearance_m:g} m under each; what stands on one stays "
         "on it: " + ("; ".join(kept) or "nothing"), "; ".join(
-            f"{placed[b.model].name} is {len(np.unique(b.parts))} complexes more than {apart:g} m "
-            "apart, each on its own ground" for b in tracks), _unread(pack, placed))
+            f"{placed[b.model].name} is {len(np.unique(b.parts))} complexes that do not touch, "
+            "each on its own ground" for b in tracks), _unread(pack, placed))
 
 
 def _on_drawn_floors(objects: dict, pack: _Pack, placed: _t.Sequence[Placed], zero: np.ndarray,

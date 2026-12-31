@@ -12046,3 +12046,11 @@ Recorded 2026-12-30 by the wall lane on the master's order: the owner's words of
    RULE. A wall never moves aircraft pavement.
 9. 2026-12-31T01:15Z: "Yes to all", to these three questions as the master put them: "When we can't tell, is a steep bank better than a guessed wall?"; "Should a terminal or garage between a low road and a high apron be treated like a wall, with the step hidden under it?"; "Should we list the walls at 6 to 10 more airports by eye before writing more rules?"
    RULE. Where the reading is unclear the ground gets a bank on the side that is not aircraft pavement, never a guessed step; a building at a ground step is treated like a wall; wall rules are judged at airports they were not made on. (Recorded, not yet in the code.)
+
+## 2026-12-31a — Buildings across a street stand each on their own ground
+
+Recorded 2026-12-31 by the lane town654 on the master's order. The question, with a picture of the choices: at a pack that ships no height file, do buildings less than 20 m apart across a street move together, or does each follow its own ground? The picture named a place at HECA (30.11679,31.40918) that is one cargo hall, not two blocks; he saw it.
+
+2026-12-31T13:52Z: "Based on the illustrations, yes, option 3, however if this is to scale and we are looking at a profile of the road, then the road would need leveling to ensure it doesn't exceed lateral grade laws. I checked the coordinates you provided and they look like they're inside a cargo building that should be connected to airside apron."
+
+RULE. What touches is one building and keeps one height; what stands across a street follows its own ground. The street between keeps the cross slope limit of a road. A building that fronts an apron belongs with that apron, with everything that touches it.

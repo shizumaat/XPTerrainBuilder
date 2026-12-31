@@ -642,7 +642,7 @@ def _warp_fields(bodies: _t.Sequence[BodyCut], blocks: list, tilt_of: dict,
     for b in bodies:
         if not b.warp:
             continue
-        if b.body_id in owners and b.warp[0][0] != "grid":
+        if b.body_id in owners and not _warp.is_grid(b.warp[0]):
             counts["warp_refused_anim"] = counts.get("warp_refused_anim", 0) + 1
             continue
         if tilt_of.get(b.body_id) is not None:
@@ -916,7 +916,7 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
             counts["tilt_refused_anim"] = counts.get("tilt_refused_anim", 0) + 1
     counts["tilted"] = sum(1 for v in tilt_of.values() if v is not None)
     warp_of = _warp_fields(bodies, blocks, tilt_of, counts, bands)
-    on_grid = {b.body_id for b in bodies if b.warp and b.warp[0][0] == "grid"} & warp_of.keys()
+    on_grid = {b.body_id for b in bodies if b.warp and _warp.is_grid(b.warp[0])} & warp_of.keys()
     warped_vt: dict[int, list[str]] = {}
     warped_vline: dict[int, list[str]] = {}
 

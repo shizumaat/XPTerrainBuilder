@@ -720,6 +720,24 @@ def test_his_ground_refuses_no_bridge_of_a_taxiway_where_he_outlines_no_model(
     assert got and any(q.intersection(pad).area > 1.0 for q in got[0]) == outlined
 
 
+def test_his_ground_ends_at_a_runway_s_strip_where_he_outlines_no_model(patch, tmp_path):
+    """MEASURED NZWN -41.319368,174.807050: he shaped the ground down both sides of the
+    runway for his own; ours is up to 1.6 m off that, and stood in a step along 0.9 km of
+    its edge.  The strip is the airside's: his ground is kept beyond it."""
+    edge = 10.002712308 - 22.6 / 110600.0                  # the runway's south edge
+    w, _air, _s = _on_his_ground(tmp_path, patch, _pad_at(900, 20.0, 10.0011, 20.002, edge, FIELD),
+                                 _pad_at(901, 20.002, 10.0011, 20.004, edge, FIELD + 3.0))
+    to_xy = w.airport.frame.transformers()[0]
+    assert {"object_floor:ag7.900", "object_floor:ag7.901"} <= {
+        (f.ref or "").split("#")[0] for f in w.pm.faces.values()}
+    from auto_patch_v2.geom.triangulate import surface_at
+    for lon in np.linspace(20.0003, 20.0037, 12):
+        (x, y0), (_x, y1) = to_xy(lon, edge), to_xy(lon, edge - 6.0 / 110600.0)
+        on, off = surface_at(w.pm, np.array([w.z[v] for v in range(len(w.pm.vertices))]),
+                             np.array([x, x]), np.array([y0 + 1.0, y1]))[0]
+        assert abs(on - off) <= 0.3
+
+
 def test_his_ground_moves_to_the_airside_as_solved(patch, tmp_path, off_his):
     """MEASURED EFHK 60.3164,24.9681: a terminal's ramp and hotel 2.3 to 4.2 m over the
     apron.  His level beside the apron goes with everything on it to the pavement at its

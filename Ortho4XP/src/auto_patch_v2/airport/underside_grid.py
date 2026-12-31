@@ -122,6 +122,14 @@ def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
         return None
 
 
+def _is_ground(h: float, stands: float, survey: _t.Callable[[], float], storey: float) -> bool:
+    """IS THE GROUND THERE?  Whether it is at the height ``h`` a model is drawn at: within a
+    ``storey`` of the height the pack ``stands`` it at, or where the ``survey`` is, within a
+    storey of ``h`` and nearer to it than to that height."""
+    return abs(h - stands) <= storey or (
+        abs((at := survey()) - h) < min(abs(at - stands), storey))
+
+
 def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
               wall: float = 0.0, stands: float = 0.0
               ) -> tuple[list[tuple[_t.Any, "float | np.ndarray"]], np.ndarray]:
@@ -190,9 +198,8 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
                 foot[i, j] = np.where(foot[i, j] < -storey, np.inf, foot[i, j])
 
     def there(h: float, i: np.ndarray, j: np.ndarray) -> bool:
-        """Whether the ground is at the height ``h`` the model has over the cells ``i, j``."""
-        return abs(h - stands) <= storey or (
-            abs((at_ := ground(i, j)) - h) < min(abs(at_ - stands), storey))
+        """:func:`_is_ground` of the height ``h`` the model has over the cells ``i, j``."""
+        return _is_ground(h, stands, lambda: ground(i, j), storey)
     z = np.where(floor <= foot + _TERRACE_M, floor, foot)
     known = np.isfinite(z)
     cell = tuple(((p[:, [0, 2]] - corner) / CELL_M).astype(int).T)
@@ -726,7 +733,7 @@ def _level(seam: tuple, mine: np.ndarray) -> tuple["float | None", int, tuple]:
              round(float(v.max()), 3)))
 
 
-def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
+def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> Ground:
     """``ground`` with one flat pad under each patch models stand on, and what
     our ground stays under as derived decks (:meth:`Ground.limits`).  A patch
     with a level is at it and moves with his structure; one with none, of
@@ -738,9 +745,13 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     below it, at the survey under its origin (MEASURED x1: such pins put two
     levels 12.7 / 17.1 / 22.3 m apart on one place at KMRY / KPHX / KDFW).  An
     origin off its pad, of a model with no height of its own, is given a disc of
-    it, never inside another pad.  Each pad's record is :attr:`Ground.pads`; the models
-    whose height we took so, over what they keep our ground under, are
-    :attr:`Ground.assumed`."""
+    it, never inside another pad.  Below where the pack stands a model, and where no ground
+    of his gives the level, our ground stays under it only if the ground is there
+    (:func:`_is_ground`, ``storey``): a sheet or a pier's foot drawn far under level ground is
+    seen by nobody, and a road took it for its floor (MEASURED CYYC 51.148307,-113.991924,
+    4 m under a light; RJTT 35.617619,139.834077, piers to 70 m).  Each pad's record is
+    :attr:`Ground.pads`; the models whose height we took so, over what they keep our ground
+    under, are :attr:`Ground.assumed`."""
     n = max((s.n for s in ground.shapes), default=-1)
     # (what stands on floors of its own has its pads: :func:`floors_of`)
     have = {s.structure for s in ground.shapes if s.n in ground.added}
@@ -795,11 +806,15 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                          "own_shift": a.level is not None and of not in his, "clash": 0.0}
                          ] if parts else [])
         limits: list[int] = []
+        stood = {m[2] for m in a.rows if m is not None} or {0.0}
+        said = ground.stated and a.level is not None    # (his ground says where the ground is)
         for h, q in a.over:
             # (far over the survey nothing of ours comes near it)
             xy = shapely.get_coordinates(q)
-            if q.area >= _SPECK_M2 and level + h < np.nanmax(
-                    np.asarray(dem.z_many(xy[:, 0], xy[:, 1]), float)) + _FAR_M:
+            z = np.asarray(dem.z_many(xy[:, 0], xy[:, 1]), float) - level
+            if q.area >= _SPECK_M2 and h < np.nanmax(z) + _FAR_M and (
+                    said or h > min(stood) or _is_ground(h, min(stood, key=lambda s: abs(h - s)),
+                                                 lambda z=z: float(np.nanmedian(z)), storey)):
                 limits += add("deck", q, round(level + h, 3))
         if a.level is None and limits:
             assumed += [(m[0], tuple(m[1]), x, y, round(level + m[2], 3), tuple(limits))

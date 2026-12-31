@@ -439,11 +439,13 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         level[k] = _RAMP + k
         levels.append(level[k])
     kept = whole & np.isin(level[of_], levels)
-    # (walls alone, none further apart than one is thick: its middle is half its width from its
-    # edge, a cell more each side as drawn.  MEASURED KCOS 38.797302,-104.699371: a walkway)
-    if not ramp and not (mine & (floor <= foot + _TERRACE_M)).any() and (
-            2.0 * CELL_M * ndimage.distance_transform_edt(kept).max() <= wall + 2.0 * CELL_M):
-        return [], np.zeros((0, 3)), []
+
+    def wide(q: np.ndarray) -> float:
+        """How wide the plan ``q`` is: its middle is half that from its edge."""
+        return 2.0 * CELL_M * float(ndimage.distance_transform_edt(np.pad(q, 1)).max())
+    # (walls alone, none further apart than one is thick, a cell more each side as drawn)
+    bare = not ramp and not (mine & (floor <= foot + _TERRACE_M)).any() and (
+        wide(kept) <= wall + 2.0 * CELL_M)
     near = ndimage.distance_transform_edt(~kept, return_distances=False, return_indices=True)
     read = own = np.where(whole, level[of_[tuple(near)]], np.nan)
     if flat_on.any():
@@ -469,6 +471,11 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         own = np.where(more, at_level, np.where(only, np.nan, own))
         rim = whole & ~ndimage.binary_erosion(np.pad(whole, 1), iterations=2)[1:-1, 1:-1]
         feet = rim & np.isfinite(foot)
+    # (... are a building where they stand round as much as a model has a level for, 8 m:
+    # MEASURED KMSO 46.911529,-114.092302, a tower 36 m high, 3 m in the ground at one side;
+    # not so the legs of a walkway: KCOS 38.797302,-104.699371)
+    if bare and wide(whole) < SMALL_M:
+        return [], np.zeros((0, 3)), []
 
     def laid(own: np.ndarray) -> np.ndarray:
         named = np.zeros(size, int)

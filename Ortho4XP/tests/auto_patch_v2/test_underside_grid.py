@@ -1059,6 +1059,26 @@ def test_a_wall_s_own_foot_is_no_floor(wide, floors):
     assert len(got) == floors
 
 
+def test_walls_alone_that_enclose_a_building_get_a_pad_the_legs_of_a_walkway_do_not():
+    """KMSO 46.911529,-114.092302, a tower 36 m high drawn as walls with a door and no floor,
+    stood 3 m in the ground at one side; KCOS 38.797302,-104.699371, a walkway on frames,
+    stood with each of them in a pit."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+
+    def read(roof, up, *walls):
+        x0, y0, x1, y1 = roof
+        quads = [((x0, up, y0), (x1, up, y0), (x1, up, y1), (x0, up, y1)), *(
+            ((a, 0.0, b), (c, 0.0, d), (c, up, d), (a, up, b)) for a, b, c, d in walls)]
+        t = np.array([q for a, b, c, d in quads for q in ((a, b, c), (a, c, d))], float)
+        return floors_of(t, lambda q: np.zeros(len(q)), 3.0, 0.05, 2.0)[0]
+    (plan, z), = read((0, 0, 14, 14), 36.0, (0, 0, 14, 0), (0, 0, 0, 14), (14, 0, 14, 14),
+                      (0, 14, 3, 14), (11, 14, 14, 14))
+    assert z == 0.0 and plan.area == pytest.approx(14 * 14, rel=0.2)
+    assert not read((0, 0, 62, 5), 5.0, *(
+        (x + a, b, x + c, d) for x in range(0, 61, 12) for a, b, c, d in (
+            (0, 0, 0, 5), (1.5, 0, 1.5, 5), (0, 0, 1.5, 0), (0, 5, 1.5, 5))))
+
+
 def test_a_model_is_read_once_while_its_ground_is_derived(tmp_path, monkeypatch):
     model(tmp_path / "hall.obj", *HALL)
     model(tmp_path / "far.obj", *HALL, lod=500)

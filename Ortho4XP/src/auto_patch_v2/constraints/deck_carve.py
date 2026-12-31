@@ -922,8 +922,8 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
             # 32.890301,-97.060270: 2.6 m under the taxiway 1 m beside it)
             tree, kz = kerb
             d, j = tree.query(vx.xy, k=min(_KERB_K, len(kz)))
-            lo = max((h for h, k in zip((np.atleast_1d(kz[j]) - (
-                                            fall if up and not inside else bank) * np.atleast_1d(d)).tolist(),
+            slope = fall if up and not inside else bank
+            lo = max((h for h, k in zip((np.atleast_1d(kz[j]) - slope * np.atleast_1d(d)).tolist(),
                                         np.atleast_1d(j).tolist(), strict=True)
                       if h > cut and not crosses(vx.xy, tree.data[k], h)), default=-math.inf)
             if lo > cut:

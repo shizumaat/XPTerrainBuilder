@@ -4919,3 +4919,10 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
 CODE_MODULES["emit"] = tuple(sorted({
     *CODE_MODULES["emit"], *CODE_MODULES["constraints.object_floor"],
     "auto_patch_v2.constraints.object_floor"}))
+
+# lkdfw2 (2026-12-31): a strip's band knows the road in a deck's cut by its faces' name
+# (``constraints/zones`` reads ``model/deck_carve``)
+for _stage in ("shapes", "constraints.zone_bands", "constraints.strip_transverse",
+               "constraints.assembly"):
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "model.deck_bank model.deck_carve")}))

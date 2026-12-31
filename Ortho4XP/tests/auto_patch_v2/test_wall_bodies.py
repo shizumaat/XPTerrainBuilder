@@ -1105,3 +1105,34 @@ def test_the_side_of_a_track_slab_at_the_foot_of_a_wall_is_not_its_front():
     t = np.array(tris, float).reshape(-1, 3, 3)
     b = wb.read((t, np.zeros(len(t), int)), [level(YARD, LOW)], [], Slope(LOW, HIGH), {}, LAW)
     assert np.allclose(b.front[:, 1], 0.0, atol=0.05) and sum(b.lengths().values()) > 55.0
+
+
+# ── the owner's wall rules, RULINGS 2026-12-29a/30a, by number ─────────
+
+EVERYWHERE = shapely.box(-30, -40, 30, 40)
+
+
+@pytest.mark.parametrize("role", ["apron"])
+@pytest.mark.parametrize("short", [0.05, 0.22, 0.9])
+def test_rule_1_low_ground_comes_to_the_front_whoever_drew_between(short, role):
+    """His floor ends short of the wall with pavement under all: the level the wall's foot stands
+    on is in front of it up to its front face (KPHX 33.434682,-112.003145, 0.22 m of apron)."""
+    edge = [(-30, -short), (30, -short)]
+    _w, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.5, HIGH), [(role, "pav", EVERYWHERE)],
+                             edge=edge)
+    assert not cut_faults(report)
+    assert reaches(faces, "object_floor", STRAIGHT) > 0.99
+    front = shapely.box(-28, -39, 28, 0)
+    assert shapely.union_all([p for p, r in faces if r.role == role]).intersection(
+        front).area == pytest.approx(0.0, abs=1e-6)
+
+
+def test_rule_1_a_wall_that_stands_on_an_apron_takes_none_of_it():
+    """The foot is the apron itself, lower than the ground behind: nothing is carried over it."""
+    pit = shapely.box(-30, -40, 30, 0)
+    t = np.array(solid(STRAIGHT, 0.5, HIGH), float)
+    walls = wb.read((t, np.zeros(len(t), int)), [], [(pit, "apron")], Dem(pit), {}, LAW)
+    assert walls is not None and set(walls.foot_on) == {""}
+    faces, report = wb.cut([(pit, region("apron", "pav", pit))], walls, [], Dem(pit), region)
+    apron = shapely.union_all([p for p, r in faces if r.role == "apron"])
+    assert apron.area == pytest.approx(pit.area, abs=0.01) and not wb.faults(report)

@@ -208,6 +208,8 @@ class WallBodies:
     drawn: np.ndarray           #: its model draws the ground beside it itself, over ours
     faint: np.ndarray           #: the step is a :data:`SLOPE` of the survey there, or one to be
                                 #: :data:`DOUBTED`: a wall only where it runs on from a clear one
+    foot_on: np.ndarray         #: the shape of the author's plan ``low`` was read on (:func:`_shape_of`;
+                                #: "": our own pavement or open ground)
 
     def __len__(self) -> int:
         return len(self.front)
@@ -511,6 +513,7 @@ class _Grounds(_t.NamedTuple):
     on: np.ndarray              #: the highest stated level as low that lies right behind the face
     rough: np.ndarray           #: one of the two is off the survey
     off: np.ndarray             #: how far in front of the face the low ground ends (0: at it)
+    foot_on: np.ndarray         #: the level ``low`` was read on (-1: no stated one)
 
 
 def _level_of(s: Surface):
@@ -711,7 +714,8 @@ class _Levels:
                         high + self.storey, np.inf)
         return _Grounds(ok, low, high, low + np.minimum(FOOT_M, 0.5 * (high - low)), slope,
                         since, begins, past, under, seen, alone, roof, surveyed[1], on,
-                        surveyed[0] | surveyed[1], np.where(a >= 0, np.r_[away, 0.0][a], 0.0))
+                        surveyed[0] | surveyed[1], np.where(a >= 0, np.r_[away, 0.0][a], 0.0),
+                        np.where(surveyed[0] | bare, -1, thing[a]))
 
     def drawn_by_a_model(self, xy, low, level, top, bare) -> np.ndarray:
         """Where behind walls that end at ``top`` a model draws the ground itself (its treads are
@@ -761,7 +765,8 @@ class _Levels:
             since=np.where(held, none, g.since), begins=np.where(held, none, g.begins),
             past=np.where(over, none, g.past), under=np.where(over, none, g.under),
             alone=g.alone & ~held, roof=np.where(held, np.inf, g.roof), read=none > 0,
-            off=np.where(np.isfinite(before), none, g.off))
+            off=np.where(np.isfinite(before), none, g.off),
+            foot_on=np.where(np.isfinite(before), -1, g.foot_on))
 
     def wrong_way(self, b: WallBodies) -> np.ndarray:
         """The stations that read a body from the back: it holds one step, the greater of the two
@@ -981,11 +986,12 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
                                  g.begins[q] if g.read[q] else -1.0, drawn,
                                  SLOPE if not (drawn or clear[q]) else DOUBTED if g.rough[q] and (
                                      high - g.low[q] < SAME_LEVEL_M and over > high + RIM_M)
-                                 else 0))
+                                 else 0, g.foot_on[q]))
     if not rows:
         return None
     r = np.array(rows, float)
-    k, toward, (low, high, thick, top, since, past, alone, housed, begins, drawn, faint) = (
+    k, toward, (low, high, thick, top, since, past, alone, housed, begins, drawn, faint,
+                foot_on) = (
         r[:, 0].astype(int), r[:, 1:3], r[:, 3:].T)
     # (a tread lies TREAD_M behind its face; on a body as thick it is the wall's own top, KPHX
     # 33.434772,-112.002148, and the ground is behind the back face)
@@ -994,13 +1000,15 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
         c.at[k] + off[:, None] * toward, low, high, top, (alone > 0) | (begins > off))
     stands = np.unique(k[ours & (drawn == 0)])                # (with our ground, before the model's)
     one = np.flatnonzero(np.where(drawn > 0, ~np.isin(k, stands), ours))
-    k, toward, low, high, thick, top, since, past, alone, housed, drawn, faint = (q[one] for q in (
-        k, toward, low, high, thick, top, since, past, alone, housed, drawn, faint))
+    k, toward, low, high, thick, top, since, past, alone, housed, drawn, faint, foot_on = (
+        q[one] for q in (k, toward, low, high, thick, top, since, past, alone, housed, drawn, faint,
+                         foot_on))
     front, none = c.at[k], np.zeros(len(k))
     b = _joined(WallBodies(
         front, front + thick[:, None] * toward, toward, low, high, c.foot[k], top, c.group[k],
         _lies_at(c.group[k], lies), np.zeros((0, 2), int), none.astype(int), none, since,
-        np.maximum(past - thick, 0.0), alone > 0, housed > 0, drawn > 0, faint))
+        np.maximum(past - thick, 0.0), alone > 0, housed > 0, drawn > 0, faint,
+        np.array([*(_shape_of(s.ref) for s in surfaces), ""])[foot_on.astype(int)]))
     # (with nothing drawn on one side a short face is no wall, its two end slopes would take
     # the ground between them down: KPHX 33.431605,-112.037542)
     # (a building's front is one over most of its length: a pier of the storey on the wall
@@ -1131,34 +1139,40 @@ def _runs(walls: WallBodies, tree, polys, back: bool, reach) -> list[list[tuple]
 def _owners(walls: WallBodies, sides: _Sides, runs, back: bool, body: int
             ) -> tuple[np.ndarray, np.ndarray]:
     """Per station the face that carries its level to the wall on this side, and how far
-    off it begins (-1: none does, and how far the ground is free): across what nobody drew,
-    and across ground of the other level as far as that was seen to run on past the wall."""
+    off it begins (-1: none does, and how far the ground is free).  In front that is the
+    author's plan the wall's foot was read on (``foot_on``), whoever drew between, else what
+    comes first; behind, across what nobody drew, and across the wall's feet and ground of the
+    other level as far as it was seen to run on past the wall."""
     own, depth = np.full(len(walls), -1), np.zeros(len(walls))
     face = walls.back if back else walls.front
     way = walls.toward if back else -walls.toward
-    on = (walls.past if back else walls.before) + ONE_WALL_M
+    feet = [{*walls.foot_on[walls.wall == w]} - {""} for w in range(walls.wall.max() + 1)]
     for k, met in enumerate(runs):
-        free = 0.0                          # (what lies between here and the wall is ours)
-        for a, b, i in met:
-            if i == body and a <= 0.3:
-                continue
-            role = _WALL_ROLE if i == body else sides.faces[i][1].role
-            if b - a < SLIVER_M and role not in _KEEPS:
-                free = b        # (KPHX 33.436290,-111.991851: a pad of the low side, 3 cm over)
-                continue
-            xy = face[k] + (a + min(4.0, 0.8 * (b - a))) * way[k]
-            if role != _WALL_ROLE and sides.low(i, xy, k) != back:
-                # (aircraft pavement comes to the wall beside it, never past another one)
-                past = role in _FIXED or role in AIRCRAFT and a > PAST_M
-                own[k], free = -1 if past else i, max(free, a)
-                break
-            if i == body or role in _KEEPS or b > on[k]:
-                free = max(free, a)
-                break
-            free = b
+        met = [(a, b, i) for a, b, i in met if i != body or a > 0.3]
+        role = [_WALL_ROLE if i == body else sides.faces[i][1].role for _a, _b, i in met]
+        mine = feet[walls.wall[k]] if back else {walls.foot_on[k]} - {""}
+        foot = [i != body and _shape_of(sides.faces[i][1].ref.split("#")[0]) in mine
+                for _a, _b, i in met]
+        # (up to the next wall, or a runway or a taxiway of its family)
+        stop = next((n for n, r in enumerate(role) if r == _WALL_ROLE or r in _FIXED), len(met))
+        if not back:
+            on = foot[:stop].index(True) if any(foot[:stop]) else 0 if stop else -1
         else:
-            free = np.inf                   # (nothing more is drawn out there)
-        depth[k] = free
+            on = -1
+            for n, (a, b, i) in enumerate(met[:stop]):
+                if not foot[n] and not sides.low(
+                        i, face[k] + (a + min(4.0, 0.8 * (b - a))) * way[k], k):
+                    on = n
+                    break
+                if role[n] in _KEEPS or b > walls.past[k] + ONE_WALL_M:
+                    stop = n
+                    break
+        if on < 0:                          # (nothing more is drawn out there, or what stops it)
+            depth[k] = met[stop][0] if stop < len(met) else np.inf
+            continue
+        # (aircraft pavement comes to the wall beside it, never past another one)
+        depth[k] = met[on][0]
+        own[k] = -1 if role[on] in AIRCRAFT and met[on][0] > PAST_M else met[on][2]
     return own, depth
 
 

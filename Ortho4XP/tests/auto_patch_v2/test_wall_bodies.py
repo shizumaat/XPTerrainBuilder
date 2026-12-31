@@ -1192,3 +1192,26 @@ def test_rule_1_a_wall_s_buried_foot_states_no_ground():
     t = np.concatenate([t, np.array(upright([(-30, -2.5), (30, -2.5)], LOW - 0.5, LOW + 2.0,
                                             True), float)])
     assert not wb.buried_feet((t, np.zeros(len(t), int)), [ramp, foot], {})
+
+
+def test_rule_4_a_wall_is_as_long_as_its_model():
+    """Stations stand every half metre; the wall's ends are its model's (1 cm), at any angle."""
+    for line in ([(-10.3, 0.0), (17.8, 0.0)], [(-10.3, -4.1), (12.7, 9.35)]):
+        walls, _f, report = case(line, solid(line, 0.6, HIGH), [lot(line)])
+        a, d = np.array(line[0]), np.subtract(line[1], line[0])
+        along = (shapely.get_coordinates(walls.plan) - a) @ d / np.hypot(*d)
+        assert (along.min(), along.max()) == pytest.approx((0.0, np.hypot(*d)), abs=0.01)
+        assert not cut_faults(report)
+
+
+def test_rule_4_a_pier_before_a_wall_is_a_part_of_it():
+    """KPHX 33.434670,-112.003454: a pier 1 m proud of a wall and 3 m long was too short for a
+    wall of its own, and the wall had a gap there."""
+    tris = [t for a, b, y in ((-30, -1.1, 0.0), (-1.1, 1.7, -1.0), (1.7, 30, 0.0)) for t in (
+        *upright([(a, y), (b, y)], LOW - 1.0, HIGH + 1.0, True),
+        *upright([(a, 0.6), (b, 0.6)], LOW - 1.0, HIGH + 1.0, False))]
+    walls, faces, report = case(STRAIGHT, tris, [lot(STRAIGHT, role="apron")])
+    assert len(np.unique(walls.wall)) == 1 and not wb.faults(report)
+    pier = walls.plan.intersection(shapely.box(-10, -5, 10, -0.02))
+    assert pier.bounds == pytest.approx((-1.1, -1.0, 1.7, -0.02), abs=0.01)
+    assert pier.area == pytest.approx(2.8 * 0.98, abs=0.03)

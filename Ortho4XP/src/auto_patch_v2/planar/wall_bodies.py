@@ -211,6 +211,8 @@ class WallBodies:
     drawn: np.ndarray           #: its model draws the ground beside it itself, over ours
     faint: np.ndarray           #: the step is a :data:`SLOPE` of the survey there, or one to be
                                 #: :data:`DOUBTED`: a wall only where it runs on from a clear one
+    run: np.ndarray             #: (n, 2) how far its front face goes on past the station
+                                #: (:class:`_Columns`)
     foot_on: np.ndarray         #: the shape of the author's plan ``low`` was read on (:func:`_shape_of`;
                                 #: "": our own pavement or open ground)
 
@@ -250,15 +252,39 @@ class WallBodies:
 
     @_ft.cached_property
     def plan(self):
-        """The ground the walls stand on: between their faces, the bends filled to where
-        the lines on either side meet, two stretches under 1 m apart joined."""
+        """The ground the walls stand on: between their faces, as long as their model, the
+        bends filled to where the lines on either side meet, two stretches under 1 m apart joined."""
         q, on = self._quads(self.front, self.back)
-        body = _union([*q[~self._turns(on)], *self._bends()])
+        out = self._set_out(on)
+        i, j = on[out].T                # (as deep as the shallower of the two)
+        d = np.minimum(self.thick[i], self.thick[j])[:, None]
+        body = _union([*q[~self._turns(on) & ~out], *self._bends(), *self._tips(), *shapely.polygons(
+            np.stack([self.back[i] - d * self.toward[i], self.back[j] - d * self.toward[j],
+                      self.back[j], self.back[i]], 1))])
         body = shapely.simplify(body, 0.008)
         half = 0.49 * ONE_WALL_M
         closed = body.buffer(half, join_style="mitre", mitre_limit=2.0).buffer(
             -half, join_style="mitre", mitre_limit=2.0).difference(body)
         return _union([p for p in (*_parts(body, 0.02), *_parts(closed, 0.03))])
+
+    def _set_out(self, pairs) -> np.ndarray:
+        """Which stations next to one another have fronts that are not one line (a pier's side)."""
+        i, j = pairs.T
+        return ~self._turns(pairs) & (np.abs(np.einsum(
+            "ij,ij->i", self.front[j] - self.front[i], self.toward[i])) >= 0.45)
+
+    def _tips(self) -> np.ndarray:
+        """From the last station of a wall or of a pier to the end of its model (KPHX 33.434670,-112.003454:
+        1.00 m)."""
+        pairs = self.pairs[~self._set_out(self.pairs)]
+        i, j = np.concatenate([pairs, pairs[:, ::-1]]).T
+        left = np.c_[-self.toward[:, 1], self.toward[:, 0]]
+        on = np.zeros((len(self), 2), bool)
+        on[i, (np.einsum("ij,ij->i", self.front[j] - self.front[i], left[i]) > 0).astype(int)] = True
+        k, side = np.nonzero(~on & (self.run > 1e-3))
+        d = (self.run[k, side] * (2 * side - 1))[:, None] * left[k]
+        return shapely.polygons(np.stack(
+            [self.front[k], self.front[k] + d, self.back[k] + d, self.back[k]], 1))
 
     def _turns(self, pairs) -> np.ndarray:
         return np.einsum("ij,ij->i", self.toward[pairs[:, 0]], self.toward[pairs[:, 1]]) < 0.985
@@ -421,6 +447,8 @@ class _Columns(_t.NamedTuple):
     foot: np.ndarray
     top: np.ndarray
     group: np.ndarray
+    run: np.ndarray             #: (n, 2) how far the face goes on past it, to the normal's right
+                                #: and left, where it ends before the next column (else 0)
 
 
 def _columns(tris: np.ndarray, group: np.ndarray) -> _Columns:
@@ -455,10 +483,11 @@ def _columns(tris: np.ndarray, group: np.ndarray) -> _Columns:
         on = np.isfinite(z).any(1)
         k, z = k[on], z[on]
         out.append((off[k, None] * n[k] + along[on, None] * t[k], n[k], np.nanmin(z, 1),
-                    np.nanmax(z, 1), group[k]))
-    at, n, foot, top, group = (np.concatenate(q) for q in zip(*out, strict=True))
+                    np.nanmax(z, 1), group[k],
+                    np.c_[along[on] - s[k].min(1), s[k].max(1) - along[on]]))
+    at, n, foot, top, group, run = (np.concatenate(q) for q in zip(*out, strict=True))
     if not len(at):
-        return _Columns(at, n, foot, top, group)
+        return _Columns(at, n, foot, top, group, run)
     way = np.round(np.arctan2(n[:, 1], n[:, 0]) / (np.pi / 8.0)).astype(int) % 16
     _u, of = np.unique(np.c_[np.round(at / 0.05).astype(np.int64), way], axis=0,
                        return_inverse=True)
@@ -468,7 +497,11 @@ def _columns(tris: np.ndarray, group: np.ndarray) -> _Columns:
     peak = np.maximum.accumulate(top + of * apart) - of * apart
     first = np.flatnonzero(np.r_[True, (of[1:] != of[:-1]) | (foot[1:] > peak[:-1] + COURSE_M)])
     one = order[first]
-    return _Columns(at[one], n[one], foot[first], np.maximum.reduceat(top, first), group[one])
+    # (of courses on one another the longest)
+    run = np.maximum(np.maximum.reduceat(run[order], first), 0.0)
+    ends = run < STATION_M / np.abs(n[one]).max(1)[:, None] - 1e-6
+    return _Columns(at[one], n[one], foot[first], np.maximum.reduceat(top, first), group[one],
+                    np.where(ends, run, 0.0))
 
 
 def _lifted(faces: tuple[np.ndarray, np.ndarray], lies: _t.Mapping[int, float]) -> _Columns:
@@ -915,9 +948,14 @@ def _joined(b: WallBodies) -> WallBodies:
     d = b.front[j] - b.front[i]
     dist, turn = np.hypot(*d.T), np.einsum("ij,ij->i", b.toward[i], b.toward[j])
     off = np.abs(np.einsum("ij,ij->i", d, b.toward[i]))
+    # (a pier before a wall is a part of it: one back, its front set out.  KPHX
+    # 33.434670,-112.003454: 3.5 m of a wall were none, 1 m before the rest of it)
+    back = b.back[j] - b.back[i]
+    flush = np.minimum(off, np.abs(np.einsum("ij,ij->i", back, b.toward[i])))
+    beside = np.where(off < 0.45, dist, np.hypot(*back.T))
     level = (np.abs(b.low[i] - b.low[j]) < 1.0) & (np.abs(b.high[i] - b.high[j]) < 1.2)
     pairs = pairs[level & (
-        (turn > 0.94) & (dist < 0.8) & (off < 0.45)
+        (turn > 0.94) & (beside < 0.8) & (flush < 0.45)
         | (turn > 0.98) & (dist < 2.0) & (off < 0.15)
         | (turn > -0.2) & (turn <= 0.94) & (dist < 1.0))]
     _n, wall = connected_components(coo_matrix(
@@ -1040,7 +1078,7 @@ def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
     b = _joined(WallBodies(
         front, front + thick[:, None] * toward, toward, low, high, c.foot[k], top, c.group[k],
         _lies_at(c.group[k], lies), np.zeros((0, 2), int), none.astype(int), none, since,
-        np.maximum(past - thick, 0.0), alone > 0, housed > 0, drawn > 0, faint,
+        np.maximum(past - thick, 0.0), alone > 0, housed > 0, drawn > 0, faint, c.run[k],
         np.array([*(_shape_of(s.ref) for s in surfaces), ""])[foot_on.astype(int)]))
     # (with nothing drawn on one side a short face is no wall, its two end slopes would take
     # the ground between them down: KPHX 33.431605,-112.037542)

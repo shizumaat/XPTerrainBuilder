@@ -30,7 +30,7 @@ from .parts import parts_met, polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 
 __all__ = ["Shape", "Deck", "DsfRows", "Ground", "Bend", "NEAR_M", "STEP_M", "SLOPE",
-           "on_triangles", "ground_fit", "undersides",
+           "off_his_ground", "on_triangles", "ground_fit", "airside_fit", "undersides",
            "ROLE_OF", "PAD_ROLE"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
@@ -545,7 +545,33 @@ class Ground:
         if not self.ours.intersects(s.polygon):
             return s.polygon
         box = shapely.box(*s.polygon.bounds).buffer(1.0, join_style="mitre").bounds
-        return s.polygon.difference(shapely.make_valid(shapely.clip_by_rect(self.ours, *box)))
+        try:
+            near = shapely.make_valid(shapely.clip_by_rect(self.ours, *box))
+        except shapely.errors.GEOSException:        # it stops on a spike (MEASURED NZWN)
+            near = self.ours.intersection(shapely.box(*box))
+        return s.polygon.difference(near)
+
+    @property
+    def all_ride(self) -> bool:
+        """Whether his file outlines no model: all of them ride on his ground, and no height
+        of it binds aircraft pavement (his do under his standing objects alone, owner
+        RULINGS 2026-12-21d).  (A file that states no outlines at all is an older one.)"""
+        return self.stated and self.outlines == ()
+
+    def without_ground(self) -> "Ground":
+        """What the airside is solved on (:func:`off_his_ground`): itself, but where all
+        his models ride (:attr:`all_ride`) his decks and the ends of his bridges alone.
+        Nothing of his ground, of our pads on it, of the roads read off it nor of what was
+        found of them is on that map, so the pavement comes out the same whatever his
+        levels are (owner RULINGS 2026-12-25a)."""
+        if not self.all_ride:
+            return self
+        none: dict = dict.fromkeys(("added", "roads", "levels", "between", "railed",
+                                    "landings"), frozenset())
+        none.update(dict.fromkeys(("uncut", "pads", "assumed", "banks", "corrected", "stood",
+                                   "retaining", "tracks"), ()), shut=None, walls=None)
+        return _dc.replace(self, shapes=tuple(
+            s for s in self.shapes if s.kind == "deck" and not s.derived), **none)
 
     def of(self, *kinds: str) -> tuple[Shape, ...]:
         """The author's shapes of ``kinds``."""
@@ -818,6 +844,12 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     for s in (*(s for s in g.shapes if s.n not in ours), *g.uncut):
         if s.z and not s.derived:
             by.setdefault(s.structure, []).append(s)
+    if g.all_ride:
+        # (his file outlines no model: a pad of ours is a guess beside ground he shaped, and
+        # there are more of them.  MEASURED NZAA: 290 pads of ours, one structure 7.8 m down)
+        shaped = {s.structure for s in g.ground() if s.n not in g.added}
+        by = {k: [s for s in of if k not in shaped or s.n not in g.added and s.meets != "pad"]
+              for k, of in by.items()}
     out = {}
 
     def read(lines) -> tuple[float, float]:
@@ -896,6 +928,48 @@ def _outside(e: Shape, xy, span: float, dem, cap: float) -> np.ndarray:
     (MEASURED KDFW: 3 m)."""
     far, out = np.arange(0.0, span + _END_STEP_M, _END_STEP_M), outward(e.pts, e.low)
     return np.array([dem.z_many(*(np.array(xy) + d * out).T) - cap * d for d in far])
+
+
+def off_his_ground(airport):
+    """``airport`` as its aircraft pavement is told from the rest and solved
+    (:meth:`Ground.without_ground`): itself wherever a height of his may bind that."""
+    g = getattr(airport, "authored_ground", None)
+    bare = g if g is None else g.without_ground()
+    return airport if bare is g else _dc.replace(airport, authored_ground=bare)
+
+
+def airside_fit(g: Ground, level: _t.Callable, *, step: float, pad_floor: float,
+                **_more: float) -> dict[int, tuple[float, float]]:
+    """Per structure of a file that outlines no model ``(median, spread p10 to p90)`` of
+    the aircraft pavement as solved (``level`` of points, nan off it) minus his height,
+    by the first that meets it: the edge of his ground, never a cut's, a bank's, a ramp's
+    or a road's nor where a wall stands (:meth:`Ground.on_road`; his sloped ground is read:
+    MEASURED NZWN 171,004 m2 beside the runway, down 1.07 m by the terrain alone, 0.63 by
+    its edge); the edge of our pads under his models (there, the terminal 0.7 m below its
+    apron); the lowest point of one of his models on it.  A structure nothing is read of is
+    not in it (:func:`ground_fit` seats it), nor one with a bridge, whose end holds the
+    pavement."""
+    firm = {e.structure for e in g.bridge_ends}
+    walls = shapely.union_all([s.line for s in g.of("wall")]).buffer(2.0 * NEAR_M)
+    his, ours = ([(np.zeros(0, int), np.zeros((0, 2)), np.zeros(0))] for _ in range(2))
+    for s in g.ground():
+        if s.structure in firm or g.on_road(s) and s.cls != "sloped lot":
+            continue
+        for ln in shapely.get_parts(shapely.boundary(g.own(s)).difference(walls)):
+            n = max(1, int(math.ceil(ln.length / step)))
+            at = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n, normalized=True))
+            # (none where his walls stand all round it)
+            (ours if s.n in g.added else his).append((np.full(len(at), s.structure), at, s.at(at)))
+    feet = [p for p in g.placed if p.group not in firm and not p.over > pad_floor]
+    out: dict[int, tuple[float, float]] = {}
+    for who, at, was in (
+            *(map(np.concatenate, zip(*of, strict=True)) for of in (his, ours)),
+            (np.array([p.group for p in feet], int), np.reshape([p.foot_xy for p in feet], (-1, 2)),
+             np.array([p.z + p.foot - np.nan_to_num(p.over) for p in feet]))):
+        off = level(at) - was if len(at) else was
+        for one in np.unique(who[np.isfinite(off)]).tolist():
+            out.setdefault(one, _middle(off[who == one]))
+    return out
 
 
 def _ends_terrain(ends: _t.Sequence, dem, cap: float) -> tuple[float, float]:

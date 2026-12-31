@@ -3435,7 +3435,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         # the null twin runs this again)
         def _rewrite(lv, pm=pm, cs=cs):
             lv1, _lot_z = dict(lv), {}
-            cs2, rep2 = reach_seed_rewrite(pm, law, cs, lv1)
+            cs2, rep2 = reach_seed_rewrite(pm, law, cs, lv1, prob.get("stage1"))
             try:
                 from auto_patch_v2.constraints.deck_floor_follow import floor_follow_rewrite
                 cs2, _s2 = floor_follow_rewrite(pm, cs2, lv1, prob.get("stage1"), law,

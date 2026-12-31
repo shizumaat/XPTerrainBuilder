@@ -436,9 +436,9 @@ def standing(ground: Ground, faces: _t.Sequence = (), aside: _t.Container[int] =
     models) is none; nor is an outline ``aside``:
     pavement furniture (:func:`outline_rises`: kerbs, slabs), a car, a fence or a
     free wall (``airport/authored_links``).  A file that states no outlines is as it
-    is.  An EMPTY list says he stands no model at a height (MEASURED: LPPT, KPDX and
-    KSLC): all of them ride on the ground they are given, so there is no complex of his
-    and the ground is ours, and the line says so."""
+    is; an EMPTY list says that all his models ride on his ground (MEASURED: 14 of 17
+    installed packs), which is kept as any and binds no aircraft pavement
+    (``geom/authored_ground.Ground.all_ride``)."""
     if ground.outlines is None:
         return ground, ""
     tree = shapely.STRtree(faces)
@@ -446,22 +446,14 @@ def standing(ground: Ground, faces: _t.Sequence = (), aside: _t.Container[int] =
         2.0 * o.intersection(faces[int(i)]).area > faces[int(i)].area
         for i in tree.query(o, predicate="intersects"))]
     out_of = sum(k in aside for k in range(len(ground.outlines)))
-    shapes, his = ground.shapes, {s.n: s.polygon.area for s in ground.ground()}
-    area = sum(his.values())
-    if his and not keep:
-        at_height = sum(d.msl_rows for d in ground.objects.values())
-        line = (f"WARNING authored_ground_all_ours: none of his {area:.0f} m2 of ground is "
-                f"kept, {len(ground.outlines)} model(s) outlined and {at_height} row(s) at a "
-                f"height of their own: his objects stand on our ground")
-        shapes = tuple(s for s in shapes if s.n not in his)
-    else:
-        line = (f"{area:.0f} m2 of his ground, {len(keep)} standing object(s); {len(faces)} "
-                f"face(s) of terrace models shape nothing; "
-                f"{len(ground.outlines) - len(keep) - out_of} model(s) the pack draws as ground "
-                f"and {out_of} outline(s) of pavement furniture, cars, fences and free walls are "
-                f"no standing object")
+    area = sum(s.polygon.area for s in ground.ground())
+    line = (f"{area:.0f} m2 of his ground, {len(keep)} standing object(s); {len(faces)} "
+            f"face(s) of terrace models shape nothing; "
+            f"{len(ground.outlines) - len(keep) - out_of} model(s) the pack draws as ground "
+            f"and {out_of} outline(s) of pavement furniture, cars, fences and free walls are "
+            f"no standing object")
     return _dc.replace(
-        ground, shapes=shapes, outlines=tuple(ground.outlines[k] for k in keep),
+        ground, outlines=tuple(ground.outlines[k] for k in keep),
         outline_rows=tuple(ground.outline_rows[k] for k in keep) if ground.outline_rows else ()
     ), line
 

@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import importlib
 import json
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import shapely
-from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, old_path, pack, sha
+from authored_world import DSF, FIELD, ICAO, Dem, box, build, document, models, old_path, pack, sha
 from auto_patch.dsf_reader import _dsftool_path
 from auto_patch_v2.airport import authored_ground as AG
 
@@ -574,26 +575,257 @@ def test_a_changed_dsf_stops_the_airport(patch, tmp_path):
     assert sha(root / DSF) == before
 
 
-def test_a_file_that_names_no_model_at_a_height_builds_on_our_ground(patch, tmp_path, capsys):
-    """LPPT, KPDX, KSLC: ``model_outlines`` is there and empty -- every model rides
-    on the ground it is given.  The airport builds, none of his ground is kept and
-    the log says how much.  Without the key (the converter before it) all is."""
+@pytest.mark.parametrize("outlined, rows", [(False, 0), (True, 0), (False, 3)],
+                         ids=["neither", "outlines only", "rows only"])
+def test_his_ground_is_kept_whatever_the_file_says_of_his_models(outlined, rows):
+    """RULINGS 2026-12-25a: with no outline and no row at a height all his models ride
+    on his ground, which is kept as where one stands at a height."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    his = tuple(Shape("pad", 0, n, tuple(shapely.box(x, 0, x + 50, 50).exterior.coords[:-1]),
+                      (z,) * 4) for n, (x, z) in enumerate(((0, 99.0), (400, 91.0))))
+    hall = (shapely.box(5, 5, 15, 15),) if outlined else ()
+    g = Ground("", "", "", his, {"a.dsf": SimpleNamespace(msl_rows=rows)}, outlines=hall)
+    got, line = AG.standing(g)
+    assert got.ground() == his and got.outlines == hall
+    assert line.startswith("5000 m2 of his ground") and "WARNING" not in line
+
+
+def _outlining_no_model(patch, tmp_path):
+    """14 of 17 installed packs: ``model_outlines`` is there and empty.  The airport with
+    halls on his two pads and nothing near his floor: ``(it, his ground it keeps)``."""
     doc = document()
-    w = build(tmp_path / "no_key", patch, doc=doc)
-    whole = len(w.airport.authored_ground.ground())
-    assert whole and "authored_ground_all_ours" not in capsys.readouterr().out
     doc["model_outlines"] = []
     doc["features"] = [f for f in doc["features"] if f["properties"]["kind"] in ("pad", "floor")]
-    w = build(tmp_path / "empty", patch, doc=doc)
-    assert "WARNING authored_ground_all_ours: none of his" in capsys.readouterr().out
-    assert w.airport.authored_ground.ground() == ()
-    assert not [f for f in w.pm.faces.values() if (f.ref or "").startswith("object_floor")]
-    assert np.isfinite(_graded(w)[0].popitem()[1]).all()
-    # with no object of his, the open pavement is ours everywhere
-    from auto_patch_v2.constraints.object_floor import _kept_airside
-    from auto_patch_v2.law import Law
-    air = {v for f in w.pm.faces.values() if f.role in AIR for v in w.pm.ring_vertices(f.ring)}
-    assert air and _kept_airside(w.pm, Law.for_airport(ICAO), w.airport, {}, [], 0.0)[0] >= air
+    models(pack(tmp_path, doc))
+    w = build(tmp_path, patch, doc=doc)
+    g = w.airport.authored_ground
+    return w, [s for s in g.ground() if s.n not in g.added]
+
+
+def test_a_file_that_outlines_no_model_builds_on_his_ground(patch, tmp_path):
+    """RULINGS 2026-12-30h: his pads stand under his halls at his heights and one shift,
+    off our aircraft pavement; what he shaped nothing for is ours."""
+    w, his = _outlining_no_model(patch, tmp_path)
+    assert [s.kind for s in his if s.kind == "pad"] == ["pad", "pad"]
+    faces = [f for f in w.pm.faces.values() if (f.ref or "").startswith("object_floor")]
+    z = _zs(w, faces)
+    for s in his:
+        at = s.z[0] + w.pm.authored_shift[s.structure]
+        assert min(abs(at - q) for q in z) <= 0.05
+    air = [f for f in w.pm.faces.values() if f.role in ("runway", "taxiway", "apron")]
+    assert air and not {id(f) for f in air} & {id(f) for f in faces}
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "RULINGS 2026-12-30h against 2026-12-24c: a shape of his near none of his models is "
+    "left out (airport/authored_links._pieces_of); the owner says which holds"))
+def test_his_heights_are_used_wherever_the_file_defines_them(patch, tmp_path):
+    """RULINGS 2026-12-30h, the whole of it: every shape of the file is his ground, the
+    floor nothing stands near too."""
+    _w, his = _outlining_no_model(patch, tmp_path)
+    assert sorted(s.kind for s in his) == ["floor", "pad", "pad"]
+
+
+def _on_his_ground(tmp_path, patch, *shapes, **how):
+    """``(the world, {place: the airside's level as first solved}, stage 1)`` of the pack
+    whose file outlines no model, with ``shapes`` ``to_xy -> [Shape]`` as his ground."""
+    from auto_patch_v2.solve import design
+    got, real = [], design.stage_one_on
+
+    def seen(stage1, *a, **k):
+        out = real(stage1, *a, **k)
+        got.append((stage1, {tuple(np.round(stage1.pm.vertices[v].xy, 3)): float(z)
+                             for v, z in stage1.solved.items()}))
+        return out
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(design, "stage_one_on", seen)
+        doc = document()
+        doc["model_outlines"] = []
+        doc["features"] = [f for f in doc["features"] if f["properties"]["kind"] == "pad"]
+        w = build(tmp_path, patch, doc=doc, apt=_apt(APRON), drawn=(lambda to_xy: [
+            q for s in shapes for q in s(to_xy)]) if shapes else None, **how)
+    return w, got[-1][1], got[-1][0]
+
+
+def _pad_at(n, west, south, east, north, z, kind="pad"):
+    from auto_patch_v2.geom.authored_ground import Shape
+    return lambda to_xy: [Shape(kind, 7, n, tuple(tuple(map(float, to_xy(*p))) for p in (
+        (west, south), (east, south), (east, north), (west, north))), (z,) * 4)]
+
+
+#: where the apron of :data:`APRON` ends in the south, and the ground beside it
+BESIDE = (20.0003, 10.0004, 20.0009, 10.000750405)
+
+
+@pytest.fixture(scope="module")
+def off_his(patch, tmp_path_factory):
+    """The airside of the pack as first solved with none of his ground there."""
+    return _on_his_ground(tmp_path_factory.mktemp("no_ground"), patch)[1]
+
+
+@pytest.mark.parametrize("why, up", [("beside", 0.0), ("beside", 1.0), ("beside", 5.0),
+                                     ("a pad of ours between", 1.0), ("under all of it", 1.0)])
+def test_the_airside_is_solved_off_his_ground_where_his_file_outlines_no_model(
+        patch, tmp_path, off_his, why, up):
+    """Owner RULINGS 2026-12-25a, 21d: his level beside the apron, on a flat pad of ours
+    at its edge, or under the whole of it: the airside comes out the same, to the
+    millimetre, whatever it is, and every point his ground adds on the apron's edge has
+    the height it was solved at (MEASURED NZWN: runway 0.5 m, EFHK: aprons to 8.8 m)."""
+    w0, s0, e0, n0 = BESIDE
+    his = [_pad_at(900, w0, s0, e0, n0, FIELD + up)]
+    if why == "a pad of ours between":
+        his = [_pad_at(900, w0, s0, e0, n0 - 1e-4, FIELD + up),
+               _pad_at(901, w0, n0 - 1e-4, e0, n0, FIELD + up)]
+    elif why == "under all of it":
+        his = [_pad_at(900, w0, s0, e0, 10.0012, FIELD + up)]
+    w, air, stage1 = _on_his_ground(tmp_path, patch, *his)
+    assert w.airport.authored_ground.ground() and w.pm.authored_ground.ground()
+    assert air.keys() == off_his.keys()
+    assert max(abs(z - off_his[p]) for p, z in air.items()) <= 0.001
+    assert stage1.pm.authored_ground.ground() == ()
+    # ... and the finished map's is that surface, what his ground added on it too
+    from auto_patch_v2.geom.triangulate import surface_at
+    z1 = np.full(len(stage1.pm.vertices), np.nan)
+    for v, z in stage1.solved.items():
+        z1[v] = z
+    on = {v for f in w.pm.faces.values() if f.role in AIR for v in w.pm.ring_vertices(f.ring)}
+    xy = np.array([w.pm.vertices[v].xy for v in sorted(on)])
+    was = surface_at(stage1.pm, z1, *xy.T)[0]
+    off = np.abs(np.array([w.z[v] for v in sorted(on)]) - was)
+    assert np.isfinite(off).sum() > 20 and np.nanmax(off) <= 0.01
+    if why == "beside":
+        assert stage1.report["stage1_joined_on_edge"] >= 1
+
+
+@pytest.mark.parametrize("outlined", [False, True])
+def test_his_ground_refuses_no_bridge_of_a_taxiway_where_he_outlines_no_model(
+        patch, tmp_path, outlined):
+    """MEASURED NZWN -41.329914,174.810749: a pad of ours under the terminal refused the
+    bridge of the taxiway over a service road, and the taxiway came out 0.13 m off what it
+    is without his ground.  Where he outlines a model his ground refuses one as before."""
+    planar = importlib.import_module("auto_patch_v2.planar.build")
+    got, real = [], planar.decide_crossings
+
+    def seen(*a, **k):
+        got.append(a[7])
+        return real(*a, **k)
+    doc = document()
+    if not outlined:
+        doc["model_outlines"] = []
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(planar, "decide_crossings", seen)
+        w = build(tmp_path, patch, doc=doc, apt=_apt(APRON),
+                  drawn=lambda to_xy: _pad_at(900, *BESIDE, FIELD)(to_xy))
+    pad = [s for s in w.pm.authored_ground.ground() if s.n == 900][0].polygon
+    assert got and any(q.intersection(pad).area > 1.0 for q in got[0]) == outlined
+
+
+def test_our_pavement_with_a_spike_is_still_taken_off_his_shape():
+    """MEASURED NZWN: the fast clip of our pavement to a shape's box stops on a spike of
+    it, and stopped the airport."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    s = Shape("pad", 1, 0, ((0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)), (9.0,) * 4)
+    with pytest.MonkeyPatch.context() as mp:
+        def stops(*_a):
+            raise shapely.errors.GEOSException("Invalid number of points in LinearRing")
+        mp.setattr(shapely, "clip_by_rect", stops)
+        got = Ground("", "", "", (s,), {}, ours=shapely.box(10.0, -5.0, 90.0, 90.0)).own(s)
+    assert got.equals(shapely.box(0.0, 0.0, 10.0, 20.0))
+
+
+def test_his_ground_ends_at_a_runway_s_strip_where_he_outlines_no_model(patch, tmp_path):
+    """MEASURED NZWN -41.319368,174.807050: he shaped the ground down both sides of the
+    runway for his own; ours is up to 1.6 m off that, and stood in a step along 0.9 km of
+    its edge.  The strip is the airside's: his ground is kept beyond it."""
+    edge = 10.002712308 - 22.6 / 110600.0                  # the runway's south edge
+    w, _air, _s = _on_his_ground(tmp_path, patch, _pad_at(900, 20.0, 10.0011, 20.002, edge, FIELD),
+                                 _pad_at(901, 20.002, 10.0011, 20.004, edge, FIELD + 3.0))
+    to_xy = w.airport.frame.transformers()[0]
+    assert {"object_floor:ag7.900", "object_floor:ag7.901"} <= {
+        (f.ref or "").split("#")[0] for f in w.pm.faces.values()}
+    from auto_patch_v2.geom.triangulate import surface_at
+    for lon in np.linspace(20.0003, 20.0037, 12):
+        (x, y0), (_x, y1) = to_xy(lon, edge), to_xy(lon, edge - 6.0 / 110600.0)
+        on, off = surface_at(w.pm, np.array([w.z[v] for v in range(len(w.pm.vertices))]),
+                             np.array([x, x]), np.array([y0 + 1.0, y1]))[0]
+        assert abs(on - off) <= 0.3
+
+
+def test_his_ground_moves_to_the_airside_as_solved(patch, tmp_path, off_his):
+    """MEASURED EFHK 60.3164,24.9681: a terminal's ramp and hotel 2.3 to 4.2 m over the
+    apron.  His level beside the apron goes with everything on it to the pavement at its
+    edge, by one change of height, and no point of the pavement moves."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    w, air, stage1 = _on_his_ground(tmp_path, patch, _pad_at(900, *BESIDE, FIELD + 3.0), lambda _: [
+        Shape("deck", 7, 901, ((0, 900), (9, 900), (9, 909)), (FIELD + 9.0,) * 3,
+              (FIELD + 8.0,) * 3)])
+    assert max(abs(z - off_his[p]) for p, z in air.items()) <= 0.001
+    to_xy = w.airport.frame.transformers()[0]
+    edge = shapely.LineString([to_xy(BESIDE[0], BESIDE[3]), to_xy(BESIDE[2], BESIDE[3])])
+    met = w.on(edge, AIR, near=0.3)
+    level = FIELD + 3.0 + w.pm.authored_shift[7]
+    assert len(met) >= 2 and level == pytest.approx(np.median(list(met.values())), abs=0.06)
+    pad = [s for s in w.pm.authored_ground.ground() if s.n == 900][0].polygon.buffer(0.05)
+    on = [w.z[v] for v, x in w.pm.vertices.items()
+          if pad.covers(shapely.Point(x.xy)) and edge.distance(shapely.Point(x.xy)) > 1.0]
+    assert on and np.allclose(on, level, atol=0.02)
+
+
+@pytest.mark.parametrize("why, want", [
+    ("his edge", -0.4), ("a wall between", None), ("walls all round", None), ("his road", None),
+    ("a bridge of his", None),
+    ("his sloped ground", -0.4), ("our pad beside his", -0.4), ("our pad alone", 2.6),
+    ("our pad beside his road", 2.6), ("his model on it", -0.5)])
+def test_what_says_how_far_his_ground_is_off_the_airside(why, want):
+    """His edge first; then that of our pads under his models; then his models' lowest
+    points; a wall, a road of his or a bridge's end says nothing."""
+    from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape, airside_fit
+    ring = ((0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0))
+    ours = ((0.0, 20.0), (20.0, 20.0), (20.0, 40.0), (0.0, 40.0))
+    his = Shape("pad", 1, 0, ring, (10.4,) * 4, cls=(
+        "road strip" if why.endswith("his road") else "sloped lot" if "sloped" in why else ""))
+    shapes, more = [his], {}
+    if why == "a wall between":
+        shapes.append(Shape("wall", 1, 1, ((20.0, 0.0), (20.0, 40.0)), (10.4,) * 2, (9.0,) * 2))
+    elif why == "walls all round":
+        # (MEASURED EFHK: two such pads among 2,339 shapes stopped the airport)
+        shapes += [Shape("wall", 1, 1, (*ring, ring[0]), (10.4,) * 5, (9.0,) * 5),
+                   Shape("pad", 2, 2, tuple((x - 90.0, y) for x, y in ring), (10.4,) * 4)]
+    elif why.startswith("our pad"):
+        shapes.append(Shape("pad", 1, 2, ours, (7.4,) * 4))
+        shapes, more = shapes[why == "our pad alone":], {"added": frozenset({2})}
+    elif why == "a bridge of his":
+        more = {"bridge_ends": (Shape("bridge end", 1, 3, ring[:2], (10.4,) * 2, low="left"),)}
+    elif why == "his model on it":
+        shapes, more = [], {"placed": tuple(Placed(
+            "a", (k,), "m", 0.0, 0.0, (30.0, 5.0), 10.0, 0.5, 9.0, (x, 5.0), over, False, 0.0,
+            "his ground", 1) for k, (x, over) in enumerate((
+                (30.0, 0.0), (31.0, 6.0), (-9.0, 0.0))))}
+
+    def level(xy):                                           # the pavement: east of 20
+        return np.where(xy[:, 0] >= 19.99, 10.0, np.nan)
+    got = airside_fit(Ground("", "", "", tuple(shapes), {}, outlines=(), **more), level,
+                      step=2.0, pad_floor=0.5)
+    assert {k: round(m, 3) for k, (m, _s) in got.items()} == ({} if want is None else {1: want})
+
+
+@pytest.mark.parametrize("outlines, same", [(None, True), ((shapely.box(0, 0, 9, 9),), True),
+                                            ((), False)])
+def test_the_airside_leaves_out_his_ground_only_where_he_outlines_no_model(outlines, same):
+    """His decks and the ends of his bridges stay; a pack with an outline is as it is."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    ring = ((0.0, 0.0), (9.0, 0.0), (9.0, 9.0), (0.0, 9.0))
+    deck = Shape("deck", 2, 3, ring, (12.0,) * 4, (11.0,) * 4)
+    g = Ground("", "", "", (
+        Shape("pad", 1, 0, ring, (10.0,) * 4), Shape("floor", 1, 1, ring, (9.0,) * 4), deck,
+        dataclasses.replace(deck, n=4, derived=True)), {}, outlines=outlines,
+        added=frozenset({1}), bridge_ends=(Shape("bridge end", 2, 5, ring[:2], (12.0,) * 2),))
+    got = g.without_ground()
+    assert (got is g) is same
+    assert dataclasses.replace(g, stated=False).without_ground().stated is False
+    if not same:
+        assert got.shapes == (deck,) and got.bridge_ends == g.bridge_ends
+        assert got.added == frozenset() and g.shapes[0].n == 0
 
 
 def test_an_older_file_builds_as_a_pack_without_one(patch, tmp_path, bare, capsys):
@@ -816,6 +1048,27 @@ def test_the_ground_fit_reads_no_floor():
     assert fit[1][0] == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("outlines, want", [((), 0.3), ((shapely.box(0, 0, 9, 9),), 8.0)])
+def test_our_pads_say_nothing_of_a_structure_he_shaped_ground_of(outlines, want):
+    """NZAA: 290 pads of ours 8 m low under one model as wide as the airport moved it by
+    7.8 m, his own shapes 0.2 to 0.5 m off.  Where his file outlines no model his ground
+    alone is read; a structure of our pads alone is read on those."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape, ground_fit
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import ground_fit_figures
+
+    def box_(k, n, x, z, kind="pad", **more):
+        return Shape(kind, k, n, ((x, 0.0), (x + 9.0, 0.0), (x + 9.0, 9.0), (x, 9.0)), (z,) * 4,
+                     **more)
+    ours = [box_(1, n, 20.0 * n, 2.7) for n in range(1, 20)]
+    shapes = (box_(1, 0, 0.0, 10.4), *ours, box_(1, 40, 20.0, 2.7, "contact", meets="pad"),
+              box_(2, 50, 900.0, 9.7))
+    fit = ground_fit(Ground("", "", "", shapes, {}, outlines=outlines, added=frozenset(
+        [*range(1, 20), 50])), SimpleNamespace(z_many=lambda x, y: np.full(np.shape(x), 10.7)),
+        **ground_fit_figures(Law.for_airport(ICAO)))
+    assert fit[1][0] == pytest.approx(want) and fit[2][0] == pytest.approx(1.0)
+
+
 @pytest.mark.parametrize("slope,beside,seated", [
     (0.0, "", True), (0.08, "", True), (0.08, "a pit", False), (0.08, "a pit, beside", True)])
 def test_a_group_a_storey_off_moves_only_on_a_second_witness(slope, beside, seated):
@@ -975,7 +1228,8 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled, model):
     def face(n, x0, x1, z):
         s = Shape("pad", 1, n, ((x0, 0.0), (x1, 0.0), (x1, 20.0), (x0, 20.0)), (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=None, added=(), bridge_ends=(), retaining=[
+    low, high = _steps(N(
+        of=lambda *_k: [], all_ride=False, outlines=None, added=(), bridge_ends=(), retaining=[
         N(poly=shapely.box(20.0, 0.0, 22.0, 20.0))] * model), [
             face(1, 0.0, 20.0, 1.0), face(2, 20.0 + gap, 30.0, 1.0 + up)],
                        1.0, 0.7, 0.5, [], lambda *p: p)
@@ -1200,7 +1454,8 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (
         FIELD if why.endswith("street") or "between" in why else z,) * 2, meets="airside")
     of = {"contact": [] if "no contact" in why else [kept]}
-    g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
+    g = N(all_ride=False,
+          added=frozenset() if why.startswith("his") else {3}, outlines=(),
           landings=(), banks=(), railed=(), uncut=(), bridge_ends=(), stood=(),
           roads={3} if "road" in why and "up" not in why and not why.endswith("alone") else (),
           retaining=(
@@ -1560,7 +1815,8 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
     met = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (FIELD - moves,) * 2,
                 meets="airside")
     of = {"contact": [met]}
-    g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
+    g = N(all_ride=False,
+          added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
           bridge_ends=(),
           between=(), shut=None, on_road=lambda *_s: False, retaining=(), stood=(),
           of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(),
@@ -1589,7 +1845,8 @@ def test_walls_that_end_by_one_another_make_one_line():
     z = (FIELD - 5.0,) * 4
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
-    g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
+    g = N(all_ride=False,
+          added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
           bridge_ends=(), between=(),
           on_road=lambda *_s: False, shut=None, stood=(),
           retaining=tuple(
@@ -1616,7 +1873,8 @@ def test_a_corner_the_map_welds_to_a_higher_pad_has_its_band():
         s = Shape("pad", n, n, ((x, y), (x + 20.0, y), (x + 20.0, y + 20.0), (x, y + 20.0)),
                   (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}, bridge_ends=(),
+    low, high = _steps(N(
+        of=lambda *_k: [], all_ride=False, outlines=(), added={1, 2}, bridge_ends=(),
                          retaining=()),
                        [face(1, 0.0, 0.0, 1.0), face(2, 20.12, 20.0, 6.0)],
                        1.0, 0.7, 0.5, [], lambda *p: p)
@@ -1854,7 +2112,8 @@ def test_a_street_beside_a_slab_takes_the_margin_of_its_pad(why, want):
     line = ((50.0, -20.0), (50.0, 20.0)) if "into" in why else ((-20.0, -1.0), (120.0, -1.0))
     met = Shape("contact", 1, 4, ((0.0, 40.0), (0.0, 45.0)), (
         106.0 if "down" in why else 100.0,) * 2, meets="airside")
-    g = N(outlines=(slab,), landings=(), banks=(), railed=(), uncut=(),
+    g = N(all_ride=False,
+          outlines=(slab,), landings=(), banks=(), railed=(), uncut=(),
           bridge_ends=(), added=frozenset(),
           on_road=lambda _s: False, ground=lambda: [s],
           of=lambda _k: [met], shapes=(s, met), placed=(), bridges=(), moving=lambda: (1,))
@@ -2351,9 +2610,11 @@ def test_the_author_s_ground_holds_at_his_hangar_and_the_rest_is_ours():
     plain = Ground("", "", "", (whole,), {})
     assert AG.standing(plain) == (plain, "")
     assert at_objects(N(**{**vars(field), "authored_ground": plain}), cells, law, []) is plain
-    # a file that names no standing object keeps none of his ground: all ours
-    none, _line = AG.standing(dataclasses.replace(g, outlines=()))
-    assert at_objects(N(**{**vars(field), "authored_ground": none}), cells, law, []).ground() == ()
+    # a file that names no standing object keeps his ground, off our pavement
+    none, _line = AG.standing(dataclasses.replace(field.authored_ground, outlines=()))
+    q = at_objects(N(**{**vars(field), "authored_ground": none}), cells, law, [])
+    assert len(q.ground()) == 3
+    assert q.own(q.ground()[0]).intersection(shapely.box(0, 0, 200, 200)).area < 1.0
     notes = []
     pads = _pads_on_one_level(g, [cells[1], cell("building", hall)], law, notes, lambda *p: p)
     assert not any(c.role == "building" for c in pads) and len(notes) == 1
@@ -3186,7 +3447,7 @@ def test_a_landing_does_not_move_the_ground_it_is_laid_at():
     his = (pad(0, 0.0, 10.0), pad(1, 40.0, 50.0))
     dem = NS(z_many=lambda x, y: 10.0 + np.where((np.asarray(x) > 9) & (np.asarray(x) < 41), 3, 1))
     laid = pad(2, 10.0, 40.0)
-    alone = Ground("", "", "", his, {}, outlines=())
+    alone = Ground("", "", "", his, {}, outlines=(shapely.box(0, 0, 9, 9),))
     figures = {"step": 0.5, "pad_floor": 1.0, "cap": 0.03}
     want = ground_fit(alone, dem, **figures)
     got = dataclasses.replace(alone, shapes=(*his, laid), added=frozenset({2}))

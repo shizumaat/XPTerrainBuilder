@@ -375,13 +375,17 @@ def stage_one_classification(cl, full=None) -> tuple | None:
     :func:`ribbon_free`) and the two steps' own results, or ``None`` when
     ``cl`` carries no ribbon and no 19w pad -- unless ``full`` (the full
     map) carries a GENERATED deck: stage 1 is then the no-bridge airside
-    on ``cl`` itself (RULINGS 2026-11-19s (1), ``planar/deck_airside``)."""
+    on ``cl`` itself (RULINGS 2026-11-19s (1), ``planar/deck_airside``) --
+    or ground of his that binds no aircraft pavement, which stage 1's map
+    leaves out (``geom/authored_ground.Ground.without_ground``)."""
     cl_b = base_pad_map(cl)
     cl_r = ribbon_free(cl_b if cl_b is not None else cl)
     cl0 = cl_r if cl_r is not None else cl_b
     if cl0 is None and full is not None:
         from ..model.structures import is_carved
-        if any(is_carved(d) for d in getattr(full, "decks", ()) or ()):
+        his = getattr(full, "authored_ground", None)
+        if any(is_carved(d) for d in getattr(full, "decks", ()) or ()) or (
+                his is not None and his.without_ground() is not his):
             return (cl, None, None)
     return None if cl0 is None else (cl0, cl_b, cl_r)
 

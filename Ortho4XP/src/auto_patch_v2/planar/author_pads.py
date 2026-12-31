@@ -31,6 +31,7 @@ from ..airport.dem import on_survey
 from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
 from ..airport.underside_grid import ON_LEVEL_M, sight_m
 from ..airport.wall_sides import SideGround, sides_on_ground
+from ..classify.gap_band import runway_knife
 from ..classify.rules import load_rules
 from ..classify.sources import taxi_routes
 from ..geom.authored_ground import NEAR_M, SQUARE, Shape, outward
@@ -506,7 +507,12 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     through = [s.polygon for s in g.ground() if s.cls == "cut" or s.n in g.added or (
         s.key in g.between and s.cls in ("ramp", "road strip")
         and not len(marks.query(s.polygon, predicate="intersects")))]
-    g = _dc.replace(g, ours=unary_union([runway, paved.difference(unary_union([near, *through]))]))
+    # (where all his models ride, the runways' strips too: they are the airside's, and he
+    # shaped them for his own runway.  MEASURED NZWN -41.319368,174.807050: a sheet of his
+    # down both sides of it, 0.9 km of the runway's edge 0.5 to 1.6 m off its strip)
+    held = unary_union([paved, runway_knife(cells, law, airport, areal_part)]) if g.all_ride \
+        else paved
+    g = _dc.replace(g, ours=unary_union([runway, held.difference(unary_union([near, *through]))]))
     # (areas only: with none of his ground kept the union has no boundary at all)
     own = shapely.MultiPolygon(polygon_parts_with_area(
         unary_union([g.own(s) for s in g.ground()])))

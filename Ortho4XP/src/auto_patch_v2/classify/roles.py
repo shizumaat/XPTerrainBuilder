@@ -98,6 +98,7 @@ from shapely.strtree import STRtree
 
 from ..law import Law
 from ..airport.runway_strip import strip_band
+from ..geom.authored_ground import off_his_ground
 from ..law.tables import is_value_role, role_side, snap_margin_m
 from ..model.airport import Airport
 from ..model.end_area import end_area_lengths
@@ -233,7 +234,8 @@ def classify(airport: Airport, law: Law, rules: Rules | None = None,
     (#2206), read by the orchestration as ``clocks.take("classify")``."""
     laps = _clocks.Laps(announce="classifying")
     try:
-        return _classify(airport, law, rules or load_rules(), cache, laps)
+        # (what is aircraft pavement is told off his ground where that binds none of it)
+        return _classify(off_his_ground(airport), law, rules or load_rules(), cache, laps)
     finally:
         laps.close()
         _clocks.keep("classify", laps)

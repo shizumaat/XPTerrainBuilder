@@ -22,7 +22,7 @@ from auto_patch_v2.airport.underside_grid import (
 from auto_patch_v2.geom.authored_ground import Bend, Ground, Placed, Shape
 
 
-def model(path, *slabs, lod=None):
+def model(path, *slabs, lod=None, layer=None):
     """An OBJ8 of level slabs ``(x0, z0, x1, z1, y)`` with walls from each down
     to ``y`` 0 (or to a sixth value that is a height) where one asks for them."""
     v, idx = [], []
@@ -43,6 +43,8 @@ def model(path, *slabs, lod=None):
     lines += [f"IDX {i}" for i in idx]
     if lod:
         lines.append(f"ATTR_LOD {lod} 9000")
+    if layer:
+        lines.insert(5, f"ATTR_layer_group {layer}")
     lines.append(f"TRIS 0 {len(idx)}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 

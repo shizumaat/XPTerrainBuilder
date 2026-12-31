@@ -47,14 +47,14 @@ READER_MODULES: dict[str, tuple[str, ...]] = {
     ) + ("auto_patch_v2.geom.terrain_deck",),
     # ``fixed_body.read_body`` (#2274): a draped building's seat plane
     "fixed_body": (_A + "fixed_body", _A + "obj8", "auto_patch_v2.geom.foot_outline",
-                   "auto_patch_v2.geom.seat_plane",
-                   "auto_patch_v2.geom.underside_map"),
+                   "auto_patch_v2.geom.seat_plane"),
     # ``contact.part_attrs`` of a component at one placement, exactly
     # (``part_readings``; census recommendation 2)
     "part": tuple(_A + m for m in ("contact", "obj8", "part_readings")),
 }
-# every reading imports the one placement law (#2356)
-READER_MODULES = {k: (*m, "auto_patch_v2.geom.deg_metres", "auto_patch_v2.geom.place_matrix")
+# every reading imports the one placement law (#2356) and a wall's height
+READER_MODULES = {k: (*m, "auto_patch_v2.geom.deg_metres", "auto_patch_v2.geom.place_matrix",
+                      "auto_patch_v2.geom.underside_map")
                   for k, m in READER_MODULES.items()}
 
 try:

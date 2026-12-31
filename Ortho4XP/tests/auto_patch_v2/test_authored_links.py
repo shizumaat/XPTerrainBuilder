@@ -130,6 +130,53 @@ def test_a_road_bridge_stands_on_his_ground_at_its_end(tmp_path):
     assert (height(170.0), height(300.0)) == ((97.0, "his level"), (100.0, "his level"))
 
 
+@pytest.mark.parametrize("zero, over, z, how", [
+    (-6.6, ((0, -8.6),), 1.4, "its ends"),      # worked out from the cut it spans: raised
+    (-6.6, (), -6.6, "fixed"),                  # stated by him: kept
+    (6.0, ((0, 4.0),), 6.0, "fixed"),           # over his ground: only ever up
+    (-0.6, ((0, -2.6),), -0.6, "fixed"),        # under by less than a storey
+])
+def test_a_taxiway_bridge_worked_out_under_his_ground_comes_up_to_it(tmp_path, zero, over, z, how):
+    """KDFW's bridges over W Airfield Drive, 32.889483,-97.059902: 8.68 m under his ground
+    at their own place, which is the road's in the cut, so their decks lay on the road and
+    lifted all that moves with them 4 m.  A deck meets the taxiway he drew at its ends."""
+    def ends(_dsf, _rows, xy, size):
+        line = np.array([(0.0, 5.0), (0.0, 10.0)])
+        return [("left", line + (e, 0.0), np.full(2, 8.6), ()) for e in (39.0, 81.0)
+                ] if size > 40.0 else []
+    got, _l, _t = world(tmp_path, [("deck", 39, 0, zero, True)],
+                        [(0, 0.0, 10.0), (1, 80.0, 10.0)], ends=ends, over=over,
+                        deck=[(0, 5, 42, 10, 8.6), (0, 5, 42, 10, 7.6)])
+    deck, = (p for p in got.placed if p.name.startswith("deck"))
+    assert (deck.how, deck.z) == (how, pytest.approx(z))
+
+
+@pytest.mark.parametrize("over, ends_at, z", [
+    (-9.0, (150.0,), 93.0),             # 5 m under his ground, 2 m under ours: on his
+    (-7.0, (150.0,), None),             # it lies on ours
+    (2.0, (150.0,), None),              # a viaduct's end in the air
+    (-9.0, (150.0, 300.0), None),       # two ends of his that disagree say nothing
+])
+def test_a_road_bridge_that_meets_no_model_is_of_the_ground_it_ends_on(
+        tmp_path, over, ends_at, z):
+    """KDFW's parkway bridge, 32.914315,-97.041001: placed 3 m under the ground, touching no
+    model, it stood on our survey alone, its deck 2 m under his ground at its end."""
+    def roads(_dsf, _rows, _xy, size):
+        return [("left", np.array([(x, 5.0), (x, 10.0)]), np.full(2, 7.0), ())
+                for x in ends_at] if size > 40.0 else []
+    got, _l, _t = world(tmp_path, [("deck", 90, 0, over, False),
+                                   ("hall", 160, 0, 100.0, True)],
+                        [(0, 150.0, 100.0), (1, 300.0, 103.0)], roads=roads,
+                        deck=SPAN, hall=HALL)
+    deck = [p for p in got.placed if p.name.startswith("deck")]
+    if z is None:
+        assert not deck
+    else:
+        hall, = (p for p in got.placed if p.name.startswith("hall"))
+        assert [(p.z, p.how, p.group) for p in deck] == [(z, "its ends", hall.group)]
+        assert got.objects[NAME].joined == {hall.group: ((0, z),)}
+
+
 def groups(g):
     return [p.group for p in sorted(g.placed, key=lambda p: p.rows)]
 

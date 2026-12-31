@@ -726,7 +726,8 @@ def test_his_ground_moves_to_the_airside_as_solved(patch, tmp_path, off_his):
     edge, by one change of height, and no point of the pavement moves."""
     from auto_patch_v2.geom.authored_ground import Shape
     w, air, stage1 = _on_his_ground(tmp_path, patch, _pad_at(900, *BESIDE, FIELD + 3.0), lambda _: [
-        Shape("deck", 7, 901, ((0, 900), (9, 900), (9, 909)), (FIELD + 9.0,) * 3, (FIELD + 8.0,) * 3)])
+        Shape("deck", 7, 901, ((0, 900), (9, 900), (9, 909)), (FIELD + 9.0,) * 3,
+              (FIELD + 8.0,) * 3)])
     assert max(abs(z - off_his[p]) for p, z in air.items()) <= 0.001
     to_xy = w.airport.frame.transformers()[0]
     edge = shapely.LineString([to_xy(BESIDE[0], BESIDE[3]), to_xy(BESIDE[2], BESIDE[3])])
@@ -760,7 +761,8 @@ def test_what_says_how_far_his_ground_is_off_the_airside(why, want):
     elif why == "his model on it":
         shapes, more = [], {"placed": tuple(Placed(
             "a", (k,), "m", 0.0, 0.0, (30.0, 5.0), 10.0, 0.5, 9.0, (x, 5.0), over, False, 0.0,
-            "his ground", 1) for k, (x, over) in enumerate(((30.0, 0.0), (31.0, 6.0), (-9.0, 0.0))))}
+            "his ground", 1) for k, (x, over) in enumerate((
+                (30.0, 0.0), (31.0, 6.0), (-9.0, 0.0))))}
 
     def level(xy):                                           # the pavement: east of 20
         return np.where(xy[:, 0] >= 19.99, 10.0, np.nan)

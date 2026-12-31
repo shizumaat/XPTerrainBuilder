@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses as _dc
+import functools as _ft
 import os
 import time
 import typing as _t
@@ -97,6 +98,8 @@ _CELL_M = 2.0
 _ROUND_SHARE = 0.75
 #: the triangle pairs of two models that are tried
 _REST = 20_000
+#: the boxes that are looked up at a time (:func:`_met`)
+_RUN = 200
 
 
 # ── geometry ─────────────────────────────────────────────────────────────
@@ -163,6 +166,30 @@ def _box_rows(t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
             np.maximum(np.maximum(t[:, 0], t[:, 1]), t[:, 2]))
 
 
+def _met(tree: shapely.STRtree, boxes: _t.Callable, n: int, ok: _t.Callable,
+         pick: "_t.Callable | None" = None) -> np.ndarray:
+    """``tree.query`` of the ``n`` boxes ``boxes(run)`` gives, what is not ``ok(i, j)``
+    left out run by run: a furnished building's parts all lie over one another (MEASURED
+    KPDX: 0.18 million of one hall, 16 GB of pairs, all but a few of the hall with itself).
+    ``pick(how many)``: those of them that are asked for, in that order; the others are
+    counted and never held (KPDX: 20,000 of 172 million)."""
+    @_ft.lru_cache(maxsize=1)
+    def run(k: int) -> np.ndarray:
+        i, j = tree.query(boxes(slice(k * _RUN, (k + 1) * _RUN)))
+        keep = ok(i := i + k * _RUN, j)
+        return np.stack([i[keep], j[keep]]).astype(np.int32)
+
+    runs = range(-(-n // _RUN))
+    if pick is None:
+        return np.concatenate([np.zeros((2, 0), np.int32), *map(run, runs)], axis=1)
+    end = np.cumsum([run(k).shape[1] for k in runs])
+    p = np.array(pick(end[-1] if len(end) else 0))
+    of, out = np.searchsorted(end, p, "right"), np.zeros((2, len(p)), np.int32)
+    for k in np.unique(of).tolist():
+        out[:, of == k] = run(k)[:, p[of == k] - (end[k - 1] if k else 0)]
+    return out
+
+
 def _pairs(a: np.ndarray, b: np.ndarray, room: float, most: "int | None" = None):
     """``(i, j)``: the triangles of ``a`` and ``b`` whose plan boxes come
     within :data:`_TOUCH_M` and whose heights within ``room``, shuffled (at
@@ -177,12 +204,12 @@ def _pairs(a: np.ndarray, b: np.ndarray, room: float, most: "int | None" = None)
         return ia[:0], ib[:0]
     al, ah, bl, bh = al[ia], ah[ia], bl[ib], bh[ib]
     e = _TOUCH_M
-    i, j = shapely.STRtree(shapely.box(bl[:, 0] - e, bl[:, 1] - e, bh[:, 0] + e, bh[:, 1] + e)
-                           ).query(shapely.box(*al[:, :2].T, *ah[:, :2].T))
-    ok = (al[i, 2] <= bh[j, 2] + room) & (bl[j, 2] <= ah[i, 2] + room)
-    i, j = ia[i[ok]], ib[j[ok]]
-    p = np.random.default_rng(0).permutation(len(i))[:most]
-    return i[p], j[p]
+    i, j = _met(
+        shapely.STRtree(shapely.box(bl[:, 0] - e, bl[:, 1] - e, bh[:, 0] + e, bh[:, 1] + e)),
+        lambda r: shapely.box(*al[r, :2].T, *ah[r, :2].T), len(al),
+        lambda i, j: (al[i, 2] <= bh[j, 2] + room) & (bl[j, 2] <= ah[i, 2] + room),
+        lambda n: np.random.default_rng(0).permutation(n)[:most])
+    return ia[i], ib[j]
 
 
 def _levels(t: np.ndarray, at: np.ndarray) -> list[np.ndarray]:
@@ -453,10 +480,10 @@ class _Parts:
         i = np.flatnonzero(mine)
         b, e = self.box[i], 0.5 * _TOUCH_M
         tree = shapely.STRtree(shapely.box(b[:, 0] - e, b[:, 1] - e, b[:, 3] + e, b[:, 4] + e))
-        p, q = tree.query(tree.geometries)
-        ok = (self.owner[i[p]] < self.owner[i[q]]) & (b[p, 2] <= b[q, 5] + room) & (
-            b[q, 2] <= b[p, 5] + room)
-        p, q = i[p[ok]], i[q[ok]]
+        p, q = (i[k] for k in _met(
+            tree, tree.geometries.__getitem__, len(i), lambda p, q: (
+                self.owner[i[p]] < self.owner[i[q]]) & (b[p, 2] <= b[q, 5] + room) & (
+                b[q, 2] <= b[p, 5] + room)))
         key = self.owner[p].astype(np.int64) * (1 << 32) + self.owner[q]
         order = np.argsort(key, kind="stable")
         cuts = np.flatnonzero(np.diff(key[order])) + 1
@@ -1304,7 +1331,8 @@ def _pieces_of(ground: Ground, pack: _Pack, group: np.ndarray, pieces: _t.Sequen
     held = stated + [(q, k) for k, q in over.items() if group[k] >= 0]
     geoms = np.array([q for q, _k in held], object)
     i, j = shapely.STRtree(geoms).query(his, "dwithin", distance=reach)
-    at = shapely.area(shapely.intersection(his[i], shapely.buffer(geoms[j], reach)))
+    met, k = np.unique(j, return_inverse=True)
+    at = shapely.area(shapely.intersection(his[i], shapely.buffer(geoms[met], reach)[k]))
     of = np.array([int(group[k]) for _q, k in held], int)
     by = np.zeros((len(pieces), int(of.max(initial=-1)) + 1))
     np.add.at(by, (i, of[j]), at)

@@ -814,8 +814,11 @@ def with_walls(ground: Ground, models: "Models", law) -> tuple[Ground, str]:
     record of stood at a face inside a terminal, a garage or a bridge."""
     steep = float(law.tables.structures.walled_plate.wall_normal_y_max)
     reach = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
-    edges = shapely.STRtree([ln for s in ground.ground() for ln in shapely.get_parts(
-        shapely.segmentize(s.polygon.boundary, 10.0 * reach)).tolist()])
+    # (edge by edge: a height map's thousand pieces have a hundred points each)
+    xy, of = shapely.get_coordinates(shapely.get_parts(shapely.segmentize([
+        s.polygon.boundary for s in ground.ground()], 10.0 * reach)), return_index=True)
+    edges = shapely.STRtree(shapely.linestrings(np.stack([xy[:-1], xy[1:]], axis=1)[
+        of[:-1] == of[1:]]))
     models.read((p.dsf, p.rows) for p in ground.placed)
     tris, who = [np.zeros((0, 3, 3))], [np.zeros(0, int)]
     for p in ground.placed:

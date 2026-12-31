@@ -59,6 +59,8 @@ def corpus(tmp_path, monkeypatch):
     os.makedirs(osm_root, exist_ok=True)
     monkeypatch.setattr(FNAMES, "OSM_dir", osm_root, raising=False)
     monkeypatch.setattr(UI, "red_flag", 0, raising=False)
+    # (the machine's own insets are no part of the corpus)
+    monkeypatch.setattr(VMAP, "_airport_inset_boxes", lambda lat, lon: [])
     return osm_root
 
 
@@ -151,9 +153,9 @@ def test_a_current_corpus_costs_only_the_header_read(corpus, writers,
     reads = []
     real = OSM._cached_osm_schema_matches
 
-    def counting(path, schema):
+    def counting(path, schema, **stamp):
         reads.append(path)
-        return real(path, schema)
+        return real(path, schema, **stamp)
 
     monkeypatch.setattr(OSM, "_cached_osm_schema_matches", counting)
 
@@ -164,6 +166,20 @@ def test_a_current_corpus_costs_only_the_header_read(corpus, writers,
     # EXACTLY one header read per feed on disk — no parse, no re-read.
     assert sorted(reads) == sorted(present)
     assert len(reads) == 18
+
+
+def test_the_tiles_own_airport_roads_are_rederived_for_other_insets(
+        corpus, writers, monkeypatch):
+    """The home tile's airport roads fetched for other airport boxes than
+    it has now are stale; a neighbour's are its own build's."""
+    monkeypatch.setattr(VMAP, "_airport_inset_boxes",
+                        lambda lat, lon: [(46.1, 6.1, 46.2, 6.2)])
+    for tlon in (6, 7):
+        _feed_file(corpus, 46, tlon, "airport_small_roads", CURRENT)
+
+    derived = VMAP.ensure_auto_patch_road_feeds(_tile(46, 6)).derived
+
+    assert derived == [(46, 6, "airport_small_roads")]
 
 
 # ---------------------------------------------------------------------

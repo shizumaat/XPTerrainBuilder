@@ -830,13 +830,14 @@ def _airport_auto_roads_layer(tile):
 
 
 def _airport_inset_boxes(lat, lon):
-    """THE AIRPORT AREA of tile ``(lat, lon)``: the elevation-inset
-    bounding boxes ``(lat_min, lon_min, lat_max, lon_max)`` read from the
-    inset GeoTIFF json sidecars -- the boxes the airport-area roads are
-    fetched in, and (owner RULINGS 2026-11-18e) the area whose roads of
-    every class are graded where their DEM is wrong."""
-    import json as _json
-
+    """THE AIRPORT AREA of tile ``(lat, lon)``: the elevation insets'
+    bounding boxes ``(lat_min, lon_min, lat_max, lon_max)`` -- the boxes
+    the airport-area roads are fetched in, and (owner RULINGS 2026-11-18e)
+    the area whose roads of every class are graded where their DEM is
+    wrong.  Read off the rasters, which every other reader of an inset
+    uses, never off their json sidecars (MEASURED EFHK: a raster with no
+    sidecar lost the airport all its service roads and their tunnels
+    under the taxiways, with no word in the log)."""
     import O4_Airport_Elevation_Insets as INSETS
 
     try:
@@ -845,15 +846,36 @@ def _airport_inset_boxes(lat, lon):
         inset_paths = []
     boxes = []
     for tif_path in inset_paths:
-        sidecar = os.path.splitext(tif_path)[0] + ".json"
-        try:
-            with open(sidecar, "r", encoding="utf-8") as handle:
-                meta = _json.load(handle)
-            lon_min, lat_min, lon_max, lat_max = meta["bounding_box_wgs84"]
-        except (OSError, ValueError, KeyError, TypeError):
+        box = INSETS.delivered_inset_bounding_box(tif_path)
+        if box is None:
+            UI.vprint(1, "   WARNING: no roads are read round", tif_path,
+                      ": its extent cannot be read.")
             continue
+        lon_min, lat_min, lon_max, lat_max = box
         boxes.append((lat_min, lon_min, lat_max, lon_max))
     return boxes
+
+
+def _airport_roads_stamp(boxes):
+    """What a cached ``airport_small_roads`` says it was fetched for."""
+    return {"o4_airport_boxes": ";".join(
+        ",".join(f"{v:.5f}" for v in box) for box in boxes)}
+
+
+def airport_roads_current(path, lat, lon):
+    """True when the cached ``airport_small_roads`` at ``path`` is of the
+    current tag schema and holds the roads of every airport box of tile
+    ``(lat, lon)``: it says it was fetched for them, or every inset has the
+    json sidecar the boxes were read from before the caches said so."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    if not OSM._cached_osm_schema_matches(path, ROAD_CACHE_TAG_SCHEMA):
+        return False
+    boxes = _airport_inset_boxes(lat, lon)
+    return not boxes or OSM._cached_osm_schema_matches(
+        path, ROAD_CACHE_TAG_SCHEMA, stamp=_airport_roads_stamp(boxes)
+    ) or all(os.path.isfile(os.path.splitext(p)[0] + ".json")
+             for p in INSETS.list_cached_inset_dems(lat, lon))
 
 
 def _airport_area_polygon(lat, lon):
@@ -868,7 +890,7 @@ def _airport_area_polygon(lat, lon):
 def _airport_auto_roads_layer_at(lat, lon):
     """The auto-road-mode OSM layer: level-5 road classes + airport rail
     classes fetched ONLY inside the airport elevation-inset bounding
-    boxes (read from the inset GeoTIFF json sidecars), merged into one
+    boxes (:func:`_airport_inset_boxes`), merged into one
     per-tile cache (``airport_small_roads``).  Returns ``None`` when the
     tile has no cached insets (feature off, no airports) or every bbox
     query failed — the caller then simply keeps the level-1 behaviour."""
@@ -902,14 +924,16 @@ def _airport_auto_roads_layer_at(lat, lon):
     # re-derivation yields nothing (the harness precedent
     # ``build_airport.refresh_stale_osm_layers``: a stale corpus beats an
     # absent one when Overpass fails).
+    stamp = _airport_roads_stamp(boxes)
     if os.path.isfile(cache_path):
-        if OSM._cached_osm_schema_matches(cache_path, ROAD_CACHE_TAG_SCHEMA):
+        if airport_roads_current(cache_path, lat, lon):
             UI.vprint(1, "    * Recycling airport-area road data from",
                       cache_path)
             layer.update_dicosm(cache_path, input_tags, target_tags)
             return layer
         UI.vprint(1, "    * Airport-area road cache", cache_path,
                   "predates tag schema", ROAD_CACHE_TAG_SCHEMA,
+                  "or this tile's airport insets",
                   "- re-deriving it (the stale copy is kept until then).")
 
     def download():
@@ -946,7 +970,7 @@ def _airport_auto_roads_layer_at(lat, lon):
 
     # Once across processes, installed with one rename (#2258).
     made = OSM.cache_layer_once(cache_path, ROAD_CACHE_TAG_SCHEMA, download,
-                                layer)
+                                layer, stamp)
     if made == "joined":
         UI.vprint(1, "    * Recycling airport-area road data from",
                   cache_path)
@@ -1095,12 +1119,15 @@ def ensure_auto_patch_road_feeds(tile):
         if path is None:
             if not home_small:
                 continue                  # lawful absence, never a download
-        elif OSM._cached_osm_schema_matches(path, ROAD_CACHE_TAG_SCHEMA):
+        # (a neighbour's insets are its own build's to answer for)
+        elif (airport_roads_current(path, tlat, tlon) if home_small else
+              OSM._cached_osm_schema_matches(path, ROAD_CACHE_TAG_SCHEMA)):
             continue                      # current: the header read is all
         else:
             UI.vprint(1, "    * Cached", feed, "of tile",
                       f"{tlat:+03d}{tlon:+04d}",
                       "predates tag schema", ROAD_CACHE_TAG_SCHEMA,
+                      "or the tile's airport insets",
                       "- re-deriving it before auto_patch reads it.")
         # A stale HOME big_roads is exactly what the background prefetch
         # is re-downloading right now (it filters on the same predicate).

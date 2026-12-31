@@ -177,6 +177,31 @@ def test_tile_water_levels_sea_zero_and_an_inland_body_its_dem_median():
     assert TileWater(25, 51, None, None).state()["has_data"] is False
 
 
+def test_a_creek_that_falls_to_a_lake_takes_the_survey_along_its_course():
+    """A narrow creek falling 100 m to 0 across the tile, mapped as one body
+    with one level (its own mouth's, 72 m under the ground beside it): each
+    point reads the survey there.  A pond on the same slope keeps its level."""
+    from auto_patch_v2.airport.dem_production import ProductionDem, TileWater, _BakedTile
+    from pyproj import Transformer
+    from shapely.geometry import LineString, MultiPolygon
+
+    creek = LineString([(0.1, 0.1), (0.9, 0.6)]).buffer(0.0005)
+    pond = box(0.30, 0.70, 0.31, 0.71)
+    dem = ProductionDem.__new__(ProductionDem)
+    dem._inv = Transformer.from_crs("EPSG:4326", "EPSG:4326", always_xy=True)
+    alt = np.repeat(np.linspace(100.0, 0.0, 101)[None, :], 101, axis=0)
+    dem._tiles = {(43, -80): _BakedTile(43, -80, alt, 0.0, 1.0, 0.0, 1.0)}
+    dem._water = {(43, -80): TileWater(43, -80, None, MultiPolygon([creek, pond]))}
+    lon = np.array([-79.7, -79.5, -79.2, -79.699, -79.691, -79.95])
+    lat = np.array([43.225, 43.35, 43.5375, 43.705, 43.705, 43.5])
+    for _again in range(2):                     # the kept answer is the same
+        wet, level = dem.water_many(lon, lat)
+        assert wet.tolist() == [True] * 5 + [False]
+        assert level[:3] == pytest.approx([70.0, 50.0, 20.0], abs=0.1)
+        assert level[3] == level[4] == pytest.approx(69.5, abs=0.1)
+        assert np.isnan(level[5])
+
+
 # ── §46 (9) CENSUS ROW 16: the water mask ENTERS the frame ──────────────
 
 def test_the_water_mask_takes_the_entry_projection():

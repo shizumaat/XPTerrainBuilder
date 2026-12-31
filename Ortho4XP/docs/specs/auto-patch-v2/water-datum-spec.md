@@ -84,6 +84,11 @@ vectorised (`query(points, predicate="covers")`), never a per-point loop.
   the body's own DEM cells is that level, robust to the bank cells the
   polygon edge clips.  It is read AFTER (2) cuts water out of the inset, so
   the plateau can no longer be the thing it measures.
+* **running water** (an inland body the 32x32 level grid finds no more than
+  one post a row in: a creek, a river, a canal) → **no one level: the survey
+  at each point asked** (2026-12-31).  It falls along its course; the median
+  of a creek that reaches a lake held an airport's ground at the lake's level,
+  72 m down.
 * No water data on disk → the witness answers **False everywhere** and says so
   in the provenance.  A missing cache never invents water and never refuses
   the build (the frame's own cold checks own that class).

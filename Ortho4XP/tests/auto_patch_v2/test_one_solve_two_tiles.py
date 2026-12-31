@@ -544,3 +544,20 @@ def test_all_that_derives_the_authored_ground_is_in_its_record_s_key(tmp_path, m
         dsf_dump_path={(10, 20): str(dump)}), kept=kept)
     assert "auto_patch_v2.airport.authored_links" in ran
     assert ran - set(SCODE.CODE_MODULES["authored_ground"]) == set()
+
+
+def test_a_model_s_file_is_parsed_once_and_an_equal_one_with_it(tmp_path, monkeypatch):
+    """2026-12-31, KDFW: its files were parsed two and three times over, by whoever asked
+    for their faces next; and two files of one content are one model."""
+    from auto_patch_v2.airport import underside_grid
+    AW.models(AW.pack(tmp_path, AW.outlined()))
+    shutil.copyfile(AW.FIX / "+10+020.dsf.fixture.text", tmp_path / "dump")
+    objects = tmp_path / "Custom Scenery" / "Made up" / "objects"
+    whole = {f.name for f in objects.iterdir()}
+    _edited(objects / "m3.obj", "8.0", "8.5")       # (the others are equal to m0)
+    parsed: list[str] = []
+    real = underside_grid.parse_obj8
+    monkeypatch.setattr(underside_grid, "parse_obj8", lambda path, **how: (
+        parsed.append(Path(path).name), real(path, **how))[1])
+    assert _keep(tmp_path) == "miss"
+    assert len(whole) == 6 and len(parsed) == 2 and "m3.obj" in parsed

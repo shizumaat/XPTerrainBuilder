@@ -16,7 +16,9 @@ import dataclasses as _dc
 import functools
 import math
 import os
+import pickle
 import typing as _t
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -109,18 +111,57 @@ class Area(_t.NamedTuple):
     rows: tuple = ()
 
 
-def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
+def ground_model(path: str) -> "ObjGeometry | None":
     """THE ONE DOOR by which a model of the pack may say anything of the ground: its
     geometry at rest; ``None`` for one that does not parse, a plant (``pack_trees.
-    flat_trees``: it follows our ground, docs/SEATING-CONTRACT.md) and, but with
-    ``afar``, a stand-in drawn from afar alone.  MEASURED 3S7 45.6982,-123.9296: 868
-    rows of bushes had 880 pads of the 883."""
+    flat_trees``: it follows our ground, docs/SEATING-CONTRACT.md).  MEASURED 3S7
+    45.6982,-123.9296: 868 rows of bushes had 880 pads of the 883."""
     try:
-        if not afar and stand_in(path) or flat_trees(path) is not None:
-            return None
-        return parse_obj8(path, at_rest=True)
+        return None if flat_trees(path) is not None else parse_obj8(path, at_rest=True)
     except (OSError, ValueError, IndexError):
         return None
+
+
+def drawn_near(path: str) -> bool:
+    """Is the model drawn from near by, no stand-in drawn from afar alone?"""
+    try:
+        return not stand_in(path)
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+class Solid(_t.NamedTuple):
+    """A model's solid faces drawn over the terrain."""
+
+    vertices: np.ndarray
+    faces: np.ndarray
+    #: those of them its author made hard to drive on
+    hard: np.ndarray
+
+
+def solid_of(got: "str | bytes | None") -> "Solid | None":
+    """The solid faces of a file, or of one that was read (:func:`packed`)."""
+    if isinstance(got, bytes):
+        v, f, h = pickle.loads(zlib.decompress(got))
+        return Solid(v, f.astype(np.int64), h.astype(np.int64))
+    if got is None or (g := ground_model(got)) is None:
+        return None
+    return _faces_of(g)
+
+
+def packed(g: ObjGeometry) -> "bytes | None":
+    """:func:`solid_of` of a parsed model, small: kept for a
+    whole pack (MEASURED KDFW: 854 MB as they are)."""
+    if (s := _faces_of(g)) is None:
+        return None
+    return zlib.compress(pickle.dumps((s.vertices, s.faces.astype(np.int32),
+                                       s.hard.astype(np.int32)), protocol=5), 1)
+
+
+def _faces_of(g: ObjGeometry) -> "Solid | None":
+    over = ~g.under_terrain if len(g.under_terrain) else np.ones(len(g.solid), bool)
+    f = g.solid[over]
+    return Solid(g.vertices, f, g.solid[over & (g.hardness > 0)]) if len(f) else None
 
 
 class _Survey(_t.NamedTuple):
@@ -432,7 +473,8 @@ def floor_pads(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], feet: n
 
 
 def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, to_xy,
-                  reach: float, thin: _t.Collection = ()) -> tuple[Area, ...]:
+                  reach: float, thin: _t.Collection = (),
+                  read: "_t.Mapping[str, bytes | None] | None" = None) -> tuple[Area, ...]:
     """The areas of the pack's DSF dumps ``texts`` (by DSF) outside ``ground``.  Models
     are one area where they stand on one patch of ground; what only passes
     overhead joins nothing (MEASURED KPHX: the elevated track made one area of
@@ -446,7 +488,8 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     (the object pad) of its faces at the level.  A patch of fences and free walls
     alone (``thin``: their rows, ``airport/authored_links``) is no area: they follow
     our ground.  MEASURED KPHX 33.436725,-112.005223: 23 concrete barriers in a
-    line had a pad 2.4 m under the ground beside it."""
+    line had a pad 2.4 m under the ground beside it.  ``read``: the files whose solid
+    faces are known (:func:`packed`)."""
     own = ground.plan
     shapely.prepare(own)
     free = {k for k, apart in ground.unstated().items() if apart <= ON_LEVEL_M}
@@ -457,7 +500,7 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     pts, origins, of, held, line, row_of = _placed(pack_root, texts, his, to_xy, {
         (p.dsf, r): (p.z, p.group) for p in ground.placed if (
             ground.stated or p.over < np.inf) and (
-            not p.fixed or p.group in alone) for r in p.rows}, thin)
+            not p.fixed or p.group in alone) for r in p.rows}, thin, read or {})
     if not len(pts):
         return ()
     hung = np.isfinite(held[:, 0])
@@ -1059,7 +1102,8 @@ def _clashes(new: list[Shape], pads: list[dict]) -> None:
             p["clash"] = max(p["clash"], round(abs(a.z[0] - b.z[0]), 3))
 
 
-def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping, thin: _t.Collection
+def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping, thin: _t.Collection,
+            read: _t.Mapping
             ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, list]:
     """``(points, origins, of, held, line, rows)``: the points of the large models over
     ground of ours, east, north, over their origin's ground, their kind and how
@@ -1100,7 +1144,7 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping, thin: _t.Colle
         rows = [row for row, his in zip(rows, on_his, strict=True) if not his]
     files = sorted({name for name, *_row in rows})
     models = dict(zip(files, map_files(_points, [
-        os.path.join(pack_root, *f.split("/")) for f in files],
+        read[f] if f in read else os.path.join(pack_root, *f.split("/")) for f in files],
         what="authored ground: undersides"), strict=True))
     pts, origins, held, line, row_of = [], [], [], [], []
     drawn: dict = {}
@@ -1143,17 +1187,14 @@ def _floor_of(m: np.ndarray) -> "float | None":
     return float(np.median(y[on])) if on.sum() * CELL_M ** 2 >= LEAST_M2 else None
 
 
-def _points(_state, path: str) -> "np.ndarray | None":
+def _points(_state, got: "str | bytes | None") -> "np.ndarray | None":
     """``(n, 5)`` points over a model's solid triangles as it is drawn from
     near by, x, y, z, kind and how far down its face runs (:func:`_runs_down_to`),
     one per half cell and :data:`_SLICE_M` of height; ``None`` for a small one
-    or none (:func:`ground_model`)."""
-    if (g := ground_model(path)) is None:
+    or none (:func:`solid_of`)."""
+    if isinstance(got, str) and not drawn_near(got) or (s := solid_of(got)) is None:
         return None
-    f = g.solid[~g.under_terrain] if len(g.under_terrain) else g.solid
-    if not len(f):
-        return None
-    t = g.vertices[f].reshape(-1, 3, 3)
+    t = s.vertices[s.faces].reshape(-1, 3, 3)
     wide = np.ptp(t.reshape(-1, 3), axis=0)
     if max(wide[0], wide[2]) < SMALL_M:
         return None

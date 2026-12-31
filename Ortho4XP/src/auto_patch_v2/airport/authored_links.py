@@ -55,6 +55,7 @@ from .line_object import columns_of, is_line_outline, is_line_shaped, line_law
 from .obj8 import solid_components
 from .obj8_split import has_motion
 from .outline_walls import is_wall
+from .pack_trees import name_words
 from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
 from .wall_class import WallComponent
@@ -262,11 +263,19 @@ def _bins(d: np.ndarray) -> np.ndarray:
 
 # ── the pack, read once ──────────────────────────────────────────────────
 
-def _read(law, path: str) -> "tuple | None":
-    """A file's solid parts drawn over the terrain and seen from near by:
-    ``(corners (n, 3, 3), triangles per part, class, line-shaped, moving)``."""
-    if (g := _undersides.ground_model(path)) is None:
+def _read(law, path: str) -> "tuple[tuple | None, bytes | None] | None":
+    """The one parse of a file seen from near by: ``(its parts, its solid faces)``
+    (:func:`_parts_of`, ``underside_grid.packed``); ``None``: it was not read."""
+    if not _undersides.drawn_near(path):
         return None
+    if (g := _undersides.ground_model(path)) is None:
+        return None, None
+    return _parts_of(law, g, path), _undersides.packed(g)
+
+
+def _parts_of(law, g, path: str) -> "tuple | None":
+    """A model's solid parts drawn over the terrain:
+    ``(corners (n, 3, 3), triangles per part, class, line-shaped, moving)``."""
     parts, rules = solid_components(g), _on._rules(law)
     if not parts:
         return None
@@ -282,10 +291,11 @@ def _read(law, path: str) -> "tuple | None":
 
 class _Pack:
     """Every model of the pack once (``tri``: all their triangles; ``cut``:
-    the first of each part) and every placement of them."""
+    the first of each part) and every placement of them.  ``packed`` takes the solid
+    faces of each file for who asks for them later (``authored_ground.Models``)."""
 
     def __init__(self, ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, law,
-                 workers: "int | None" = None) -> None:
+                 packed: "dict[str, bytes | None]", workers: "int | None" = None) -> None:
         t0 = time.perf_counter()
         self.rows: list[tuple] = []             # (dsf, rows, file names, lat, lon, xy)
         self.at: list[np.ndarray] = []          # east, north, and the two plan axes
@@ -319,9 +329,18 @@ class _Pack:
         self.said = np.array(said, float)
         self.xy = np.array([a[:2] for a in self.at], float).reshape(-1, 2)
         files = sorted({f for _d, _r, fs, *_ in self.rows for f in fs})
+        paths = [os.path.join(root, *f.split("/")) for f in files]
+        # (a file equal to another is read as that one, but where its name may make a
+        # plant of it; MEASURED KPHX: 2,033 of 7,881)
+        same = [(sha or p, *sorted(name_words(p))) for p, sha in zip(
+            paths, file_shas(paths), strict=True)]
+        first = dict(zip(reversed(same), reversed(paths), strict=True))
         with WorkPool(_law, (law,), workers=workers) as pool:
-            got = pool.map(_read, [os.path.join(root, *f.split("/")) for f in files], law,
-                           chunk=8, what="authored ground: models", unit="files")
+            read = dict(zip(first, pool.map(_read, [*first.values()], law, chunk=8,
+                                            what="authored ground: models", unit="files"),
+                            strict=True))
+        got = [read[k] and read[k][0] for k in same]
+        packed.update((f, read[k][1]) for f, k in zip(files, same, strict=True) if read[k])
         self.of, tri, n, cls, line, moving, c = {}, [], [], [], [], [], 0
         for f, g in zip(files, got, strict=True):
             if g is not None:
@@ -1731,8 +1750,11 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     alone, so a build keeps it (``airport/stage_cache``)."""
     pad = law.tables.structures.building_pad
     laps = _clocks.Laps(announce=f"{icao} authored ground")
-    laps.section("what his shapes are")
     models = _authored.Models(ground, root, texts, to_xy)
+    if not ground.stated or ground.outlines is not None:
+        laps.section("its models read")
+        pack = _Pack(ground, root, texts, to_xy, law, models.packed)
+    laps.section("what his shapes are")
     roads = _authored.road_ends(models, osm_ways, law)
     # (a face of a terrace MODEL is that model's, no ground of his: the simulator draws
     # the model over the ground whatever we lay under it.  MEASURED KMRY
@@ -1744,7 +1766,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     said, thin = [], ()
     if not ground.stated:
         laps.section("what stands where")
-        with _Pack(ground, root, texts, to_xy, law).at_work() as pack:
+        with pack.at_work():
             ground, lines_ = _from_models(ground, pack, dem, law)
         said += lines_
     elif ground.outlines is None:
@@ -1752,7 +1774,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
         said.append(_authored.shapes_line(ground))
     else:
         laps.section("what stands by itself")
-        with _Pack(ground, root, texts, to_xy, law).at_work() as pack:
+        with pack.at_work():
             stand = _standing(pack, ground, _authored.outline_rises(ground, models), law)
             thin = stand.thin
             laps.section("what his shapes are")
@@ -1774,7 +1796,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     if ground.outlines is not None:
         laps.section("undersides")
         areas = _undersides.undersides_of(root, texts, ground, to_xy,
-                                          float(pad.author_object_pad_m), thin)
+                                          float(pad.author_object_pad_m), thin, models.packed)
         laps.section("pads and bridges")
         ground = _authored.bridged(_undersides.with_pads(
             ground, areas, dem, float(pad.low_level_min_step_m)), models, ways, law,

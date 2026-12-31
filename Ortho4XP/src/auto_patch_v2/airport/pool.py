@@ -862,14 +862,20 @@ class WorkPool:
 FILES_PER_WORKER = 24
 
 
-def map_files(fn: _t.Callable, paths: _t.Sequence[str], *, what: str) -> list:
+def _bytes_of(path: "str | bytes | None") -> int:
+    if not isinstance(path, str):
+        return len(path or b"")
+    return os.path.getsize(path) if os.path.exists(path) else 0
+
+
+def map_files(fn: _t.Callable, paths: "_t.Sequence[str | bytes | None]", *, what: str) -> list:
     """``[fn(None, path) for path in paths]`` on a pool of its own, the largest
-    files first; a few files are read here."""
+    files first (or what is held of one, as ``fn`` takes it); a few are read here."""
     most = len(paths) // FILES_PER_WORKER
     with WorkPool(most=most) as pool:
-        return pool.map(fn, paths, None, what=what, unit="files", weights=[
-            os.path.getsize(p) if os.path.exists(p) else 0 for p in paths],
-            chunk=max(1, len(paths) // (16 * max(1, min(most, os.cpu_count() or 1)))))
+        return pool.map(fn, paths, None, what=what, unit="files",
+                        weights=list(map(_bytes_of, paths)),
+                        chunk=max(1, len(paths) // (16 * max(1, min(most, os.cpu_count() or 1)))))
 
 
 class Pending:

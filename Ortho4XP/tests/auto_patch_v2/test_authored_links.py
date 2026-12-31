@@ -60,7 +60,7 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
     msl = [i for i, r in enumerate(rows) if r[4]]
     ground = Ground("", "f", "", (*whole, *(pad(*i) for i in isles)), {NAME: DsfRows(
         "s", len(rows), len(msl), {0: tuple((i, i) for i in msl)}, over=dict(over))}, outlines=())
-    pack = AL._Pack(ground, str(tmp_path), {NAME: text}, to_xy, LAW, 1)
+    pack = AL._Pack(ground, str(tmp_path), {NAME: text}, to_xy, LAW, {}, 1)
     fixed = np.flatnonzero(pack.fixed).tolist()
     outlines = [(q, (NAME, tuple(pack.rows[k][1]))) for k in fixed for q in shapely.get_parts(
         AL._plan({"tri": pack.tri, "cut": pack.cut}, (pack.at[k], pack.parts[k], slice(None))))]
@@ -310,7 +310,7 @@ def test_only_fences_and_free_walls_are_thin(tmp_path):
     text = "\n".join([f"OBJECT_DEF {n}.obj" for n in names] + [
         f"OBJECT {k} 0 {50 * k} 0" for k in range(5)] + ["OBJECT_AGL 1 0 300 6 0"])
     ground = Ground("", "f", "", (), {NAME: DsfRows("s", 6, 0, {})}, outlines=())
-    pack = AL._Pack(ground, str(tmp_path), {NAME: text}, lambda lon, lat: (lon, lat), LAW, 1)
+    pack = AL._Pack(ground, str(tmp_path), {NAME: text}, lambda lon, lat: (lon, lat), LAW, {}, 1)
     with pack.at_work(1):
         assert AL._standing(pack, ground, np.zeros(0), LAW).thin == {(NAME, 0), (NAME, 1)}
 
@@ -326,7 +326,7 @@ def test_a_fence_down_a_hillside_is_a_fence(tmp_path):
     text = "\n".join(["OBJECT_DEF fence.obj", "OBJECT_DEF cars.obj", "OBJECT 0 0 0 0",
                       "OBJECT 1 0 90 0", "OBJECT_AGL 0 0 200 20 0"])
     ground = Ground("", "f", "", (), {NAME: DsfRows("s", 3, 0, {})}, outlines=())
-    pack = AL._Pack(ground, str(tmp_path), {NAME: text}, lambda lon, lat: (lon, lat), LAW, 1)
+    pack = AL._Pack(ground, str(tmp_path), {NAME: text}, lambda lon, lat: (lon, lat), LAW, {}, 1)
     with pack.at_work(1):
         assert AL._standing(pack, ground, np.zeros(0), LAW).thin == {(NAME, 0)}
 

@@ -80,6 +80,7 @@ from .dsf_rows import placement_rows
 from .file_hash import sha256_file
 from .pool import map_files
 from .road_ways import low_roads, road_ways
+from .underside_grid import solid_of
 
 __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path_in",
            "digest", "buildings", "modelled", "check_dsfs", "other_file", "seat_rows",
@@ -686,6 +687,8 @@ class Models:
         self._set(ground)
         self._dumps: dict[str, tuple] = {}
         self._files: dict[str, "tuple | None"] = {}
+        #: the solid faces of the files another reader parsed (``underside_grid.packed``)
+        self.packed: dict[str, "bytes | None"] = {}
         self._upright: dict[str, np.ndarray] = {}
         self._plans: dict[str, _t.Any] = {}         # (of a file's solid faces)
 
@@ -715,9 +718,16 @@ class Models:
         fn, into = fn or _solid, self._files if into is None else into
         files = sorted({self._dump(dsf)[0][int(t[1])] for dsf, rows in of for r in rows
                         for t in [self.rows(dsf).get(r)] if t is not None} - into.keys())
-        into.update(zip(files, map_files(fn, [
-            os.path.join(self._root, *f.split("/")) for f in files],
-            what="authored ground: what his shapes are"), strict=True))
+        if fn is _solid:        # (what is held of a file is opened here)
+            into.update((f, solid_of(self.packed[f])) for f in files if f in self.packed)
+            files = [f for f in files if f not in self.packed]
+        into.update(zip(files, map_files(fn, [self._held(f) for f in files],
+                                         what="authored ground: what his shapes are"),
+                        strict=True))
+
+    def _held(self, f: str) -> "str | bytes | None":
+        """What a reader takes of the file ``f``: what is known of it, else its path."""
+        return self.packed[f] if f in self.packed else os.path.join(self._root, *f.split("/"))
 
     def rows(self, dsf: str) -> dict[int, list]:
         """The placement rows of ``dsf``, by number."""
@@ -740,7 +750,7 @@ class Models:
             return None
         obj = defs[int(t[1])]
         if obj not in self._files:
-            self._files[obj] = _solid(None, os.path.join(self._root, *obj.split("/")))
+            self._files[obj] = solid_of(self._held(obj))
         if self._files[obj] is None:
             return None
         return obj, anchor_at(self._to_xy, float(t[3]), float(t[2])), float(
@@ -761,7 +771,7 @@ class Models:
         if got is None:
             return np.zeros((0, 3)), np.zeros((0, 3), int)
         obj, xy, heading, t = got
-        v, f, _hard = self._files[obj]
+        v, f = self._files[obj][:2]
         base = 0.0 if t[0] == KIND_ON_GROUND else float(t[4])
         if t[0] != KIND_MSL:
             base += self.his(np.array([xy]))[0]
@@ -807,7 +817,7 @@ class Models:
         over its zero."""
         out = [np.zeros((0, 3, 3))]
         for obj, xy, heading, _t0 in filter(None, (self._at(dsf, r) for r in rows)):
-            v, f, hard = self._files[obj]
+            v, f, hard = self._files[obj][:3]
             q = v[f if drawn else hard]
             e, n = place(xy, heading, q[:, :, 0].ravel(), q[:, :, 2].ravel())
             q = np.c_[e, n, q[:, :, 1].ravel()].reshape(-1, 3, 3)
@@ -1169,25 +1179,18 @@ def _tops(t: np.ndarray, xy: np.ndarray, reach: float = 0.0) -> np.ndarray:
     return z
 
 
-def _file_plan(_state, path: str):
+def _file_plan(_state, got: "str | bytes | None"):
     """The plan of a model's solid faces, a wall's its thickness (``None``: none)."""
-    got = _solid(None, path)
-    if got is None:
+    if (got := solid_of(got)) is None:
         return None
-    v, f, _hard = got
+    v, f = got[:2]
     return shapely.union_all(shapely.buffer(shapely.convex_hull(
         shapely.multipoints(v[f][:, :, [0, 2]])), STEP_M, join_style="mitre"))
 
 
-def _solid(_state, path: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | None":
-    """``(corners, triangles, hard ones)`` of a model's solid faces drawn over
-    the terrain."""
-    from .underside_grid import ground_model
-    if (g := ground_model(path, afar=True)) is None:
-        return None
-    over = ~g.under_terrain if len(g.under_terrain) else np.ones(len(g.solid), bool)
-    f = g.solid[over]
-    return (g.vertices, f, g.solid[over & (g.hardness > 0)]) if len(f) else None
+def _solid(_state, got: "str | bytes | None") -> "tuple | None":
+    """The solid faces of a model as :meth:`Models.read` takes them."""
+    return solid_of(got)
 
 
 def _upright(v: np.ndarray, f: np.ndarray) -> np.ndarray:

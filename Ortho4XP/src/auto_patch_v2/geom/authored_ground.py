@@ -835,6 +835,12 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     for s in (*(s for s in g.shapes if s.n not in ours), *g.uncut):
         if s.z and not s.derived:
             by.setdefault(s.structure, []).append(s)
+    if not g.holds_airside:
+        # (his file outlines no model: a pad of ours is a guess beside ground he shaped, and
+        # there are more of them.  MEASURED NZAA: 290 pads of ours, one structure 7.8 m down)
+        shaped = {s.structure for s in g.ground() if s.n not in g.added}
+        by = {k: [s for s in of if k not in shaped or s.n not in g.added and s.meets != "pad"]
+              for k, of in by.items()}
     out = {}
 
     def read(lines) -> tuple[float, float]:

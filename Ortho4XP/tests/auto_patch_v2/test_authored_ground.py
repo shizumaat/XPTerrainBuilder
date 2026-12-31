@@ -955,6 +955,27 @@ def test_the_ground_fit_reads_no_floor():
     assert fit[1][0] == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("outlines, want", [((), 0.3), ((shapely.box(0, 0, 9, 9),), 8.0)])
+def test_our_pads_say_nothing_of_a_structure_he_shaped_ground_of(outlines, want):
+    """NZAA: 290 pads of ours 8 m low under one model as wide as the airport moved it by
+    7.8 m, his own shapes 0.2 to 0.5 m off.  Where his file outlines no model his ground
+    alone is read; a structure of our pads alone is read on those."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape, ground_fit
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import ground_fit_figures
+
+    def box_(k, n, x, z, kind="pad", **more):
+        return Shape(kind, k, n, ((x, 0.0), (x + 9.0, 0.0), (x + 9.0, 9.0), (x, 9.0)), (z,) * 4,
+                     **more)
+    ours = [box_(1, n, 20.0 * n, 2.7) for n in range(1, 20)]
+    shapes = (box_(1, 0, 0.0, 10.4), *ours, box_(1, 40, 20.0, 2.7, "contact", meets="pad"),
+              box_(2, 50, 900.0, 9.7))
+    fit = ground_fit(Ground("", "", "", shapes, {}, outlines=outlines, added=frozenset(
+        [*range(1, 20), 50])), SimpleNamespace(z_many=lambda x, y: np.full(np.shape(x), 10.7)),
+        **ground_fit_figures(Law.for_airport(ICAO)))
+    assert fit[1][0] == pytest.approx(want) and fit[2][0] == pytest.approx(1.0)
+
+
 @pytest.mark.parametrize("slope,beside,seated", [
     (0.0, "", True), (0.08, "", True), (0.08, "a pit", False), (0.08, "a pit, beside", True)])
 def test_a_group_a_storey_off_moves_only_on_a_second_witness(slope, beside, seated):

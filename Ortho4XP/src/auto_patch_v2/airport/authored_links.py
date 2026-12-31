@@ -50,7 +50,7 @@ from .deck_signature import bridge_lines, bridge_plans
 from .dem import on_survey
 from .dsf_rows import placement_rows
 from .file_readings import file_shas
-from .line_object import is_line_outline, is_line_shaped, line_law
+from .line_object import columns_of, is_line_outline, is_line_shaped, line_law
 from .obj8 import solid_components
 from .obj8_split import has_motion
 from .outline_walls import is_wall
@@ -932,7 +932,12 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
     for k, q in zip(over, _plans(pack, over), strict=True):
         if by[k]:
             (small if thin(q) else plans)[k] = q
-        if pack.stood[k] and thin(q) and is_line_outline(q, pack.high[k], line):
+        # (one drawn down a hillside is as high as the hill, its lowest foot at the bottom: as
+        # high as its tallest column.  MEASURED LIRF 41.812690,12.269138: 2.8 km of fence)
+        if not pack.fixed[k] and thin(q) and (
+                np.abs(pack.over[k] + pack.boxes[k][:, 2]) < _FOOT_M).any() and (
+                is_line_outline(q, pack.high[k], line)
+                or is_line_outline(q, _tallest(pack.tris(k, pack.parts[k])), line)):
             free |= {(pack.rows[k][0], r) for r in pack.rows[k][1]}
     ids = [*plans, *small]
     lead = np.array([k if k in plans else -1 for k in ids], int)
@@ -944,6 +949,12 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
     return _Stand(plans, led, frozenset(low | {
         n for n, k in enumerate(of) if k >= 0 and k not in plans and k not in led}),
         {k: shapely.union_all(q) for k, q in flat.items()}, frozenset(free))
+
+
+def _tallest(t: np.ndarray) -> float:
+    """The tallest column of the triangles ``t`` (``line_object.columns_of``)."""
+    _idx, _of, _xy, low, top = columns_of(t.reshape(-1, 3)[:, [0, 2, 1]], np.arange(3 * len(t)))
+    return float((top - low).max())
 
 
 def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
@@ -1735,7 +1746,8 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
         areas = _undersides.undersides_of(root, texts, ground, to_xy,
                                           float(pad.author_object_pad_m), thin)
         laps.section("pads and bridges")
-        ground = _authored.bridged(_undersides.with_pads(ground, areas, dem), models, ways, law,
+        ground = _authored.bridged(_undersides.with_pads(
+            ground, areas, dem, float(pad.low_level_min_step_m)), models, ways, law,
                                    _authored.landed(roads, ground, osm_ways, dem, law))
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),

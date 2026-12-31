@@ -15,6 +15,7 @@ row binding it.
 from __future__ import annotations
 
 import dataclasses as _dc
+import functools as _ft
 import math
 import types as _types
 import typing as _t
@@ -28,6 +29,7 @@ from ..law.tables import family
 from ..model.airport import Airport
 from ..model.constraints import Band, ConstraintSet, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
+from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF, authored_floor_of
 from ..model.wall_reach import ON_GROUND
 from .edge_floor import seat_pair
 from .mouth_back import road_climb
@@ -614,15 +616,37 @@ def _inside(planar: PlanarMap, v: int, face) -> tuple[float, float]:
 _SIGHT_M = 60.0
 
 
-def _strip_levels(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float], ours: _t.Callable
-                  ) -> dict[int, float]:
+def _level_walls(planar: PlanarMap, ids: _t.Sequence[int], step: float
+                 ) -> tuple[np.ndarray, _t.Any]:
+    """Which of the voids ``ids`` between two levels of the map are those a level of a
+    complex ends at (``Ground.levels``), and a tree of the upright faces of its models
+    (``Ground.walls``) that are a ``step`` high: no line of sight goes through one."""
+    import shapely
+    g = getattr(planar, "authored_ground", None)
+    levels = g.levels if g is not None and g.walls is not None else ()
+    of = [authored_floor_of(planar.faces[k].ref) if levels else None for k in ids]
+    low = np.array([q is not None and int(q.split(".")[1]) in levels for q in of], bool)
+    t = g.walls[0] if low.any() else np.zeros((0, 3, 3))
+    t = t[np.ptp(t[..., 2], axis=1) > step]
+    return low, shapely.STRtree(shapely.linestrings(t[:, [0, 1, 2, 0], :2].astype(float)))
+
+
+def _strip_levels(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float], ours: _t.Callable,
+                  level: frozenset = frozenset()) -> dict[int, float]:
     """A ROAD OR A LOT BETWEEN FIXED GROUND AND A WALL LIES AT THAT GROUND'S LEVEL, TO
     THE WALL (owner KPHX read 2026-12-24: "mostly rough roads that should have just
     been flat with the apron"): vertex -> level of every vertex the faces ``ours``
     and walls alone hold, with no level in ``fixed``, that sees over them the nearest
     levelled edge of another face (the locked airside, a pad; the level at its foot)
     and, on its other side, a wall with ground a step off that level at it.  A pad at
-    that same level hides no wall."""
+    that same level hides no wall.  ``level``: the vertices of his roads that lie on a
+    level (:func:`_ends_met`), such an edge too.  WHERE THE WALL IS ONE A LEVEL OF A COMPLEX ENDS AT
+    (``Ground.levels``) all outside it is at that level (owner RULINGS 2026-12-24b,
+    2026-12-31T20:45Z): there ground no face of the map has hides nothing either
+    (MEASURED KPHX 33.436050,-112.009579: a planted strip 3 to 10 m wide between the
+    apron and the road along the wall, the road 1.6 m down on the survey's blur), and no
+    gap of the map without a wall of his in it, as far as a road is wide on either side:
+    a field between is no strip along the wall (KPHX 33.436731,-112.011507)."""
     import shapely
 
     from ..law.tables import airside_stage_roles
@@ -634,59 +658,163 @@ def _strip_levels(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float], ou
     # (a line along an edge lies in the face, by the map's grid)
     grid = float(law.tables.emit.identity.min_distinct_spacing_m) / 10.0
 
-    def levelled(use: _t.Callable, whole: bool) -> tuple[np.ndarray, np.ndarray]:
+    def levelled(use: _t.Callable, whole: bool) -> tuple[np.ndarray, np.ndarray, list]:
         """The plans of the faces ``use`` takes that stand at (``whole``: all round)
-        levels, and the least and the greatest of each."""
+        levels, the least and the greatest of each, and the faces."""
         got = []
         for k, f in faces.items():
             vs = [v for r in (f.ring, *f.holes) for v in planar.ring_vertices(r)] if use(f) else ()
             z = [fixed[v] for v in vs if v in fixed]
             if z and (not whole or len(z) == len(vs)):
-                got.append((_face_poly(planar, k), min(z), max(z)))
+                got.append((_face_poly(planar, k), min(z), max(z), k))
         return (np.array([q[0] for q in got], dtype=object),
-                np.array([q[1:] for q in got], float).reshape(-1, 2))
-    walls, wall_z = levelled(lambda f: f.role == "retaining_wall", False)
-    pads, pad_z = levelled(lambda f: f.role == "object_pad", True)
+                np.array([q[1:3] for q in got], float).reshape(-1, 2), [q[3] for q in got])
+    walls, wall_z, wall_ids = levelled(lambda f: f.role == "retaining_wall", False)
+    pads, pad_z, _ids = levelled(lambda f: f.role == "object_pad", True)
     beside = own.union(k for k, f in faces.items() if f.role == "retaining_wall")
     at = np.array([v for v, q in vx.items() if v not in fixed and own.intersection(
         q.incident_faces) and beside.issuperset(q.incident_faces)], int)
-    ends, edges = _edges_of(planar, {v: vx[v].xy for v in fixed},
-                            lambda f: f.role == "object_pad" or f.role in air)
+    ends, edges = _edges_of(planar, {v: vx[v].xy for v in fixed}, lambda f: (
+        f.role == "object_pad" or f.role in air or level.issuperset(planar.ring_vertices(f.ring))))
     if not len(at) or not len(walls) or not ends:
         return {}
-    over = shapely.union_all([_face_poly(planar, k) for k in sorted(own)]).buffer(grid)
+    low, upright = _level_walls(planar, wall_ids, step)
+    pts, seen = shapely.points([vx[v].xy for v in at]), {}
+
+    def level_at(clear: _t.Callable, clear_too: _t.Callable, use: np.ndarray,
+                 gaps: "np.ndarray | None" = None) -> None:
+        """The levels (``seen``) of those of ``pts`` that have none yet: a line of sight
+        is ``clear`` to the levelled edge and ``clear_too`` to one of the walls ``use``.
+        ``gaps``: the walls that hide none, and the level is one over the ground there."""
+        far = _SIGHT_M if gaps is None else float(
+            law.tables.structures.building_pad.author_road_max_width_m)
+        rims = shapely.STRtree(shapely.boundary(walls[use]))
+        left = np.unique(rims.query(pts, predicate="dwithin", distance=far)[0])
+        left = left[[int(k) not in seen for k in left]]
+        z, foot = np.full(len(at), np.nan), shapely.get_coordinates(pts)
+        for reach in (far / 8.0, far / 4.0, far / 2.0, far):
+            i, k = edges.query(pts[left], predicate="dwithin", distance=reach)
+            i = left[i]
+            to = shapely.shortest_line(pts[i], edges.geometries[k])
+            o = np.lexsort((shapely.length(to), i))
+            o = o[clear(to[o])]
+            o = o[np.unique(i[o], return_index=True)[1]]        # (each one's nearest in sight)
+            end = shapely.get_point(to[o], 1)
+            t = shapely.line_locate_point(edges.geometries[k[o]], end, normalized=True)
+            za, zb = np.array([[fixed[v] for v in ends[j]] for j in k[o]], float).reshape(-1, 2).T
+            z[i[o]], foot[i[o]] = za * (1.0 - t) + zb * t, shapely.get_coordinates(end)
+            left = left[np.isnan(z[left])]
+
+        def off(i: np.ndarray, zs: np.ndarray) -> np.ndarray:
+            return np.maximum(z[i] - zs[:, 0], zs[:, 1] - z[i]) > step
+        front = np.flatnonzero(~np.isnan(z))
+        i, w = rims.query(pts[front], predicate="dwithin", distance=far)
+        i, w = front[i], use[w]
+        to = shapely.shortest_line(pts[i], shapely.boundary(walls[w]))
+        p, end = shapely.get_coordinates(pts[i]), shapely.get_coordinates(shapely.get_point(to, 1))
+        ok = (((foot[i] - p) * (end - p)).sum(1) <= 0.0) & clear_too(to) & (
+            off(i, wall_z[w]) if gaps is None else z[i] - wall_z[w][:, 0] > step)
+        n, j = shapely.STRtree(shapely.buffer(walls, -grid)).query(to, predicate="intersects")
+        ok[n[(j != w[n]) & (True if gaps is None else ~gaps[j])]] = False
+        n, j = shapely.STRtree(shapely.buffer(pads, -grid)).query(to, predicate="intersects")
+        ok[n[off(i[n], pad_z[j])]] = False
+        seen.update({int(k): float(z[k]) for k in np.unique(i[ok])})
+
+    def sheet(use: _t.Iterable[int], *more) -> _t.Any:
+        return shapely.union_all([*(_face_poly(planar, k) for k in sorted(use)), *more])
+    over = sheet(own).buffer(grid)
     level_too = shapely.union_all([over, *pads]).buffer(grid)
     shapely.prepare([over, level_too])
-    pts, rims = shapely.points([vx[v].xy for v in at]), shapely.STRtree(shapely.boundary(walls))
-    left = np.unique(rims.query(pts, predicate="dwithin", distance=_SIGHT_M)[0])
-    z, foot = np.full(len(at), np.nan), shapely.get_coordinates(pts)
-    for reach in (_SIGHT_M / 8.0, _SIGHT_M / 4.0, _SIGHT_M / 2.0, _SIGHT_M):
-        i, k = edges.query(pts[left], predicate="dwithin", distance=reach)
-        i = left[i]
-        to = shapely.shortest_line(pts[i], edges.geometries[k])
-        o = np.lexsort((shapely.length(to), i))
-        o = o[shapely.covers(over, to[o])]
-        o = o[np.unique(i[o], return_index=True)[1]]        # (each one's nearest in sight)
-        end = shapely.get_point(to[o], 1)
-        t = shapely.line_locate_point(edges.geometries[k[o]], end, normalized=True)
-        za, zb = np.array([[fixed[v] for v in ends[j]] for j in k[o]], float).reshape(-1, 2).T
-        z[i[o]], foot[i[o]] = za * (1.0 - t) + zb * t, shapely.get_coordinates(end)
-        left = left[np.isnan(z[left])]
+    level_at(_ft.partial(shapely.covers, over), _ft.partial(shapely.covers, level_too),
+             np.arange(len(walls)))
+    if low.any():
+        # (nor does a gap of the map between two levels of his, where no wall stands in it)
+        gaps = [authored_floor_of(faces[k].ref) is not None for k in wall_ids]
+        hide = faces.keys() - own - {k for k, q in zip(wall_ids, gaps, strict=True) if q}
+        shut, shut_too = (sheet(q).buffer(-grid) for q in (
+            hide, {k for k in hide if faces[k].role != "object_pad"}))
+        shapely.prepare([shut, shut_too])
 
-    def off(i: np.ndarray, zs: np.ndarray) -> np.ndarray:
-        return np.maximum(z[i] - zs[:, 0], zs[:, 1] - z[i]) > step
-    front = np.flatnonzero(~np.isnan(z))
-    i, w = rims.query(pts[front], predicate="dwithin", distance=_SIGHT_M)
-    i = front[i]
-    to = shapely.shortest_line(pts[i], rims.geometries[w])
-    p, end = shapely.get_coordinates(pts[i]), shapely.get_coordinates(shapely.get_point(to, 1))
-    ok = (((foot[i] - p) * (end - p)).sum(1) <= 0.0) & off(i, wall_z[w]) & shapely.covers(
-        level_too, to)
-    n, j = shapely.STRtree(shapely.buffer(walls, -grid)).query(to, predicate="intersects")
-    ok[n[j != w[n]]] = False
-    n, j = shapely.STRtree(shapely.buffer(pads, -grid)).query(to, predicate="intersects")
-    ok[n[off(i[n], pad_z[j])]] = False
-    return {int(at[k]): float(z[k]) for k in np.unique(i[ok])}
+        def clear(q: np.ndarray) -> np.ndarray:
+            got = ~shapely.intersects(shut, q)
+            on = np.flatnonzero(got)
+            got[on[upright.query(q[on], predicate="intersects")[0]]] = False
+            return got
+        level_at(clear, lambda q: ~shapely.intersects(shut_too, q), np.flatnonzero(low),
+                 np.array(gaps))
+    return {int(at[k]): z for k, z in sorted(seen.items())}
+
+
+def _open_ends(planar: PlanarMap, cs: ConstraintSet, step: float
+               ) -> dict[int, tuple[dict[int, Pin], set[int]]]:
+    """HIS ROAD STRIPS THAT RUN OUT ON GROUND HE DID NOT SHAPE, by number: their pins and
+    the vertices of that end.  One end meets another shape of his at its height, the other
+    none: there his height is that of his simulator's ground, which moves with no complex
+    (owner RULINGS 2026-12-24c, 2026-12-30h)."""
+    import shapely
+
+    from ..geom.authored_ground import NEAR_M, STEP_M
+    g = getattr(planar, "authored_ground", None)
+    his = [s for s in (g.ground() if g is not None and g.stated else ()) if s.z]
+    strips = [s for s in his if s.cls == "road strip" and s.n not in g.added]
+    if not strips:
+        return {}
+    pins: dict[int, dict[int, Pin]] = {}
+    for p in cs.pins:
+        if p.source.generator == _FLOOR_GEN and (
+                of := authored_floor_of(str((*p.source.inputs, "")[0]))):
+            pins.setdefault(int(of.split(".")[1]), {})[p.v] = p
+    tree, out = shapely.STRtree([s.polygon for s in his]), {}
+    for s in strips:
+        xy, z = np.array(s.pts), np.array(s.z)
+        ends = [xy[np.abs(z - e) <= STEP_M] for e in (z.min(), z.max())]
+        met = [any(his[k] is not s and (np.abs(his[k].at(q[near]) - e) <= step).any()
+                   for k in tree.query(shapely.MultiPoint(q), "dwithin", distance=NEAR_M)
+                   if (near := shapely.dwithin(his[k].polygon, shapely.points(q), NEAR_M)).any())
+               for q, e in zip(ends, (z.min(), z.max()), strict=True)]
+        if met[0] == met[1] or s.n not in pins:
+            continue
+        end = shapely.MultiPoint(ends[int(met[0])])
+        out[s.n] = pins[s.n], {v for v in pins[s.n] if end.dwithin(
+            shapely.Point(planar.vertices[v].xy), 2.0 * NEAR_M)}
+    return out
+
+
+def _ends_met(planar: PlanarMap, law: Law, cs: ConstraintSet, fixed: _t.Mapping[int, float],
+              ours: _t.Callable) -> tuple[ConstraintSet, dict[int, float]]:
+    """``cs`` with his road strips that run out on ground he did not shape
+    (:func:`_open_ends`) brought to OUR ground at that end, where it is a wall's upper
+    level (:func:`_strip_levels`) and the other end is on it too, within a step: his road
+    lies on that level, its rise is no ramp.  The other end keeps his height, between them
+    his profile keeps its shape.  And the heights of all his roads that lie so.  MEASURED
+    KPHX 33.436081,-112.009249: the road's end lifted 1.39 m with the terminals to 344.59,
+    the apron beside it at 343.3."""
+    step = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    strips = _open_ends(planar, cs, step)
+    if not strips:
+        return cs, {}
+    of = {f"{OBJECT_FLOOR_REF}{AUTHORED_MARK}{s.structure}.{s.n}"
+          for s in planar.authored_ground.ground() if s.n in strips}
+    got = _strip_levels(planar, law, {v: z for v, z in fixed.items() if not any(
+        v in pins for pins, _end in strips.values())}, lambda f: ours(f) or ".".join(
+            f.ref.split("#")[0].split(".")[:2]) in of)
+    new: dict[int, float] = {}
+    for _n, (pins, end) in sorted(strips.items()):
+        z = {v: p.z for v, p in pins.items()}
+        at = [got[v] for v in sorted(end) if v in got]
+        if not at:
+            continue
+        here, ours_ = float(np.median([z[v] for v in end])), float(np.median(at))
+        there = max(z.values(), key=lambda h: abs(h - here))
+        if abs(there - ours_) > step:
+            continue
+        if abs(here - ours_) > step:
+            by = (ours_ - there) / (here - there)
+            z = {v: there + (h - there) * by for v, h in z.items()}
+        new.update(z)
+    return _dc.replace(cs, pins=tuple(
+        _dc.replace(p, z=new[p.v]) if p.v in new and p.source.generator == _FLOOR_GEN else p
+        for p in cs.pins)), new
 
 
 def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
@@ -698,7 +826,6 @@ def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
     a pad below with no wall between), nor from one of these to the next, it is not
     held and keeps the rows it had (``transition``)."""
     from ..law.tables import role_cap, standing_levels
-    from ..model.structures import OBJECT_FLOOR_REF
     from ..model.wall_reach import is_wall_slope_ref
     from .groundside import groundside_face_roles
     from .pad_road_reach import network_windows
@@ -716,7 +843,10 @@ def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
     # (a floor's contact with the pavement is a level too, stated as a band of no width)
     fixed = {**{b.v: b.hi for b in cs.bands if b.source.generator == _FLOOR_GEN
                 and b.lo == b.hi}, **standing((*cs.pins, *cs.bands))}
-    strip = _strip_levels(planar, law, fixed, ours)
+    cs, flat = _ends_met(planar, law, cs, fixed, ours)
+    met = sum(fixed[v] != z for v, z in flat.items())
+    fixed.update(flat)
+    strip = _strip_levels(planar, law, fixed, ours, frozenset(flat))
     pins = {v: Pin(v, z, Source(_FLOOR_GEN, _PAD_RULING, (STRIP,))) for v, z in strip.items()}
     held = standing((*pins.values(), *cs.bands))
     senior = {v for v, z in strip.items() if held[v] != z}
@@ -748,9 +878,12 @@ def _level_to_walls(planar: PlanarMap, law: Law, cs: ConstraintSet,
              and (strip[v] > w.hi + tol or v in low and strip[v] < low[v].lo - tol)}
     free -= senior
     rep = {"recognised": len(strip), "senior": len(senior), "transition": len(free),
-           "pinned": len(strip.keys() - senior - free)}
+           "pinned": len(strip.keys() - senior - free), "ends_met": met}
     if not strip:
         return cs, rep
+    if met:
+        print(f"[wall-strip] his road runs out on ground he did not shape: its end brought to "
+              f"ours, {met} vertices")
     print(f"[wall-strip] roads and lots level up to a wall: {rep['pinned']} of {len(strip)} "
           f"vertices; {len(senior)} at a senior level, {len(free)} left to a road's grade "
           f"between two levels (strip_transition)")

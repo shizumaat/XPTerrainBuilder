@@ -387,7 +387,8 @@ def test_a_road_and_a_lot_up_to_a_wall_lie_level_with_the_apron():
     level is one of ours in the order, over a road's join and under the author's."""
     got, rep, cs = _strip(STRIP)
     assert got == {(x, y): 6.0 for x in (53.0, 60.0) for y in (0.0, 40.0)}
-    assert rep == {"recognised": 4, "senior": 0, "transition": 0, "pinned": 4}
+    assert rep == {"recognised": 4, "senior": 0, "transition": 0, "pinned": 4,
+                   "ends_met": 0}
     from auto_patch_v2.law.tables import level_rank
     from auto_patch_v2.model.constraints import Pin, Source
     rank = [level_rank(LAW, r) for r in (
@@ -443,3 +444,75 @@ def test_a_road_under_a_deck_beside_the_strip_leaves_it_its_grade():
     under = Source("object_floor", "authored_ground.road under a deck")
     got, _rep, _cs = _strip(STRIP, bands=[lambda at: Band(at[60.0, 0.0], None, 3.0, under)])
     assert got == {(53.0, 40.0): 6.0, (60.0, 40.0): 6.0}
+
+
+# --- the wall a level of an author's complex ends at (KPHX Terminal 3) --------
+
+def _complex(monkeypatch, columns, shapes=(), uprights=(), levels=(7,)):
+    """:func:`_strip` with the ground of a pack: ``shapes`` ``(n, class, x0, x1, z at x0,
+    z at x1)`` 40 m deep, ``uprights`` the x of a model's walls, ``levels`` its levels."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    made = tuple(Shape(kind="pad", structure=2, n=n, cls=c, grade=abs(b - a) / (x1 - x0), z=(
+        a, b, b, a), pts=((x0, 0.0), (x1, 0.0), (x1, 40.0), (x0, 40.0)))
+        for n, c, x0, x1, a, b in shapes)
+    tris = np.array([[(x, 0.0, 0.0), (x, 40.0, 0.0), (x, 40.0, 6.5)] for x in uprights]
+                    ).reshape(-1, 3, 3)
+    g = Ground("", "", "", made, {}, levels=frozenset(levels),
+               walls=(tris, np.zeros(len(tris), int)))
+    plain = _strip_map
+    monkeypatch.setitem(globals(), "_strip_map", lambda *a: (
+        (q := plain(*a))[0].__dict__.update(authored_ground=g), q)[1])
+    return _strip(columns)
+
+
+BEHIND = {"apron": (0.0, 40.0, "apron", 6.0), "road": (44.0, 50.0, "service_road", None),
+          "strip": (53.0, 60.0, "groundside_pavement", None),
+          "object_floor_wall:ag2.7": (60.0, 61.0, "retaining_wall", None),
+          "object_floor:ag2.7": (61.0, 90.0, "object_pad", 0.0)}
+
+
+def test_all_behind_the_wall_a_complex_level_ends_at_is_flat_at_the_apron(monkeypatch):
+    """Owner 2026-12-31T20:45Z, KPHX 33.436050, -112.009579: "the terrain should all be
+    flat at apron level following the wall".  The road and the strip beyond ground that
+    no face of the map has are at the apron's level; the low side keeps its own."""
+    got, _rep, cs = _complex(monkeypatch, BEHIND, uprights=(60.5,))
+    assert got == {(x, y): 6.0 for x in (44.0, 50.0, 53.0, 60.0) for y in (0.0, 40.0)}
+    assert [p.z for p in cs.pins if RR.STRIP not in p.source.inputs] == [0.0] * 4
+
+
+def test_ground_the_map_has_no_face_on_still_hides_any_other_wall(monkeypatch):
+    assert _complex(monkeypatch, BEHIND, uprights=(60.5,), levels=())[0] == {}
+    assert _strip(BEHIND)[0] == {}
+
+
+def test_no_level_is_seen_through_a_model_wall_or_brings_the_high_side_down(monkeypatch):
+    assert _complex(monkeypatch, BEHIND, uprights=(42.0, 60.5))[0] == {}
+    down = {**BEHIND, "apron": (0.0, 40.0, "apron", -3.0)}
+    assert _complex(monkeypatch, down, uprights=(60.5,))[0] == {}
+
+
+#: ... and his road along the wall, up from his level pad to where his shapes end
+ENDS = {"apron": (0.0, 40.0, "apron", 6.0), "lot": (40.0, 44.0, "parking_lot", None),
+        "object_floor:ag2.4": (44.0, 70.0, "object_pad", lambda p: 7.3 - (p[0] - 44.0) / 26.0),
+        "object_floor_wall:ag2.7": (70.0, 71.0, "retaining_wall", None),
+        "object_floor:ag2.7": (71.0, 90.0, "object_pad", 0.0)}
+
+
+def _ends(monkeypatch, *more):
+    _got, rep, cs = _complex(monkeypatch, ENDS, (
+        (4, "road strip", 44.0, 70.0, 5.9, 4.9), (5, "level pad", 70.0, 90.0, 4.9, 4.9), *more))
+    pm = _strip_map(ENDS)[0]
+    return {pm.vertices[p.v].xy[0]: round(p.z, 6) for p in cs.pins
+            if p.source.inputs == ("object_floor:ag2.4",)}, rep
+
+
+def test_his_road_that_runs_out_on_ground_he_did_not_shape_meets_ours(monkeypatch):
+    """KPHX 33.436081, -112.009249: the end no shape of his meets is his simulator's own
+    ground, and no complex's shift lifts that: it comes to the apron, the other end stays."""
+    got, rep = _ends(monkeypatch)
+    assert got == {44.0: 6.0, 70.0: 6.3} and rep["ends_met"] == 2
+
+
+def test_his_road_that_goes_on_to_another_shape_keeps_his_heights(monkeypatch):
+    got, rep = _ends(monkeypatch, (6, "level pad", 30.0, 44.0, 5.9, 5.9))
+    assert got == {44.0: 7.3, 70.0: 6.3} and rep["ends_met"] == 0

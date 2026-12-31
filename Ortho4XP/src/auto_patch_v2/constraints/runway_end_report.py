@@ -21,7 +21,6 @@ from .runway_profile import (
     CASE_FLAGGED,
     CASE_GROUND,
     CASE_LIDAR,
-    _axis,
     _end_vertex,
     end_pin_cases,
     ridge_chains,
@@ -43,10 +42,10 @@ def records(planar: PlanarMap, law: Law, airport: Airport) -> list[dict[str, _t.
         chs = chains.get(rw.id)
         if not chs:
             continue
-        _a, ux, uy = _axis(rw)
         all_ids = [v for ch in chs for v in ch]
         for end in rw.ends:
-            v = _end_vertex(vw, all_ids, rw, end, ux, uy)
+            if (v := _end_vertex(vw, all_ids, rw, end)) is None:
+                continue            # (on a deck: stage 1's map has it)
             p = cases.get(v)
             raw = getattr(end, "cifp_elev_m", None)
             if raw is None and getattr(end, "pin_source", "") == "cifp":

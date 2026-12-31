@@ -105,13 +105,14 @@ from __future__ import annotations
 
 import dataclasses as _dc
 import typing as _t
+from operator import itemgetter
 
 from ..geom import exact
 from .deck_anchor import blind, deck_holes
 from .geometry import project_to_chain
 from .precedence import view
 from ..geom.trend import Trend as _Trend, trend_of as _trend_of
-from .runway_profile import (RUNWAY_FAMILY, dem_degraded,  # noqa: F401 (re-export)
+from .runway_profile import (RUNWAY_FAMILY, carried_ends, dem_degraded,  # noqa: F401 (re-export)
                              ridge_chains, threshold_pins)
 from .runway_trend_gate import trend_gate
 from ..law import Law, inset_class
@@ -369,17 +370,19 @@ def _chords(pm: PlanarMap, law: Law, airport: Airport
             continue
         own = [v for ch in chs for v in ch if v in pins]
         L = rw.length_m
-        if len(own) < 2 or L <= 0.0:
+        far = carried_ends(vw, [v for ch in chs for v in ch], rw)
+        if len(own) + len(far) < 2 or L <= 0.0:
             n_without += 1
             continue
         a_xy, b_xy = rw.ends[0].xy, rw.ends[1].xy
         ux, uy = (b_xy[0] - a_xy[0]) / L, (b_xy[1] - a_xy[1]) / L
-        st = {v: (vw.xy[v][0] - a_xy[0]) * ux + (vw.xy[v][1] - a_xy[1]) * uy for v in own}
-        p0, p1 = min(own, key=st.get), max(own, key=st.get)
-        if st[p1] - st[p0] <= 0.0:
+        at = [*(((vw.xy[v][0] - a_xy[0]) * ux + (vw.xy[v][1] - a_xy[1]) * uy, pins[v])
+                for v in own), *far]
+        (s0, z0), (s1, z1) = min(at, key=itemgetter(0)), max(at, key=itemgetter(0))
+        if s1 - s0 <= 0.0:
             n_without += 1
             continue
-        c = _Chord(a_xy, ux, uy, st[p0], st[p1], pins[p0], pins[p1], span=(0.0, L))
+        c = _Chord(a_xy, ux, uy, s0, s1, z0, z1, span=(0.0, L))
         if not degraded:
             c = _dc.replace(c, trend=_trend(vw, chains, rw.id, c, pm, window, inside))
             c = trend_gate(c, law, rw.code_number, rw.code_letter, klass,

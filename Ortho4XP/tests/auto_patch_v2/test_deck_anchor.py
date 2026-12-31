@@ -126,6 +126,32 @@ def test_a_threshold_on_the_deck_governs_it(site, law):
     assert a.z_m - 7.0 + top_at == pytest.approx(700.0 + 3.6, abs=1e-6)
 
 
+@pytest.mark.parametrize("witness", ["hard_deck", "author", "generated"])
+def test_a_threshold_a_carved_deck_carries_is_pinned_by_stage_one_alone(site, law, witness):
+    """RJTT 05/23: the map with a carved deck cut out has no vertex at the threshold on
+    it, so none is pinned in its place, the deck's own ends neither; the trend still runs
+    to the threshold's own station.  A pack's hard plate is as it was."""
+    from auto_patch_v2.constraints.runway_profile import carried_ends, ridge_chains
+    ap, pm, _st = site
+    pm = _with(pm, _tunnel(x0=480.0, x1=612.0), airport=ap)
+    pm = _dc.replace(pm, decks=tuple(_dc.replace(d, witness=witness) for d in pm.decks))
+    pm = RC.with_deck_anchors(pm, law, ap)
+    pins = RC.threshold_pins(pm, law, ap)
+    vw = RC.view(pm, law)
+    rw, chains = ap.runways[0], ridge_chains(vw)
+    far = carried_ends(vw, [v for c in chains[rw.id] for v in c], rw)
+    if witness == "hard_deck":
+        assert sorted(pins.values()) == pytest.approx([696.4, 703.6]) and far == []
+        assert any(a.pinned for a in pm.deck_anchors)
+        return
+    assert list(pins.values()) == pytest.approx([696.4])
+    assert far == [(pytest.approx(1200.0), pytest.approx(703.6))]
+    assert pm.deck_anchors and not any(a.pinned for a in pm.deck_anchors)
+    chord = RC._chords(pm, law, ap)[0]
+    chord = next(iter(chord.values())) if isinstance(chord, dict) else chord
+    assert (chord.s0, chord.s1, chord.z0, chord.z1) == pytest.approx((0.0, 1200.0, 696.4, 703.6))
+
+
 def test_a_seam_pin_inside_the_deck_makes_the_anchor_yield(site, law):
     """Q2: the tile seam is senior to everything — an anchor within its
     reach yields; a seam pin ON the anchor vertex takes it (no pin)."""

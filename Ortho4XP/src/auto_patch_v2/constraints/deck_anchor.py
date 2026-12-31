@@ -77,7 +77,7 @@ from ..model.airport import Airport
 from ..model.constraints import Pin, Row, Source
 from ..model.planar import PlanarMap
 from ..model.stage_one import full_map
-from ..model.structures import DeckAnchor
+from ..model.structures import DeckAnchor, is_carved
 from .deck_lines import cut_faces
 from .geometry import project_to_chain
 from .precedence import view
@@ -301,6 +301,7 @@ def derive(pm: PlanarMap, law: Law, airport: Airport, chords: "dict | None" = No
     # #2241: each seat's own depth where a slab falls along its end line
     from .deck_lines import end_lines
     vt = {v: d for es in end_lines(pm, law).values() for e in es for v, d in e.tops}
+    carved = _carved(pm)
     out: list[DeckAnchor] = []
     for oid, plate, ends, tag in _by_plate(pm, law, by_obj):
         cut = {tuple(e[0]): e[3].cut for e in ends}
@@ -333,7 +334,7 @@ def derive(pm: PlanarMap, law: Law, airport: Airport, chords: "dict | None" = No
             # a taxi deck's level is the airside solve's; a GENERATED deck's
             # is stage 1's no-bridge pavement (RULINGS 2026-11-19s (1)): it
             # pins nothing, its record is published at the solved level
-            out.append(_solved_level(a))
+            out.append(_solved_level(a, carved))
     return tuple(_one_per_vertex(out))
 
 
@@ -354,23 +355,30 @@ def _by_plate(pm: PlanarMap, law: Law, by_obj: dict) -> list[tuple[str, int, lis
     return out
 
 
-def _solved(a: DeckAnchor) -> bool:
-    """Whether ``a``'s level is the solve's (module doc): every deck but a
-    runway's."""
-    return a.family != "runway" and not a.absolute
+def _carved(pm: PlanarMap) -> frozenset[str]:
+    """The decks stage 1 solves as pavement (``model/structures.is_carved``)."""
+    return frozenset(d.object_id for d in getattr(pm, "decks", ()) or () if is_carved(d))
 
 
-def _solved_level(a: DeckAnchor) -> DeckAnchor:
-    """A held TAXI (or road) anchor is no pin (module doc, §5 (b)): its level
-    is the airside solve's, published by :func:`settle`."""
-    if not _solved(a) or not a.pinned:
+def _solved(a: DeckAnchor, carved: _t.Container[str] = ()) -> bool:
+    """Whether ``a``'s level is the solve's (module doc): every deck's but a
+    runway's, and that one's too where it is ``carved``: stage 1 runs the
+    runway over it (MEASURED RJTT: pinned to the chord besides, its end stood
+    apart from the runway it leads to)."""
+    return not a.absolute and (a.family != "runway" or a.object_id in carved)
+
+
+def _solved_level(a: DeckAnchor, carved: _t.Container[str] = ()) -> DeckAnchor:
+    """A held anchor whose level is the solve's (:func:`_solved`) is no pin (module
+    doc, §5 (b)): its level is published by :func:`settle`."""
+    if not _solved(a, carved) or not a.pinned:
         return a
     return _dc.replace(a, pinned=False,
                        note=SOLVED_NOTE + (f"; {a.note}" if a.note else ""))
 
 
 def settle(pm: PlanarMap, z) -> PlanarMap:
-    """``pm`` with every taxi or road deck's anchors at the level the solve
+    """``pm`` with the anchors of every deck the solve levels (:func:`_solved`) as it
     built (module doc): the object's one zero -- one per PLATE (#2112),
     one per END LINE of a graded span (RULINGS 2026-11-18i (b)) -- is the
     mean over its stations of ``z − top``, each end at
@@ -378,18 +386,18 @@ def settle(pm: PlanarMap, z) -> PlanarMap:
     it publishes a level, it never held one (the census reads its stations
     off the one zero, ``verify/deck_flush``).  A map with no such deck, or
     no solved surface, is returned as is."""
-    anchors = tuple(getattr(pm, "deck_anchors", ()) or ())
-    if z is None or len(z) == 0 or not any(_solved(a) for a in anchors):
+    anchors, carved = tuple(getattr(pm, "deck_anchors", ()) or ()), _carved(pm)
+    if z is None or len(z) == 0 or not any(_solved(a, carved) for a in anchors):
         return pm
     def key(a: DeckAnchor) -> tuple[str, int, str]:
         return (a.object_id, a.plate, a.end if a.graded else "")
     acc: dict[tuple[str, int, str], dict[int, float]] = {}
     for a in anchors:
-        if _solved(a):
+        if _solved(a, carved):
             for s in a.stations:
                 acc.setdefault(key(a), {}).setdefault(s, float(z[s]) - _station_top(a, s))
     zero = {k: sum(d.values()) / len(d) for k, d in acc.items() if d}
-    out = [a if not _solved(a) or key(a) not in zero else _dc.replace(
+    out = [a if not _solved(a, carved) or key(a) not in zero else _dc.replace(
         a, z_m=round(zero[key(a)] + float(a.top_y), 6)) for a in anchors]
     return _dc.replace(pm, deck_anchors=tuple(out))
 

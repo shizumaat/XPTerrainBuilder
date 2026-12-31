@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import typing as _t
 
+import numpy as np
+import shapely
 from shapely.geometry import Polygon
 
-__all__ = ["ring_is_simple", "collapsed", "folded", "refuse_moves_that_fold",
+__all__ = ["ring_is_simple", "crossed_at", "collapsed", "folded", "refuse_moves_that_fold",
            "ring_folds", "written_at", "FAMILY_RING_FOLD"]
 
 #: the DEFECT family a non-simple emitted ring is reported under
@@ -60,6 +62,23 @@ def _stays_simple(pts: _t.Sequence[XY], surface) -> bool:
     return ring_is_simple(pts) and (surface is None or ring_is_simple(written_at(pts, surface)))
 
 
+def crossed_at(pts: _t.Sequence[XY], surface) -> list[set[int]]:
+    """Per place where the ring ``pts``, which is not :func:`_stays_simple`, meets
+    itself, the edges that meet there (``k``: from point ``k`` to the next).  A
+    change that leaves all of a place's edges as they are leaves the ring folded:
+    what may mend it is found here, not by trying every change of the ring on the
+    whole of it (a ring of 9,600 points with 684 merges: 19 s).  Empty where the
+    fold is no such meeting (an edge back along the one before it)."""
+    xy = np.asarray(pts if surface is None or not ring_is_simple(pts)
+                    else written_at(pts, surface), float)
+    ab = np.stack([xy, np.roll(xy, -1, axis=0)], axis=1)
+    k = np.flatnonzero((ab[:, 0] != ab[:, 1]).any(axis=1))
+    lines = shapely.linestrings(ab[k])
+    i, j = shapely.STRtree(lines).query(lines, predicate="intersects")
+    far = (j - i > 1) & (j - i < len(k) - 1)
+    return [{int(a), int(b)} for a, b in zip(k[i[far]], k[j[far]], strict=True)]
+
+
 def collapsed(ids: _t.Sequence[int], remap: _t.Mapping[int, int]) -> list[int]:
     """``ids`` (a closed sequence) under ``remap``, consecutive repeats
     folded into one vertex."""
@@ -90,6 +109,22 @@ def folded(seqs: _t.Sequence[_t.Sequence[int]], remap: _t.Mapping[int, int],
         if (not _stays_simple([pxy[i] for i in col], surface)
                 and _stays_simple([pxy[i] for i in ids], surface)):
             out.append(k)
+    return out
+
+
+def _changes_at(places: _t.Iterable[set[int]], ids: _t.Sequence[int],
+                gone: _t.Container[int]) -> list[set[tuple[str, int]]]:
+    """Per place (:func:`crossed_at`) of the ring ``ids`` less ``gone``, the weld's
+    changes that reach it: a move of an end of its edges, a drop between two."""
+    kept = [n for n, i in enumerate(ids) if i not in gone]
+    out = []
+    for place in places:
+        near = set()
+        for k in place:
+            a, b = kept[k], kept[(k + 1) % len(kept)]
+            near |= {("move", ids[a]), ("move", ids[b])}
+            near |= {("drop", i) for i in (ids[a + 1:b] if a < b else (*ids[a + 1:], *ids[:b]))}
+        out.append(near)
     return out
 
 
@@ -142,7 +177,8 @@ def refuse_moves_that_fold(rings: _t.Mapping[_t.Hashable, _t.Sequence[int]],
                           | {("drop", i) for i in drops.get(k, ())},
                           key=lambda c: (key(c[1]), c[0]))
             pick = cand
-            for c in cand:
+            reach = _changes_at(crossed_at(after(k), surface), rings[k], drops.get(k, ()))
+            for c in (c for c in cand if all(c in near for near in reach)):
                 mv = {i: q for i, q in moved.items()
                       if not (c[0] == "move" and i == c[1])}
                 dr = drops.get(k, set()) - ({c[1]} if c[0] == "drop" else set())

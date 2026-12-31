@@ -44,7 +44,7 @@ from ..geom.fixed_overlay import (
     fixed_intersection,
     is_hairline,
 )
-from ..geom.parts import parts_met
+from ..geom.parts import GrowingArea, parts_met
 from ..law.tables import storey_m
 from ..model.end_area import end_area_lengths
 from ..model.floor_ground import banked_floors, crest_band_m
@@ -164,13 +164,13 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
     out: list[tuple[str, _t.Any]] = []
     banks: list[tuple[str, float, _t.Any]] = []
     high: list[bool] = []
-    claimed, claims_by, knife_by = own, his, parts_met(knife)
+    claimed, knife_by = GrowingArea(own), parts_met(knife)
     for base, axis, w, rise, least in sorted(plan, key=lambda p: p[4] > 0.0):
         # round at the run's ends: the bank wraps a convex corner (a gore's
         # nose) and meets the rim just past the run, which eases to the DEM
         bank = axis.buffer(w, cap_style="round", join_style="mitre",
                            mitre_limit=2.0)
-        bank = bank.difference(claims_by(bank))
+        bank = bank.difference(claimed.met(bank))
         if least:
             # (against what is near it: an offset of the whole airport's knife
             # per run took 250 s for KPHX's 299 pieces)
@@ -198,8 +198,7 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
             banks.append((base, 0.5 * w, bank))
             high.append(rise >= storey_m(law))
             continue
-        claimed = claimed.union(bank)
-        claims_by = parts_met(claimed)
+        claimed.add(bank)
         out.extend((f"{base}#{j}", q) for j, q in enumerate(pieces(bank, knife, hairline_m,
                                                                     vertex_m)))
     # his banks that meet are one slope, under the name of the first of them: a

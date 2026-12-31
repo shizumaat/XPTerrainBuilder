@@ -47,6 +47,7 @@ from .chords import abeam_stations, densify, densify_within, ring_lines, station
 from .lidar_road import survey_road_trenches
 from .mouth_strip import mouth_strips
 from .end_barriers import end_barriers
+from .road_wall_witness import road_witness
 from .road_yield import road_carriageways, rsa_carriageways
 from .seam_carry import carries, centre_lines, graticule_xy, held_ways, joined_ways
 from .terrain_edge import EdgeReport, road_edges
@@ -439,7 +440,7 @@ def build_arrangement(airport: Airport, classification: Classification,
                               airport, law, carriageways, region),
                           band_setbacks(tuple(getattr(airport, "retaining_walls", ())
                                               or ())),
-                          _end_barriers(airport)):
+                          _end_barriers(airport), lambda: road_witness(airport, law)):
         regions.append(Region("graded_strip", z.ref, z.polygon, z.code_number,
                               z.code_letter, role_side(law, "graded_strip"),
                               "zone", z.zone, z.edge_kind, z.quay,
@@ -611,6 +612,10 @@ def build_arrangement(airport: Airport, classification: Classification,
                                                       cells=cells,
                                                       unborne=classification.unborne_pads)
         _pad_clip.update(_reach)
+        # RULINGS 2026-12-29a/30a (9): a building known from the map's outline
+        # alone, over a step of the ground, gets no flat pad
+        from .platform import platform_split, without_stepped_outlines
+        pad_regions = without_stepped_outlines(pad_regions, airport, law, _pad_clip)
         # RULINGS 2026-09-28a (6) / 28b (#11): a pad welds to the apron it
         # FRONTS; a touching apron at another level is split off as a
         # declared terrace — at the one site the weld is made
@@ -623,7 +628,6 @@ def build_arrangement(airport: Airport, classification: Classification,
         # terrace), so no airside vertex is created or moved
         from .group_up import upper_pad_reads
         from ..classify.outline_cells import addition_refs
-        from .platform import platform_split
         pad_regions, _plat = platform_split(base_regions, pad_regions, law,
                                             float(grid),
                                             getattr(airport, "dem", None),

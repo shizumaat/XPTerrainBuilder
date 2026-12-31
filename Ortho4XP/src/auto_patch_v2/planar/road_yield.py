@@ -27,7 +27,9 @@ centreline outside the envelope is grown by the road's MAPPED half-width
 off every groundside cell gets, and that is subtracted from the band at the
 single zone derivation site (``planar/zones.zone_regions``,
 :func:`road_cut_pieces`). The gap between the band's new edge and the road
-terraces, exactly as against a groundside cell (groundside terrace law).
+terraces, exactly as against a groundside cell (groundside terrace law); a
+taxiway's strip a drop off the road ends short of it where a bank fits
+(``planar/terrain_edge.road_banks``).
 
 A ROAD THROUGH ZONE 2 IS CUT OUT OF IT TOO (owner RULINGS 2026-10-20c, 39:
 "Roads through outer band follow their own ground ... Band stops at road

@@ -2233,6 +2233,9 @@ def test_our_ground_under_a_drawn_road_stands_clear_of_an_apron(monkeypatch):
     assert len(floors) == 1 and floors[0].footprint.area > 50.0
     assert floors[0].footprint.distance(apron) >= (
         ids.weld_spacing_m + 0.9 * ids.min_distinct_spacing_m)
+    # (one drawn farther down than any ground is a stray part: RJTT 35.61762,139.83407)
+    road = _drawn(1, -8.0, 30.0, 4.0, 12.0, 26.0, lambda x, y: (x, y))
+    assert not under()
 
 
 @pytest.mark.parametrize("low, wide", [(-1.0, 0.0), (0.65, 1.0)])

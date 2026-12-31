@@ -1072,6 +1072,7 @@ CODE_MODULES: dict[str, tuple[str, ...]] = {
         "auto_patch_v2.model",
         "auto_patch_v2.model.airport",
         "auto_patch_v2.model.frame",
+        "auto_patch_v2.model.pulse",
     ),
     "road_profile": (
         "auto_patch_v2",

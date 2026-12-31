@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses as _dc
+import functools
 import hashlib
 import itertools
 import json
@@ -1366,10 +1367,10 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
         def survey(xy, up=fit[p.group]):
             return dem.z_many(*xy.T) - up
         t, up = _drawn(models, p)
+        faces = _Faces(t[abs(up) > SQUARE], up[abs(up) > SQUARE])
         for q in _joined(t[(up > SQUARE) & (up < _EVEN)]):
             if np.ptp(q[..., 0]) * np.ptp(q[..., 1]) < _RAMP_M2 or not _is_bank(
-                    q, plan := _plan_of(q), t[abs(up) > SQUARE], up[abs(up) > SQUARE],
-                    survey, level) or 2.0 * _plan_of(
+                    q, plan := _plan_of(q), faces, survey, level) or 2.0 * _plan_of(
                         q[abs(_normals(q)[:, 2]) >= gentle]).intersection(roads).area > plan.area:
                 continue
             # (his ground no farther in than a wall is wide runs on under its foot alone)
@@ -1433,10 +1434,20 @@ def _foot_walls(bank: Shape, q: np.ndarray, walls: np.ndarray, own, survey: _t.C
     return new
 
 
-def _is_bank(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray, survey: _t.Callable,
-             level: float) -> bool:
+class _Faces:
+    """Faces ``t`` of one model, how far each looks ``up``, and the tree of their plans."""
+
+    def __init__(self, t: np.ndarray, up: np.ndarray) -> None:
+        self.t, self.up = t, up
+
+    @functools.cached_property
+    def tree(self) -> shapely.STRtree:
+        return shapely.STRtree(shapely.polygons(self.t[:, :, :2]))
+
+
+def _is_bank(q: np.ndarray, plan, faces: _Faces, survey: _t.Callable, level: float) -> bool:
     """Whether the joined faces ``q`` (their ``plan``) are a bank of :func:`on_banks`: of
-    the ``faces`` of their model (how far each looks ``up``) none over the most of them and
+    the ``faces`` of their model none over the most of them and
     none seen from below under it (MEASURED KPHX 33.436179,-111.991890: the end of the east
     bridge covers 12 % of the bank beside it), an upper edge along the most of their length
     within ``level`` of the ``survey``, and a foot that is not: of our ground there, which
@@ -1444,20 +1455,21 @@ def _is_bank(q: np.ndarray, plan, faces: np.ndarray, up: np.ndarray, survey: _t.
     49.7 % with its complex 1 cm lower, no bank)."""
     if plan.area < _RAMP_M2:
         return False
-    near = shapely.intersects(plan, shapely.polygons(faces[:, :, :2]))
-    faces, up = faces[near], up[near]
-    over = faces[:, :, 2].mean(1) - on_triangles(q, faces[:, :, :2].mean(1))
-    hides = faces[(over > _EDGE_M) | (up < 0.0) & (over <= STEP_M)]
-    if 2.0 * _plan_of(hides).intersection(plan).area > plan.area:
-        return False
     a, b, out = _rim(plan)
     mid, long = 0.5 * (a + b), np.hypot(*(b - a).T)
     rises = _climbs(q, mid, out)
     on = abs(survey(mid) - on_triangles(q, mid)) <= level + STEP_M
     top, foot = rises > SQUARE, rises < -SQUARE
-    return bool(2.0 * long[top].sum() > rectangle_axes(plan)[1]
-                and 2.0 * long[top & on].sum() > long[top].sum()
-                and 2.0 * long[foot & on].sum() < long[foot].sum())
+    if not (2.0 * long[top].sum() > rectangle_axes(plan)[1]
+            and 2.0 * long[top & on].sum() > long[top].sum()
+            and 2.0 * long[foot & on].sum() < long[foot].sum()):
+        return False
+    # (last, of the few that are left: the faces over it take the longest to join)
+    near = np.sort(faces.tree.query(plan, "intersects"))
+    faces, up = faces.t[near], faces.up[near]
+    over = faces[:, :, 2].mean(1) - on_triangles(q, faces[:, :, :2].mean(1))
+    hides = faces[(over > _EDGE_M) | (up < 0.0) & (over <= STEP_M)]
+    return bool(2.0 * _plan_of(hides).intersection(plan).area <= plan.area)
 
 
 def _climbs(q: np.ndarray, xy: np.ndarray, way: np.ndarray) -> np.ndarray:

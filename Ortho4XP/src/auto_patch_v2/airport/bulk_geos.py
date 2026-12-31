@@ -39,6 +39,8 @@ import typing as _t
 import numpy as np
 import shapely
 
+from ..geom.parts import parts_met
+
 __all__ = ["within_distance", "intersecting_pairs", "any_within_distance",
            "intersection_lengths"]
 
@@ -116,14 +118,5 @@ def any_within_distance(sources: _t.Sequence, others: _t.Sequence, d: float) -> 
 def intersection_lengths(lines: _t.Sequence, poly) -> list[float]:
     """``[l.intersection(poly).length for l in lines]``, each against only
     the parts of ``poly`` its envelope meets (module doc)."""
-    parts = shapely.get_parts(poly)
-    tree = shapely.STRtree(parts)
-    out: list[float] = []
-    for line in lines:
-        cand = np.sort(tree.query(line))
-        if cand.size == 0:
-            out.append(0.0)
-            continue
-        sub = parts[cand[0]] if cand.size == 1 else shapely.MultiPolygon(list(parts[cand]))
-        out.append(line.intersection(sub).length)
-    return out
+    met = parts_met(poly)
+    return [line.intersection(met(line)).length for line in lines]

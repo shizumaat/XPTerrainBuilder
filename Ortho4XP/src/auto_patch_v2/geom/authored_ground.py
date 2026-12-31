@@ -26,7 +26,7 @@ from shapely.geometry import LineString, Polygon
 
 from .fixed_overlay import canonical_union
 from .exact import hypot_array
-from .parts import polygon_parts_with_area
+from .parts import parts_met, polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 
 __all__ = ["Shape", "Deck", "DsfRows", "Ground", "Bend", "NEAR_M", "STEP_M", "SLOPE",
@@ -827,10 +827,11 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
         rim = shapely.MultiPolygon(polygon_parts_with_area(shapely.union_all(
             [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")]))
             ).boundary.buffer(0.1)
-        walls = shapely.union_all([s.line for s in shapes if s.kind == "wall"]).buffer(NEAR_M)
-        lines = [(s, ln.difference(walls), ln) for s in shapes if (
+        rim, walls = (parts_met(q) for q in (rim, shapely.union_all([
+            s.line for s in shapes if s.kind == "wall"]).buffer(NEAR_M)))
+        lines = [(s, ln.difference(walls(ln)), ln) for s in shapes if (
             s.kind == "pad" or s.cls and s.kind == "floor") and s.cls != "cut"
-            for ln in [s.polygon.boundary.intersection(rim)]]
+            for ln in [s.polygon.boundary.intersection(rim(s.polygon))]]
         # (behind walls most of the way, and most of its ground: what lies above it
         # beside says nothing of it.  MEASURED KPHX 33.430726,-112.036644: a building's
         # yard 2.4 m under four strips of the plain round it, 2.5 m into the ground)

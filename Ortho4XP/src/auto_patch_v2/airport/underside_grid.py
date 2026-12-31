@@ -13,6 +13,7 @@ Nothing here names an airport, a pack or a resource.
 from __future__ import annotations
 
 import dataclasses as _dc
+import functools
 import math
 import os
 import typing as _t
@@ -28,7 +29,7 @@ from shapely import ops
 
 from ..geom.authored_ground import Ground, Shape, ground_fit, on_triangles
 from ..geom.fixed_overlay import canonical_union, fixed_difference
-from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
+from ..geom.parts import areal_part, hole_free_parts, parts_met, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..law.tables import ground_fit_figures, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
@@ -160,10 +161,10 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
         return z
     floor, foot = lowest(p), lowest(w)
     if (deep := floor < -storey).any():
-        lab, k = ndimage.label(deep)
+        lab, _k = ndimage.label(deep)
         higher = lowest(p[p[:, 1] >= -storey])
-        for m in range(1, k + 1):
-            i, j = np.nonzero(lab == m)
+        for m, at_ in enumerate(ndimage.find_objects(lab), 1):
+            i, j = (q + s.start for q, s in zip(np.nonzero(lab[at_] == m), at_, strict=True))
             at_ = np.nanmedian(survey(corner + CELL_M * (np.c_[i, j] + 0.5)))
             if not at_ < 0.5 * np.median(floor[i, j]):
                 floor[i, j] = higher[i, j]
@@ -195,10 +196,11 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
     if not len(big):
         return [], np.zeros((0, 3))
     level = np.full(_n, np.nan)
-    order = np.argsort(lab[known], kind="stable")
-    for q in np.split(order, np.flatnonzero(np.diff(lab[known][order])) + 1):
-        if count[lab[known][q[0]]] * CELL_M ** 2 >= _FLOOR_M2:
-            level[lab[known][q[0]]] = np.median(z[known][q])
+    named, high = lab[known], z[known]    # (once: per floor it took MMUN over ten minutes)
+    order = np.argsort(named, kind="stable")
+    for q in np.split(order, np.flatnonzero(np.diff(named[order])) + 1):
+        if count[named[q[0]]] * CELL_M ** 2 >= _FLOOR_M2:
+            level[named[q[0]]] = np.median(high[q])
     lab = np.where(known & np.isin(lab, big), lab, -1)
     pairs = np.concatenate([np.c_[q[d:].ravel(), q[:-d].ravel()]
                             for q in (lab, lab.T) for d in (1, 2, 3)])
@@ -208,7 +210,10 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
     while more := {int(q) for a_, b_ in pairs for q, r in ((a_, b_), (b_, a_))
                    if int(r) in on and int(q) not in on}:
         on |= more
-    ramp = {k: ramps[lab == k][0] for k in on if ramps[lab == k][0]}
+    # (each scan of the grid is made once for all floors: LOWS has thousands on 4 km2)
+    first = np.zeros(_n + 1, int)       # (the last: no floor)
+    first[lab.ravel()[::-1]] = np.arange(lab.size)[::-1]
+    ramp = {k: ramps.flat[first[k]] for k in on if ramps.flat[first[k]]}
     mine = np.isin(lab, list(on))
     whole = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(mine, 2), iterations=2)
                                       )[2:-2, 2:-2]
@@ -218,12 +223,14 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
     feet = rim & np.isfinite(foot)
     # (the ground is at the foot of the wall outside, not at the floor in it: MEASURED
     # KBIL 45.8039,-108.5427, a loading dock's floor 1 m up)
-    for k in on - ramp.keys():
-        if len(out := foot[feet & (of_ == k)]):
-            level[k] = min(level[k], np.median(out))
+    order = np.argsort(of_[feet], kind="stable")
+    beside, down = of_[feet][order], foot[feet][order]
+    for q in np.split(np.arange(len(order)), np.flatnonzero(np.diff(beside)) + 1):
+        if len(q) and (k := int(beside[q[0]])) not in ramp:
+            level[k] = min(level[k], np.median(down[q]))
     # (one floor however many rooms it is drawn as: the largest first)
     levels: list[float] = []
-    size_of = {k: int(np.count_nonzero(of_ == k)) for k in on}
+    size_of = np.bincount(of_[whole], minlength=_n)
     for k in sorted(on - ramp.keys(), key=lambda k: -size_of[k]):
         same = [q for q in levels if abs(q - level[k]) <= ON_LEVEL_M]
         if not same:
@@ -237,12 +244,18 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
     kept = whole & np.isin(level[of_], levels)
     near = ndimage.distance_transform_edt(~kept, return_distances=False, return_indices=True)
     own = np.where(whole, level[of_[tuple(near)]], np.nan)
-    plans = shapely.coverage_simplify([_cells(own == q, corner) for q in levels], 0.75 * CELL_M)
+    named = np.zeros(size, int)
+    named[whole] = 1 + np.searchsorted(ranked := np.unique(levels), own[whole])
+    of_level = {q: w or np.s_[:0, :0] for q, w in zip(
+        ranked.tolist(), ndimage.find_objects(named, len(ranked)), strict=True)}
+    plans = shapely.coverage_simplify([_cells(own[of_level[q]] == q, corner, of_level[q])
+                                       for q in levels], 0.75 * CELL_M)
     i, j = np.nonzero(feet & (foot <= own + _TERRACE_M) & (own < _RAMP))
     lean = t[(up >= _FLAT) & (up < math.cos(math.atan(lot)))][:, :, [0, 2, 1]]
     lean = lean[shapely.area(shapely.polygons(lean[:, :, :2])) > _GRAIN_M2]
-    return [(shapely.make_valid(q), round(v, 3) if v < _RAMP else lean[shapely.intersects(
-        shapely.polygons(lean[:, :, :2]), q)]) for q, v in zip(plans, levels, strict=True)
+    leans = shapely.STRtree(shapely.polygons(lean[:, :, :2]))
+    return [(shapely.make_valid(q), round(v, 3) if v < _RAMP else lean[np.sort(leans.query(
+        q, predicate="intersects"))]) for q, v in zip(plans, levels, strict=True)
             ], np.c_[corner + CELL_M * (np.c_[i, j] + 0.5), foot[i, j]]
 
 
@@ -293,7 +306,7 @@ def floor_pads(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], feet: n
     (owner 2026-12-29, MEASURED KMSO 46.919846,-114.084908: slab and ground at one height,
     each through the other); at a ramp's head it is at the zero, and goes down beneath the
     slab's first metres."""
-    out = []
+    out, beside = [], cKDTree(feet[:, :2]) if len(feet) else None
     for (plan, h), deep in zip(floors, low, strict=True):
         if np.ndim(h):
             for p in (p for q in (_at_head(plan, h) if deep else [plan])
@@ -310,7 +323,7 @@ def floor_pads(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], feet: n
             xy = shapely.get_coordinates(p.exterior)[:-1]
             z = (h,) * len(xy)
             out.append(Shape("pad", _NONE, 0, tuple(map(tuple, xy.tolist())), z,
-                             _to_feet(down, xy, z)))
+                             _to_feet(down, xy, z, beside)))
     return out
 
 
@@ -574,21 +587,30 @@ def _seam(ground: Ground, pts: np.ndarray, reach: float) -> tuple:
     his = ground.ground()
     edge = shapely.STRtree([s.polygon for s in his])
     up = np.flatnonzero((pts[:, 3] != _DOWN) & (np.abs(pts[:, 2]) <= ON_LEVEL_M))
+    # (the plan asks for its points, prepared once, not each point for its plans along all
+    # their corners: a quarter of an hour at LOWS)
     if ground.outlines is not None:
-        up = up[np.unique(shapely.STRtree(ground.outlines).query(shapely.points(
-            pts[up, :2]), predicate="dwithin", distance=2.0 * reach)[0])]
-    q, on = edge.query(shapely.points(pts[up, :2]), predicate="dwithin", distance=reach)
-    q, first = np.unique(q, return_index=True)
+        up = up[np.unique(shapely.STRtree(shapely.points(pts[up, :2])).query(
+            np.asarray(ground.outlines, object), predicate="dwithin", distance=2.0 * reach)[1])]
+    at = shapely.points(pts[up, :2])
+    on, q = shapely.STRtree(at).query(edge.geometries, predicate="dwithin", distance=reach)
+    q, first, times = np.unique(q, return_index=True, return_counts=True)
     on = on[first]
+    if len(more := np.flatnonzero(times > 1)):      # (the first the tree meets)
+        k, near = edge.query(at[q[more]], predicate="dwithin", distance=reach)
+        on[more] = near[np.unique(k, return_index=True)[1]]
     z = np.empty(len(q))
-    for k in np.unique(on):
-        m = on == k
-        near = shapely.shortest_line(shapely.points(pts[up[q[m]], :2]), his[int(k)].polygon)
-        z[m] = his[int(k)].at(shapely.get_coordinates(near)[1::2])
+    order = np.argsort(on, kind="stable")
+    for m in np.split(order, np.flatnonzero(np.diff(on[order])) + 1) if len(on) else ():
+        s, xy = his[int(on[m[0]])], pts[up[q[m]], :2]
+        if max(s.z) > min(s.z):         # (a level one is at its height wherever it is met)
+            xy = shapely.get_coordinates(shapely.shortest_line(
+                shapely.points(xy), s.polygon))[1::2]
+        z[m] = s.at(xy)
     at = np.full(len(pts), np.nan)
     at[up[q]] = z
     whose = np.zeros(len(pts), int)
-    whose[up[q]] = [his[int(k)].structure for k in on]
+    whose[up[q]] = np.array([s.structure for s in his], int)[on]
     return at, whose
 
 
@@ -842,12 +864,13 @@ def _held(ground: Ground, a: Area) -> int:
     return a.structure
 
 
-def _to_feet(feet, xy: np.ndarray, z: tuple[float, ...]) -> tuple[float, ...]:
+def _to_feet(feet, xy: np.ndarray, z: tuple[float, ...], beside=None) -> tuple[float, ...]:
     """The least height of a pad at its corners ``xy``, ``z`` its own: the foot of the
-    wall beside each (:attr:`Area.feet`), its own where none is; ``()``: no ``feet``."""
+    wall beside each (:attr:`Area.feet`), its own where none is; ``()``: no ``feet``.
+    ``beside``: the tree of the ``feet``, for more pads than one."""
     if not len(feet) or not z:
         return ()
-    far, k = cKDTree(feet[:, :2]).query(xy)
+    far, k = (beside or cKDTree(feet[:, :2])).query(xy)
     down = np.where(far <= 2.0 * CELL_M, feet[k, 2], 0.0)
     return tuple((np.asarray(z) + down).round(3).tolist())
 
@@ -1097,12 +1120,13 @@ def _plan(mask: np.ndarray, corner):
     return shapely.make_valid(shapely.simplify(_cells(mask, corner), 0.75 * CELL_M))
 
 
-def _cells(mask: np.ndarray, corner):
-    """The cells of ``mask`` as one plan."""
+def _cells(mask: np.ndarray, corner, window: tuple = np.s_[0:, 0:]):
+    """The cells of ``mask``, the ``window`` of a grid begun at ``corner``, as one plan."""
     m = np.pad(mask, ((0, 0), (1, 1))).astype(np.int8)
     d = np.diff(m, axis=1)
     i, a = np.nonzero(d == 1)
     _i, b = np.nonzero(d == -1)
+    i, a, b = i + (window[0].start or 0), a + (window[1].start or 0), b + (window[1].start or 0)
     x, y = corner[0] + CELL_M * i, corner[1]
     return shapely.union_all(shapely.box(x, y + CELL_M * a, x + CELL_M, y + CELL_M * b))
 
@@ -1357,6 +1381,7 @@ def _floors(ground: Ground, dem, law) -> list[tuple[float, dict[int, Shape]]]:
         x0, y0, x1, y1 = plan.buffer(far).bounds
         near = np.stack([q.ravel() for q in np.meshgrid(
             np.arange(x0, x1, wide), np.arange(y0, y1, wide))])
+        shapely.prepare(plan)
         near = near[:, shapely.dwithin(plan, shapely.points(*near), far)]
         if not plan.buffer(-0.5 * wide).is_empty and np.nanmax(
                 dem.z_many(*near)) - level >= storey_m(law):
@@ -1449,11 +1474,13 @@ def _behind(ground: Ground, of: int, z: float, trench, floor, barred, law) -> se
     apron and a street down 3.6 m to it; the deck's own ramps, 33.434874,-112.006283, go
     on up from the trench to it)."""
     top, limits = z + storey_m(law), [s for s in ground.limits() if s.structure == of]
+    trench = parts_met(trench)
     out = {s.n for s in limits if min(s.z2) > z - ON_LEVEL_M and max(s.z2) < top
-           and shapely.difference(s.polygon, trench).area <= _SPECK_M2}
+           and s.polygon.difference(trench(s.polygon)).area <= _SPECK_M2}
     stay: set[int] = set()
+    meets = parts_met(floor)
     drawn = [(s, q) for s in limits
-             for q in polygon_parts_with_area(shapely.difference(s.polygon, floor))
+             for q in polygon_parts_with_area(s.polygon.difference(meets(s.polygon)))
              if q.area > _SPECK_M2]
     if not drawn:
         return out
@@ -1463,13 +1490,19 @@ def _behind(ground: Ground, of: int, z: float, trench, floor, barred, law) -> se
     on = np.maximum(low[i], low[j]) - np.minimum(high[i], high[j]) <= 2.0 * ON_LEVEL_M
     lab = connected_components(sparse.coo_matrix(
         (np.ones(on.sum()), (i[on], j[on])), (len(drawn),) * 2), directed=False)[1]
-    # (not the last of the floor, along the wall's own far face)
-    open_ = shapely.difference(floor, barred).buffer(-CELL_M).buffer(CELL_M)
-    for run in (np.flatnonzero(lab == k) for k in np.unique(lab)):
-        past = canonical_union([plans[n] for n in run])
-        behind = high[run].max() < top and past.dwithin(
-            barred, 0.5 * CELL_M) and not shapely.difference(past, barred).dwithin(
-            open_, 0.5 * CELL_M)
+    # (not the last of the floor, along the wall's own far face; a part of it is opened
+    # where a run comes to it, not all of the floor for every level)
+    parts = shapely.get_parts(shapely.difference(floor, barred))
+    tree, near = shapely.STRtree(parts), 0.5 * CELL_M
+    opened = functools.cache(lambda k: parts[k].buffer(-CELL_M).buffer(CELL_M))
+    order = np.argsort(lab, kind="stable")
+    for run in np.split(order, np.flatnonzero(np.diff(lab[order])) + 1):
+        behind = high[run].max() < top and (
+            past := canonical_union([plans[n] for n in run])).dwithin(barred, near)
+        if behind:
+            past = shapely.difference(past, barred)
+            behind = not any(past.dwithin(opened(k), near) for k in tree.query(
+                past, predicate="dwithin", distance=2.0 * near).tolist())
         (out if behind else stay).update(drawn[n][0].n for n in run)
     return out - stay
 
@@ -1492,8 +1525,10 @@ def _in_sight(ground: Ground, level: _t.Mapping[int, Shape], z: float, walls: np
     size = tuple(np.ceil((np.array(plan.bounds[2:]) + far + 2.0 * CELL_M - lo)
                          / CELL_M).astype(int))
     x, y = (lo[k] + CELL_M * (np.arange(size[k]) + 0.5) for k in (0, 1))
+    others = np.array([s.polygon for s in ground.ground() if s.n not in level], object)
+    here = shapely.intersects(others, shapely.box(*lo, *(lo + CELL_M * np.array(size))))
     floor, shut = (shapely.contains_xy(q, *np.meshgrid(x, y, indexing="ij")) for q in (
-        plan, canonical_union([s.polygon for s in ground.ground() if s.n not in level])))
+        plan, canonical_union(others[here])))
     q = np.concatenate([walls, *(np.c_[p[:-1], p[1:], np.minimum(lo_[:-1], lo_[1:]),
                                        np.maximum(hi[:-1], hi[1:])] for p, lo_, hi in (
         (np.array(s.pts, float), np.array(s.z2, float), np.array(s.z, float))

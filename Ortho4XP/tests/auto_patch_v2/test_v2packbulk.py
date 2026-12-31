@@ -26,6 +26,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon, box
 
 from auto_patch_v2.airport import bulk_geos, object_cut, skirt, wall_geometry
+from auto_patch_v2.geom.parts import parts_met
 from auto_patch_v2.geom.vector import chord_bearing_mod180
 
 
@@ -180,6 +181,22 @@ def test_intersection_lengths_equal_per_part():
     assert bulk_geos.intersection_lengths(lines, band) == want
     assert bulk_geos.intersection_lengths(lines[:1], box(0, 0, 3, 3)) == \
         [lines[0].intersection(box(0, 0, 3, 3)).length]
+
+
+def test_an_overlay_with_the_parts_met_is_the_overlay_with_all():
+    """LOWS 1.0.651: 11,728 outlines each in a rim of 11,186 parts: hours.  Covered, clear
+    of it, across an edge, in a hole, over two parts, touching from both sides."""
+    area = shapely.MultiPolygon([box(0, 0, 30, 30).difference(box(10, 10, 20, 20)),
+                                 box(40, 0, 60, 30), box(200, 0, 210, 30)])
+    met = parts_met(area)
+    for g in (box(1, 1, 5, 5), box(100, 100, 105, 105), box(-3, 3, 4, 6), box(12, 12, 14, 14),
+              box(25, 5, 45, 8), box(30, 0, 35, 5), box(0, 0, 4, 4), box(8, 8, 22, 22)):
+        for q in (g, g.exterior):
+            assert shapely.to_wkb(q.difference(met(q))) == shapely.to_wkb(q.difference(area))
+            assert shapely.to_wkb(q.intersection(met(q))) == shapely.to_wkb(q.intersection(area))
+    assert [shapely.get_num_geometries(met(g)) for g in (
+        box(1, 1, 2, 2), box(25, 5, 45, 8), box(100, 1, 101, 2))] == [1, 2, 0]
+
 
 # ── the REAL inputs (registered TNCM capture harvest) ────────────────────
 

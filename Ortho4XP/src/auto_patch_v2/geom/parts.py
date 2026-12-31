@@ -9,11 +9,14 @@ of v2.
 """
 from __future__ import annotations
 
+import typing as _t
+
+import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon
 
 __all__ = ["areal_part", "densified_parts", "hole_free_parts", "line_parts",
-           "polygon_parts_with_area", "nonempty_polygon_parts"]
+           "parts_met", "polygon_parts_with_area", "nonempty_polygon_parts"]
 
 
 def line_parts(geom) -> list[LineString]:
@@ -25,6 +28,20 @@ def line_parts(geom) -> list[LineString]:
         return [geom]
     return [g for g in getattr(geom, "geoms", ()) if g.geom_type == "LineString"
             and g.length > 0]
+
+
+def parts_met(area) -> _t.Callable:
+    """``g`` -> the parts of ``area`` whose envelope meets ``g``'s, as one geometry: an
+    overlay of ``g`` with them is the overlay with ``area``, which reads and indexes
+    every part each time (MEASURED LOWS: 11,728 outlines in a rim of 11,186 parts and
+    2.9 M corners, an hour)."""
+    parts = shapely.get_parts(area)
+    tree = shapely.STRtree(parts)
+
+    def met(g):
+        k = np.sort(tree.query(g))
+        return parts[k[0]] if len(k) == 1 else shapely.multipolygons(parts[k])
+    return met
 
 
 def polygon_parts_with_area(geom, min_area_m2: float = 1e-6) -> list[Polygon]:

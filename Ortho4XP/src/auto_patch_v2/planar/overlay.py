@@ -460,7 +460,7 @@ def build_arrangement(airport: Airport, classification: Classification,
                                  and getattr(airport, "authored_ground", None) is None],
                               law.tables.zones.adjacent_ground.groundside_cutback_m
                               + snap_margin_m(law), 2.0 * input_quantum_m(law),
-                              weld=air_cells):
+                              weld=air_cells, step_m=2.0 * snap_margin_m(law)):
         regions.append(Region("graded_strip", ref, g, None, None,
                               role_side(law, "graded_strip"), "zone"))
     # #1915 (RULINGS 2026-11-06a (2)): the old-DEM fill's bank, crest to

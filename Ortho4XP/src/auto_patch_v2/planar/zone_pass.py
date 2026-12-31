@@ -33,6 +33,8 @@ from shapely.geometry import LineString, MultiLineString
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
+from ..law.tables import snap_margin_m
+from ..model.wall_reach import is_wall_slope_ref
 from .pad_cut import _renode_counts
 
 __all__ = ["join_zones"]
@@ -98,11 +100,16 @@ def join_zones(noded_a0, zones: list, air, law, grid: float,
         band = float(law.tables.emit.identity.weld_spacing_m)
         rim_nodes = _rim_nodes(nodes_a0, rim_line, 0.75 * grid)
         if rim_nodes:
-            keep_out = shapely.set_precision(air, 0.0).buffer(band, join_style="mitre")
-            shapely.prepare(keep_out)
             tree = STRtree([shapely.Point(c) for c in rim_nodes])
             hops: list = []
-            runs = [r for ln in ring_lines_of(zones)
+            runs = []
+            # (the ground at a wall lies flush with the rim on its own side of the wall and
+            # two snaps off one across it: only the first is joined)
+            for wall, near in ((False, band), (True, 1.5 * snap_margin_m(law))):
+                keep_out = shapely.set_precision(air, 0.0).buffer(near, join_style="mitre")
+                shapely.prepare(keep_out)
+                runs += [r for ln in ring_lines_of(
+                    [z for z in zones if is_wall_slope_ref(z.ref) == wall])
                     for r in _off_rim_runs(ln, keep_out, tree, rim_nodes, hops)]
             counts["zone_rim_runs"] = len(runs)
             # how far a zone's edge yields along the rim to reach a node

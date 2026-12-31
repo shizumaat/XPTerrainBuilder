@@ -178,7 +178,7 @@ def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float], law: "Law
             z = float(levels[r.v])
             off.setdefault(structure_said(r), []).append(z - min(max(
                 z, -math.inf if r.lo is None else r.lo), math.inf if r.hi is None else r.hi))
-    if stage1 is not None and g.stated and not g.holds_airside:
+    if stage1 is not None and g.all_ride:
         for k, (m, spread) in _to_airside(pm, stage1, law).items():
             off[k] = [m]
             if wide is not None and spread > float(law.tables.emit.terrace.pad_terrace_floor_m):

@@ -61,6 +61,7 @@ from .channel_claims import crossing_claims
 from .cut_feet import footed
 from .water_deck import cut_water_decks
 from .walled_cuts import walled_cuts
+from ..model.structures import AUTHORED
 from .structures import StructureStats, build_structures, ramp_targets
 from .covered_ground import CoveredGround, covered_cuts, covered_ground
 from .bridge_span import edge_bridges
@@ -523,9 +524,14 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
         # the pack bridge bodies over every crossing we generated are hidden,
         # a combined frame a generated deck takes is dropped whole and never
         # refuses our decks (``deck_takeover.decide_crossings``)
+        # (ground of his that binds no aircraft pavement refuses no deck that carries it:
+        # MEASURED NZWN -41.329914,174.810749, the service road under a taxiway lost its
+        # bridge to a pad of ours under the terminal)
+        ride = airport.authored_ground is not None and airport.authored_ground.all_ride
         decks, gen_notes = decide_crossings(
             decks, takes, objects, cache, classification, airport, law,
-            [c.footprint for c in corridors] + [f.footprint for f in floors], deck_notes,
+            [c.footprint for c in corridors] + [
+                f.footprint for f in floors if not (ride and f.kind == AUTHORED)], deck_notes,
             covered=roads_under([b for t in takes for b in t.bridges], airport, law))
         deck_notes = [*deck_notes, *gen_notes]
         # owner 2026-11-21T07:36Z: what the decision hid leaves every pass

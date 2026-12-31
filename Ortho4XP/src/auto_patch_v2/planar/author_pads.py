@@ -509,9 +509,9 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     # (where all his models ride, the runways' strips too: they are the airside's, and he
     # shaped them for his own runway.  MEASURED NZWN -41.319368,174.807050: a sheet of his
     # down both sides of it, 0.9 km of the runway's edge 0.5 to 1.6 m off its strip)
-    strips = runway_knife(cells, law, airport, areal_part) if g.all_ride else shapely.Polygon()
-    g = _dc.replace(g, ours=unary_union([runway, unary_union([paved, strips]).difference(
-        unary_union([near, *through]))]))
+    held = unary_union([paved, runway_knife(cells, law, airport, areal_part)]) if g.all_ride \
+        else paved
+    g = _dc.replace(g, ours=unary_union([runway, held.difference(unary_union([near, *through]))]))
     # (areas only: with none of his ground kept the union has no boundary at all)
     own = shapely.MultiPolygon(polygon_parts_with_area(
         unary_union([g.own(s) for s in g.ground()])))

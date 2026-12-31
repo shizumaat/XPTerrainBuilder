@@ -380,7 +380,8 @@ class Deck(_t.NamedTuple):
 class Bend:
     """A LONG RAIL TRACK THAT TILTS BETWEEN WHAT HOLDS ITS ENDS (owner RULINGS
     2026-12-25b; found in ``airport/authored_links._tracks``): one body on a grid of
-    its plan, all of it that lies at one place moving alike, its piers with its deck."""
+    its plan, all of it that lies at one place moving alike, its piers with its deck.  Or
+    A MODEL OF SEVERAL COMPLEXES (:attr:`parts`), each at the shift of its own."""
 
     #: the complex it is counted with
     structure: int
@@ -401,6 +402,9 @@ class Bend:
     #: where, and by how much, his ground under its station was taken to the foot of the
     #: station's walls: ``(east, north, metres)``
     station: tuple[float, ...] = ()
+    #: per cell the structure of the complex there, of a model that is not one
+    #: (``airport/authored_links._from_models``; it has no :attr:`ends`)
+    parts: "np.ndarray | None" = None
 
     @property
     def at_xy(self) -> np.ndarray:
@@ -415,7 +419,9 @@ class Bend:
     def between(self, of: _t.Mapping[int, float]) -> tuple[np.ndarray, float]:
         """``(moves, grade)`` of its cells, its :attr:`ends` moved by ``of``: from the
         one to the next in proportion to how far along the way each is, past the last
-        with that; and the steepest of it."""
+        with that; and the steepest of it.  Of several complexes each its own."""
+        if self.parts is not None:
+            return np.array([of[k] for k in self.parts.tolist()], float), 0.0
         at = np.array([e[:2] for e in self.ends])
         way = (at[-1] - at[0]) / np.hypot(*(at[-1] - at[0]))
         t, move = (at - at[0]) @ way, np.array([of[k] for *_xy, k in self.ends])
@@ -424,6 +430,11 @@ class Bend:
         step = np.abs(np.diff(move))
         return (np.interp((self.at_xy - at[0]) @ way, t, move),
                 float((step[step > 0] / np.diff(t)[step > 0]).max(initial=0.0)))
+
+    def part_at(self, xy) -> np.ndarray:
+        """Per point the structure of the complex nearest it (:attr:`parts`)."""
+        q = (np.asarray(xy, float).reshape(-1, 2) - self.corner) / self.cell_m - 0.5
+        return self.parts[self._tree.query(q)[1]]
 
     def at(self, xy, moves: np.ndarray) -> np.ndarray:
         """The move at points, linear between the middles of the cells; off
@@ -719,6 +730,20 @@ class Ground:
         return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}
                             | {p.group for p in self.placed}))
 
+    def parts_of(self, k: int, xy) -> np.ndarray:
+        """Per point the structure what a model of the structure ``k`` has there moves
+        with: another only where the model is several complexes (:attr:`Bend.parts`)."""
+        for b in self.tracks:
+            if b.structure == k and b.parts is not None:
+                return b.part_at(xy)
+        return np.full(len(np.asarray(xy, float).reshape(-1, 2)), k)
+
+    def zeros(self) -> dict[int, float]:
+        """Per structure with models the height of the zero of one of them."""
+        return {p.group: p.z for p in self.placed} | {
+            k: self.placed[b.model].z for b in self.tracks if b.parts is not None
+            for k in np.unique(b.parts).tolist()}
+
     def on_road(self, s: Shape, edge=None) -> bool:
         """Whether ``s`` (its ``edge``) is a road's surface, a cut's or a bank's, no level an
         aircraft stands on: its edge holds no airside pavement (owner RULINGS
@@ -794,7 +819,7 @@ _END_STEP_M = 2.0
 RAISED = "raised"
 
 
-def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
+def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, storey: float
                ) -> dict[int, tuple[float, float]]:
     """Per structure ``(median, spread p10 to p90)`` of DEM minus authored
     height where its ground meets the surroundings at its own level: the
@@ -810,6 +835,10 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
     or a cut under his track (:attr:`Ground.railed`), which this fit found: a pad of ours is
     read as it was before one took part of it (MEASURED KPHX: a cut at 33.431704,-112.036386
     lifted a station, its yard and 1 km of track 0.47 m).
+    A complex of a parted model (:attr:`Bend.parts`) of several floors, a ``storey`` apart,
+    that no airside meets moves as the model's largest: which floor its ground is at, its
+    author's height says alone (MEASURED GEML 35.283867,-2.960566: a building on a hillside
+    went 6 m into the ground, its upper floor laid on it).
     The spread is infinite where nothing could be read.  The figures are the law's
     (``law.tables.ground_fit_figures``)."""
     by: dict[int, list] = {}
@@ -856,6 +885,11 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float
             lines = [(s, s.polygon.boundary if pick == "floor" else s.line)
                      for s in shapes if s.kind == pick]
         out[k] = read(lines)
+    met = {s.structure for s in g.of("contact") if s.meets == "airside"}
+    for b in (b for b in g.tracks if b.parts is not None):
+        for k in {*np.unique(b.parts).tolist()} & by.keys() - met:
+            if np.ptp([min(s.z) for s in by[k] if s.kind == "pad"] or [0.0]) >= storey:
+                out[k] = out[b.structure]
     feet: dict[int, list] = {}
     for p in g.placed:
         if p.group not in out and not p.over > pad_floor:

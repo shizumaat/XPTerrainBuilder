@@ -38,6 +38,9 @@ from .outline_decks import _OFFS, Draw, _anchors, _around, _body_cells, _pieces,
 
 __all__ = ["is_wall", "wall_file", "wall_nodes", "settle"]
 
+#: the triangles whose plans are joined at a time (memory only)
+_JOINED = 100_000
+
 
 def is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
             thick: float = 0.0) -> bool:
@@ -55,8 +58,10 @@ def is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
     n = tri[:, 1::2].max() - tri[:, 1::2].min()
     if math.hypot(float(e), float(n)) < float(og.wall_min_len_m):
         return False
-    plan = shapely.union_all(shapely.buffer(
-        shapely.convex_hull(shapely.linestrings(tri.reshape(-1, 3, 2))), 1e-3))
+    # (joined so many at a time: a model of millions, each a polygon, held 10 GB, RJTT)
+    plan = shapely.union_all([shapely.union_all(shapely.buffer(shapely.convex_hull(
+        shapely.linestrings(tri[k:k + _JOINED].reshape(-1, 3, 2))), 1e-3))
+        for k in range(0, len(tri), _JOINED)])
     half = shapely.length(shapely.get_exterior_ring(plan)) / 2.0 \
         if plan.geom_type == "Polygon" else float(shapely.length(plan)) / 2.0
     wide = max(float(plan.area) / max(half, 1e-9), thick)

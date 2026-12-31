@@ -405,7 +405,7 @@ def _g10_g11(pr: Products) -> tuple:
     return ({"n": len(apart), "measured": True, "models": len(models),
              "on_their_track": len(every) - len(models),
              "complexes": len({m["structure"] for m in models}),
-             "tilted_tracks": len(tracks), "joints": len(joints),
+             "tilted_tracks": sum(bool(q["ends"]) for q in tracks), "joints": len(joints),
              "his_ground_moved_to_a_station": [q["station"] for q in tracks if q.get("station")],
              "worst": sorted(apart, key=lambda w: -abs(w["gap_m"]))},
             {"n": len(out), "measured": True, "feet": len(foot),

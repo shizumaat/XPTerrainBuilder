@@ -126,7 +126,8 @@ def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=Non
           buildings=(), south=9.9989603, cache: "Path | None" = None, verify=True,
           drawn=None, records=False) -> World:
     """Build the airport in ``tmp`` (module doc).  ``dem``: ``to_xy -> Dem``;
-    ``buildings``: ``to_xy -> the extra footprints``; ``south``: ``_roads``;
+    ``buildings``: ``to_xy -> the extra footprints``; ``roads``: ``to_xy ->
+    the ways`` in place of :func:`_roads`, ``south``: that one's;
     ``drawn``: ``to_xy -> the undersides our ground stays under``; ``records``: the
     build keeps its stages' records in ``cache`` as the app does."""
     doc = document() if doc == "sample" else doc
@@ -140,7 +141,8 @@ def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=Non
         to_xy = a.frame.transformers()[0]
         a = dc.replace(a, dem=dem(to_xy) if dem else Dem(box(to_xy)))
         if roads:
-            a = dc.replace(a, osm_ways=a.osm_ways + tuple(_roads(to_xy, south)))
+            a = dc.replace(a, osm_ways=a.osm_ways + tuple(
+                roads(to_xy) if callable(roads) else _roads(to_xy, south)))
         if buildings:
             a = dc.replace(a, buildings=a.buildings + tuple(buildings(to_xy)))
         if drawn:

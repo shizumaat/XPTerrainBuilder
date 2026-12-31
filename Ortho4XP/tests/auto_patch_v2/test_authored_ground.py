@@ -1210,7 +1210,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
           shut=shapely.box(40.9, -1.0, 41.9, 21.0) if "ends at" in why else None,
           shapes=(s, *of["contact"], *(Shape("pad", 1, 5, (
               (90.0, 90.0), (190.0, 90.0), (190.0, 190.0), (90.0, 190.0)), (FIELD,) * 4),) * (
-                  "a yard" in why)), placed=(), bridges=(), moving=lambda: (1,))
+                  "a yard" in why)), placed=(), bridges=(), led=(), moving=lambda: (1,))
     plans, notes = [(s, 0, s.polygon)], []
     if "between" in why:                        # (his ground goes on at every other edge)
         q = shapely.box(-9.0, -9.0, 40.0, 29.0).difference(s.polygon)
@@ -1564,7 +1564,7 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
           tracks=(), bridge_ends=(),
           between=(), shut=None, on_road=lambda *_s: False, retaining=(), stood=(),
           of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(),
-          moving=lambda: (1,))
+          led=(), moving=lambda: (1,))
     dem = Dem()
     dem.z_many = lambda x, y: FIELD + slopes * np.minimum(np.asarray(x, float), 0.0)
     way = OsmWay(-7, "airport_small_roads", ((40.0 + out, -60.0), (40.0 + out, 80.0)), False,
@@ -1595,7 +1595,7 @@ def test_walls_that_end_by_one_another_make_one_line():
           retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
           of=lambda *k: of.get(k[0], []), shapes=(s, *of["contact"]), placed=(),
-          bridges=(), moving=lambda: (1,))
+          bridges=(), led=(), moving=lambda: (1,))
     void, = _storey_edges(N(dem=Dem(), osm_ways=()), g, [(s, 0, s.polygon)],
                           (shapely.box(40.0, -10.0, 90.0, 30.0), shapely.Polygon()),
                           Law.for_airport(ICAO), 1.0, [],
@@ -1857,7 +1857,7 @@ def test_a_street_beside_a_slab_takes_the_margin_of_its_pad(why, want):
     g = N(outlines=(slab,), landings=(), banks=(), railed=(), uncut=(),
           tracks=(), bridge_ends=(), added=frozenset(),
           on_road=lambda _s: False, ground=lambda: [s],
-          of=lambda _k: [met], shapes=(s, met), placed=(), bridges=(), moving=lambda: (1,))
+          of=lambda _k: [met], shapes=(s, met), placed=(), bridges=(), led=(), moving=lambda: (1,))
     ap = N(osm_ways=(N(id=-1, points=line, tags={"highway": "service"}),),
            dem=N(z_many=lambda x, _y: np.full(np.shape(x), 100.0)),
            frame=N(transformers=lambda: (None, lambda x, y: (y, x))))

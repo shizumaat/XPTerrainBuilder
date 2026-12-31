@@ -175,7 +175,8 @@ def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, f
     ground (a door on the apron stays one).  A pad's own edge is at its level and a
     wall band takes the step, so no contact says it; where the ground runs to the
     building's own edge it goes down with it, and nothing hangs.  One of several floors (of one
-    model, or of those that move as one: ``Ground.led``) keeps its height, the ground shaped to it (owner RULINGS 2026-12-24a).  MEASURED KRDM
+    model, or of those that move as one: ``Ground.led``) keeps its height, the ground
+    shaped to it (owner RULINGS 2026-12-24a).  MEASURED KRDM
     44.259545,-121.146648: 1.4 m of a taxiway's strip under a side wall."""
     if (g := getattr(pm, "authored_ground", None)) is None or g.stated:
         return {}

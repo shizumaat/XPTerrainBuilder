@@ -35,7 +35,7 @@ import highspy
 import numpy as np
 import shapely
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, ground_fit, outward
+from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, ground_fit, outward, survey_off
 from ..geom.exact import dist, hypot_array
 from ..law import Law
 from ..law.tables import ground_fit_figures, road_family_roles, rolled_on_roles, storey_m
@@ -240,7 +240,7 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
         own = [v for m, v in at if m == n]
         m = max(1, int(math.ceil(s.line.length / step)))
         xy = shapely.get_coordinates(s.line.interpolate((np.arange(m) + 0.5) / m, normalized=True))
-        off = _dem(airport, *xy.T) - s.at(xy)
+        off = survey_off(ground, s, xy, airport.dem, ground_fit_figures(law)["cap"])
         by = np.argmin([hypot_array(*(xy - ref.vertices[v].xy).T) for v in own]
                        or [[0] * m], axis=0)
         for q, v in enumerate(own):
@@ -552,13 +552,6 @@ def with_thresholds(airport: Airport, ends: _t.Mapping[str, tuple[float, float]]
         r if r.id not in ends else _dc.replace(r, ends=tuple(
             _dc.replace(e, threshold_elev_m=float(h), pin_source=PIN_SOURCE)
             for e, h in zip(r.ends, ends[r.id], strict=True))) for r in airport.runways))
-
-
-def _dem(airport: Airport, xs, ys) -> np.ndarray:
-    many = getattr(airport.dem, "z_many", None)
-    if callable(many):
-        return np.asarray(many(np.asarray(xs, float), np.asarray(ys, float)), float)
-    return np.array([airport.dem.z(float(x), float(y)) for x, y in zip(xs, ys, strict=True)])
 
 
 def _seated(g, law: Law, airport: Airport) -> tuple[dict[int, float], list]:

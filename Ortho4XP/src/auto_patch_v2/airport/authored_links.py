@@ -1550,10 +1550,12 @@ def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":
     up = t[np.abs(n[:, 2]) <= _undersides._LEVEL * np.linalg.norm(n, axis=1)]
     ends, rows = farthest_ends(up[:, :, 0], up[:, :, 1])
     segs = list(zip(map(shapely.LineString, ends), rows, strict=True))
-    got = [_band_polygon([segs[k][0] for k in run]) for run in _straight_runs(segs, *bends)]
-    if any(wide > bends[1] for _p, wide in got):                        # (rows, side by side)
-        return None
-    got = [p for p, wide in got if wide > 0.0]                                 # (no end face)
+    got = []
+    for run in _straight_runs(segs, *bends):
+        p, wide = _band_polygon([segs[k][0] for k in run])
+        if wide > bends[1]:                                             # (rows, side by side)
+            return None
+        got += [p] * (wide > 0.0)                                              # (no end face)
     meet = np.array([[p.distance(q) <= _TOUCH_M for q in got] for p in got], int).reshape(
         len(got), len(got)).sum(axis=0) - 1
     # (one run from end to end: walls that close, or branch, are a building's)

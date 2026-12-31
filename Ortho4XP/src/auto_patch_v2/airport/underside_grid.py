@@ -1571,7 +1571,6 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
             if taken is None:
                 taken = canonical_union([*(s.polygon for s in ground.ground()), *_plans_of(paved)])
                 roads = shapely.union_all([ln for ln, _w in low_roads(osm_ways, law)])
-                strip = roads.buffer(0.25 * CELL_M)
             if roads.intersection(room.buffer(-CELL_M)).length > CELL_M:
                 continue
             lo, low = _lowest_floor(models.faces(p.dsf, r, p.z) for r in p.rows)
@@ -1579,6 +1578,7 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
             if 2.0 * plan.intersection(room).area <= plan.area:
                 continue
             best = ours[max(at, key=lambda k: ours[k].polygon.area)]
+            strip = roads.buffer(0.25 * CELL_M) if strip is None else strip
             # (a wall's strip further, short of a road: a column at its edge stands on it, not
             # on the step)
             past = plan.buffer(0.5 * wide, join_style="mitre").difference(shapely.union_all([
@@ -1597,21 +1597,32 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
         f"columns are at the level of the pad beside them, in {len(new)} pad(s)")
 
 
-def _touching(walls: np.ndarray) -> np.ndarray:
-    """``(2, n)``: which of the upright faces ``walls`` (``Models.walls``) touch."""
-    lines = shapely.linestrings(walls[:, :4].reshape(-1, 2, 2))
-    return shapely.STRtree(lines).query(lines, predicate="dwithin", distance=_SAME_M)
+def _touching(walls: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``(the line of each, (2, n) which lines touch)`` of the upright faces ``walls``
+    (``Models.walls``) in plan: a face is two triangles or more, all on one line."""
+    ends = walls[:, :4].reshape(-1, 2, 2)
+    back = (ends[:, 0, 0] > ends[:, 1, 0]) | (ends[:, 0, 0] == ends[:, 1, 0]) & (
+        ends[:, 0, 1] > ends[:, 1, 1])
+    line, of = np.unique(np.where(back[:, None, None], ends[:, ::-1], ends).reshape(-1, 4),
+                         axis=0, return_inverse=True)
+    lines = shapely.linestrings(line.reshape(-1, 2, 2))
+    return of.ravel(), shapely.STRtree(lines).query(lines, "dwithin", distance=_SAME_M)
 
 
-def _columns(walls: np.ndarray, touch: np.ndarray, on: np.ndarray, wide: float) -> np.ndarray:
+def _columns(walls: np.ndarray, touch: tuple, on: np.ndarray, wide: float) -> np.ndarray:
     """``(east, north, foot)`` of each column among those ``on`` of the upright faces
     ``walls``: faces that ``touch`` (:func:`_touching`), together no wider than ``wide``."""
     if not on.any():
         return np.zeros((0, 3))
-    i, j = (np.cumsum(on) - 1)[touch[:, on[touch].all(0)]]
-    walls = walls[on]
-    lab = connected_components(sparse.coo_matrix(
-        (np.ones(len(i)), (i, j)), (len(walls),) * 2), directed=False)[1]
+    (of, pairs), walls = touch, walls[on]
+    here = np.zeros(int(of.max()) + 1, bool)
+    here[of[on]] = True
+    i, j = pairs[:, here[pairs].all(0)]
+    one = connected_components(sparse.coo_matrix(
+        (np.ones(len(i)), (i, j)), (len(here),) * 2), directed=False)[1][of[on]]
+    # (numbered in the order of the faces)
+    _one, first, lab = np.unique(one, return_index=True, return_inverse=True)
+    lab = np.argsort(np.argsort(first))[lab.ravel()]
     ends, foot = walls[:, :4].reshape(-1, 2, 2), np.full(lab.max() + 1, np.inf)
     lo, hi = np.full((len(foot), 2), np.inf), np.full((len(foot), 2), -np.inf)
     np.minimum.at(lo, lab, ends.min(1))

@@ -92,7 +92,7 @@ def test_straight_runs_equal_on_u_kerbs(n):
     for i in range(n):
         segs += _u_kerb(ox=15.0 * i, oy=3.0 * i)
     segs = [(s, k) for k, (s, _k) in enumerate(segs)]
-    got = wall_geometry._straight_runs(segs, 10.0, 0.5)
+    got = list(wall_geometry._straight_runs(segs, 10.0, 0.5))
     assert got == _ref_straight_runs(segs, 10.0, 0.5)
     assert len(got) >= 2 * n              # the side walls and the end wall apart
 
@@ -105,7 +105,7 @@ def test_straight_runs_equal_on_random_segments():
         ln = rng.uniform(0.5, 12.0, size=len(pts))
         segs = [(LineString([(x, y), (x + l * math.cos(a), y + l * math.sin(a))]), k)
                 for k, ((x, y), a, l) in enumerate(zip(pts, ang, ln))]
-        assert wall_geometry._straight_runs(segs, 8.0, 0.6) == \
+        assert list(wall_geometry._straight_runs(segs, 8.0, 0.6)) == \
             _ref_straight_runs(segs, 8.0, 0.6)
 
 
@@ -219,7 +219,7 @@ def test_real_straight_runs_identical(harvest):
     assert calls
     for segs_wkb, pd, tm, want in calls:
         segs = [(shapely.from_wkb(w), k) for w, k in segs_wkb]
-        assert wall_geometry._straight_runs(segs, pd, tm) == want
+        assert list(wall_geometry._straight_runs(segs, pd, tm)) == want
 
 
 def test_real_open_edges_identical(harvest):

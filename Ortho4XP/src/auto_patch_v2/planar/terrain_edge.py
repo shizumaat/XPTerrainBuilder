@@ -489,6 +489,8 @@ def _ended(pavement, edges: STRtree, xy: np.ndarray, nrm: np.ndarray, start: np.
     i, j = run
     p, q = xy[i:j], nrm[i:j]
     ground = _beyond(p, q, np.maximum(start[i:j], floor - 1.0), reach + 1.0, edges)
+    if ground is None or ground.is_empty:
+        return []
     body = pavement.intersection(shapely.box(*ground.bounds).buffer(reach, **_MITRE))
     ground = ground.simplify(float(d.edge_bank_pixel_m)).difference(
         body.buffer(floor, **_MITRE))

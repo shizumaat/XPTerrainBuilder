@@ -16,6 +16,7 @@ load stage, before the build's records, read 6,980 models twice, 582 s and
 from __future__ import annotations
 
 import dataclasses as _dc
+import functools
 import json
 import multiprocessing
 import re
@@ -185,7 +186,7 @@ LIGHT: dict[str, "frozenset[str] | None"] = {
                                    "trend")),
         *(f"law/{m}.py" for m in ("inset_class", "model", "reference_code", "runway_ends_schema",
                                   "tables", "units", "witness")),
-        "model/airport.py", "model/frame.py",
+        "model/airport.py", "model/clocks.py", "model/frame.py", "model/pulse.py",
         *(f"pipeline/{m}.py" for m in ("front_cache", "stage_code", "xplat")))),
     # (the file, never the models)
     "airport/authored_ground.py": frozenset((
@@ -300,8 +301,8 @@ def _keep(root: Path, **changed) -> str:
     pack = type("P", (), {"name": "Made up", "root": str(p)})
     keep("authored_ground", pack, dem,
          lambda: AL.reads(ground, str(p), texts, frame, ways, taxi, changed.get("paved", ())),
-         lambda law_, dem_: AL.derived(
-             "TEST", ground, str(p), texts, to_xy, dem_, ways, taxi, law_))
+         functools.partial(AL.derived, "TEST", ground, str(p), texts, to_xy, ways, taxi,
+                           changed.get("paved", ())))
     return keep.stages["authored_ground"]["state"]
 
 
@@ -512,3 +513,34 @@ def test_a_broken_record_is_made_again(asked, kept, stage):
     assert got["states"][stage].startswith("refused: ")
     assert got["same"] == first["same"] and got["shift"] == first["shift"]
     assert set(_prefix(asked, root)["states"].values()) == {"hit"}
+
+
+def test_all_that_derives_the_authored_ground_is_in_its_record_s_key(tmp_path, monkeypatch):
+    """2026-12-31: the passes after ``authored_links.derived`` were called from
+    ``airport/load``, which the record does not key on: an edit there served the
+    ground of before."""
+    from auto_patch_v2.airport import dem as D
+    AW.models(AW.pack(tmp_path, AW.outlined()))
+    dump = tmp_path / "dump"
+    shutil.copyfile(AW.FIX / "+10+020.dsf.fixture.text", dump)
+    monkeypatch.setattr(D, "DemSampler",
+                        lambda frame, *a, **kw: AW.Dem(AW.box(frame.transformers()[0])))
+    ran: set[str] = set()
+
+    def called(frame, event, _arg):
+        name = frame.f_globals.get("__name__", "")
+        if event == "call" and name.startswith("auto_patch_v2."):
+            ran.add(name)
+
+    def kept(_stage, _pack, dem, _inputs, fn):
+        sys.setprofile(called)
+        try:
+            return fn(Law.for_airport("TEST"), dem)
+        finally:
+            sys.setprofile(None)
+    load_with_report("TEST", Inputs(
+        xplane_root=str(tmp_path), cifp_dir="", osm_root="", elevation_root="",
+        mod_cache_root=str(tmp_path / "mod"), dem_frame="authored",
+        dsf_dump_path={(10, 20): str(dump)}), kept=kept)
+    assert "auto_patch_v2.airport.authored_links" in ran
+    assert ran - set(SCODE.CODE_MODULES["authored_ground"]) == set()

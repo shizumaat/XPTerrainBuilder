@@ -1332,11 +1332,6 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     from auto_patch_v2.emit.wall_weld import wall_welded
     walled = wall_welded(surf_out, pm, airport, law, lambda ln: print("    " + ln))
     surf_out = with_pad_kerbs(walled.surface, pm, airport, law, lambda ln: print("    " + ln))
-    # issue #1275: the emitted rings the mesh would drop, as the build reads them
-    from auto_patch_v2.emit.ring_fold import ring_folds
-    _folds = ring_folds(surf_out)
-    print(f"    [{icao}] emitted rings NOT simple: {len(_folds)}"
-          + "".join(f"; {r['way_a']}" for r in _folds[:10]))
     pub = publication(pm, law, airport, sol.z, cs, strips=strips,
                       strip_rep=strip_rep, hard_conflict=hard_conflict,
                       runway_flex=runway_flex)
@@ -1386,8 +1381,8 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
     pub.update(end_exemptions(pm, law, airport))
     header = {"o4_apt_dat": airport.pack.apt_dat_path, "o4_pack": airport.pack.name,
               "o4_replay": "v2_solve_replay"}
-    paths = write_patch(surf_out, law, emit_dir, walled.published(pub), header,
-                        face_tags(pm, law, airport))
+    pub = walled.published(pub)
+    paths = write_patch(surf_out, law, emit_dir, pub, header, face_tags(pm, law, airport))
     print(f"    emitted {paths.patch} ({paths.ways} ways, {paths.nodes} nodes) in "
           f"{time.perf_counter() - t:.1f} s")
     if objects:
@@ -1420,7 +1415,22 @@ def emit_patch(icao, pm, law, airport, cs, sol, emit_dir: Path, strips=None,
             _out = emit_dir / PLAN_FILENAME.format(icao=icao)
             _out.write_text(_p.to_json(), encoding="utf-8")
             print(f"    rebake plan -> {_out}")
-    return {"patch": str(paths.patch), "surface": surf_out}
+    return {"patch": str(paths.patch), "surface": surf_out,
+            "defects": _refused(icao, surf_out, pub)}
+
+
+def _refused(icao: str, surface, pub: dict) -> dict:
+    """The DEFECT families the app refuses the emitted patch for (the folded rings of
+    issue #1275 among them), said: the run then exits non-zero."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "harness"))
+    from ground_loss import product_defects
+    fams, rows = product_defects(surface, pub, icao)
+    for k, n in fams.items():
+        print(f"[{icao}] verify: DEFECT {k} {n} (the app refuses this airport) -- " + "; ".join(
+            f"{r.get('way_a')} {r.get('reading')} {r.get('site_ll')}" for r in rows[k][:10]))
+    print(f"    [{icao}] the emitted patch: "
+          + ("REFUSED by the app's gate" if fams else "no DEFECT, the app's gate passes it"))
+    return fams
 
 
 def reclassify(pkl: Path, rule: dict[str, object],
@@ -1595,7 +1605,7 @@ def bank_from(pkl: Path, emit_dir: Path | None,
         res.update(r)
     if json_out is not None:
         json_out.write_text(json.dumps(res, indent=1, default=str))
-    return 0
+    return int(bool(res.get("defects")))
 
 
 def stability_probe(pkl: Path, site: tuple[float, float], drop_m: float,
@@ -3896,7 +3906,7 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
         print(f"[{icao}] {_null.null_line(result['null_change'])}")
     if json_out is not None:
         json_out.write_text(json.dumps(result, indent=1, default=str))
-    return 0
+    return int(bool(result.get("defects") or (result.get("verify") or {}).get("defects")))
 
 
 def _null_twin(_null, held: dict, trace, sol, rep, law, strips, n: int, method: str,
@@ -4125,7 +4135,8 @@ def main() -> int:
                          "prediction's object rows read (drawn_gate.py --plan)")
     ap.add_argument("--site-radius", type=float, default=12.0, metavar="M",
                     help="the --site horizon in metres (default 12; the owner's step horizon is 60)")
-    ap.add_argument("--emit", type=Path, metavar="DIR", help="write the patch of the solved surface")
+    ap.add_argument("--emit", type=Path, metavar="DIR", help="write the patch of the solved surface; exits non-zero on a "
+                         "verify DEFECT, for which the app refuses the airport")
     ap.add_argument("--rebake-plan", action="store_true",
                     help="with --emit: also write the object stage's plan "
                          "(o4_v2_rebake_<ICAO>.json, rebake_plan.plan over the capture's load "

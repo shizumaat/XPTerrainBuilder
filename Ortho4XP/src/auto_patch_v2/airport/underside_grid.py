@@ -463,6 +463,10 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
                 inside[at_] |= (level_ == h) & _enclosed(
                     one_ & (foot[at_] <= h + _TERRACE_M), one_ & roofed[at_], turn[m])
         more = ndimage.binary_fill_holes(flat_on | inside) & ~whole & (inside | ~roofed)
+        # (on from a floor, never one of its own: MEASURED HECA 30.129184,31.400886, between
+        # the two walls of a ramp's foot, the road at it 11 m up)
+        on_from, _n = ndimage.label(flat_on | more)
+        more &= np.isin(on_from, on_from[flat_on])
         # (a wall before a building, on from its corner, is no floor of it)
         built = np.bincount(piece[whole | more], minlength=n_ + 1) * 2 >= np.bincount(piece.ravel())
         only = (built[piece] & (piece > 0) & flat_on & ~(floor <= foot + _TERRACE_M)

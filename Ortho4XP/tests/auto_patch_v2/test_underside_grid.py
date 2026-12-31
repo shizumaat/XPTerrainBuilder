@@ -1079,6 +1079,21 @@ def test_walls_alone_that_enclose_a_building_get_a_pad_the_legs_of_a_walkway_do_
             (0, 0, 0, 5), (1.5, 0, 1.5, 5), (0, 0, 1.5, 0), (0, 5, 1.5, 5))))
 
 
+def test_a_floor_is_laid_on_from_a_drawn_floor_and_never_starts_one():
+    """HECA 30.129184,31.400886 (2026-12-31): between the walls of a ramp's foot, under the
+    terminal's roof and 32 m before it, a pad of the terminal's level took the road beside
+    it 11 m up.  The hall, whose walls stand on the ground, is whole to them."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+    walls = [(0, 0, 40, 0), (40, 0, 40, 40), (40, 40, 0, 40), (0, 40, 0, 0),
+             (70, 10, 70, 17.5), (77, 10, 77, 17.5), (71.5, 8, 75.5, 8)]    # (each too short)
+    quads = [((0, 9.0, 0), (90, 9.0, 0), (90, 9.0, 40), (0, 9.0, 40)), *(
+        ((a, 0.0, b), (c, 0.0, d), (c, 9.0, d), (a, 9.0, b)) for a, b, c, d in walls)]
+    t = np.array([q for a, b, c, d in quads for q in ((a, b, c), (a, c, d))], float)
+    floors, *_rest = floors_of(t, lambda q: np.zeros(len(q)), 3.0, 0.05, 2.0)
+    plan = shapely.union_all([q for q, _h in floors])
+    assert plan.bounds[2] < 45 and plan.area == pytest.approx(1600, rel=0.1)
+
+
 def test_a_model_is_read_once_while_its_ground_is_derived(tmp_path, monkeypatch):
     model(tmp_path / "hall.obj", *HALL)
     model(tmp_path / "far.obj", *HALL, lod=500)

@@ -674,6 +674,45 @@ def test_a_road_in_a_trench_has_a_wall_where_a_model_shows_one(model):
     assert got == pytest.approx(60.0, abs=2.0) if model else got == 0.0
 
 
+@pytest.mark.parametrize("role, ref, to", [
+    ("graded_strip", "deck_carve:author2.1.0:floor#4", 0.9), ("service_road", "road", 0.45)])
+def test_what_lies_low_is_no_ground_behind_the_wall(role, ref, to):
+    """KPHX 33.434684,-112.005438: a strip of the street under a bridge between a wall and the
+    taxiway it holds, 5 m up; 33.435596,-112.026505: 8 cm of the road before a wall left behind
+    it shared the points of the author's ground there, and the road rose 3 m to it."""
+    strip = (role, ref, shapely.box(-30, -0.01, 30, to))
+    walls, faces, report = case(STRAIGHT, solid(STRAIGHT, 0.3, HIGH + 1.0), [
+        strip, ("junction", "way", shapely.box(-30, to, 30, 40))],
+        edge=[(-30, -0.01), (30, -0.01)])
+    assert walls is not None and not wb.faults(report)
+    assert reaches(faces, "way", offset(STRAIGHT, 0.3)) > 0.99
+    assert not [p for p, r in faces if r.ref == ref and p.representative_point().y > 0.0]
+
+
+def test_a_step_between_two_plans_of_his_stands_at_their_edge():
+    """KMRY 36.582181,-121.832338: his level ground beside his pit, 29 m, no model there: one
+    shared point sloped the ground into the pit; so did a step of two structures' heights."""
+    def plan(n, structure, box, z):
+        ring = tuple(box.exterior.coords)[:-1]
+        return Shape("pad", structure, n, ring, (z,) * len(ring), cls="level pad")
+    high, pit = plan(0, 0, shapely.box(-30, 0, 30, 40), HIGH), plan(
+        1, 1, shapely.box(-10, -20, 10, 0), LOW - 1.0)
+    ground = types.SimpleNamespace(ground=lambda: [high, pit], added=(), bridge_ends=(),
+                                   of=lambda *_k: [], walls=None)
+    lies = {0: 0.0, 1: 1.0}
+    surfaces = [wb.Surface(f"object_floor:ag{s.structure}.{s.n}", s.structure, s.polygon,
+                           s.triangles(), lies[s.structure]) for s in (high, pit)]
+    dem = Dem(shapely.box(-10, -20, 10, 0))
+    walls = wb.read(_wall_faces(ground, lies, LAW), surfaces, [], dem, lies, LAW)
+    faces, report = wb.cut([(s.polygon, region("object_pad", s.ref, s.polygon))
+                            for s in surfaces], walls, surfaces, dem, region)
+    assert not wb.faults(report) and report.steps == 0.0
+    up, down = (next(p for p, r in faces if r.ref.startswith(s.ref)) for s in surfaces)
+    assert not {*up.exterior.coords} & {*down.exterior.coords}
+    # (his pit keeps all of its ground, and the step is as wide as a sheet)
+    assert down.area == pytest.approx(400.0, abs=3.0) and 0.1 < up.distance(down) < 0.6
+
+
 def test_a_bridge_on_piers_over_a_road_has_no_wall():
     beams = [t for y in (0, 3, 6, 9) for t in solid(
         [(-30, y), (30, y)], 0.8, LOW + 7.5, foot=LOW + 6.0)]
@@ -1289,7 +1328,7 @@ def test_the_ramp_under_a_bridge_stays_open_to_the_ground_its_deck_ends_on(ours)
     end = Shape("bridge end", 0, 2, ((-10.0, 0.0), (10.0, 0.0)), (HIGH, HIGH), low="right")
     g = types.SimpleNamespace(ground=lambda: shapes, added={1, 0} if ours else {1}, walls=None,
                               bridge_ends=(end,), of=lambda *_kinds: ())
-    faces = _wall_faces(g, LAW)
+    faces = _wall_faces(g, {}, LAW)
     ground = [wb.Surface(f"object_floor:ag0.{s.n}", 0, s.polygon, s.triangles(), 0.0)
               for s in shapes]
     walls = wb.read(faces, ground, [], Dem(ramp), {}, LAW)

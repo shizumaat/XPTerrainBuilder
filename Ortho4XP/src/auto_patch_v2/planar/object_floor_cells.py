@@ -232,7 +232,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
                          f"({s.polygon.area:.1f} m2)")
         plans += [(s, k, q) for k, q in enumerate(parts)]
         of[i] = parts
-    faces = _wall_faces(g, law)
+    faces = _wall_faces(g, lies, law)
     plans, through = _roads_through(airport, plans, lies, law, band, notes, to_ll)
     buried = buried_feet(faces, _surfaces(g, plans, through, (), lies), lies)
     notes += [f"authored_foot_buried: {plans[i][2].intersection(q).area:.0f} m2 of "
@@ -345,9 +345,36 @@ def _surfaces(g, plans, through, roads, lies) -> tuple[Surface, ...]:
     return (*out, *through)
 
 
-def _wall_faces(g, law) -> tuple[np.ndarray, np.ndarray]:
+def _steps(ground: list, near, lies) -> list:
+    """The edges two plans of his meet at with a step between them, as walls he states: the step
+    stands at his edge (KMRY 36.582181,-121.832338: his level ground beside his pit, 29 m)."""
+    out = []
+    for i, j in zip(*near.query(near.geometries, predicate="dwithin", distance=_SAME_M),
+                    strict=True):
+        a, b = ground[i], ground[j]
+        up = lies.get(b.structure, 0.0) - lies.get(a.structure, 0.0)
+        for line in line_parts(shapely.line_merge(shapely.boundary(a.polygon).intersection(
+                b.polygon.buffer(_SAME_M, join_style="mitre")))) if i != j else ():
+            xy = shapely.get_coordinates(line.segmentize(1.0))
+            top, foot = np.asarray(a.at(xy), float), np.asarray(b.at(xy), float) + up
+            # (above ``b`` alone: from its side the step is a wall of ``b``'s)
+            over = np.flatnonzero(top - foot > RIM_M)
+            for run in np.split(over, np.flatnonzero(np.diff(over) > 1) + 1):
+                if len(run) > 1:
+                    q = xy[run]
+                    mid, d = (q[0] + q[1]) / 2.0, q[1] - q[0]
+                    left = mid + 2.0 * _SAME_M * np.array([-d[1], d[0]]) / np.hypot(*d)
+                    out.append(_dc.replace(
+                        a, kind="wall", pts=tuple(map(tuple, q.tolist())),
+                        z=tuple(top[run].tolist()), z2=tuple(foot[run].tolist()),
+                        low="right" if a.polygon.contains(shapely.Point(left)) else "left"))
+    return out
+
+
+def _wall_faces(g, lies, law) -> tuple[np.ndarray, np.ndarray]:
     """The upright faces of the models and those the author states, the structure of each: his
-    walls, and the ground his bridges end on where lower ground of his runs in under the deck
+    walls, the steps between two of his plans, and the ground his bridges end on where lower
+    ground of his runs in under the deck
     (contract: a bridge is cut down from each end; KPHX 33.434641,-112.006165: no model stands
     at the edge of the ground under the deck, and the ramp below was filled to it)."""
     deep = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
@@ -366,7 +393,8 @@ def _wall_faces(g, law) -> tuple[np.ndarray, np.ndarray]:
         if (top - foot).max() > RIM_M:
             cut.append(_dc.replace(e, pts=tuple(map(tuple, xy.tolist())), z=tuple(top.tolist()),
                                    z2=tuple(foot.tolist())))
-    stated, models = stated_faces([*g.of("wall"), *cut]), g.walls
+    stated, models = stated_faces(
+        [*g.of("wall"), *_steps(ground, near, lies), *cut]), g.walls
     return stated if models is None else tuple(
         np.concatenate(q) for q in zip(models, stated, strict=True))
 

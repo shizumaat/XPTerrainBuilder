@@ -50,7 +50,8 @@ def rows(line, *args, ground=None, as_high=False, **kw):
         walls = dataclasses.replace(walls, top=np.full(len(walls), walls.top.max()),
                                     high=np.full(len(walls), walls.high.max()))
     pm = planar(walls, faces)
-    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=ground))
+    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(
+        authored_ground=ground, dem=Dem(shapely.box(-30, -40, 30, 0))))
     at = {v: x.xy for v, x in pm.vertices.items()}
     return ({at[r.v]: r.z for r in got if isinstance(r, Pin)},
             {at[r.v]: r.hi for r in got if isinstance(r, Band)}, pm)
@@ -62,6 +63,26 @@ def test_open_ground_behind_is_level_to_the_wall_and_never_over_its_top():
         pins, _c, _pm = rows(STRAIGHT, solid(STRAIGHT, 0.2, top))
         behind = [z for (x, y), z in pins.items() if abs(x) < 22.1 and 0.1 < y < 0.3]
         assert behind and np.allclose(behind, min(top, HIGH), atol=0.02)
+
+
+def test_open_ground_before_a_wall_is_in_the_map_at_its_own_survey():
+    """KBIL 45.802393,-108.533041: a road behind the wall and nothing of ours before it: the
+    tile showed the survey there, smeared up to the wall's top."""
+    from auto_patch_v2.planar import wall_bodies as wb
+    road = lot(STRAIGHT, 0.6, role="service_road")
+    tris, dem = solid(STRAIGHT, 0.3, HIGH), Dem(shapely.box(-30, -40, 30, 0))
+    walls = wb.read((np.array(tris, float), np.zeros(len(tris), int)), [], [(road[2], road[0])],
+                    dem, {}, LAW)
+    faces, report = wb.cut([(road[2], types.SimpleNamespace(
+        role=road[0], ref=road[1], polygon=road[2]))], walls, [], dem,
+        lambda role, ref, q: types.SimpleNamespace(role=role, ref=ref, polygon=q))
+    assert not wb.faults(report)
+    pm = planar(walls, faces)
+    pins = {pm.vertices[r.v].xy: r.z for r in wh.wall_rows(pm, LAW, types.SimpleNamespace(
+        authored_ground=None, dem=dem)) if isinstance(r, Pin)}
+    before = {p: z for p, z in pins.items() if p[1] < 0.01}
+    assert min(y for _x, y in before) < -5.0 and max(y for _x, y in before) > -0.01
+    assert np.allclose([z for (x, _y), z in before.items() if abs(x) < 29.0], LOW, atol=0.05)
 
 
 def test_a_wall_sets_no_height_before_it_nor_on_pavement_between_two():
@@ -145,7 +166,8 @@ def test_no_height_is_carried_past_the_strip_beside_a_wall():
     far = shapely.box(-30, -57, 30, -40)
     faces.append((far, types.SimpleNamespace(role="groundside_pavement", ref="wall_ground:99")))
     pm = planar(walls, faces)
-    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(authored_ground=None))
+    got = wh.wall_rows(pm, LAW, types.SimpleNamespace(
+        authored_ground=None, dem=Dem(shapely.box(-30, -40, 30, 0))))
     assert got and all(pm.vertices[r.v].xy[1] > -5.0 for r in got if isinstance(r, Pin))
 
 

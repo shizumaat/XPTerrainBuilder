@@ -11,7 +11,8 @@ inside the wall."  Three steps, each done once:
   foot on the low ground, ground at least :data:`RIM_M` higher on its other side, its top
   reaching that.  One per wall: its front face, its back face, its two levels, its foot and its
   top.  Faces under :data:`ONE_WALL_M` apart are one wall (23:51Z).  A single sheet has its back
-  :data:`SHEET_M` behind its front (22:59Z).  Where no model stands there is no wall.
+  :data:`SHEET_M` behind its front (22:59Z).  Where no model stands and
+  the author states no step there is no wall.
 * :func:`cut` -- the finished arrangement cut along those bodies, exact (22:59Z: no rounding
   on either side of a wall): the ground in front is carried to the front face, the ground
   behind to the back face, nothing stands between.  The two sides share no point of a wall;
@@ -36,6 +37,7 @@ from scipy.spatial import cKDTree
 from ..geom.authored_ground import fields_of, on_triangles
 from ..geom.parts import areal_part
 from ..law.tables import role_side, storey_m
+from ..model.deck_carve import CARVE_REF
 from ..model.stage_one import deriving
 from ..model.structures import BARE_M, WALL_BODY_REF, WALL_GROUND_REF
 
@@ -1179,7 +1181,10 @@ class _Sides:
         else:
             behind = np.einsum("ij,j->i", at - self.walls.front[k], self.walls.toward[k])
         surface = self.surfaces.get(region.ref.split("#")[0])
-        if surface is None and region.role in _CUT_ROLES:
+        # (the ground of a bridge's cut too: KPHX 33.434684,-112.005438, a strip of the street
+        # 0.6 m wide between a wall and the taxiway it holds, 5 m up)
+        if surface is None and (region.role in _CUT_ROLES or region.ref.startswith(
+                CARVE_REF + ":") and region.ref.split(":")[2].split("#")[0] == "floor"):
             return True
         z = self.dem.z_many(*at.T) if surface is None else surface.at(at)
         up = (float(np.asarray(z, float)[0]) - self.walls.low[k]) / max(
@@ -1226,7 +1231,9 @@ def _owners(walls: WallBodies, sides: _Sides, runs, back: bool, body: int
     way = walls.toward if back else -walls.toward
     feet = [{*walls.foot_on[walls.wall == w]} - {""} for w in range(walls.wall.max() + 1)]
     for k, met in enumerate(runs):
-        met = [(a, b, i) for a, b, i in met if i != body or a > 0.3]
+        # (nor what the wall leaves behind it of what lies before it: KPHX 33.435596,-112.026505,
+        # a road's edge 8 cm wide met the author's ground there, and the road rose 3 m to it)
+        met = [(a, b, i) for a, b, i in met if (a > 0.3 if i == body else b - a > SLIVER_M)]
         role = [_WALL_ROLE if i == body else sides.faces[i][1].role for _a, _b, i in met]
         mine = feet[walls.wall[k]] if back else {walls.foot_on[k]} - {""}
         foot = [i != body and _shape_of(sides.faces[i][1].ref.split("#")[0]) in mine
@@ -1256,7 +1263,7 @@ def _owners(walls: WallBodies, sides: _Sides, runs, back: bool, body: int
 
 def _carried(walls: WallBodies, sides: _Sides, tree, polys, body: int
              ) -> tuple[dict[int, _t.Any], list]:
-    """``({face: the ground it is carried over to a wall}, [open ground behind a wall])``."""
+    """``({face: the ground it is carried over to a wall}, [open ground at a wall])``."""
     give: dict[int, list] = collections.defaultdict(list)
     bare: list = []
     smear = walls.smear()
@@ -1265,7 +1272,7 @@ def _carried(walls: WallBodies, sides: _Sides, tree, polys, body: int
         # (no level comes further to a wall than twice its height, over ground nobody drew:
         # KMRY 36.584206,-121.831980, a road's level went 17 m up a hillside in a slot 2.6 m wide)
         own, depth = _owners(walls, sides, _runs(walls, tree, polys, back, smear), back, body)
-        depth = np.where(np.isfinite(depth), np.minimum(depth, smear), smear if back else 0.0)
+        depth = np.minimum(depth, smear)
         q, on = walls.bands(0.0 if back else -depth, depth if back else 0.0, back)
         fields[back] = (q, own[on].max(1) if len(on) else np.zeros(0, int))
     # (where the ground before one wall runs into the ground behind another, or round a
@@ -1284,7 +1291,7 @@ def _carried(walls: WallBodies, sides: _Sides, tree, polys, body: int
             g = areal_part(_union(q[own == i]).difference(less))
             if i >= 0:
                 give[int(i)].append(g)
-            elif back:
+            else:
                 bare.append(g)
     return {i: _union(g) for i, g in give.items()}, bare
 

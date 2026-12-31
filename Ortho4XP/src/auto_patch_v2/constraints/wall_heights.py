@@ -2,8 +2,9 @@
 and the two sides share no point of one).
 
 A wall sets no height (owner 2026-12-30): each side keeps the author's, or our pavement's, and
-reads its own survey (``WallBodies.past_smear``).  Two things are said here, of the ground
-behind a wall alone: that it stands no higher than the wall's top, and what open ground, which
+reads its own survey (``WallBodies.past_smear``): so does open ground before a wall where
+nobody drew any (KBIL 45.802393,-108.533041).  Two things are said here of the ground
+behind a wall: that it stands no higher than the wall's top, and what open ground, which
 neither gives a height, takes, at most twice the wall's height back.  By owner 2026-12-29/30
 ("1B, 2A, 3B, 4B"):
 
@@ -77,7 +78,7 @@ def _is_floor(face) -> bool:
 
 
 def _carried(planar: PlanarMap) -> dict[int, bool]:
-    """The points of the walls and of the open ground behind them: is it on a wall."""
+    """The points of the walls and of the open ground beside them: is it on a wall."""
     out: dict[int, bool] = {}
     for f in planar.faces.values():
         wall = f.ref.startswith(WALL_BODY_REF)
@@ -310,11 +311,32 @@ def _floors_behind(walls, k: np.ndarray, xy: np.ndarray, moved: np.ndarray, grou
     return out
 
 
+def _before(planar: PlanarMap, walls, airport: Airport, his_level, src: Source) -> dict[int, Pin]:
+    """Open ground before a wall, where nobody drew any, at its own survey past the smear."""
+    ids = sorted({v for f in planar.faces.values() if f.ref.startswith(WALL_GROUND_REF)
+                  for r in (f.ring, *f.holes) for v in planar.ring_vertices(r)
+                  if all(q.ref.startswith((WALL_BODY_REF, WALL_GROUND_REF))
+                         for q in _faces(planar, v))})
+    xy = np.array([planar.vertices[v].xy for v in ids]).reshape(-1, 2)
+    k, _d, off = walls.nearest(xy)
+    front = np.array([i for i in np.flatnonzero((off <= 0.5 * walls.thick[k]) & (
+        -off < walls.smear()[k] + _AT_M)) if his_level(xy[i]) is None], int)
+    if not len(front):
+        return {}
+    z = walls.past_smear(airport.dem.z_many)(*xy[front].T)
+    return {ids[i]: Pin(ids[i], float(h), src) for i, h in zip(front, z, strict=True)
+            if np.isfinite(h)}
+
+
 def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
-    """The heights of open ground, and the ceilings, behind the walls (module doc)."""
+    """The heights of open ground on both sides of the walls, and the ceilings behind them
+    (module doc)."""
     walls = planar.walls
     if walls is None:
         return []
+    src = Source(GEN, AUTHORED_LEVEL, ("wall body",))
+    his_level = _his_levels(airport.authored_ground, planar.authored_shift or {})
+    before = _before(planar, walls, airport, his_level, src)
     air = {r for r in pavement_roles(law) if role_side(law, r) == "airside"}
     ids = np.array([v for v in _carried(planar) if not any(
         f.role in air or _is_floor(f) for f in _faces(planar, v))], int)
@@ -323,10 +345,8 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
     near = (off > 0.5 * walls.thick[k]) & (off - walls.thick[k] < walls.smear()[k] + _AT_M)
     ids, xy, k, off = ids[near].tolist(), xy[near], k[near], off[near]
     if not ids:
-        return []
-    src = Source(GEN, AUTHORED_LEVEL, ("wall body",))
+        return [*before.values()]
     moved = walls.moved(planar)
-    his_level = _his_levels(airport.authored_ground, planar.authored_shift or {})
     behind = _Behind(planar, walls, law, his_level)
     thick = walls.thick[k]
     top, low = walls.top[k] + moved[k], walls.low[k] + moved[k]
@@ -354,7 +374,7 @@ def wall_rows(planar: PlanarMap, law, airport: Airport) -> list[Row]:
         level[seen] = np.minimum(level[seen], undersides(roads, xy[seen], float(
             law.tables.emit.identity.min_distinct_spacing_m)) - STEP_M)
     shelf = _shelf_levels(planar, walls, moved, his_level)
-    rows: list[Row] = [Pin(v, z, src) for v, z in shelf.items()]
+    rows: list[Row] = [*{**before, **{v: Pin(v, z, src) for v, z in shelf.items()}}.values()]
     for i, v in enumerate(ids):
         if v in shelf:
             continue

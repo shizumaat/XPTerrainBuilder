@@ -23,6 +23,7 @@ import pytest
 from auto_patch_v2.classify.roles import Cell, Classification
 from auto_patch_v2.constraints import pad_fronting, pads
 from auto_patch_v2.law import Law
+from auto_patch_v2.model.pad_terrace import Terrace
 from auto_patch_v2.planar.build import build
 
 from test_v2frontage import HALF_W, RUN_LEN, _airport, _rect  # noqa: E402
@@ -160,7 +161,8 @@ def test_a_junior_facing_row_never_crosses_a_declared_pad_terrace(law):
     noise, HECA building131 against pav37).  Every senior row is
     unchanged.  (``padQ`` touches ``apronLow`` at 698 — its senior — and
     faces ``apronW`` at ~702 across 12 m of bare ground; the one variable
-    is the ``padP|padQ`` declaration, 704 vs 698.)"""
+    is the ``padP|padQ`` declaration, 704 vs 698.)  ``apronW`` is declared padQ's
+    own terrace front: no other apron is faced."""
     cells = _cells(lower_pad=True) + [
         Cell(9, "apron", "apronW", _rect(-110.0, 330.0, -72.0, 392.0), (),
              None, None, "airside", "apron", {})]
@@ -173,7 +175,8 @@ def test_a_junior_facing_row_never_crosses_a_declared_pad_terrace(law):
         return [r for r in rows if r.source.ruling.startswith(pads.LEVEL_JUNIOR_RULING)
                 and set(r.follows or ()) & _vs(pm, q)]
 
-    kept = list(pm.registries.terraces)
+    kept = [*pm.registries.terraces,
+            Terrace("padQ", "apronW", "x", "apron", 702.0, 698.0, 1.0, 3.5, ())]
     try:
         pm.registries.terraces[:] = [t for t in kept if t.other_ref != "padQ"]
         assert junior_rows(), "the fixture must face apronW with a junior row"

@@ -10,13 +10,20 @@ east apron, and the whole 330 m plane followed the ONE apron it touches —
 ``dsf:objpav399`` at its north corner, 93.3 m — while the apron it faces
 stands at 96.9–99.7 m (lane ``hecabodies``' Q-11 attribution).
 
-THE RULE.  A pad FRONTS every apron (``[design] pad_fronting_roles``)
-whose edge stands within ``[design] pad_fronting_reach_m`` (50 m) of the
-pad's edge ACROSS BARE GROUND — the facing segment from a pad rim vertex
-to its nearest point on the apron crosses no pavement face and no
-building pad (``law.tables.pavement_roles``, the rigid roles included) —
-and takes that apron edge's level.  The ground between is ordinary
-ground: it grades between the two edges as a terrace (§31 (3)).
+THE RULE.  A pad beside a DECLARED TERRACE (owner RULINGS 2026-09-28b,
+``planar/pad_terrace``) fronts the terrace's front apron, within ``[design]
+pad_fronting_reach_m`` of the pad's edge ACROSS BARE GROUND — the facing
+segment from a pad rim vertex to its nearest point on the apron crosses no
+pavement face and no building pad (``law.tables.pavement_roles``, the rigid
+roles included) — and takes that apron edge's level.  The ground between is
+ordinary ground: it grades between the two edges as a terrace (§31 (3)).
+
+NO OTHER PAD TAKES THE LEVEL OF AN APRON IT DOES NOT TOUCH: touching is
+touching, near is not.  It sits on its own ground (SEATING-CONTRACT; RULINGS
+2026-12-08o), whether or not the pack states heights.  27a (9)'s wider reading,
+every apron within the reach, was the spec author's.  MEASURED KBIL
+45.806058,-108.521591: two offices 2.9 m and 2.2 m over their parking lot, at
+the level of an apron 32 m away on higher ground.
 
 * NEAREST WINS per pad vertex: a vertex facing two aprons fronts the
   nearer one.
@@ -37,13 +44,6 @@ ground: it grades between the two edges as a terrace (§31 (3)).
   the apron the pad fronts is split off there, so the weld this rule
   would have had to outrank no longer exists, and the pad never faces
   the split apron back (``PlanarMap.pad_terraces``).
-
-A PACK THAT STATES NO HEIGHTS (``Ground.stated``): only a pad beside a
-declared terrace (28b) fronts across bare ground, and only the terrace's
-front apron; every other pad that touches no airside sits on its own ground
-(SEATING-CONTRACT; RULINGS 2026-12-08o).  MEASURED KBIL 45.806058,-108.521591:
-two offices 2.9 m and 2.2 m over their parking lot, at the level of an apron
-32 m away on higher ground.
 
 ONE-WAY, like every §20 row: the pad follows, the apron never moves for
 it (airside is king, 14ai).  The rows carry §20's own ruling heads
@@ -134,7 +134,8 @@ def _wall_plans(airport) -> list[tuple[int, str, set[int], Polygon]]:
 def facing(planar: PlanarMap, law: Law, airport: Airport | None = None
            ) -> dict[int, dict[int, list[int]]]:
     """THE RELATION AS DATA: pad face id -> ``{apron face id: the pad's
-    own rim vertices FACING it}``.  A vertex faces an apron when the
+    own rim vertices FACING it}``, for the pads beside a declared terrace
+    and its front apron alone.  A vertex faces the apron when the
     apron's edge is farther than ``[design] pad_frontage_m`` (nearer is
     §20's own frontage) and within :func:`reach_m`, the segment to its
     nearest point on the apron crosses no other pavement or pad face and
@@ -171,7 +172,6 @@ def facing(planar: PlanarMap, law: Law, airport: Airport | None = None
     # no apron: it stands at its own ground (``constraints/pad_sunk_level``)
     sunk = getattr(planar, "sunk_pads", None) or {}
     ref_of = {f.id: str(f.ref) for f in planar.faces.values()}
-    stated = getattr(getattr(airport, "authored_ground", None), "stated", True)
     front = {t.pad_ref: t.front_ref for t in planar.registries.terraces if t.kind == "apron"}
     for fid, _ref, group, poly in _pad_polys(planar, law):
         if str(_ref) in sunk:
@@ -183,7 +183,7 @@ def facing(planar: PlanarMap, law: Law, airport: Airport | None = None
         # pad at another level: the pad never faces it back
         split = terr.get(str(_ref), ())
         cand = [a for a in cand if ref_of.get(a[0]) not in split
-                and (stated or ref_of.get(a[0]) == front.get(str(_ref)))]
+                and ref_of.get(a[0]) == front.get(str(_ref))]
         # an apron the pad already fronts (weld or 3 m) is §20's own
         cand = [a for a in cand if not (a[2] & pad_vs)
                 and a[3].distance(poly) > near]

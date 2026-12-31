@@ -36,8 +36,8 @@ from auto_patch_v2.constraints import generate
 from auto_patch_v2.constraints.pads import (GEN_LEVEL, frontage_radius_m,
                                             pad_datum_withdrawn, pad_frontage,
                                             pad_frontage_level, pad_shared)
-from auto_patch_v2.constraints.pad_fronting import (pad_fronting_level,
-                                                    reach_m as fronting_reach_m)
+from auto_patch_v2.constraints.pad_fronting import pad_fronting_level
+from auto_patch_v2.geom.authored_ground import Ground
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import Airport, Runway, RunwayEnd, SceneryPack
 from auto_patch_v2.model.constraints import Linear
@@ -179,22 +179,17 @@ def test_the_near_pad_follows_the_apron_up_off_its_own_dem(law):
     assert abs(lvl_pad - lvl_apron) < DIP_M - 1.0, (lvl_pad, lvl_apron)
 
 
-def test_a_pad_beyond_the_horizon_fronts_nothing_and_keeps_its_dem_datum(law):
-    """A gap beyond BOTH horizons is not a frontage: 09p (3) stands, the
-    pad sits on its own ground and mints no level row.
-
-    RE-BASED (issue #76, lane ``reds76b``): this twin used a 10 m gap, past
-    §20's 3 m touching horizon — but owner RULINGS 2026-09-27a (9) (Q-11
-    option A, ``constraints/pad_fronting``, merged ec6cc3f2 ``hecaroad``)
-    made a pad FRONT every apron within ``[design] pad_fronting_reach_m``
-    (50 m) across bare ground, so at 10 m the pad now lawfully takes the
-    apron's level (MEASURED: 699.994 at 10 m and 49 m, 697.000 at 55 m and
-    60 m).  The "beyond the horizon" case is therefore posed past the
-    facing reach too; the 10 m case is pinned as fronted below."""
-    gap = 60.0
+@pytest.mark.parametrize("stated", [True, False])
+@pytest.mark.parametrize("gap", [10.0, 60.0])
+def test_a_pad_beyond_the_horizon_fronts_nothing_and_keeps_its_dem_datum(law, gap, stated):
+    """A gap beyond the touching horizon is no frontage: 09p (3) stands, the pad
+    sits on its own ground and mints no level row, whether or not the pack states
+    heights (``Ground.stated``; KBIL 45.806058,-108.521591: two offices stood 2.9 m
+    and 2.2 m over their parking lot, at the level of an apron 32 m away)."""
     assert gap > frontage_radius_m(law)
-    assert gap > fronting_reach_m(law)
     airport, pm = _map(law, _gap_cells(gap))
+    airport = _dc.replace(airport, authored_ground=Ground(
+        "", "", "", (), {}, stated=stated))
     fid = _face(pm, "padA").id
     assert fid not in pad_frontage(pm, law)
     assert not [r for r in pad_frontage_level(pm, law, airport)
@@ -205,33 +200,6 @@ def test_a_pad_beyond_the_horizon_fronts_nothing_and_keeps_its_dem_datum(law):
     pm2, z, _rep = _solve(law, _gap_cells(gap))
     pad = sorted(_verts(pm2, "padA"))
     assert abs(float(np.mean(z[pad])) - (700.0 - DIP_M)) <= 0.6, float(np.mean(z[pad]))
-
-
-def test_a_pad_within_the_facing_reach_takes_the_apron_level(law):
-    """RULINGS 2026-09-27a (9): 10 m of bare ground is past §20's touching
-    horizon but inside the facing reach — the pad fronts the apron across
-    it (a facing row, not a touching one) and sits at the apron's level,
-    not in its own 3 m dip."""
-    gap = 10.0
-    assert frontage_radius_m(law) < gap <= fronting_reach_m(law)
-    airport, pm = _map(law, _gap_cells(gap))
-    fid = _face(pm, "padA").id
-    assert fid not in pad_frontage(pm, law)
-    assert [r for r in pad_fronting_level(pm, law, airport)
-            if f"face:{fid}" in r.source.inputs]
-    pm2, z, _rep = _solve(law, _gap_cells(gap))
-    pad = sorted(_verts(pm2, "padA"))
-    assert float(np.mean(z[pad])) >= 700.0 - DIP_M + 2.0, float(np.mean(z[pad]))
-
-
-def test_no_height_stated_a_pad_takes_none_of_an_apron_it_does_not_touch(law):
-    """KBIL 45.806058,-108.521591 (``Ground.stated``): two offices stood 2.9 m and
-    2.2 m over their parking lot, at the level of an apron 32 m away."""
-    from auto_patch_v2.geom.authored_ground import Ground
-    airport, pm = _map(law, _gap_cells(10.0))
-    for stated in (True, False):
-        ap = _dc.replace(airport, authored_ground=Ground("", "", "", (), {}, stated=stated))
-        assert bool(pad_fronting_level(pm, law, ap)) is stated
 
 
 # ── (2) the row is ONE-WAY IN CONSTRUCTION: the pavement never follows ───

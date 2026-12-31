@@ -265,8 +265,8 @@ class Design:
     #: derivation site; 0 disables the bound.
     frontage_step_max_m: float
     #: §20 FRONTING ACROSS BARE GROUND (owner RULINGS 2026-09-27a (9)):
-    #: the plan reach within which a pad faces an apron across bare
-    #: ground, and the roles that can be faced.  ``constraints.
+    #: the plan reach within which a pad beside a declared terrace faces
+    #: its front apron across bare ground, and the roles that can be faced.  ``constraints.
     #: pad_fronting`` is the one derivation site; 0 disarms.
     pad_fronting_reach_m: float
     pad_fronting_roles: tuple[str, ...]

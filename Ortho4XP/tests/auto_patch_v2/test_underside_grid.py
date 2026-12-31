@@ -405,7 +405,12 @@ def _trench(tmp_path, *shapes, ways=(), more=(), survey=106.0):
     model(tmp_path / "column.obj", (-1, -1, 1, 1, 6.0, "walls"))
     rows = [("wall", 0.0, 30.0), ("wall", 0.0, -30.0), *more]
     model(tmp_path / "spur.obj", (-0.9, 0, 0.9, 60, 6.0, "walls"))
-    names = ["wall", "column", "spur"]
+    v = ((0, 0, 0), (1e-16, 6, 0), (0, 6, 0))                  # (upright, no width in plan)
+    (tmp_path / "needle.obj").write_text("\n".join([
+        "I", "800", "OBJ", "", "POINT_COUNTS 3 0 0 3",
+        *(f"VT {x} {y} {z} 0 1 0 0 0" for x, y, z in v),
+        *(f"IDX {i}" for i in range(3)), "TRIS 0 3"]) + "\n", encoding="utf-8", newline="\n")
+    names = ["wall", "column", "spur", "needle"]
     dump = "\n".join([*(f"OBJECT_DEF {n}.obj" for n in names), *(
         f"OBJECT {names.index(n)} {e} {no} 0" for n, e, no in rows)])
     pad = Shape("pad", 1, 1, ((-90.0, -5.0), (90.0, -5.0), (90.0, 5.0), (-90.0, 5.0)),
@@ -439,6 +444,14 @@ def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
     assert floor.buffer(1.0).covers(shapely.box(-88.0, -29.0, 88.0, 29.0))
     assert shapely.box(-150.0, -32.0, 150.0, 32.0).covers(floor)
     assert sum(s.polygon.area for s in g.ground()) == pytest.approx(floor.area, rel=1e-3)
+
+
+def test_a_face_of_no_width_in_plan_is_no_wall(tmp_path):
+    """LSGL 1.0.651: a needle of a model came to two equal ends once placed, and GEOS
+    refused it as a line: the airport had no patch."""
+    plain, needle = (_trench(tmp_path, ways=[ALONG], more=more)[0] for more in (
+        [], [("needle", 15.0, 10.0)]))
+    assert needle.shapes == plain.shapes and len(plain.shapes) > 1
 
 
 def test_no_mapped_road_or_rail_lies_in_a_trench(tmp_path):
@@ -843,3 +856,50 @@ def test_a_track_that_only_passes_a_hangar_says_nothing_of_its_pad(tmp_path, spr
     if level is None:
         track, = (a for a in got if a is not hall)
         assert (track.level, track.structure, track.stands.area) == (95.0, 3, 0.0)
+
+
+def test_the_seam_and_the_floors_look_at_each_plan_and_cell_once(monkeypatch):
+    """LOWS 1.0.651: 56 minutes.  Every point asked every plan of his ground along all its
+    corners, and every floor of a model scanned the whole grid.  The points at two
+    plans, on a slope, past the reach and over his level read as they did one by one."""
+    from auto_patch_v2.airport import underside_grid as grid
+
+    def plan(n, x, *z):
+        q = ((x, 0.0), (x + 20.0, 0.0), (x + 20.0, 20.0), (x, 20.0))
+        return Shape("pad", n, n, q, z)
+    his = (plan(1, 0.0, *(100.0,) * 4), plan(2, 20.5, 100.0, 104.0, 104.0, 100.0),
+           plan(3, 70.0, *(99.0,) * 4))
+    ground = Ground("", "", "", his, {}, outlines=tuple(s.polygon for s in his))
+    x, y = (q.ravel() for q in np.meshgrid(np.arange(-3.0, 95.0, 0.5), np.arange(-3.0, 24.0)))
+    up = np.where(np.arange(len(x)) % 7, 0.0, 9.0)
+    pts = np.c_[x, y, up, np.zeros(len(x))]
+    seen = []
+    real = shapely.STRtree.query
+    monkeypatch.setattr(shapely.STRtree, "query", lambda t, g, *a, **k: seen.append(
+        np.size(g)) or real(t, g, *a, **k))
+    at, whose = grid._seam(ground, pts, 1.0)
+    order = [s.polygon for s in his]
+    for k, (px, py) in enumerate(zip(x, y, strict=True)):
+        p = shapely.Point(px, py)
+        near = [n for n, q in enumerate(order) if q.dwithin(p, 1.0)] if not up[k] else []
+        assert (whose[k] - 1 in near) if near else (np.isnan(at[k]) and whose[k] == 0)
+        if near:
+            s = his[whose[k] - 1]
+            on = shapely.get_coordinates(shapely.shortest_line(p, s.polygon))[1:]
+            assert at[k] == s.at(on)[0]
+    assert max(seen) < len(pts) / 10            # (not once per point)
+
+
+@pytest.mark.parametrize("wide, floors", ((1.0, 0), (12.0, 1)))
+def test_a_wall_s_own_foot_is_no_floor(wide, floors):
+    """KATL 33.638654,-84.417116, a pack with no ground of its own: an apron's wall 336 m
+    long, its foot 6 m under its zero, was lifted 18 m.  A hall as open below stands on
+    its walls."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+    x = np.array([(0, 0), (60, 0), (60, wide), (0, wide), (0, 0)], float)
+    top, foot = (np.insert(x, 1, y, axis=1) for y in (8.0, -6.0))
+    quads = [(top[0], top[1], top[2], top[3]),
+             *((foot[k], foot[k + 1], top[k + 1], top[k]) for k in range(4))]
+    t = np.array([q for a, b, c, d in quads for q in ((a, b, c), (a, c, d))])
+    got, _feet = floors_of(t, lambda q: np.zeros(len(q)), 3.0, 0.05, 2.0)
+    assert len(got) == floors

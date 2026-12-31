@@ -785,7 +785,9 @@ class Models:
             q = q[q[:, 5] - q[:, 4] >= tall]
             if len(q):
                 (a, b), (c, d) = (place(xy, heading, q[:, k], q[:, k + 1]) for k in (0, 2))
-                out.append(np.c_[a, b, c, d, zero + q[:, 4:]])
+                # (a needle's two ends are one point once placed: no wall)
+                wide = (a != c) | (b != d)
+                out.append(np.c_[a, b, c, d, zero + q[:, 4:]][wide])
         return np.concatenate(out)
 
     def driven(self, dsf: str, rows: _t.Sequence[int], drawn: bool = False) -> np.ndarray:

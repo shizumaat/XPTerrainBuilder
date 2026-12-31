@@ -44,6 +44,7 @@ from ..geom.fixed_overlay import (
     fixed_intersection,
     is_hairline,
 )
+from ..geom.parts import parts_met
 from ..law.tables import storey_m
 from ..model.end_area import end_area_lengths
 from ..model.floor_ground import banked_floors, crest_band_m
@@ -92,10 +93,13 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
                              for f in banked])
     # (a keep-out mostly in it is the one round his ground, all of it his: the
     # strips of his walls, the slots between his pads)
-    his_own = [g for g in claims if 2.0 * g.intersection(own).area > g.area]
+    # (each shape against what lies by it: MEASURED LOWS, 50,000 of them and an
+    # ``own`` of 9,362 parts)
+    his = parts_met(own)
+    his_own = [g for g in claims if 2.0 * g.intersection(his(g)).area > g.area]
     apart = [*apart, *(g for g in claims if not any(g is q for q in his_own))]
     own = shapely.union_all([own, *his_own])
-    mine = shapely.prepared.prep(own)
+    mine, his = shapely.prepared.prep(own), parts_met(own)
 
     def _not_own(gs) -> list:
         # inside a banked pit's void band everything is the pit's own (its
@@ -108,7 +112,7 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         for g in gs:
             if g is None or g.is_empty or not mine.intersects(g):
                 out.append(g)
-            elif rest := [q for q in shapely.get_parts(_areal(g.difference(own)))
+            elif rest := [q for q in shapely.get_parts(_areal(g.difference(his(g))))
                           if not is_hairline(q, hairline_m)]:
                 out.append(shapely.union_all(rest))
         return out
@@ -158,14 +162,15 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         r = rims[at.query(q, predicate="dwithin", distance=step)]
         return len(set(r[:, 3])) > 1 and float(np.ptp(r[:, 2])) <= level
     out: list[tuple[str, _t.Any]] = []
-    his: list[tuple[str, float, _t.Any]] = []
+    banks: list[tuple[str, float, _t.Any]] = []
     high: list[bool] = []
-    claimed = own
+    claimed, claims_by, knife_by = own, his, parts_met(knife)
     for base, axis, w, rise, least in sorted(plan, key=lambda p: p[4] > 0.0):
         # round at the run's ends: the bank wraps a convex corner (a gore's
         # nose) and meets the rim just past the run, which eases to the DEM
         bank = axis.buffer(w, cap_style="round", join_style="mitre",
-                           mitre_limit=2.0).difference(claimed)
+                           mitre_limit=2.0)
+        bank = bank.difference(claims_by(bank))
         if least:
             # (against what is near it: an offset of the whole airport's knife
             # per run took 250 s for KPHX's 299 pieces)
@@ -176,10 +181,10 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
                 foot.geometries[i].intersection(here))]
             # (the way on out of a road he draws is that road's own: it runs
             # out to the survey at a road's grade, never over a bank)
-            near = [_areal(q.difference(own)) for q in by] if base in ways else [
+            near = [_areal(q.difference(his(q))) for q in by] if base in ways else [
                 q for q in by if not mine.intersects(q)] if rise >= storey_m(law) else []
             bank = fixed_difference(fixed_difference(bank, strips), _areal(shapely.union_all(
-                [knife.intersection(here), *near])).buffer(
+                [knife_by(here).intersection(here), *near])).buffer(
                     least, join_style="mitre", mitre_limit=2.0))
         bank = _areal(bank)
         if bank.is_empty:
@@ -190,17 +195,18 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
                 notes.append(f"pit_bank_clipped: {base} {gap:.1f} m wide against {w:.1f} m "
                              f"(rise {rise:.2f} m, grade {rise / max(gap, 0.1):.2f})")
         if least:
-            his.append((base, 0.5 * w, bank))
+            banks.append((base, 0.5 * w, bank))
             high.append(rise >= storey_m(law))
             continue
         claimed = claimed.union(bank)
+        claims_by = parts_met(claimed)
         out.extend((f"{base}#{j}", q) for j, q in enumerate(pieces(bank, knife, hairline_m,
                                                                     vertex_m)))
     # his banks that meet are one slope, under the name of the first of them: a
     # line between two would be a step of its own to every later reader
     whole = []
-    near = shapely.STRtree([b for _r, _w, b in his])
-    for (_r, _w, bank), tall in zip(his, high, strict=True):
+    near = shapely.STRtree([b for _r, _w, b in banks])
+    for (_r, _w, bank), tall in zip(banks, high, strict=True):
         # ... and no slot narrower than half the narrowest of them is left
         # between two of his edges on two levels; between edges on one level
         # the ground runs from the one to the other (KMRY: a trench 4 m wide
@@ -209,13 +215,14 @@ def pit_bank_pieces(floors: _t.Sequence, airport, taken: _t.Sequence, apart: _t.
         # (``object_floor_cells._storey_edges``; MEASURED KPHX 33.434050,
         # -112.035970: 73 m of a pad 7.9 m up had neither)
         meet = near.query(bank, predicate="intersects")
-        half = 0.5 * min(his[j][1] for j in meet)
-        wide = _areal(fixed_intersection(bank, canonical_union([his[j][2] for j in meet]).buffer(
+        half = 0.5 * min(banks[j][1] for j in meet)
+        wide = _areal(fixed_intersection(bank, canonical_union([banks[j][2] for j in meet]).buffer(
             -half, join_style="mitre").buffer(half, join_style="mitre", mitre_limit=2.0)))
         whole += [wide, *(q for q in shapely.get_parts(_areal(fixed_difference(bank, wide)))
-                          if _joins(q) or tall and sum(his[j][2].intersection(q).area
+                          if _joins(q) or tall and sum(banks[j][2].intersection(q).area
                                                        for j in meet) < 1.5 * q.area)]
     for q in pieces(canonical_union(whole), shapely.Polygon(), hairline_m, vertex_m):
-        base = next(r for r, _w, b in his if b.intersection(q).area > 0.0)
+        base = next(banks[i][0] for i in sorted(near.query(q))
+                    if banks[i][2].intersection(q).area > 0.0)
         out.append((f"{base}#{sum(r.startswith(base + '#') for r, _q in out)}", q))
     return out

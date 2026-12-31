@@ -439,8 +439,9 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
                   **dict.fromkeys(rose, "a wall-enclosed apron meets its door (12-09n)"),
                   **{int(r["v"]): f"gives way, named: {r.get('ruling') or 'its own rows'}"
                      for r in rep2.pin_yield}},
-        "on_fill": on_fill}
+        "on_fill": on_fill, "refused": () if stage1 is None else stage1.refused or ()}
     rep2.stages["stage1"]["levels_on_fill"] = len(on_fill)
+    rep2.stages["stage1"]["levels_refused"] = len(rep2.levels["refused"])
     rep2.stages["stage1"]["hard_feasibility"] = publish_stages(rep1, rep2, pass1a=pass1a, law=law)
     rep2.hard_conflict = shipped_conflicts(rep1, rep2)
     # THE HARD SET IS THE COMBINATION (§20b's census table): an airside hard

@@ -3271,6 +3271,7 @@ def replay_problem(pkl: Path, resume: str, drop: list[str],
                                          split=_ahead.split))
             if s1 is not None:
                 s1.bind(pm)
+                s1.refused = None       # (a level the airside may not take stops a replay)
                 print(f"[{icao}] stage 1 on the ribbon-free map (#100 (c)): {s1.report} "
                       f"({time.perf_counter() - _t1:.0f} s)")
         return {"icao": icao, "airport": airport, "cl": cl, "pm": pm, "stage": stage,

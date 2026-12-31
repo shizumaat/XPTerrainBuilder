@@ -155,7 +155,9 @@ def held_ways(airport, bands: _t.Sequence[Polygon], lots: _t.Iterable[Polygon], 
                     .intersection(window)) if p.intersects(part)])
                 sides: tuple[list, list] = ([], [])
                 for s in (ground[k] for k in met.query(net, predicate="intersects")):
-                    for q in shapely.get_parts(net.intersection(s.polygon).difference(band)):
+                    beyond = net.intersection(s.polygon).difference(band)
+                    # (nothing beyond the band is ONE part, an empty polygon)
+                    for q in () if beyond.is_empty else shapely.get_parts(beyond):
                         way = shapely.shortest_line(q, part)
                         z = float(s.at(shapely.get_coordinates(way)[:1])[0]) + rides.get(
                             s.structure, 0.0)

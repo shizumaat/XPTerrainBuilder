@@ -276,6 +276,9 @@ class StageOne:
     #: the levels on a withheld deck's fill that were left out, who and where
     #: (``solve/design_stage.stage_one_entry``)
     on_fill: list = _dc.field(default_factory=list)
+    #: the levels of a tier that may set no airside, left out likewise;
+    #: ``None`` (a harness build): one stops the build
+    refused: "list | None" = None
     #: the FULL map's registries (:meth:`bind`): stage 1's hold report is
     #: carried into them at every :meth:`scope` exit
     full: _t.Any = None
@@ -414,8 +417,11 @@ def stage_one_problem(cl, derive: _t.Callable[[_t.Any], tuple],
             _cs.install(caller, saved)
     n_base = 0 if cl_b is None else len(cl.base_pads)
     n_pads = 0 if cl_b is None else len(cl.cells) - len(cl_b.cells) + n_base
+    # (the ONE strict reader, as ``airport/group_integrity.hold``)
+    from O4_Unpatched_Airports import strict
     return StageOne(pm0, cs0, strips0, hold0, state0,
                     report={"ribbon_cells": 0 if cl_r is None else
                             len(cl_b.cells if cl_b is not None else cl.cells)
                             - len(cl_r.cells),
-                            "pads_main": n_base, "pads_19w": n_pads})
+                            "pads_main": n_base, "pads_19w": n_pads},
+                    refused=None if strict() else [])

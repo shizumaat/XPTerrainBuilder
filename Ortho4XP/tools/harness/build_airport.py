@@ -1249,8 +1249,8 @@ def inset_arp_sanity_record(inset_paths, apt_dat_path, icao,
         if readings:
             # #2089: what the bake does with this inset -- a WARN within
             # the correction's range reads as corrected at the bake.
-            entry["threshold_correction"] = _TC.verdict(
-                [{"residual_m": -r["delta_m"]} for r in readings])
+            entry["threshold_correction"] = _TC.verdict(_TC.threshold_readings(
+                path, thresholds, threshold_radius))
             worst = max(readings, key=lambda r: abs(r["delta_m"]))
             entry.update({
                 "witness": "cifp_thresholds", "thresholds": readings,

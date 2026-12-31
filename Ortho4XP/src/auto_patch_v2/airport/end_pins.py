@@ -32,6 +32,11 @@ ONE derivation, at load, on the Airport every reader takes:
       by more than the tier's grade tolerance: (a)'s witness with one end
       (1Z1 16: CIFP 1249.7 m = the field, lidar 1230.4 m; its 34 record
       lies 390 m beyond the apt.dat end and the join refuses it).
+  (f) ONE HEIGHT ON A SLOPE (owner RULINGS 2026-12-30f, #2502) — every end of
+      the airport is published at one height and its lidar slopes between them:
+      the bake's own verdict (``dem.ends_not_surveyed``), which left the
+      ground at the lidar.  That height is the airport's: every end follows
+      the lidar, no source and no parallel runway asked.
   THE FIELD VOUCHES (owner RULINGS 2026-11-06a (1), #1915) — (b) alone
   no longer refutes a CIFP pair whose every end lies within
   ``runway_ends.field_agree_m`` of the official field elevation: the DEM
@@ -275,7 +280,7 @@ def _field_vouches(flags: list[str], cifp: dict[int, float], field_m: float, t) 
     number), and every CIFP end lies within ``field_agree_m`` of the field
     elevation — (b) then refutes nothing."""
     zs = list(cifp.values())
-    return ("b" in flags and not {"a", "d", "e"} & set(flags) and len(zs) == 2
+    return ("b" in flags and not {"a", "d", "e", "f"} & set(flags) and len(zs) == 2
             and abs(zs[1] - zs[0]) > t.placeholder_spread_ft * FT + 1e-6
             and all(abs(z - field_m) <= float(t.field_agree_m) for z in zs))
 
@@ -306,6 +311,8 @@ def verify(airport: Airport, law: Law, refs: _t.Sequence = (),
     win = float(t.dem_window_m)
     runways, records, lines = [], [], []
     read = []
+    sloped = getattr(airport.dem, "ends_not_surveyed", None)
+    sloped = callable(sloped) and sloped()
     for rw in airport.runways:
         cifp = {k: float(e.threshold_elev_m) for k, e in enumerate(rw.ends)
                 if e.threshold_elev_m is not None
@@ -315,6 +322,7 @@ def verify(airport: Airport, law: Law, refs: _t.Sequence = (),
         dem_end = [_unvoid(_dem_at(airport.dem, rw, k, 0.0, win), field_m, det) for k in range(2)]
         flags, seen = (_flags(rw, field_m, cifp, dem_pin, refs, t, klass, published or {})
                        if cifp else ([], {}))
+        flags += ["f"] if sloped and cifp else []
         vouched = bool(flags) and _field_vouches(flags, cifp, field_m, t)
         judged = {f for f in flags if not (vouched and f == "b")}
         read.append((rw, cifp, dem_pin, dem_end, flags, seen, vouched, judged))
@@ -339,7 +347,7 @@ def verify(airport: Airport, law: Law, refs: _t.Sequence = (),
             decided = CIFP if c_only else "dem"
             cifp_miss = _misfit(cifp, dem_pin)
             # the field vouching and nothing else firing, no source is tried
-            for src, got in (_ref_pair(rw, refs) if judged else ()):
+            for src, got in (_ref_pair(rw, refs) if judged and "f" not in judged else ()):
                 if not (set(cifp) <= set(got) and _agrees(got, dem_end, tol_dem)):
                     continue
                 if c_only and not _misfit({k: got[k].elevation_m for k in cifp},

@@ -304,6 +304,20 @@ def test_pavement_no_one_level_holds_on_both_sides_keeps_its_pins(role, west, ea
     assert _way_vertices(pm, role) & pm.seam_vertices
 
 
+def test_ground_that_ends_inside_the_band_holds_nothing_across_the_line():
+    """LOWS 1.0.651: with nothing of a pad beyond the band the reader measured from an
+    empty shape, and the airport had no patch."""
+    from auto_patch_v2.planar.seam_carry import held_ways
+    law, airport, _pm = _held_way(336.0, 336.0)
+    ground = airport.authored_ground
+    within = Shape("pad", 1, 4, box(-0.5, 105.0, 0.5, 125.0).exterior.coords[:-1], (336.0,) * 4)
+    more = _dc.replace(airport, authored_ground=_dc.replace(
+        ground, shapes=(*ground.shapes, within)))
+    band = [box(-2.0, -500.0, 2.0, 500.0)]
+    held = held_ways(airport, band, (), law)
+    assert held.area > 20.0 and held_ways(more, band, (), law).equals(held)
+
+
 def test_a_road_that_joins_what_is_carried_is_carried_with_it():
     """KPHX (33.43627, -112.000): 344.8 on the taxiway and 341.97 on the road four
     metres on.  A lot past the road goes with it; one that joins neither keeps its

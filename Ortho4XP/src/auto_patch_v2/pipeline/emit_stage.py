@@ -484,6 +484,9 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # heights the pavement cannot join within grade -- the same path
     from ..constraints.group_seat import warnings_of as _seat_warnings
     report["warnings"] += _seat_warnings((design_rep.reach_seed or {}).get("group_seat"))
+    from ..solve.design_stage import refused_lines
+    report["warnings"] += refused_lines((design_rep.levels or {}).get("refused", ()),
+                                        airport.frame.transformers()[1])
     # owner 2026-12-20: the pack's authored ground, each structure's shift and
     # what the pavement could not meet (``constraints/authored_ground.record``)
     from ..constraints import authored_ground as _authored

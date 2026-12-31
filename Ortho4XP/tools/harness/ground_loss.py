@@ -6,7 +6,7 @@ handed-over app's, one airport, 1-2 minutes, before every app (owner 2026-12-30,
         [--pack PACK_DIR] [--json OUT] [--top 8]
 
 Each DIR holds a build's or a replay's (``v2_solve_replay.py --emit``)
-``ICAO.graded.json`` and the patch's ``.axes.json``.  Six checks, PASS or FAIL each:
+``ICAO.graded.json`` and the patch's ``.axes.json``.  Seven checks, PASS or FAIL each:
 
 1. ``places`` -- step / part / gap / bank / flat / no ground at every metre of the
    owner's walls (``owner_walls.json``), of every step the author's height file states,
@@ -15,10 +15,12 @@ Each DIR holds a build's or a replay's (``v2_solve_replay.py --emit``)
 3. ``author`` -- the author's ground: how much is used, how much within 0.5 m of it.
 4. ``pavement`` -- aircraft pavement at the points both hold, and the thresholds.
 5. ``steep`` -- new ground rising over 1 m in under 2 m, at no wall and no model.
-6. ``defects`` -- the verify DEFECT families the app refuses an airport for, through the
+6. ``pavement_edge`` -- the ground right beside aircraft pavement, runways above all: a step
+   off it the base has not.
+7. ``defects`` -- the verify DEFECT families the app refuses an airport for, through the
    engine's own gate (``verify.census.defect_gate``, ``pipeline.verify_stage.with_folds``).
 
-A FAIL is a PLACE that passed in the base and fails now (6 is absolute); an average is
+A FAIL is a PLACE that passed in the base and fails now (7 is absolute); an average is
 printed and never judged, and what is only different is listed as such.
 NOT SEEN: the tile mesh where a product holds no ground, objects, whether a loss was
 meant, a fault both products have, and a wall that is in none of the three lists.
@@ -628,6 +630,53 @@ def steep(base: Product, new: Product, known: list[np.ndarray]) -> Check:
     return out
 
 
+def _edge_steps(p: Product, at: np.ndarray, out: np.ndarray) -> np.ndarray:
+    """What the ground beside the aircraft pavement of ``p`` stands off it at ``at``, on the
+    edge or near, ``out`` the way off it: the first ground there 1 to 4 m out (nan: none)."""
+    z = p.at(at - 0.05 * out)[0]
+    beside = np.full(len(at), np.nan)
+    for far in (1.0, 2.0, 3.0, 4.0):
+        q, f = p.at(at + far * out)
+        beside = np.where(np.isnan(beside) & (f >= 0) & ~p.paved[f], q, beside)
+    return beside - z
+
+
+def pavement_edge(base: Product, new: Product) -> Check:
+    """Check 6: a step over :data:`STEP_M` right beside the candidate's aircraft pavement
+    where the base has none, 2 m apart along its outline (MEASURED NZWN: 0.9 km of runway
+    edge up to 1.6 m off its strip, and checks 1 to 5 did not say so)."""
+    out, was = Check("edge of the pavement", []), []
+    for name, of in (("runway", lambda p: np.array(p.role, object) == "runway"),
+                     ("other", lambda p: p.paved)):
+        plan = new.plan(of(new))
+        rings = shapely.get_parts(shapely.boundary(plan)) if new.paved.any() else []
+        at, off = [np.zeros((0, 2))], [np.zeros((0, 2))]
+        for r in rings:
+            t = (np.arange(max(1, int(r.length / 2.0))) + 0.5) * 2.0
+            a, b = (shapely.get_coordinates(shapely.line_interpolate_point(r, t + d))
+                    for d in (-0.2, 0.2))
+            d = (b - a) / np.maximum(np.hypot(*(b - a).T), 1e-9)[:, None]
+            n = np.c_[d[:, 1], -d[:, 0]]
+            n[shapely.contains_xy(plan, *((a + b) / 2.0 + 0.3 * n).T)] *= -1.0
+            at.append((a + b) / 2.0)
+            off.append(n)
+        q, n = np.concatenate(at), np.concatenate(off)
+        now, then = _edge_steps(new, q, n), _edge_steps(base, q, n)
+        lost = np.abs(now) > STEP_M
+        out.said.append(f"{name}: {2 * lost.sum()} m of {2 * len(q)} m of edge over {STEP_M} m "
+                        f"off, was {2 * (np.abs(then) > STEP_M).sum()} m")
+        lost &= ~(np.abs(then) > STEP_M) & np.isfinite(then)
+        lost[lost] = cKDTree(np.concatenate(was)).query(q[lost])[0] > 1.0 if was else True
+        was.append(q)
+        for g in _groups(q[lost], 12.0):
+            k = np.flatnonzero(lost)[g]
+            w = k[np.abs(now[k]).argmax()]
+            if 2 * len(g) >= LEAST_M:
+                out.lost.append(_place(base.fr, q[w], f"{2 * len(g)} m of {name} edge, the ground "
+                                       f"up to {now[w]:+.2f} m, was {then[w]:+.2f}", abs(now[w])))
+    return out
+
+
 def product_defects(surf, side: dict, icao: str) -> tuple[dict, dict]:
     """``(families, rows)`` the app would refuse this product for: the engine's readers,
     gate and ring check on the ``GradedSurface`` and the publication as written (also
@@ -642,7 +691,7 @@ def product_defects(surf, side: dict, icao: str) -> tuple[dict, dict]:
 
 
 def defects(base: Product, new: Product) -> Check:
-    """Check 6: absolute, for the app refuses the airport."""
+    """Check 7: absolute, for the app refuses the airport."""
     from auto_patch_v2.emit.surface import GradedSurface
     out = Check("verify DEFECT", [])
     for name, p in (("base", base), ("candidate", new)):
@@ -661,7 +710,7 @@ def defects(base: Product, new: Product) -> Check:
 # -- one airport ---------------------------------------------------------------
 
 def compare(base: Product, new: Product, walls=(), rows=(), pack: str = "") -> list[Check]:
-    """The six checks, in their order."""
+    """The checks, in their order."""
     out = [at_walls(base, new, list(walls))]
     his, his_new, why = author_ground(pack, base, new) if pack else (None, None, "no pack folder")
     known = [np.c_[base.fr.enter(*np.array(w["at"], float)[:, :2].T)] for w in walls]
@@ -672,7 +721,8 @@ def compare(base: Product, new: Product, walls=(), rows=(), pack: str = "") -> l
     out.append(author_used(base, new, his, his_new) if his is not None else
                Check("author's ground", [why], [] if "no " in why else
                      [_place(base.fr, base.xy.mean(axis=0), why, 1.0)]))
-    return [*out, pavement(base, new), steep(base, new, known), defects(base, new)]
+    return [*out, pavement(base, new), steep(base, new, known), pavement_edge(base, new),
+            defects(base, new)]
 
 
 def report(icao: str, checks: list[Check], top: int) -> list[str]:

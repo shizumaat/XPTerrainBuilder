@@ -1,4 +1,4 @@
-"""``tools/harness/ground_loss.py``: each of its six checks finds its own made-up loss and
+"""``tools/harness/ground_loss.py``: each of its seven checks finds its own made-up loss and
 stays silent where nothing was lost; the replay refuses what the app refuses."""
 import json
 import sys
@@ -96,7 +96,7 @@ def test_nothing_lost_passes(pair, monkeypatch):
     _his(monkeypatch)
     got = GL.compare(*pair(), [WALL], [_row(50.0, 23.0)], "a pack")
     assert [c.name for c in got if not c.ok] == []
-    assert len(got) == 8 and not any(c.differ for c in got)
+    assert len(got) == 9 and not any(c.differ for c in got)
 
 
 # -- 1, the places -------------------------------------------------------------
@@ -187,7 +187,7 @@ def test_the_authors_ground_dropped_altogether(pair, monkeypatch):
     assert "neither product used it" in both["author's ground"].lost[0]["what"]
 
 
-# -- 4, 5 and 6, the airport ---------------------------------------------------
+# -- 4 to 7, the airport ---------------------------------------------------
 
 def test_aircraft_pavement_moved_and_a_threshold(tmp_path):
     lat, lon = _ll(0.0, 100.0)
@@ -212,6 +212,16 @@ def test_new_steep_ground_is_lost_only_off_walls_and_models(tmp_path):
                     _product(tmp_path, "n2", bump, **walled), []).ok
     late = GL.steep(base, _product(tmp_path, "n3", bump, **walled), [])
     assert late.ok and len(late.differ) == 1        # only the candidate has a wall there
+
+
+def test_a_step_beside_the_runway_is_lost_and_an_old_one_is_not(tmp_path):
+    strip = {**AIRPORT, "strip": ("graded_strip", "airside", (0, 120, 100, 160), 99.9)}
+    low = {**AIRPORT, "strip": ("graded_strip", "airside", (0, 120, 100, 160), 98.8)}
+    base, new = _product(tmp_path, "base", strip), _product(tmp_path, "new", low)
+    c = GL.pavement_edge(base, new)
+    assert len(c.lost) == 1 and "of runway edge, the ground up to -1.20 m" in c.lost[0]["what"]
+    assert _near(c.lost[0], 50.0, 120.0, 60.0)
+    assert GL.pavement_edge(base, base).ok and GL.pavement_edge(new, new).ok
 
 
 BOW_TIE = ("object_pad", "airside", None, 100.0, [(0, 60), (100, 90), (100, 60), (0, 90)])

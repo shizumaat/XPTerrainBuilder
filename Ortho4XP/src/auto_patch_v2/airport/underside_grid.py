@@ -247,8 +247,9 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     #: per cell the highest face that is no wall
     cover = -lowest(_spread(t[up > _LEVEL] * (1, -1, 1), _UP))
     # ONLY A BUILDING HAS A FLOOR (owner 2026-12-31: most other objects just sit on the
-    # graded pavement or terrain): of the things a model draws, none that is narrow, for one as
-    # low as a car, or no wider than a wall.  (As high as it is within two cells: a fence down a hill.)
+    # graded pavement or terrain): of the things a model draws, none where it is narrow, for
+    # one as low as a car, or no wider than a wall; a broad low one may be a hall's floor or a
+    # ramp, drawn alone.  (As high as it is within two cells: a fence down a hill.)
     roofed = np.isfinite(cover)
     top = np.maximum(np.where(roofed, cover, -np.inf), -lowest(w * (1, -1, 1)))
     piece, n_ = ndimage.label(np.isfinite(top) | np.isfinite(floor), np.ones((3, 3)))

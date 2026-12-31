@@ -36,7 +36,8 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, Placed, Shape, on_triangles, runs_of
+from ..geom.authored_ground import (
+    NEAR_M, STEP_M, Bend, Ground, Placed, Shape, on_triangles, runs_of)
 from ..geom.exact import dist
 from ..geom.fixed_overlay import canonical_union
 from ..geom.place_matrix import anchor_at, place
@@ -1947,8 +1948,8 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
         f"cut for them ({sum(q.area for _k, q, *_h in drawn):.0f} m2), our ground "
         f"{law.tables.structures.basin.floor_clearance_m:g} m under each; what stands on one stays "
         "on it: " + ("; ".join(kept) or "nothing"), "; ".join(
-            f"{placed[b.model].name} is {len(np.unique(b.parts[b.lone < 0]))} complexes that do not "
-            f"touch, each on its own ground, and {len(b.low)} thing(s) with no floor, "
+            f"{placed[b.model].name} is {len(np.unique(b.parts[b.lone < 0]))} complexes that do "
+            f"not touch, each on its own ground, and {len(b.low)} thing(s) with no floor, "
             f"{sum(z != z for z, _along in b.low)} of them as drawn"
             for b in bends), _unread(pack, placed))
 

@@ -109,6 +109,10 @@ class WallSides:
     #: (``WallComponent.fill_drop_m``): its fill is carried by that face
     #: (``constraints/wall_zone.fill_row``); ``None``: its fill at its top
     fill_drop_m: float | None = None
+    #: where the ground of the UPPER side begins as drawn (``emit/wall_rim_out``), outward on
+    #: its right: the wall's own back, and behind a wall thinner than the step in plan the
+    #: line that traces its front (:func:`sides_on_ground`); ``None`` for every other wall
+    back_face: _t.Any = None
 
     def side_of(self, xy) -> str | None:
         """``"upper"`` / ``"lower"`` for a point in one of the bands, else
@@ -340,7 +344,7 @@ class _Side:
 
 
 def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, level: float,
-                    step: float, lap: bool = False
+                    step: float, lap: bool = False, gap: float = 0.0
                     ) -> tuple[tuple[WallSides, ...], list[tuple]]:
     """THE TWO SIDES OF A WALL BY THE GROUND THAT LIES THERE (owner 2026-12-23
     14:00Z, 14:07Z: which case a wall is; docs/SEATING-CONTRACT.md, Walls), for
@@ -361,7 +365,10 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
     through (``crossed``) on ground that is level there: two levels of one apron part at
     the wall between them (owner 2026-12-27, KBIL 45.803721,-108.542116).  The step
     from one level to the other is ``step`` wide and lies in the wall: one drawn thinner
-    has the rest of it behind (the ground is cut to its foot).  A pad of ours that runs on under the
+    has the rest of it behind (the ground is cut to its foot).  That is the map's; the ground
+    is drawn to :attr:`WallSides.back_face`, the wall's own back, and never nearer than
+    ``gap`` to its front (owner 2026-12-30: a wall with no width has its back trace the
+    front, set back 0.5 m).  A pad of ours that runs on under the
     wall is the ground of the side it runs further on, and so (``lap``)
     is a pavement that ends in the band of the other (:func:`overhang`); behind the wall the
     ground past it is read (KPHX Terminal 4: the road-level pad ran on 9 m
@@ -418,16 +425,18 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                              tuple(sides[0].at[r[len(r) // 2]]), top, hi, lo))
                 if not holds:
                     continue
-                back = max(0.0, step - float(np.median(shapely.distance(
-                    shapely.points(up.at), low.face))))
+                thick = float(np.median(shapely.distance(shapely.points(up.at), low.face)))
+                back = max(0.0, step - thick)
                 (uf, tops, high), (lf, foot, deep_) = up.stretch(r, back), low.stretch(r)
+                own = up.stretch(r)[0] if thick >= gap else max(shapely.get_parts(
+                    lf.offset_curve(gap, join_style="mitre")), key=lambda q: q.length).reverse()
                 plan = piece if len(r) == len(st) and not back else Polygon(
                     [*uf.coords, *lf.coords]).buffer(0.0)
                 core = plan.buffer(-min(0.5, plan.area / (2.0 * plan.length)))
                 out.append(WallSides(plan, hi - lo, smear, high.difference(plan),
                                      deep_.difference(plan), w.top_y, w.resource,
                                      None if core.is_empty else core, uf, tops, lf, foot,
-                                     ON_GROUND))
+                                     ON_GROUND, back_face=own))
     return tuple(out), rows
 
 

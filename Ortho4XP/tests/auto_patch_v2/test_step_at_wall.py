@@ -405,3 +405,103 @@ def test_a_rim_that_runs_back_along_itself_is_written_open():
     got, did = without_crossings(surf, LAW)
     assert did["rims opened"] == 1
     assert all(b.vertices[0] != b.vertices[-1] for b in got.breaklines)
+
+
+def _holding(plan):
+    """The reading of a wall with the footprint ``plan`` (its low ground at 0 m on the right
+    of its first edge, its high ground at 3 m), as ``airport/wall_sides`` gives it."""
+    from auto_patch_v2.airport.wall_class import WallComponent
+    from auto_patch_v2.airport.wall_sides import SideGround, sides_on_ground
+    wall = WallComponent((plan,), 3.5, "w", 0, top_y=3.0, seat_z=0.0)
+    c = list(plan.exterior.coords)
+    a, b = np.array(c[0]), np.array(c[1])
+    n = np.array([b[1] - a[1], a[0] - b[0]]) / math.dist(a, b)     # (out of the low face)
+    far = LineString([a - 60 * (b - a), b + 60 * (b - a)])
+    front = far.buffer(-90.0, single_sided=True)
+    assert front.contains(Point(a + n))
+
+    def flat(z):
+        return lambda p: np.full(len(np.atleast_2d(p)), z)
+    got, _rows = sides_on_ground((wall,), [
+        SideGround("author", front.difference(plan), flat(0.0)),
+        SideGround("author", far.buffer(90.0, single_sided=True).difference(plan), flat(3.0))],
+        NS(z_many=lambda x, y: np.zeros(np.shape(x))), 0.5, 1.0, gap=0.5)
+    return got
+
+
+def _on_the_grid(g):
+    """``g`` as the map has it: a point every 5 m, each on the half-metre lattice."""
+    ring = shapely.segmentize(g, 5.0)
+    return Polygon(np.round(shapely.get_coordinates(ring) * 2.0) / 2.0).buffer(0)
+
+
+@pytest.mark.parametrize("thick, back", [(0.1, 0.5), (1.2, 1.2)])
+@pytest.mark.parametrize("foot", ["groundside_pavement", "apron"])
+def test_the_ground_goes_to_the_lines_of_a_wall_that_holds_it(thick, back, foot):
+    """Owner 2026-12-30: exact on either side of the wall, the back of a wall with no width
+    0.5 m behind its front, and no point shared across it (KBIL: the edges stood up to
+    0.36 m off, on the map's half-metre lattice)."""
+    def turned(g):
+        return affinity.rotate(g, 17.0, origin=(0, 0))
+    path = LineString([(0, 0), (11, 0), (20, 1.5)])         # (its front, one bend)
+
+    def behind(d0, d1):
+        a, b = (path.offset_curve(d, join_style="mitre") if d else path for d in (d0, d1))
+        return Polygon([*a.coords, *b.coords[::-1]])
+    walls = _holding(turned(behind(0.0, thick)))
+    (w,) = walls
+    front, line = turned(path), turned(path.offset_curve(back, join_style="mitre"))
+    assert w.lower_face.equals(front) and w.back_face.hausdorff_distance(line) < 1e-6
+    low = turned(Polygon([*path.coords, (20, -15), (0, -15)]))
+    high = turned(behind(max(1.0, thick), 9.0))
+    lot, paved = (low.intersection(turned(box(*q))) for q in (
+        (0, -20, 14, 5), (14, -20, 20, 5)))
+    surf = _surface([("parking_lot", "dsf:1", _on_the_grid(lot), 0.0),
+                     (foot, "pav0", _on_the_grid(paved), 0.0),
+                     ("graded_strip", "adjacent_ground:wall:w#0", _on_the_grid(high), 3.0)], [])
+    airport = NS(icao="XXXX", frame=FRAME, retaining_walls=walls)
+    planar = NS(basins=[], authored_shift={}, authored_ground=NS(walls=None))
+    after = WW.wall_welded(surf, planar, airport, LAW, lambda _s: None).surface
+    was, plans = _plans(surf), _plans(after)
+    n = 14 if foot == "apron" else 20
+    for f, edge in ((plans[0].union(plans[1]), front), (plans[2], line)):
+        for s in np.arange(0.7, n - 0.7, 0.25):     # (to the drawer's grid)
+            assert f.exterior.distance(edge.interpolate(s)) <= 1e-3, s
+    assert plans[0].disjoint(plans[2]) and plans[1].disjoint(plans[2])
+    assert not {i for f in after.faces[:2] for i in f.ring} & set(after.faces[2].ring)
+    z = {v.id: v.z for v in surf.vertices}
+    assert all(v.z == z.get(v.id, v.z) for v in after.vertices) and not ring_folds(after)
+    assert {v.z for v in after.vertices if v.id in after.faces[2].ring} == {3.0}
+    assert {v.z for v in after.vertices if v.id in after.faces[0].ring} == {0.0}
+    bend = front.coords[1], line.coords[1]
+    for f, p in zip((plans[0], plans[2]), bend, strict=True):
+        assert min(math.dist(p, q) for q in f.exterior.coords) <= 1e-3
+    if foot == "apron":
+        # (its edge gains the corner of the lot beside it, at its own height)
+        assert set(surf.faces[1].ring) <= set(after.faces[1].ring)
+        assert plans[1].symmetric_difference(was[1]).area < 0.01
+    # (and with no such wall the surface is what it was)
+    assert WW.wall_welded(surf, planar, NS(icao="XXXX", frame=FRAME), LAW, print).surface is surf
+
+
+def test_a_strip_stays_only_along_the_face_it_was_drawn_at():
+    """KPHX 33.436156,-111.998474: the higher ground stood up to 0.14 m off a wall that holds
+    it, in a strip round the whole building drawn at a model's face 19 m further on."""
+    surf = _surface([("object_pad", FLOOR, box(0, -20, 60, 0), 0.0),
+                     ("service_road", "dsf:1", box(0, 1, 60, 20), 3.0)],
+                    [(WALL, [(0, 0), (0, 1), (60, 1), (60, 0)], 3.0)])
+    face = np.array(_wall((20, 0.5), (0, 0.5), -1.0, 9.0), float)
+    planar = NS(basins=[], authored_shift={1: 0.0}, authored_ground=NS(
+        walls=(face, np.ones(len(face), int))))
+    walls = _holding(Polygon([(30, 0.2), (55, 0.2), (55, 0.3), (30, 0.3)]))
+    without, held = (WW.wall_welded(surf, planar, NS(
+        icao="XXXX", frame=FRAME, retaining_walls=w), LAW, lambda _s: None) for w in ((), walls))
+    old, new = _plans(without.surface), _plans(held.surface)
+    assert without.lines and held.lines == without.lines
+    road = Polygon([(x, -y) for x, y in new[1].exterior.coords])
+    assert -_reach(road, 40.0) == pytest.approx(0.7, abs=2e-3)
+    assert new[1].symmetric_difference(old[1]).intersection(box(0, -9, 20, 9)).area < 1e-6
+    # (an author's level ends where he drew it; no edge has a corner at the other's height)
+    assert new[0].symmetric_difference(old[0]).area < 1e-6
+    z = {v.id: v.z for v in held.surface.vertices}
+    assert [{z[i] for i in f.ring} for f in held.surface.faces] == [{0.0}, {3.0}]

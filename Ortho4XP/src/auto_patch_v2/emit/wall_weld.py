@@ -994,14 +994,17 @@ def wall_welded(surface: GradedSurface, planar, airport, law: Law,
     cuts = [c for c in (*planar.basins, *(getattr(planar, "walled_cuts", ()) or ()))
             if getattr(c, "faces", ())]
     walls = getattr(getattr(planar, "authored_ground", None), "walls", None)
-    if not cuts and walls is None:
+    holding = [w for w in getattr(airport, "retaining_walls", ()) or ()
+               if getattr(w, "back_face", None) is not None]
+    if not cuts and walls is None and not holding:
         return _Walled(surface, [], {})
     rep, done, at_wall = _WeldReport(), surface, []
     if cuts:
         done = _weld_to_walls(surface, cuts, law, rep)
         out(rep.line(airport.icao))
-    if walls is not None and len(walls[0]):
-        step = StepAtWall(done, walls, planar.authored_shift, law)
+    if holding or walls is not None and len(walls[0]):
+        step = StepAtWall(done, walls or (np.zeros((0, 3, 3)), ()), planar.authored_shift, law,
+                          holding)
         done, at_wall = step.drawn(), step.cuts
         out(step.line(airport.icao))
         rep.gone.update(step.gone)

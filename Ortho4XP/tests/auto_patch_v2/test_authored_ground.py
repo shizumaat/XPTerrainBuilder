@@ -741,7 +741,8 @@ def test_his_ground_moves_to_the_airside_as_solved(patch, tmp_path, off_his):
 
 
 @pytest.mark.parametrize("why, want", [
-    ("his edge", -0.4), ("a wall between", None), ("his road", None), ("a bridge of his", None),
+    ("his edge", -0.4), ("a wall between", None), ("walls all round", None), ("his road", None),
+    ("a bridge of his", None),
     ("his sloped ground", -0.4), ("our pad beside his", -0.4), ("our pad alone", 2.6),
     ("our pad beside his road", 2.6), ("his model on it", -0.5)])
 def test_what_says_how_far_his_ground_is_off_the_airside(why, want):
@@ -755,6 +756,8 @@ def test_what_says_how_far_his_ground_is_off_the_airside(why, want):
     shapes, more = [his], {}
     if why == "a wall between":
         shapes.append(Shape("wall", 1, 1, ((20.0, 0.0), (20.0, 40.0)), (10.4,) * 2, (9.0,) * 2))
+    elif why == "walls all round":
+        shapes.append(Shape("wall", 1, 1, (*ring, ring[0]), (10.4,) * 5, (9.0,) * 5))
     elif why.startswith("our pad"):
         shapes.append(Shape("pad", 1, 2, ours, (7.4,) * 4))
         shapes, more = shapes[why == "our pad alone":], {"added": frozenset({2})}

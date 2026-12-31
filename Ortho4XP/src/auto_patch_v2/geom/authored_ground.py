@@ -920,7 +920,8 @@ def airside_fit(g: Ground, level: _t.Callable, *, step: float, pad_floor: float,
         for ln in shapely.get_parts(shapely.boundary(g.own(s)).difference(walls)):
             n = max(1, int(math.ceil(ln.length / step)))
             at = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n, normalized=True))
-            (ours if s.n in g.added else his).append((np.full(n, s.structure), at, s.at(at)))
+            # (none where his walls stand all round it)
+            (ours if s.n in g.added else his).append((np.full(len(at), s.structure), at, s.at(at)))
     feet = [p for p in g.placed if p.group not in firm and not p.over > pad_floor]
     out: dict[int, tuple[float, float]] = {}
     for who, at, was in (

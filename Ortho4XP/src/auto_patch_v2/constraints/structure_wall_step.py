@@ -156,12 +156,11 @@ def author_wall_bands(planar: PlanarMap) -> list[tuple[str, _t.Any]]:
     faces = [f for f in planar.faces.values() if f.role == "retaining_wall"
              and f.ref.startswith(head) and len(f.ring) > 0]
     if not faces:
-        full = full_map()
-        ground = None if full is None else full.authored_ground
+        full, own = full_map(), planar.authored_ground
         # (:class:`AuthorWalls` takes its 0.1 m off again)
-        return [] if ground is None or ground.stated else [
+        return [] if full is None or own is None or own.stated else [
             (w.resource, w.core.buffer(0.1, join_style="mitre"))
-            for w in joined_rows(ground.retaining)]
+            for w in joined_rows(full.authored_ground.retaining)]
     xy = {v: vx.xy for v, vx in planar.vertices.items()}
     decks = shapely.union_all([s.polygon for s in planar.authored_ground.of("deck")])
     plans = shapely.difference(shapely.make_valid(np.array([

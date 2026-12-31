@@ -53,12 +53,11 @@ import typing as _t
 import numpy as np
 import shapely
 
-from ..airport.dem import on_survey
-from ..airport.wall_sides import crosses_wall
 from ..geom import exact
 from ..geom.authored_ground import NEAR_M, joined_rows
 from ..geom.diameter import plan_diameter as _diameter_m
-from ..geom.trend import dem_many
+from ..geom.trend import dem_many, on_survey
+from ..geom.wall_faces import crosses_wall
 from ..law import Law
 from ..law.tables import airside_stage_roles, apron_roles, role_cap
 from ..model.airport import Airport
@@ -187,7 +186,8 @@ def _down_to_walls(pm: PlanarMap, law: Law, airport: Airport):
         for i, o in at:
             seen = [int(k) for k in np.flatnonzero(shapely.dwithin(pts, pts[i], o / grade))
                     if k == i or not crosses_wall(xy[i], xy[k], rows)]
-            down[seen] = np.maximum(down[seen], o - grade * np.hypot(*(xy[seen] - xy[i]).T))
+            away = exact.hypot_array(*(xy[seen] - xy[i]).T)
+            down[seen] = np.maximum(down[seen], o - grade * away)
         return vals - np.fmin(down, most)
     return fit
 

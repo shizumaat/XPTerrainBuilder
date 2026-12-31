@@ -281,7 +281,8 @@ def patch_header(airport, header_extra: _t.Mapping[str, str] | None,
     (``o4_osm``, the load's ``osm.feed_witness``; #880 — omitted when the
     build read no OSM root) and the CONTENT of the ways it read in the
     airport's box (``o4_osm_content``, ``osm_content.docs_content``;
-    #2050), the digest of the authored ground's ``shifts``
+    #2050), the digest of the authored ground's recorded ``shifts`` (MEASURED KPHX:
+    stamped with those a building was stood again on, every next build was a full one)
     (``o4_authored_shift``; omitted without them), what the taxiway sizes
     read of X-Plane's own airport (``o4_taxi_sizes``), and the hosting tile
     build's ``header_extra`` freshness stamps."""
@@ -396,7 +397,7 @@ def emit(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     paths, pieces = install(icao, rec, patch_header(airport, header_extra,
                                                     getattr(lrep, "osm_witness", ""),
                                                     getattr(lrep, "osm_content", ""),
-                                                    pm.authored_shift),
+                                                    pm.authored_recorded or pm.authored_shift),
                             out_dir, report,
                             wall, out, t)
     return paths, pieces, rec, (live[0] if live else None)

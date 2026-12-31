@@ -4933,3 +4933,10 @@ for _stage in ("road_ramp", "road_contact", "road_coverage_join", "wall_terrace"
                "landing_runout", "kerb_frontage_level"):
     _stage = f"constraints.{_stage}"
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("geom.authored_ground")}))
+
+# shiftstamp (2026-12-31): a wall's two faces and the walls' own survey are leaves
+# (``geom/wall_faces``, ``geom/trend``), re-exported by the ``airport`` modules they left
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if {"auto_patch_v2.airport.wall_sides", "auto_patch_v2.constraints.apron_trend",
+            "auto_patch_v2.constraints.authored_ground"} & set(_mods_of):
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.trend geom.wall_faces")}))

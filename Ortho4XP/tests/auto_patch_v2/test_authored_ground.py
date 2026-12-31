@@ -2599,7 +2599,7 @@ def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan
     stays on its low side, 5 m round it.  A model that has an outline, one on
     our ground and one off his ground get none, nor does any of a file that
     states no outlines."""
-    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.geom.authored_ground import DsfRows, Ground, Shape
     _box_obj(tmp_path / "wall.obj", 6.4, 0.2, 0.0, 6.0)
     dump = "OBJECT_DEF wall.obj\n" + "".join(
         "%s 0 %d %d%s 0\n" % r for r in (
@@ -2607,7 +2607,8 @@ def test_a_model_the_file_states_no_outline_for_holds_his_ground_by_its_own_plan
             ("OBJECT", 40, 10, ""), ("OBJECT_MSL", 200, 0, " 100")))
     low = Shape("pad", 0, 0, ((0, 0), (60, 0), (60, 30), (0, 30)), (100.0,) * 4, cls="level pad")
     has = shapely.box(20, 0, 26.4, 0.2)
-    g = Ground("", "", "", (low,), {"a.dsf": 4}, outlines=(has,), outline_rows=(("a.dsf", (1,)),))
+    g = Ground("", "", "", (low,), {"a.dsf": DsfRows("", 4, 3, {})}, outlines=(has,),
+               outline_rows=(("a.dsf", (1,)),))
     models = AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
     got = AG.outlined(g, models)
     assert got.outline_rows == (("a.dsf", (1,)), ("a.dsf", (0,)))
@@ -3669,6 +3670,22 @@ def test_a_native_building_meets_the_airside_as_solved():
     assert [b.lo for b in got.bands] == [48.8, 48.8, 48.8, 50.0]
     pm.authored_ground.stated = True
     assert restand(pm, cs, {1: 48.8}) == (cs, {}) and restood(pm, {}) is pm
+
+
+def test_a_patch_is_stamped_with_the_shifts_the_record_holds(monkeypatch):
+    """KPHX 2026-12-31: buildings stood again after the shifts were recorded were in the
+    patch's stamp, so every next build of an unchanged airport graded it again."""
+    import inspect
+
+    from auto_patch_v2.constraints import authored_ground as ag
+    from auto_patch_v2.model.planar import PlanarMap
+    from auto_patch_v2.pipeline import emit_stage
+    monkeypatch.setattr(ag, "with_shift", lambda pm, of: pm)
+    pm = ag.restood(PlanarMap("T", {}, {}, {}, {}, authored_shift={4: 1.5, 5: 0.25}), {4: -1.2})
+    assert pm.authored_shift == {4: pytest.approx(0.3), 5: 0.25}
+    assert pm.authored_recorded == {4: 1.5, 5: 0.25}
+    assert ag.restood(pm, {5: 1.0}).authored_recorded == {4: 1.5, 5: 0.25}
+    assert "pm.authored_recorded or pm.authored_shift" in inspect.getsource(emit_stage.emit)
 
 
 def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():

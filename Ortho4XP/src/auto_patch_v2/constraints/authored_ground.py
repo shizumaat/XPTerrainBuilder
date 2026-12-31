@@ -35,9 +35,9 @@ import highspy
 import numpy as np
 import shapely
 
-from ..airport.wall_sides import _wall_faces
 from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, ground_fit, outward, survey_off
 from ..geom.exact import dist, hypot_array
+from ..geom.wall_faces import _wall_faces
 from ..law import Law
 from ..law.tables import ground_fit_figures, road_family_roles, rolled_on_roles, storey_m
 from ..model.airport import Airport
@@ -713,7 +713,8 @@ def restood(pm: PlanarMap, by: "_t.Mapping[int, float] | None") -> PlanarMap:
     if not by:
         return pm
     of = {k: d + by.get(k, 0.0) for k, d in pm.authored_shift.items()}
-    return _dc.replace(with_shift(pm, dict(by)), authored_shift=of)
+    return _dc.replace(with_shift(pm, dict(by)), authored_shift=of,
+                       authored_recorded=pm.authored_recorded or pm.authored_shift)
 
 
 def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,

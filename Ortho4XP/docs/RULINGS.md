@@ -12050,3 +12050,8 @@ Recorded 2026-12-30 by the wall lane on the master's order: the owner's words of
 ## 2026-12-31b — OWNER: AN APRON MAY USE ITS FULL LEGAL SLOPE TO MEET THE REAL GROUND (amends 2026-10-09k)
 Owner 2026-12-31T16:35Z, verbatim: "Yes", to the master's question: "may an apron use its full legal slope where that brings it closer to the real ground, as at the KBIL cargo area?"
 RULE. An apron follows the real ground up to its legal slope; it is flatter than that only where the ground is. Its legal limits, the taxiways' and the runway ends stay as they are.
+
+## 2026-12-31c — OWNER: A RETAINING WALL SETS THE STEP, AT AN APRON TOO (amends 2026-12-30's "a wall never moves aircraft pavement")
+Owner 2026-12-31T17:41Z, verbatim, on the KBIL cargo apron: "With a wall like the one at KBILs cargo apron, shouldn't we assume the author set the wall height they wanted, and like every retaining wall we just determine the high side and low side, then the wall sets the step height? So the apron should grade to the bottom of the wall at KBIL, then the ground on the other side should start at the top of the wall and grade from there to the lot."
+RULE. At a retaining wall the high ground meets the wall's top and the low ground comes down to its foot, aircraft pavement included: the apron's edge along the wall goes to the low ground there, inside the apron's legal slope. Runway ends stay where they are.
+(Master's reading, told to the owner the same hour: a model is often taller than its step because part of it is buried, so the low ground is the real ground at the wall where the survey shows it, never below the wall's bottom; where the survey does not show it, the wall's bottom.)

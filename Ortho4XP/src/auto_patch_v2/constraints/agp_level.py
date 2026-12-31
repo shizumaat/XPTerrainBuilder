@@ -148,19 +148,25 @@ def _to_lead(pm: PlanarMap, g, cs: _t.Any, levels: _t.Mapping[int, float]
     return out
 
 
+def _airside_at(stage1, xy, law: Law) -> np.ndarray:
+    """The aircraft pavement as solved on its own map (``stage1``) at points, nan off it."""
+    from ..geom.triangulate import stage_surface
+    from ..law.tables import airside_stage_roles
+    from ..model.deck_withheld import FILL_MARK
+    paved = airside_stage_roles(law)
+    return stage_surface(stage1, xy, lambda f: f.role in paved and FILL_MARK not in f.ref,
+                         float(law.tables.emit.identity.weld_spacing_m))
+
+
 def _to_airside(pm: PlanarMap, stage1, law: Law) -> dict[int, tuple[float, float]]:
     """``{structure: (metres, their spread)}`` from where it stands to the aircraft
     pavement as solved, at a pack whose file outlines no model: nothing of his is on the
     map that was solved on, so the pavement is at no height of his
     (``geom/authored_ground.airside_fit``)."""
     from ..geom.authored_ground import airside_fit
-    from ..geom.triangulate import stage_surface
-    from ..law.tables import airside_stage_roles, ground_fit_figures
-    from ..model.deck_withheld import FILL_MARK
-    g, paved = pm.authored_ground, airside_stage_roles(law)
-    fit = airside_fit(g, lambda xy: stage_surface(
-        stage1, xy, lambda f: f.role in paved and FILL_MARK not in f.ref,
-        float(law.tables.emit.identity.weld_spacing_m)), **ground_fit_figures(law))
+    from ..law.tables import ground_fit_figures
+    fit = airside_fit(pm.authored_ground, lambda xy: _airside_at(stage1, xy, law),
+                      **ground_fit_figures(law))
     return {k: (m - pm.authored_shift.get(k, 0.0), wide) for k, (m, wide) in fit.items()}
 
 
@@ -193,18 +199,18 @@ def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float], law: "Law
                        bands=with_structures_moved(cs.bands, by)) if by else cs, by
 
 
-def sloped_to_pavement(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float], law: Law
-                       ) -> tuple[_t.Any, int]:
+def sloped_to_pavement(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float], law: Law,
+                       stage1: _t.Any = None) -> tuple[_t.Any, frozenset[int]]:
     """HIS GROUND COMES DOWN, OR UP, TO OUR PAVEMENT ON A BANK (after :func:`restand`):
-    ``(cs, points moved)`` with each level the file states, at a pack whose file outlines no
-    model, no farther off the locked airside's edge (``levels``) than ``[design]
-    bank_slope`` reaches from it.  Such a structure has one change of height and the
+    ``(cs, vertices that gave way)`` with each level the file states, at a pack whose
+    file outlines no model, no farther off the locked airside's edge (``levels``; ``stage1``
+    where his ground cut a side of it anew) than ``[design] bank_slope`` reaches from it.  Such a structure has one change of height and the
     pavement none of his, so what is left between the two has to slope (MEASURED EFHK
     60.313817,24.974022: 2.3 m up within 2 m of the apron, 370 m of such edges).  Never his
     cut, ramp or road (:meth:`Ground.on_road`: walls hold those), nor ground a storey
     off, another floor."""
     if (g := getattr(pm, "authored_ground", None)) is None or not g.all_ride:
-        return cs, 0
+        return cs, frozenset()
     import shapely
 
     from ..law.tables import airside_paved_roles, storey_m
@@ -219,24 +225,29 @@ def sloped_to_pavement(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
                     side = frozenset(e)
                     (rim.remove if side in sides else rim.add)(side)
                     sides.add(side)
+    ends = {v for e in rim for v in e}
+    if stage1 is not None and (new := sorted(ends - levels.keys())):
+        on = _airside_at(stage1, [pm.vertices[v].xy for v in new], law).tolist()
+        levels = {**levels, **{v: z for v, z in zip(new, on, strict=True) if z == z}}
     rim = [tuple(e) for e in rim if len(e) == 2 and e <= levels.keys()]
     his = [k for k, r in enumerate(cs.pins) if r.source.ruling == AUTHORED_LEVEL
            and len(r.source.inputs) > 1 and r.v not in levels
            and _shape_n(r.source.inputs[0]) in level]
     if not rim or not his:
-        return cs, 0
+        return cs, frozenset()
     lines = shapely.linestrings([[pm.vertices[v].xy for v in e] for e in rim])
     at = shapely.points([pm.vertices[cs.pins[k].v].xy for k in his])
     i, k = shapely.STRtree(lines).query_nearest(at, all_matches=False)
     a, b = np.array([[levels[v] for v in e] for e in rim])[k].T
     edge = a + (b - a) * shapely.line_locate_point(lines[k], at[i], normalized=True)
     far = shapely.distance(lines[k], at[i]) * float(law.tables.emit.design.bank_slope)
-    pins, n = list(cs.pins), 0
+    pins, gave = list(cs.pins), set()
     for j, z, room in zip(np.array(his)[i].tolist(), edge.tolist(), far.tolist(), strict=True):
         r = pins[j]
         if room < abs(r.z - z) < storey_m(law):
-            pins[j], n = _dc.replace(r, z=z + math.copysign(room, r.z - z)), n + 1
-    return _dc.replace(cs, pins=tuple(pins)), n
+            pins[j] = _dc.replace(r, z=z + math.copysign(room, r.z - z))
+            gave.add(r.v)
+    return _dc.replace(cs, pins=tuple(pins)), frozenset(gave)
 
 
 def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, float],

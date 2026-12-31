@@ -345,8 +345,10 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
         rose = frozenset(seed_rep.pop("stage2_fixed", None) or ()) & locked.keys()
         # RULINGS 2026-12-12k: a free pad its roads serve has no level of its own
         follow2 = frozenset(seed_rep.pop("stage2_follow", None) or ())
+        banked = seed_rep.pop("authored_banked", None) or ()
+        seed_rep["authored_banked_n"] = len(banked)
     else:
-        rose = frozenset()
+        rose = banked = frozenset()
 
     def _stage2_set(cs_x: ConstraintSet, free_x) -> ConstraintSet:
         # the caller's rewrite re-reads the set it was BOUND to (the un-
@@ -437,6 +439,7 @@ def solve_design(planar: PlanarMap, cs: ConstraintSet, law: Law,
                  *held_as({v: h for v, h in {**fixed2, **locked}.items() if v not in free2})],
         "gives": {**dict.fromkeys(rep2.follow_stage.get("road_keeps") or (),
                                   "a road keeps its level beside a building that came down"),
+                  **dict.fromkeys(banked, "his ground slopes to the pavement it ends at"),
                   **dict.fromkeys(rose, "a wall-enclosed apron meets its door (12-09n)"),
                   **{int(r["v"]): f"gives way, named: {r.get('ruling') or 'its own rows'}"
                      for r in rep2.pin_yield}},

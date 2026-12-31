@@ -3910,10 +3910,10 @@ def test_the_knife_of_his_ground_is_the_ground_he_drew(world, far):
     (2.4, 1.0, "level pad", True, False, 2.4),      # a building's own pad
     (2.4, 1.0, "level pad", False, True, 2.4),      # a file that outlines its models
 ])
-def test_his_ground_slopes_to_the_pavement_it_ends_at(over, at, cls, ours, outlined, want):
+def test_his_ground_slopes_to_the_pavement_it_ends_at(monkeypatch, over, at, cls, ours, outlined, want):
     """EFHK 60.313817,24.974022: 2.3 m up within 2 m of the apron, whose file outlines no
     model and whose pavement takes no height of his."""
-    from auto_patch_v2.constraints.agp_level import sloped_to_pavement
+    from auto_patch_v2.constraints import agp_level
     from auto_patch_v2.law import Law
     from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
     from auto_patch_v2.model.structures import AUTHORED_LEVEL
@@ -3927,7 +3927,12 @@ def test_his_ground_slopes_to_the_pavement_it_ends_at(over, at, cls, ours, outli
     pin = Pin(4, 50.5 + over, Source("object_floor", "his pad" if ours else AUTHORED_LEVEL,
                                      ("object_floor:ag2.7", "x")))
     # (the apron falls 1 m along its edge: 50.5 beside the point)
-    cs, n = sloped_to_pavement(pm, ConstraintSet(pins=(pin,)), {0: 50.0, 1: 51.0, 2: 51.0,
-                                                               3: 50.0},
-                               Law.for_airport("TEST"))
-    assert cs.pins[0].z == pytest.approx(50.5 + want) and n == (want != over)
+    levels, law = {0: 50.0, 1: 51.0, 2: 51.0, 3: 50.0}, Law.for_airport("TEST")
+    monkeypatch.setattr(agp_level, "_airside_at", lambda _s, at, _law: np.array(
+        [50.0 + q[0] / 40.0 for q in at]))
+    # (a corner his ground cut into the pavement's side is no vertex of the solved map)
+    for known, stage1 in ((levels, None), ({v: levels[v] for v in (0, 2, 3)}, object())):
+        cs, gave = agp_level.sloped_to_pavement(
+            pm, ConstraintSet(pins=(pin,)), known, law, stage1)
+        assert cs.pins[0].z == pytest.approx(50.5 + want)
+        assert gave == ({4} if want != over else set())

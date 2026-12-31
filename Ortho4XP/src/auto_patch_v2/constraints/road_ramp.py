@@ -937,7 +937,7 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     from .agp_level import REPORT_KEY, datum_rewrite, restand, sloped_to_pavement
     wide: dict[int, float] = {}
     cs, stood = restand(planar, cs, levels, law, stage1, wide)
-    cs, banked = sloped_to_pavement(planar, cs, levels, law)
+    cs, banked = sloped_to_pavement(planar, cs, levels, law, stage1)
     cs, rep = _reach_seed(planar, law, cs, levels)
     rep["restood"], rep["authored_touch_spread"] = stood, wide
     rep["authored_banked"] = banked

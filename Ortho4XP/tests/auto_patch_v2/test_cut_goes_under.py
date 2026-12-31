@@ -63,6 +63,28 @@ def test_the_floor_follows_the_deck_over_the_no_bridge_airside():
     assert same is cs and s2.report["pins"] == 0
 
 
+def test_a_bridge_s_slab_is_no_ceiling_past_its_end(monkeypatch):
+    """KPHX 33.436054,-112.003450: the model of a taxiway's bridge reaches 0.6 m over its
+    end, and the road that goes on from it was held 2 m down under it.  Under the bridge,
+    beside it and farther out the ceiling stands."""
+    from auto_patch_v2.constraints import deck_carve
+    from auto_patch_v2.constraints.object_floor import CEILING_RULING
+    from auto_patch_v2.model.constraints import Band
+    vx = {1: (0.0, 0.0), 2: (0.0, 20.0), 3: (40.0, 0.0), 4: (40.0, 20.0),
+          5: (40.6, 10.0), 6: (20.0, 10.0), 7: (20.0, 20.6), 8: (43.0, 10.0)}
+    pm = types.SimpleNamespace(
+        decks=(_deck(),), structures=(types.SimpleNamespace(id="t", deck_bridge="o4gen_t"),),
+        faces={}, vertices={v: types.SimpleNamespace(xy=xy, incident_faces=())
+                            for v, xy in vx.items()},
+        authored_ground=types.SimpleNamespace(standing=lambda xy, _m: [None] * len(xy)))
+    cs = ConstraintSet(bands=tuple(
+        Band(v, None, 27.0, Source("object_floor", CEILING_RULING, ())) for v in (5, 6, 7, 8)))
+    monkeypatch.setattr(deck_carve, "in_slab", lambda *_a: lambda xy, z: [True] * len(xy))
+    monkeypatch.setattr(deck_carve, "carve_levels", lambda *_a: ({}, {}))
+    out, s2 = floor_follow_rewrite(pm, cs, {1: 28.7, 2: 28.7, 3: 29.0, 4: 29.0}, law=LAW)
+    assert {b.v for b in out.bands} == {6, 7, 8} and s2.report["ends_met"] == 1
+
+
 def test_the_lower_road_under_a_span_takes_a_hard_ceiling():
     low = types.SimpleNamespace(id="-4", points=((60.0, -80.0), (60.0, 80.0)),
                                 tags={"highway": "service"})

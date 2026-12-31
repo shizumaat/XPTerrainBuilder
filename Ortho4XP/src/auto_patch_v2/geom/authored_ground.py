@@ -552,7 +552,8 @@ class Ground:
     #: :attr:`Shape.key` (``airport/authored_ground._lies_between_walls``)
     between: frozenset = frozenset()
     #: the cuts of ours under his rail tracks and what they left of our pads, by number,
-    #: and those pads whole (``underside_grid.under_tracks``): :func:`ground_fit` reads these
+    #: and those pads whole (``underside_grid.under_tracks``): :func:`ground_fit` reads these;
+    #: of a pack that states no heights, each of our pads as wide as its floor is drawn
     railed: frozenset = frozenset()
     uncut: tuple[Shape, ...] = ()
     #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
@@ -917,6 +918,9 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, sto
     pit of the survey (:func:`_dug`) is read outside it."""
     by: dict[int, list] = {}
     ours = {*g.landings, *(s.n for s in g.banks), *g.railed}
+    if not getattr(g, "stated", True):          # (each pad as its model draws it)
+        drawn = {s.structure for s in g.uncut}
+        ours.update(s.n for s in g.shapes if s.n in g.added and s.structure in drawn)
     for s in (*(s for s in g.shapes if s.n not in ours), *g.uncut):
         if s.z and not s.derived:
             by.setdefault(s.structure, []).append(s)

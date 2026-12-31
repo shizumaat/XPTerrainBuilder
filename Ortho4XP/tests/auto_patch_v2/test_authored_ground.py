@@ -3916,8 +3916,7 @@ def test_a_house_outside_the_airport_sits_on_the_terrain_without_a_pad(tmp_path)
     town = [q for x in (0, 500, 720) for q in _solid(x, 0, 20, 100, 8.0)]
     own = shapely.box(-50, -50, 100, 150)
     g, *_said = _native(tmp_path, rise=rise, own=own, town=(town, (0.0, 0.0)))
-    at = sorted(s.polygon.centroid.x for s in g.shapes if s.n in g.added)
-    assert at == [pytest.approx(10, abs=1), pytest.approx(730, abs=1)]
+    assert {int(s.polygon.centroid.x) for s in g.shapes if s.n in g.added} == {10, 730}
     b, = g.tracks
     rec, = _tracks(g, dict.fromkeys(np.unique(b.parts).tolist(), 0.0), lambda x, y: (y, x),
                    lambda xy: 100.0 + rise(*np.asarray(xy).T))
@@ -4055,9 +4054,13 @@ def test_two_models_of_one_building_keep_their_authors_storey(tmp_path):
     assert len({s.structure for s in g.ground()}) == 3 and g.one == ()
 
 
-def test_a_road_beside_the_houses_of_a_town_drawn_as_one_model_has_no_step(patch, tmp_path):
+@pytest.mark.parametrize("outside", [False, True])
+def test_a_road_beside_the_houses_of_a_town_drawn_as_one_model_has_no_step(
+        patch, tmp_path, outside):
     """The same through the build: a street 1 m from six houses over 2 km, the model begun
-    on a hill 8 m over them (LOWS: 1,004 steps, 87 % of them beside such a house)."""
+    on a hill 8 m over them (LOWS: 1,004 steps, 87 % of them beside such a house); on the
+    airport's own ground, and ``outside`` it, where they have no pad."""
+    from auto_patch_v2.airport import authored_links
     from auto_patch_v2.airport import dem
     from auto_patch_v2.law import Law
     from auto_patch_v2.model.airport import OsmWay
@@ -4078,10 +4081,12 @@ def test_a_road_beside_the_houses_of_a_town_drawn_as_one_model_has_no_step(patch
         yield OsmWay(-10, "airport_small_roads", (
             (x + 40.0, y - 164.0), (x + 2180.0, y - 164.0)), False, {"highway": "service"})
     patch.setattr(dem, "DemSampler", lambda fr, *_a, **_k: hill(fr.transformers()[0]))
+    if not outside:
+        patch.setattr(authored_links, "_in_town", lambda pads, *_a: np.zeros(len(pads), bool))
     w = build(tmp_path, patch, doc=None, dem=hill, roads=street)
     g, law = w.airport.authored_ground, Law.for_airport(ICAO)
     pads = [s for s in g.ground() if s.n in g.added]
-    assert len(pads) == len({s.structure for s in pads}) == 6
+    assert len(pads) == len({s.structure for s in pads}) == 6 * (not outside)
     for s in pads:
         stands = s.z[0] + w.pm.authored_shift[s.structure]
         assert stands == pytest.approx(FIELD, abs=0.5)

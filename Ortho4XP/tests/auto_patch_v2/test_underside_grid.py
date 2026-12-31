@@ -910,7 +910,7 @@ def test_a_ramp_between_its_walls_is_a_floor_of_its_own_down_to_its_yard():
         for x in (0.0, 11.0):                       # (down to the slab, up to 1 m)
             t += quad((x, 0.0, 20), (x, foot, end), (x, 1.0, end), (x, 1.0, 20))
         return floors_of(np.array(t, float), lambda q: np.clip(
-            (20.0 - np.asarray(q)[:, 1]) / 53.0, -1.0, 0.0) * -0.9 * foot, 3.0, 0.05)
+            (20.0 - np.asarray(q)[:, 1]) / 53.0, -1.0, 0.0) * -0.9 * foot, 3.0, 0.05)[:2]
     floors, feet = built(-4.0)
     levels = [h for _q, h in floors if not np.ndim(h)]
     (plan, ramp), = [f for f in floors if np.ndim(f[1])]
@@ -944,7 +944,7 @@ def test_a_ramp_is_the_lowest_of_the_decks_over_it():
     alone = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)[0]
     for up in (3.5, 7.0, 10.5):
         t += _slab(0, 0, 20.9, 40, up - 1.2, up + 2.2)
-    floors, feet = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)
+    floors, feet, _seen = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)
     (ramp,), (want,) = ([h for _q, h in f if np.ndim(h)] for f in (floors, alone))
     assert np.array_equal(ramp, want) and ramp[..., 2].max() == 2.2
     assert max(z for s in floor_pads(floors, feet, [False] * len(floors), 0.5)
@@ -985,7 +985,7 @@ _POSTS = [q for x in (0, 26) for z in (0, 26) for q in _walls(x, z, x + 1, z + 1
     (_slab(0, 0, 60, 8, -16, -16), lambda z: np.where(abs(z - 4) < 5, -24.0, -17.0), 0.0, [])])
 def test_a_height_a_storey_off_is_ground_where_the_survey_is_there(model, ground, stands, want):
     from auto_patch_v2.airport.underside_grid import floors_of
-    floors, _feet = floors_of(np.array(model, float), lambda q: ground(np.asarray(q)[:, 1]) if (
+    floors, *_feet = floors_of(np.array(model, float), lambda q: ground(np.asarray(q)[:, 1]) if (
         callable(ground)) else np.full(len(q), ground), 3.0, 0.05, 2.0, stands)
     assert sorted(h for _q, h in floors) == want
 
@@ -1055,7 +1055,7 @@ def test_a_wall_s_own_foot_is_no_floor(wide, floors):
     quads = [(top[0], top[1], top[2], top[3]),
              *((foot[k], foot[k + 1], top[k + 1], top[k]) for k in range(4))]
     t = np.array([q for a, b, c, d in quads for q in ((a, b, c), (a, c, d))])
-    got, _feet = floors_of(t, lambda q: np.full(len(q), -6.0), 3.0, 0.05, 2.0)
+    got, *_feet = floors_of(t, lambda q: np.full(len(q), -6.0), 3.0, 0.05, 2.0)
     assert len(got) == floors
 
 

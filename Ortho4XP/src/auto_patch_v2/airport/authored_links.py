@@ -1790,7 +1790,7 @@ def _joined(ground: Ground, law) -> tuple[tuple[int, int], ...]:
     return tuple(sorted({(of[i], of[j]) for i, j in met if of[i] < of[j]}))
 
 
-def _from_models(ground: Ground, pack: _Pack, dem, law, own
+def _from_models(ground: Ground, pack: _Pack, dem, law, extent
                  ) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)`` of a pack that ships none (``Ground.stated``): the
     simulator drops each of its placements on our ground at its own origin, so each is a
@@ -1837,7 +1837,7 @@ def _from_models(ground: Ground, pack: _Pack, dem, law, own
         if sides_on_ground((_dc.replace(w, seat_z=float(np.fmax(w.seat_z, up))),), (), survey,
                            float(tunnel.shell_rim_ground_m), 0.5 * thick)[0]:
             walls[deep[i]] = w
-    placed, stood, shapes, pads, outlines, rows_of, drawn = [], [], [], [], [], [], []
+    placed, stood, shapes, pads, outlines, rows_of, drawn, uncut = [], [], [], [], [], [], [], []
     count = {"by the file": 0, "by their models": 0}
     several, tracks, last = _several(pack, ids, thick, dem, law), [], len(pack.rows)
     for k in ids:
@@ -1854,7 +1854,7 @@ def _from_models(ground: Ground, pack: _Pack, dem, law, own
             continue
         a = pack.at[k]
         if said is None:
-            floors, feet = [], np.zeros((0, 3))
+            floors, feet, seen = [], np.zeros((0, 3)), []
             t = _placed({"tri": pack.tri, "cut": pack.cut}, np.array(
                 [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]), pack.parts[k], 0.0)[:, :, [0, 2, 1]]
             low = np.ptp(t[:, :, 1]) < _LOOSE_H_M
@@ -1863,25 +1863,27 @@ def _from_models(ground: Ground, pack: _Pack, dem, law, own
                 return np.c_[a[0] + q[:, 0] * a[2] + q[:, 1] * a[3],
                              a[1] + q[:, 0] * a[4] + q[:, 1] * a[5]]
             if not low:
-                floors, feet = _undersides.floors_of(t, lambda q, k=k, to=to: np.asarray(
+                floors, feet, seen = _undersides.floors_of(t, lambda q, k=k, to=to: np.asarray(
                     dem.z_many(*to(q).T), float) - zero[k], float(pad.low_level_min_step_m), float(
                         law.tables.common.roles["parking_lot"].longitudinal), thick,
                     stands=-float(pack.over[k]))
-            if not floors or sum(q.area for q, _h in floors) < _undersides.LEAST_M2 or min(
+            if not floors or sum(q.area for q in seen) < _undersides.LEAST_M2 or min(
                     np.min(h if np.ndim(h) == 0 else h[..., 2]) for _q, h in floors
                     ) > _undersides.ON_LEVEL_M:
                 if k not in several:
                     continue
-                floors, feet = [], np.zeros((0, 3))
+                floors, feet, seen = [], np.zeros((0, 3)), []
             floors = [(shapely.transform(q, to), h if not np.ndim(h) else np.dstack(
                 [to(h[..., :2].reshape(-1, 2)).reshape(-1, 3, 2), h[..., 2]])) for q, h in floors]
             low = _undersides.drawn_low(floors, float(pad.low_level_min_step_m))
-            mine = _undersides.floor_pads(floors, np.c_[to(feet), feet[:, 2]], low, float(
-                law.tables.structures.basin.floor_clearance_m))
+            mine, was = (_undersides.floor_pads(q, np.c_[to(feet), feet[:, 2]], low, float(
+                law.tables.structures.basin.floor_clearance_m)) for q in (floors, [
+                    (shapely.transform(s, to), h) for s, (_q, h) in zip(
+                        seen, floors, strict=True)]))
             drawn += [[k, q, h, k + 1]
                       for (q, h), deep in zip(floors, low, strict=True) if deep]
         else:
-            mine = said
+            mine, was = said, []
         # (what is under a track is at neither end's height)
         rail = several[k][2] if said is None and k in several else []
         over = shapely.union_all([q for q, _ends in rail])
@@ -1897,8 +1899,8 @@ def _from_models(ground: Ground, pack: _Pack, dem, law, own
             town: set[int] = set()
             if level:
                 at, bare = _in_nets(bits, one, level)
-                if own is not None:
-                    house = ~bare & _in_town(level, at, own, lambda q: np.asarray(
+                if extent is not None:
+                    house = ~bare & _in_town(level, at, extent, lambda q: np.asarray(
                         dem.z_many(*q.T), float), float(pack.over[k]))
                     town, bare = set(at[house].tolist()), bare | house
                 gone = {id(s) for s, off in zip(level, bare, strict=True) if off}
@@ -1907,13 +1909,19 @@ def _from_models(ground: Ground, pack: _Pack, dem, law, own
 
             def part(q, whose=whose, tree=tree) -> np.ndarray:
                 return whose[tree.nearest(q)]
-            of = part([s.polygon for s in mine]) if mine else of
+            of = part([s.polygon for s in mine]) if mine else of[:0]
             last = max(last, int(whose.max()))
             lone, items = _lone(pack, k, bits, np.where(held[:len(bits)], -1, one),
                                  float(zero[k]), thick, town)
             for q in drawn:
                 if q[0] == k:
                     q[3] = int(part(q[1]))
+            was = [_dc.replace(s, structure=int(part(s.polygon))) for s in was]
+        # (what its pads were read off, for the fit to the survey: a floor laid on to its walls
+        # says nothing new of where the ground is.  MEASURED KMSO 46.919701,-114.084888)
+        uncut += [_dc.replace(s, structure=whose, z=tuple(
+            round(float(zero[k] + h), 3) for h in s.z)) for s in was
+            for whose in [max(s.structure, k + 1)] if whose in of]
         for s, whose in zip(mine, of.tolist(), strict=True):
             shapes.append(_dc.replace(s, structure=whose, n=len(shapes), z=tuple(
                 round(float(zero[k] + h), 3) for h in s.z), z2=tuple(
@@ -1970,8 +1978,8 @@ def _from_models(ground: Ground, pack: _Pack, dem, law, own
     ground = _dc.replace(ground, placed=tuple(placed), stood=tuple(stood), pads=tuple(pads),
                          shapes=tuple(shapes), added=frozenset(
                              s.n for s in shapes if s.kind in ("pad", "floor") and s.z),
-                         outlines=tuple(outlines), outline_rows=tuple(rows_of),
-                         tracks=tuple(bends))
+                         uncut=tuple(uncut), outlines=tuple(outlines),
+                         outline_rows=tuple(rows_of), tracks=tuple(bends))
     ground = _dc.replace(ground, one=_joined(ground, law))
     levels = [len({min(s.z) for s in shapes if s.n in p["n"]}) for p in pads]
     objects, kept = _on_drawn_floors(_rows_of(ground, placed), pack, placed, zero, drawn)

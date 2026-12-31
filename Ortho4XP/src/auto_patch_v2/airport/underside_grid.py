@@ -227,10 +227,11 @@ def _main_ways(e: np.ndarray, of: np.ndarray, n: int) -> np.ndarray:
 
 def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
               wall: float = 0.0, stands: float = 0.0
-              ) -> tuple[list[tuple[_t.Any, "float | np.ndarray"]], np.ndarray]:
-    """``(floors, feet)`` of one model's solid triangles ``t`` over its own zero, in its
-    own axes: the plans it stands on the ground with, each with its level, and per cell
-    along their outer edge ``(x, z, height)`` the foot of the wall there.
+              ) -> tuple[list[tuple[_t.Any, "float | np.ndarray"]], np.ndarray, list]:
+    """``(floors, feet, drawn)`` of one model's solid triangles ``t`` over its own zero, in its
+    own axes: the plans it stands on the ground with, each with its level, per cell
+    along their outer edge ``(x, z, height)`` the foot of the wall there, and the plan of
+    each floor before it is laid on to its walls (:func:`_enclosed`).
 
     A floor steeper than a ``lot`` may be is a RAMP from one level to another, with its
     own triangles ``(x, z, height)`` for a level, the lowest there alone (MEASURED KATL
@@ -273,7 +274,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     w = e[of, 0] + at[:, None] * (e[of, 1] - e[of, 0])
     both = np.concatenate([p, w])
     if not len(both):
-        return [], np.zeros((0, 3))
+        return [], np.zeros((0, 3)), []
     corner = both[:, [0, 2]].min(0) - 4.0 * CELL_M
     size = tuple(np.ceil((both[:, [0, 2]].max(0) - corner) / CELL_M).astype(int) + 4)
 
@@ -345,7 +346,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     count = np.bincount(lab[known], minlength=_n)
     big = np.flatnonzero(count * CELL_M ** 2 >= _FLOOR_M2)
     if not len(big):
-        return [], np.zeros((0, 3))
+        return [], np.zeros((0, 3)), []
     level, cells = np.full(_n, np.nan), {}
     named, high = lab[known], z[known]    # (once: per floor it took MMUN over ten minutes)
     order = np.argsort(named, kind="stable")
@@ -406,7 +407,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         return any(at_ - low > ON_LEVEL_M and there(h, high) for low, high in sides)
 
     if not (on := reached(stood)):
-        return [], np.zeros((0, 3))
+        return [], np.zeros((0, 3)), []
     ramp = {k: ramps.flat[first[k]] for k in on if ramps.flat[first[k]]}
     whole &= np.isin(of_, list(on))     # (and what is filled beside one that is off the ground)
     mine &= whole
@@ -438,8 +439,13 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         level[k] = _RAMP + k
         levels.append(level[k])
     kept = whole & np.isin(level[of_], levels)
+    # (walls alone, none further apart than one is thick: its middle is half its width from its
+    # edge, a cell more each side as drawn.  MEASURED KCOS 38.797302,-104.699371: a walkway)
+    if not ramp and not (mine & (floor <= foot + _TERRACE_M)).any() and (
+            2.0 * CELL_M * ndimage.distance_transform_edt(kept).max() <= wall + 2.0 * CELL_M):
+        return [], np.zeros((0, 3)), []
     near = ndimage.distance_transform_edt(~kept, return_distances=False, return_indices=True)
-    own = np.where(whole, level[of_[tuple(near)]], np.nan)
+    read = own = np.where(whole, level[of_[tuple(near)]], np.nan)
     if flat_on.any():
         # (the levels are read; now each is as wide as the walls that stand on it enclose)
         near = ndimage.distance_transform_edt(~flat_on, return_distances=False, return_indices=True)
@@ -463,12 +469,17 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         own = np.where(more, at_level, np.where(only, np.nan, own))
         rim = whole & ~ndimage.binary_erosion(np.pad(whole, 1), iterations=2)[1:-1, 1:-1]
         feet = rim & np.isfinite(foot)
-    named = np.zeros(size, int)
-    named[whole] = 1 + np.searchsorted(ranked := np.unique(levels), own[whole])
-    of_level = {q: w or np.s_[:0, :0] for q, w in zip(
-        ranked.tolist(), ndimage.find_objects(named, len(ranked)), strict=True)}
-    plans = shapely.coverage_simplify([_cells(own[of_level[q]] == q, corner, of_level[q])
-                                       for q in levels], 0.75 * CELL_M)
+
+    def laid(own: np.ndarray) -> np.ndarray:
+        named = np.zeros(size, int)
+        on = np.isfinite(own)
+        named[on] = 1 + np.searchsorted(ranked := np.unique(levels), own[on])
+        of_level = {q: w or np.s_[:0, :0] for q, w in zip(
+            ranked.tolist(), ndimage.find_objects(named, len(ranked)), strict=True)}
+        return shapely.coverage_simplify([_cells(own[of_level[q]] == q, corner, of_level[q])
+                                          for q in levels], 0.75 * CELL_M)
+    plans = laid(own)
+    drawn = plans if read is own else laid(read)
     i, j = np.nonzero(feet & (foot <= own + _TERRACE_M) & (own < _RAMP))
     lean = flat[:, :, [0, 2, 1]]
     slopes &= shapely.area(shapely.polygons(lean[:, :, :2])) > _GRAIN_M2
@@ -480,10 +491,10 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         all_, low = (np.bincount(of_face[q], minlength=len(flat))
                      for q in (on_it, on_it & low_there))
         return lean[slopes & (2 * low > all_)]
-    out = [(shapely.make_valid(q), round(v, 3) if v < _RAMP else surface(ramp[int(v - _RAMP)]))
-           for q, v in zip(plans, levels, strict=True)]
-    return [f for f in out if np.size(f[1])], np.c_[
-        corner + CELL_M * (np.c_[i, j] + 0.5), foot[i, j]]
+    out = [(shapely.make_valid(q), round(v, 3) if v < _RAMP else surface(ramp[int(v - _RAMP)]),
+            shapely.make_valid(was)) for q, v, was in zip(plans, levels, drawn, strict=True)]
+    return [f[:2] for f in out if np.size(f[1])], np.c_[
+        corner + CELL_M * (np.c_[i, j] + 0.5), foot[i, j]], [f[2] for f in out if np.size(f[1])]
 
 
 def drawn_low(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], storey: float

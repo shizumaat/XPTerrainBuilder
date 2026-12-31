@@ -771,11 +771,29 @@ def _really_ground(a: Area, level: float, dem, storey: float) -> np.ndarray:
         xy = shapely.get_coordinates(plans[k])
         at = float(np.nanmedian(np.asarray(dem.z_many(xy[:, 0], xy[:, 1]), float))) - level
         real[k] = at <= high[k] or _is_ground(high[k], stood, lambda at=at: at, storey)
+    one = _runs(plans, high)
+    return np.isin(one, one[real])
+
+
+def _runs(plans: _t.Sequence, high: np.ndarray) -> np.ndarray:
+    """Per plan the number of its run: those that touch with no step over a terrace
+    between their heights ``high``, as the slices of a ramp are."""
     i, j = shapely.STRtree(plans).query(plans, "intersects")
     near = np.abs(high[i] - high[j]) <= _TERRACE_M
-    _n, one = connected_components(sparse.coo_matrix(
-        (np.ones(near.sum()), (i[near], j[near])), shape=(len(plans), len(plans))))
-    return np.isin(one, one[real])
+    return connected_components(sparse.coo_matrix(
+        (np.ones(near.sum()), (i[near], j[near])), shape=(len(plans), len(plans))))[1]
+
+
+def _low_ways(a: Area, real: np.ndarray, storey: float):
+    """The plan of what the models of ``a`` draw a ``storey`` or more under their level where
+    the ground is (``real``, :func:`_really_ground`), with the ramp down to it."""
+    low = [(h, q) for (h, q), there in zip(a.over, real, strict=True) if there and h < -ON_LEVEL_M]
+    if not low or min(h for h, _q in low) > -storey:
+        return shapely.Polygon()
+    high, plans = np.array([h for h, _q in low]), [q for _h, q in low]
+    one = _runs(plans, high)
+    deep = np.isin(one, one[high <= -storey])
+    return shapely.union_all([q for q, d in zip(plans, deep, strict=True) if d])
 
 
 def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> Ground:
@@ -794,7 +812,10 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> G
     of his gives the level, our ground stays under it only if the ground is there
     (:func:`_really_ground`, ``storey``): a sheet or a pier's foot drawn far under level ground
     is seen by nobody, and a road took it for its floor (MEASURED CYYC 51.148307,-113.991924,
-    4 m under a light; RJTT 35.617619,139.834077, piers to 70 m).  Each pad's record is
+    4 m under a light; RJTT 35.617619,139.834077, piers to 70 m).  A pad that takes its level
+    from what it fronts leaves out the ways its own models draw a storey or more down there
+    (:func:`_low_ways`; MEASURED KMSP 44.876176,-93.241285: a road to a tunnel between walls,
+    filled to their top, 7 m; KSLC 40.792044,-111.993602: 13 m).  Each pad's record is
     :attr:`Ground.pads`; the models whose height we took so, over what they keep our ground
     under, are :attr:`Ground.assumed`."""
     n = max((s.n for s in ground.shapes), default=-1)
@@ -821,11 +842,19 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> G
             continue
         of = _held(ground, a) if a.level is not None else _NONE
 
-        def add(kind: str, q, h: "float | None", of: int = of, a: Area = a) -> list[int]:
+        # (his ground says where the ground is)
+        real = np.ones(len(a.over), bool) if ground.stated and a.level is not None else \
+            _really_ground(a, level, dem, storey)
+        # (what is too small for a pad is no road through one)
+        ways = shapely.union_all([] if a.level is not None else polygon_parts_with_area(
+            a.stands.intersection(_low_ways(a, real, storey)), LEAST_M2))
+
+        def add(kind: str, q, h: "float | None", of: int = of, a: Area = a, ways=ways
+                ) -> list[int]:
             nonlocal n
             out = []
-            # (a court of a pad at a level may be another pad's ground)
-            for p in (hole_free_parts if kind == "pad" and h is not None
+            # (a court of a pad at a level may be another pad's ground, or a road's)
+            for p in (hole_free_parts if kind == "pad" and (h is not None or ways.area)
                       else polygon_parts_with_area)(q, _SPECK_M2):
                 pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
                 n += 1
@@ -837,6 +866,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> G
             return out
         if k in keep:
             plan, disc, inside = _discs(a, k, keep, plans, laid)
+            plan = plan.difference(ways) if ways.area else plan
             laid = shapely.union(laid, disc)
             if a.level is not None:                 # (the larger pad's edge, where two meet)
                 plan = shapely.difference(plan, level_pads)
@@ -851,9 +881,6 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> G
                          "own_shift": a.level is not None and of not in his, "clash": 0.0}
                          ] if parts else [])
         limits: list[int] = []
-        # (his ground says where the ground is)
-        real = np.ones(len(a.over), bool) if ground.stated and a.level is not None else \
-            _really_ground(a, level, dem, storey)
         for (h, q), there in zip(a.over, real, strict=True):
             # (far over the survey nothing of ours comes near it)
             xy = shapely.get_coordinates(q)

@@ -14,6 +14,7 @@ no v1 code (``tests/auto_patch_v2/test_model.py``); this module keeps both.
 """
 from __future__ import annotations
 
+import itertools
 import typing as _t
 
 #: ``(what, i, n, unit)`` of the innermost live activity, or ``None``.
@@ -37,14 +38,14 @@ def clear() -> None:
     _state[0] = None
 
 
-def each(items: _t.Iterable, what: str, unit: str = "") -> _t.Iterator:
-    """Iterate ``items`` unchanged, recording ``what i/n unit`` per item;
+def each(items: _t.Iterable, what: str, unit: str = "", start: int = 0) -> _t.Iterator:
+    """Iterate ``items`` (from the ``start``-th) unchanged, recording ``what i/n unit`` per item;
     the outer activity is restored when the loop ends (nesting-safe)."""
     seq = items if hasattr(items, "__len__") else list(items)
     n = len(seq)
     prev = _state[0]
     try:
-        for i, x in enumerate(seq):
+        for i, x in enumerate(itertools.islice(seq, start, None), start):
             _state[0] = (what, i, n, unit)
             yield x
     finally:

@@ -112,3 +112,13 @@ def test_the_iterate_retry_refines_without_regional_areas(
     assert first.startswith("-pq10ruYB"), first
     assert "a" not in first and "b" not in first.split("S")[0]
     assert retry == first.replace("-pq10", "-pq8", 1)
+
+
+def test_a_mesh_run_says_its_seconds(monkeypatch):
+    said = []
+    monkeypatch.setattr(MESH.UI, "vprint", lambda _v, *a: said.append(" ".join(map(str, a))))
+    monkeypatch.setattr(MESH.time, "sleep", lambda s: None)
+    monkeypatch.setattr(MESH, "_run_triangulation_process", lambda cmd: _FakeRun(0))
+    assert MESH._mesh_with_retries(["t", ""], lambda angle, points: "-p", 10,
+                                   what="with the chosen points")
+    assert [x for x in said if "with the chosen points: 0.0 s" in x]

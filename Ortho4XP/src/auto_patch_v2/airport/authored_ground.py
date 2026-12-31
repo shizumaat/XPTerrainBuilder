@@ -16,6 +16,7 @@ The rule reads the FILE only (RULINGS 05e -- no names, no airport table).
 """
 from __future__ import annotations
 
+import copy
 import dataclasses as _dc
 import hashlib
 import itertools
@@ -682,12 +683,21 @@ class Models:
 
     def __init__(self, ground: Ground, pack_root: str, texts: _t.Mapping[str, str], to_xy):
         self._root, self._texts, self._to_xy = pack_root, texts, to_xy
-        self._own = [s for s in ground.ground() if not s.derived]
-        self._tree = shapely.STRtree([s.polygon for s in self._own])
+        self._set(ground)
         self._dumps: dict[str, tuple] = {}
         self._files: dict[str, "tuple | None"] = {}
         self._upright: dict[str, np.ndarray] = {}
         self._plans: dict[str, _t.Any] = {}         # (of a file's solid faces)
+
+    def _set(self, ground: Ground) -> None:
+        self._own = [s for s in ground.ground() if not s.derived]
+        self._tree = shapely.STRtree([s.polygon for s in self._own])
+
+    def on(self, ground: Ground) -> "Models":
+        """The same models on another ``ground``: what was read of their files is theirs too."""
+        new = copy.copy(self)
+        new._set(ground)
+        return new
 
     def his(self, xy: np.ndarray) -> np.ndarray:
         """His ground at ``xy`` (nan: none), the highest where two lie."""

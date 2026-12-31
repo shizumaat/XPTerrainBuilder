@@ -657,6 +657,9 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         _xp["armed"] = True
     _say(f"[{icao}] load {wall['load']:.2f} s  runways {len(airport.runways)}  "
          f"pavements {len(airport.pavements)}  buildings {len(airport.buildings)}", out)
+    _load_laps = _clocks.take("load")
+    if _load_laps is not None:
+        _say(f"[{icao}] load {wall['load']:.2f} s by section: {_load_laps.line(12)}", out)
     # §37 (11) (7) THE SHORE FEED (issue #72): how many built-shore
     # declarations the zones will see, and from how many feed files — a
     # zero with no file is "never filled", not "no quay here".
@@ -1143,6 +1146,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     }
     report["centreline_gaps"] = _cgaps.record()
     # #2206 6a: the stage solves' clocks (none on a served solve record)
+    report["load_sections"] = _load_laps.as_dict() if _load_laps is not None else {}
     report["solve_clocks"] = {"by_label": _clocks.summary(_solve_clk), "records": _solve_clk}
     if _late_report is not None:
         report["late_stage"] = _late_report

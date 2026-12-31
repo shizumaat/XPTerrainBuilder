@@ -738,9 +738,11 @@ class Ground:
 
     def parts_of(self, k: int, xy) -> np.ndarray:
         """Per point the structure what a model of the structure ``k`` has there moves
-        with: another only where the model is several complexes (:attr:`Bend.parts`)."""
+        with: another only where the model is several complexes (:attr:`Bend.parts`), of
+        which ``k`` may be any (MEASURED LOWS 47.79290,12.97350: the undersides of a town
+        lay with the one complex its level was read at, 11 m under the houses there)."""
         for b in self.tracks:
-            if b.structure == k and b.parts is not None:
+            if b.parts is not None and (b.structure == k or k in b.parts):
                 return b.part_at(xy)
         return np.full(len(np.asarray(xy, float).reshape(-1, 2)), k)
 

@@ -3664,8 +3664,12 @@ def test_the_houses_of_a_town_drawn_as_one_model_stand_each_on_its_own_ground(tm
                                                  storey=3.0).items()}
     assert of == {s.structure: pytest.approx(-8.0) for s in pads} and g.zeros() == dict.fromkeys(
         of, 108.0)
+    # (the underside of a house goes with that house, whichever of them its level was read at)
+    pads = sorted(pads, key=lambda s: s.polygon.bounds)
+    for k in of:
+        assert g.parts_of(k, [s.pts[0] for s in pads]).tolist() == [s.structure for s in pads]
     # a house moved on its own takes its walls along, the others stay
-    of[sorted(pads, key=lambda s: s.polygon.bounds)[3].structure] = -5.0
+    of[pads[3].structure] = -5.0
     rec, = _tracks(g, of, lambda x, y: (y, x))
     entry = AG.seat_rows(g, of, {}, [rec])["dsfs"][NATIVE]
     text = "OBJECT_DEF town.obj\nOBJECT_DEF lib/tree\nOBJECT 0 0.0 0.0 0.0\nOBJECT 1 0.0 0.0 0.0"

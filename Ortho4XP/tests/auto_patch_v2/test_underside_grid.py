@@ -407,7 +407,8 @@ def _trench(tmp_path, *shapes, ways=(), more=(), survey=106.0):
     model(tmp_path / "spur.obj", (-0.9, 0, 0.9, 60, 6.0, "walls"))
     v = ((0, 0, 0), (1e-16, 6, 0), (0, 6, 0))                  # (upright, no width in plan)
     (tmp_path / "needle.obj").write_text("\n".join([
-        "I", "800", "OBJ", "", "POINT_COUNTS 3 0 0 3", *(f"VT {x} {y} {z} 0 1 0 0 0" for x, y, z in v),
+        "I", "800", "OBJ", "", "POINT_COUNTS 3 0 0 3",
+        *(f"VT {x} {y} {z} 0 1 0 0 0" for x, y, z in v),
         *(f"IDX {i}" for i in range(3)), "TRIS 0 3"]) + "\n", encoding="utf-8", newline="\n")
     names = ["wall", "column", "spur", "needle"]
     dump = "\n".join([*(f"OBJECT_DEF {n}.obj" for n in names), *(
@@ -887,3 +888,18 @@ def test_the_seam_and_the_floors_look_at_each_plan_and_cell_once(monkeypatch):
             on = shapely.get_coordinates(shapely.shortest_line(p, s.polygon))[1:]
             assert at[k] == s.at(on)[0]
     assert max(seen) < len(pts) / 10            # (not once per point)
+
+
+@pytest.mark.parametrize("wide, floors", ((1.0, 0), (12.0, 1)))
+def test_a_wall_s_own_foot_is_no_floor(wide, floors):
+    """KATL 33.638654,-84.417116, a pack with no ground of its own: an apron's wall 336 m
+    long, its foot 6 m under its zero, was lifted 18 m.  A hall as open below stands on
+    its walls."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+    x = np.array([(0, 0), (60, 0), (60, wide), (0, wide), (0, 0)], float)
+    top, foot = (np.insert(x, 1, y, axis=1) for y in (8.0, -6.0))
+    quads = [(top[0], top[1], top[2], top[3]),
+             *((foot[k], foot[k + 1], top[k + 1], top[k]) for k in range(4))]
+    t = np.array([q for a, b, c, d in quads for q in ((a, b, c), (a, c, d))])
+    got, _feet = floors_of(t, lambda q: np.zeros(len(q)), 3.0, 0.05, 2.0)
+    assert len(got) == floors

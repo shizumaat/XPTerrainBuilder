@@ -122,8 +122,8 @@ def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
         return None
 
 
-def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
-              ) -> tuple[list[tuple[_t.Any, "float | np.ndarray"]], np.ndarray]:
+def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
+              wall: float = 0.0) -> tuple[list[tuple[_t.Any, "float | np.ndarray"]], np.ndarray]:
     """``(floors, feet)`` of one model's solid triangles ``t`` over its own zero, in its
     own axes: the plans it stands on the ground with, each with its level, and per cell
     along their outer edge ``(x, z, height)`` the foot of the wall there.
@@ -139,7 +139,10 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
     (MEASURED KBIL 45.8044,-108.5372: five, 2.6 m apart, on a hillside; its gallery on
     columns 2.4 m over the next one is none).  A floor over a ``storey`` under the zero is
     on the ground where the ``survey`` (over the zero, by the model's own x and z) is
-    nearer to it than to the zero, else it is a cellar."""
+    nearer to it than to the zero, else it is a cellar.  A model that has nothing on the
+    ground but the feet of walls, each no wider than a ``wall``, has no floor: they are its
+    foundation, drawn into the ground under its zero (RULINGS 2026-09-10af; MEASURED KATL
+    33.638654,-84.417116: an apron's wall read as a floor, fitted to the survey 18 m up)."""
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     up = np.abs(n[:, 1]) / np.maximum(np.linalg.norm(n, axis=1), 1e-9)
     p = _spread(t[up >= _FLAT], _UP, up[up >= _FLAT])
@@ -246,6 +249,10 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float
     own = np.where(whole, level[of_[tuple(near)]], np.nan)
     named = np.zeros(size, int)
     named[whole] = 1 + np.searchsorted(ranked := np.unique(levels), own[whole])
+    # (its middle is half its width from its edge, a cell more each side as drawn)
+    if not ramp and not (mine & (floor <= foot + _TERRACE_M)).any() and (
+            2.0 * CELL_M * ndimage.distance_transform_edt(kept).max() <= wall + 2.0 * CELL_M):
+        return [], np.zeros((0, 3))
     of_level = {q: w or np.s_[:0, :0] for q, w in zip(
         ranked.tolist(), ndimage.find_objects(named, len(ranked)), strict=True)}
     plans = shapely.coverage_simplify([_cells(own[of_level[q]] == q, corner, of_level[q])

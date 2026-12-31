@@ -1502,7 +1502,8 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                              a[1] + q[:, 0] * a[4] + q[:, 1] * a[5]]
             floors, feet = _undersides.floors_of(t, lambda q, k=k, to=to: np.asarray(
                 dem.z_many(*to(q).T), float) - zero[k], float(pad.low_level_min_step_m), float(
-                    law.tables.common.roles["parking_lot"].longitudinal))
+                    law.tables.common.roles["parking_lot"].longitudinal), float(
+                    law.tables.structures.tunnel.object.wall_face_max_thickness_m))
             if sum(q.area for q, _h in floors) < _undersides.LEAST_M2 or min(
                     np.min(h if np.ndim(h) == 0 else h[..., 2]) for _q, h in floors
                     ) > _undersides.ON_LEVEL_M:

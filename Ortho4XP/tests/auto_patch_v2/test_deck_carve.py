@@ -755,35 +755,31 @@ _CROSSING_APT = """I
 1202 0 1 twoway taxiway_E A
 1202 0 2 twoway taxiway_E A
 1202 2 3 twoway runway 09/27
+130 boundary
+111 9.9990 19.9940
+111 9.9990 20.0130
+111 10.0085 20.0130
+113 10.0085 19.9940
 99
 """
 
 
-@pytest.mark.parametrize("skew, dual, slope, cutting, along", [
-    (0.0, False, 0.0, 0.0, 0.0),
-    (35.0, False, 0.02, 0.0, 0.0),
-    (0.0, True, 0.02, 0.0, 0.0),
-    # the road in its own cutting, 5 cm of noise on the survey
-    (35.0, False, 0.0, 6.5, 0.0),
-    (0.0, False, 0.0, 6.5, 0.02),
-], ids=["straight", "skewed on 2 %", "dual on 2 %", "skewed in a cutting", "sloping in a cutting"])
-def test_a_generated_crossing_clears_its_road_and_no_more(tmp_path, monkeypatch, skew, dual,
-                                                          slope, cutting, along):
-    """End to end: a taxiway over a road the pack ships no bridge for.  The road keeps
-    its clearance (deeper only where the survey has it deeper), its grade cap from end to
-    end, and the foot of the cut's side under the deck runs along it."""
+def _crossing(tmp_path, monkeypatch, *, skew=0.0, dual=False, slope=0.0, cutting=0.0, along=0.0,
+              rail=False, bridge=0.0):
+    """The made-up airport whose taxiway passes over a road (or railway) with no bridge in
+    the pack: ``(world, z, its surface by the road, the roads' ends, the tops, the pieces
+    of the service road whose mapped bridge, ``bridge`` each way, is over it 60 m off)``."""
     import math
     from pathlib import Path
 
     import authored_world as aw
     from auto_patch_v2.constraints.deck_floor_follow import _StageTwo
-    from auto_patch_v2.law import Law
     from auto_patch_v2.model.airport import OsmWay
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
     from deck_bank_perimeter import _interp
-    from deck_carve_bars import carve_bars
     u = (math.sin(math.radians(skew)), math.cos(math.radians(skew)))
-    lines, tops = [], {}
+    lines, over, tops = [], [], {}
+    way = {"railway": "rail"} if rail else {"highway": "primary", "lanes": "2"}
 
     def dem(to_xy):
         x0, y0 = to_xy(20.003, 10.001175)
@@ -808,9 +804,17 @@ def test_a_generated_crossing_clears_its_road_and_no_more(tmp_path, monkeypatch,
             lines.append((ends[0], ends[-1]))
             for a, b, tags in zip(ends[:-1], ends[1:], ({}, {"tunnel": "yes", "layer": "-1"}, {}),
                                   strict=True):
-                yield OsmWay(-100 - k, "airport_big_roads", (a, b), False,
-                             {"highway": "primary", "lanes": "2", **tags})
+                yield OsmWay(-100 - k, "airport_railways" if rail else "airport_big_roads",
+                             (a, b), False, {**way, **tags})
                 k += 1
+        x, y = x0 - 60.0 * u[0] / u[1], y0 - 60.0       # a service road over it, beside us
+        ends = [(x + s, y) for s in (-150.0, -bridge, bridge, 150.0)] if bridge else []
+        for a, b, tags in zip(ends[:-1], ends[1:], ({}, {"bridge": "yes", "layer": "1"}, {}),
+                              strict=bool(bridge)):
+            yield OsmWay(-200 - k, "airport_small_roads", (a, b), False,
+                         {"highway": "service", **tags})
+            k += 1
+            over.append((a, b))
 
     stage_two = _StageTwo.stage_two
     monkeypatch.setattr(_StageTwo, "stage_two",
@@ -818,13 +822,32 @@ def test_a_generated_crossing_clears_its_road_and_no_more(tmp_path, monkeypatch,
     monkeypatch.setattr(aw, "_roads", roads)
     w = aw.build(tmp_path, monkeypatch, doc=None, apt=_CROSSING_APT, dem=dem, verify=False)
     z = {v: float(w.z[v]) for v in w.pm.vertices}
+    return w, z, _interp(w.pm, z, LineString(lines[0]).buffer(60.0)), lines, tops, over
+
+
+@pytest.mark.parametrize("skew, dual, slope, cutting, along", [
+    (0.0, False, 0.0, 0.0, 0.0),
+    (35.0, False, 0.02, 0.0, 0.0),
+    (0.0, True, 0.02, 0.0, 0.0),
+    # the road in its own cutting, 5 cm of noise on the survey
+    (35.0, False, 0.0, 6.5, 0.0),
+    (0.0, False, 0.0, 6.5, 0.02),
+], ids=["straight", "skewed on 2 %", "dual on 2 %", "skewed in a cutting", "sloping in a cutting"])
+def test_a_generated_crossing_clears_its_road_and_no_more(tmp_path, monkeypatch, skew, dual,
+                                                          slope, cutting, along):
+    """End to end: a taxiway over a road the pack ships no bridge for.  The road keeps
+    its clearance (deeper only where the survey has it deeper), its grade cap from end to
+    end, and the foot of the cut's side under the deck runs along it."""
+    from auto_patch_v2.law import Law
+    w, z, surf, lines, tops, _over = _crossing(
+        tmp_path, monkeypatch, skew=skew, dual=dual, slope=slope, cutting=cutting, along=along)
+    from deck_carve_bars import carve_bars
     rows = carve_bars(w.pm, z, Law.load(), tops)
     assert rows
     for r in rows:
         assert r["clearance_short_m"] >= -0.01
         # "whichever is greater": the survey's own road may lie deeper
         assert r["clearance_min_m"] <= r["need_m"] + (0.3 if cutting else 0.1)
-    surf = _interp(w.pm, z, LineString(lines[0]).buffer(60.0))
     for ends in lines:
         frame = PathFrame(ends)
         road = surf(*zip(*(frame.at(s)[0] for s in np.arange(0.0, frame.length, 1.0)),
@@ -843,3 +866,22 @@ def test_a_generated_crossing_clears_its_road_and_no_more(tmp_path, monkeypatch,
             q = surf(x - uy * side * off, y + ux * side * off)
             foot.append(off[np.flatnonzero(q > q[0] + 0.5)[0]])
         assert np.ptp(foot) <= 2.0
+
+
+@pytest.mark.parametrize("how", [
+    {}, {"rail": True}, {"slope": 0.02}, {"dual": True}, {"rail": True, "skew": 25.0}],
+    ids=["road", "rail", "on 2 %", "dual", "skewed rail"])
+def test_a_mapped_road_bridge_over_our_cut_keeps_its_ends_up(tmp_path, monkeypatch, how):
+    """Owner 2026-11-13T22:48Z: "keep the lower road cut, and don't try to grade the bridge
+    at all".  Our cut runs on under a mapped bridge we build no deck for: the road's two
+    ends stand at the ground there, and none of it is held down in the cut."""
+    w, _z, surf, _lines, _tops, over = _crossing(
+        tmp_path, monkeypatch, bridge=32.0 if how.get("dual") else 26.0, **how)
+    (a, west), (_w, east), (_e, b) = over
+    x0, y0 = 0.5 * (west[0] + east[0]), west[1]
+    assert surf([x0], [y0])[0] < w.airport.dem.z(x0, y0) - 3.0          # the cut is under it
+    for end, sign in ((west, -1.0), (east, 1.0)):
+        x = end[0] + sign * np.arange(1.0, 30.0)
+        z = np.array(surf(x, np.full(len(x), y0)))
+        assert np.abs(np.diff(z)).max() <= 0.055
+        assert z[0] >= w.airport.dem.z(x[0], y0) - 0.6

@@ -345,6 +345,18 @@ def test_a_twenty_metre_corner_is_held_by_the_grade_law_not_the_trend(law):
 
 # ── spec §56 (10) R4, step 4F: a held pad's datum column ────────────────
 
+def test_an_apron_uses_its_legal_slope_to_meet_the_ground(law):
+    """Owner RULINGS 2026-12-31b: on ground that climbs 1.4 % the apron climbs with it, over
+    the 1 % it would like and inside its 1.5 %."""
+    class _Slope(_CornerDem):
+        def z(self, x, y):
+            return 700.0 + 0.014 * (x + APRON_LEN / 2.0)
+    airport, r = _airport(law, _Slope())
+    pm, z, _rep, _fit = _solve(law, airport, _cells(r, APRON_LEN))
+    at = _apron_vertices(pm)
+    assert max(abs(float(z[v]) - float(pm.vertices[v].dem_z)) for v in at) < 0.3
+
+
 def test_a_held_pads_datum_column_takes_no_trend_row(law, monkeypatch):
     """The datum column of a held pad is the pad's LEVEL: where it happens
     to stand on the apron's trend is no target (10l read for the hold).

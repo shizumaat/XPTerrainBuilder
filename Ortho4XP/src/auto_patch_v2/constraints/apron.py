@@ -63,12 +63,11 @@ issue #523): the HARD tier of such a face is the cap ``runway_yield.
 derive_taxi`` published for it (``vw.caps``, through ``precedence.
 face_cap`` — never a second derivation).
 
-TRIAL, NOT RULED (2026-10-09k stands until the owner says otherwise): on every apron
-``solve/design`` prices the 1 % row at ``[design] yielded_preference``, far
-under the caps and under the apron's trend, so an apron takes up to its full
-legal grade where that brings it to its ground (MEASURED HECA
-30.1168,31.4109: at the caps' own price the cargo apron lay 5 m under its
-survey and a third more of the 1.5 % rows were broken).  The 04t-2 edge portions read the cap of the
+EVERY APRON MAY USE ITS FULL LEGAL SLOPE TO MEET THE REAL GROUND (owner RULINGS
+2026-12-31b, amending 2026-10-09k): ``solve/design`` prices the 1 % row at ``[design]
+yielded_preference``, far under the caps and under the apron's trend.  MEASURED HECA
+30.1168,31.4109: at the caps' own price the cargo apron lay 5 m under its survey and a
+third more of the 1.5 % rows were broken.  The 04t-2 edge portions read the cap of the
 apron each pair runs along (:func:`_portion_caps`).  A map with no
 yielded runway mints exactly the rows it always did.
 

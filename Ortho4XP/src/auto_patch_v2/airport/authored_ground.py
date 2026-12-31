@@ -550,6 +550,10 @@ def outlined(ground: Ground, models: "Models") -> Ground:
             if t[0] == KIND_MSL and (name, r) not in has:
                 alone.setdefault(tuple(t[2:]), []).append(r)
         own += [(name, tuple(rows)) for rows in alone.values()]
+    # (the plan of one that is nowhere near his ground is never joined: MEASURED KDFW, 3,298
+    # models of two million triangles, and none of them near it)
+    models.read(own)
+    own = [of for of in own if models.near(*of)]
     new = [(p, of) for p, of in zip(models.plans(own), own, strict=True)
            if not p.is_empty and np.isfinite(models.his(shapely.get_coordinates(p))).any()]
     return _dc.replace(ground, outlines=(*ground.outlines, *(p for p, _r in new)),
@@ -708,6 +712,14 @@ class Models:
             i = at[on == k]
             z[i] = np.fmax(z[i], self._own[int(k)].at(xy[i]))
         return z
+
+    def near(self, dsf: str, rows: _t.Iterable[int]) -> bool:
+        """Does the box round the model of ``rows``, and round a plan of it
+        (:func:`_file_plan`), meet that of any of his ground?"""
+        p = np.concatenate([self.points(dsf, r) for r in rows])[:, :2]
+        room = _MITRE * STEP_M
+        return len(p) > 0 and len(self._tree.query(
+            shapely.box(*(p.min(0) - room), *(p.max(0) + room)))) > 0
 
     def read(self, of: _t.Iterable[tuple[str, tuple[int, ...]]], fn: "_t.Callable | None" = None,
              into: "dict | None" = None) -> None:
@@ -888,7 +900,9 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
     roads = shapely.STRtree(on)
     thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
 
-    def ends(dsf: str, rows: _t.Sequence[int], xy, size: float) -> list:
+    # (kept: his height of a model, that height read again and the ends of its deck all ask)
+    @functools.cache
+    def of(dsf: str, rows: tuple[int, ...], xy, size: float) -> list:
         near = [spans[i] for i in at.query(shapely.Point(xy), "dwithin", distance=size)]
         t = models.driven(dsf, rows) if near else ()
         plans = shapely.STRtree(shapely.polygons(t[:, :, :2])) if len(t) else None
@@ -900,9 +914,10 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
         # (a bridge that comes back to where it began has no ends: MEASURED KSEA)
         rest = [ln for ln in near if not ln.is_closed and not any(ln is q for q in over)]
         t = models.driven(dsf, rows, drawn=True) if rest else ()
-        for ln in rest if len(t) else ():
+        plans = shapely.STRtree(shapely.polygons(t[:, :, :2])) if len(t) else None
+        for ln in rest if plans else ():
             decks: dict[tuple, list] = {}
-            for e in _deck_ends(t[shapely.intersects(shapely.polygons(t[:, :, :2]), ln)],
+            for e in _deck_ends(t[np.sort(plans.query(ln, "intersects"))],
                                 shapely.LineString(prolonged(ln.coords, thick)), law, 1):
                 decks.setdefault(e[3], []).append(e)
             a, b = shapely.get_parts(ln.boundary)
@@ -919,7 +934,7 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
                 if ring not in {e[3] for e in out}:
                     out += got
         return out
-    return ends
+    return lambda dsf, rows, xy, size: of(dsf, tuple(rows), tuple(xy), size)
 
 
 def _deck_ends(t: np.ndarray, routes, law, least: int = 2
@@ -1168,6 +1183,10 @@ def _tops(t: np.ndarray, xy: np.ndarray, reach: float = 0.0) -> np.ndarray:
         i = at[on == k]
         z[i] = np.fmax(z[i], on_triangles(t[[k]], xy[i]))
     return z
+
+
+#: a corner grown by a buffer lies at most so many times its width out (GEOS's own limit is 5)
+_MITRE = 6.0
 
 
 def _file_plan(_state, path: str):

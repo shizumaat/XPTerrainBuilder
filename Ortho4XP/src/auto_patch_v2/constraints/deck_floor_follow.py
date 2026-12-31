@@ -74,11 +74,11 @@ class _StageTwo:
     def stage_two(self, rep: _t.Mapping) -> dict:
         """The keys the caller's rewrite report takes: this report, and the
         ``stage2_fixed`` / ``stage2_free`` / ``generated_tops`` that
-        ``solve_design`` and the publication read (``stage2_free`` joined
-        with what ``rep`` already frees)."""
+        ``solve_design`` and the publication read (the first two joined
+        with what ``rep`` already fixes and frees)."""
         out: dict = {"deck_floor_follow": self.report}
         if self.fixed:
-            out["stage2_fixed"] = dict(self.fixed)
+            out["stage2_fixed"] = {**(rep.get("stage2_fixed") or {}), **self.fixed}
         if self.free:
             out["stage2_free"] = frozenset(rep.get("stage2_free") or ()) | self.free
         if self.tops:

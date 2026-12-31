@@ -892,7 +892,7 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         # to its group's door level (``constraints/walled_apron_rise``)
         from ..airport.walled_apron import rising_aprons
         from ..constraints.walled_apron_rise import REPORT_KEY as _WA
-        from ..constraints.walled_apron_rise import gives_to_pads, walled_apron_rise
+        from ..constraints.walled_apron_rise import walled_apron_rise
         wa_fixed, rep[_WA] = walled_apron_rise(pm, law, rising_aprons(airport, law),
                                                cs2, lv,
                                                rep[_GS].get("seats") or ())
@@ -900,11 +900,6 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
             rep["stage2_fixed"] = {**wa_fixed, **(rep.get("stage2_fixed") or {})}
         if rep[_WA]["pockets"]:
             _say(f"[{icao}] walled apron (RULINGS 2026-12-09n): {rep[_WA]}", out)
-        gave, how = gives_to_pads(pm, law, cs2, lv, _s1)
-        if gave:
-            rep["stage2_fixed"] = {**gave, **(rep.get("stage2_fixed") or {})}
-            _say(f"[{icao}] aircraft pavement gives to our pads (SEATING-CONTRACT, order 4): "
-                 f"{how}", out)
         # RULINGS 2026-12-12a-n: the roads, the lots and the pack pieces are
         # one network (``pipeline/connected_pavement``)
         cs2, lot_z, rep[_CP] = connected_pavement_rewrite(

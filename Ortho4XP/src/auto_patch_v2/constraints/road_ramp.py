@@ -975,6 +975,10 @@ def reach_seed_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
     # once it meets it (``constraints/deck_runout``)
     from . import deck_runout as _dr
     cs, rep[_dr.REPORT_KEY] = _dr.runout_rewrite(planar, law, cs, levels)
+    from .walled_apron_rise import gives_to_pads
+    gave, rep["gives_to_pads"] = gives_to_pads(planar, law, cs, levels, stage1)
+    if gave:
+        rep["stage2_fixed"] = {**(rep.get("stage2_fixed") or {}), **gave}
     return cs, rep
 
 

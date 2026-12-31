@@ -15,6 +15,7 @@ from test_wall_bodies import (
     LAW,
     LOW,
     STRAIGHT,
+    Dem,
     case,
     lot,
     offset,
@@ -183,13 +184,47 @@ def test_ground_of_his_between_two_walls_takes_no_height_from_them(as_high):
     assert not between and any(0.1 < y < 2.3 for _x, y in ceilings)
 
 
+def low_airport(walls, faces, level=LOW):
+    """``(the map, the airport, its floor)`` of the pit of ``case``."""
+    pit = next(p for p, r in faces if r.ref.startswith("object_floor"))
+    xy = np.array(shapely.get_coordinates(shapely.envelope(pit)))[:4]
+    tri = np.c_[xy, np.full(4, level)]
+    floor = types.SimpleNamespace(kind="authored", id="object_floor:ag0.0", object_id="", z=level,
+                                  faces=np.array([tri[[0, 1, 2]], tri[[0, 2, 3]]]))
+    airport = types.SimpleNamespace(icao="", dem=Dem(shapely.box(-30, -40, 30, 0)), frame=types
+                                    .SimpleNamespace(transformers=lambda: (None, lambda x, y: (x, y))))
+    return planar(walls, faces), airport, {floor.id: floor}
+
+
 def test_pavement_past_a_walls_end_keeps_its_height_there():
     """4B: no floor states a height where the two meet past the end."""
     walls, faces, _r = case(STRAIGHT, solid([(-30, 0), (0.3, 0)], 0.2, HIGH + 1.0),
                             [lot(STRAIGHT, role="service_road")])
-    pm = planar(walls, faces)
-    kept = [pm.vertices[v].xy for v in wh.kept_at_ends(pm, LAW)]
+    pm, airport, floors = low_airport(walls, faces)
+    kept = [pm.vertices[v].xy for v in wh.kept_from_low(pm, LAW, airport, floors)]
     assert kept and all(0.0 < x < 4.0 and abs(y) < 0.1 for x, y in kept)
+
+
+@pytest.mark.parametrize("pieces", [0, 2])
+def test_rule_2_low_ground_gives_aircraft_pavement_no_height(pieces):
+    """KPHX 33.434579,-111.992583: 7.5 m between two pieces of a wall, the apron at 344 and his
+    floor at 339 one edge: none of its points takes the floor's height.  1 m under it, they do."""
+    edge = shapely.segmentize(shapely.LineString(STRAIGHT), 2.5)
+    walls, faces = None, [
+        (shapely.Polygon([*edge.coords, (30, y), (-30, y)]), types.SimpleNamespace(
+            role=role, ref=ref)) for y, role, ref in (
+                (-40, "object_pad", "object_floor:ag0.0"), (40, "apron", "lot"))]
+    if pieces:
+        walls, faces, _r = case(STRAIGHT, [t for a, b in ((-30, -3.75), (3.75, 30)) for t in solid(
+            [(a, 0), (b, 0)], 0.2, HIGH + 1.0)], [lot(STRAIGHT, role="apron")])
+    for level, held in ((LOW, True), (HIGH - 1.0, False)):
+        pm, airport, floors = low_airport(walls, faces, level)
+        shared = {v for v, x in pm.vertices.items() if {"apron", "object_pad"} <= {
+            pm.faces[f].role for f in x.incident_faces}}
+        kept = wh.kept_from_low(pm, LAW, airport, floors)
+        assert shared and (kept == shared if held else not kept)
+        assert not held or object_floor._kept_airside(pm, LAW, airport, floors, [*floors], 0.0,
+                                                      kept)[0] >= shared
 
 
 def ends_of(walls):

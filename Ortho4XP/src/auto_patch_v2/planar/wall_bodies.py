@@ -37,7 +37,7 @@ from ..geom.authored_ground import fields_of, on_triangles
 from ..geom.parts import areal_part
 from ..law.tables import role_side, storey_m
 from ..model.stage_one import deriving
-from ..model.structures import WALL_BODY_REF, WALL_GROUND_REF
+from ..model.structures import BARE_M, WALL_BODY_REF, WALL_GROUND_REF
 
 __all__ = ["AIRCRAFT", "CutReport", "Surface", "WallBodies", "WallCutError", "buried_feet", "cut",
            "faults", "read", "stated_faces"]
@@ -90,8 +90,6 @@ SAME_LEVEL_M = 1.0
 #: be clear of that), or off the survey, under :data:`SAME_LEVEL_M` and the body goes on up past it
 #: (a storey, a fence, a pier: KPHX 33.434807,-112.001104): somewhere the wall must have more
 SLOPE, DOUBTED = 1, 2
-#: low ground meets nothing this much higher but at a wall or on a slope
-BARE_M = 1.5
 #: the survey is smeared at a wall over about this much
 SMEAR_M = 5.0
 #: the low and the high ground part this far before they would meet at a wall, and meet

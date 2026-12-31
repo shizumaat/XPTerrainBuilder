@@ -18,7 +18,7 @@ neither gives a height, takes, at most twice the wall's height back.  By owner 2
 * 4B: before a wall's end open ground slopes down to the low side, twice as long as it drops
   and at most over a third of the wall.
   Where pavement, a road or his ground comes to the end it keeps its height
-  (:func:`kept_at_ends`, :func:`_to_end`), and
+  (:func:`kept_from_low`, :func:`_to_end`), and
   the low ground climbs to it past the end.
 
 Aircraft pavement takes no height from a wall."""
@@ -31,20 +31,22 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-from ..geom.authored_ground import STEP_M, undersides
-from ..law.tables import pavement_roles, road_family_roles, role_side
+from ..geom.authored_ground import STEP_M, on_triangles, undersides
+from ..law.tables import airside_paved_roles, pavement_roles, road_family_roles, role_side
 from ..model.airport import Airport
 from ..model.constraints import Band, Linear, Pin, Row, Source
 from ..model.planar import PlanarMap
 from ..model.structures import (
+    AUTHORED,
     AUTHORED_LEVEL,
+    BARE_M,
     BEHIND_WALL,
     OBJECT_FLOOR_REF,
     WALL_BODY_REF,
     WALL_GROUND_REF,
 )
 
-__all__ = ["edges_of", "kept_at_ends", "wall_rows"]
+__all__ = ["edges_of", "kept_from_low", "wall_rows"]
 
 GEN = "wall_heights"
 #: how far past a wall's end the low ground still leaves a point to the pavement beside it
@@ -86,31 +88,51 @@ def _carried(planar: PlanarMap) -> dict[int, bool]:
     return out
 
 
-def kept_at_ends(planar: PlanarMap, law) -> set[int]:
-    """4B: the points past a wall's end where low ground meets pavement or a road that lies on
-    the wall's high side: the pavement's, no floor states a height there."""
-    walls = planar.walls
-    if walls is None or not walls.ends.any():
-        return set()
+def kept_from_low(planar: PlanarMap, law, airport: Airport, floors: _t.Mapping[str, _t.Any]
+                  ) -> set[int]:
+    """The points where low ground meets pavement and states no height.  LOW GROUND GIVES
+    AIRCRAFT PAVEMENT NO HEIGHT (owner RULINGS 2026-12-30a): one on a floor over :data:`BARE_M`
+    under the pavement's own survey, past the walls' smear where one was read, is the pavement's (KPHX
+    33.434579,-111.992583: an apron 5 m down between two pieces of a wall).  4B: one past a
+    wall's end, on a road or a lot that lies on the wall's high side, is its."""
+    walls, air = planar.walls, set(airside_paved_roles(law))
+    ends = walls is not None and walls.ends.any() and cKDTree(
+        np.r_[walls.front[walls.ends], walls.back[walls.ends]])
     paved = {*pavement_roles(law), *road_family_roles(law)}
-    ends = cKDTree(np.r_[walls.front[walls.ends], walls.back[walls.ends]])
-    ids = [v for v, x in planar.vertices.items() if len(x.incident_faces) > 1]
-    xy = np.array([planar.vertices[v].xy for v in ids])
-    out = set()
-    for i in np.flatnonzero(ends.query(xy, distance_upper_bound=_PAST_END_M)[0] < _PAST_END_M):
-        faces = _faces(planar, ids[i])
-        if not any(map(_is_floor, faces)):
-            continue
-        k = int(walls.nearest(xy[i])[0][0])
-        middle = (walls.front[k] + walls.back[k]) / 2.0
-        for f in faces:
-            if f.role in paved and not _is_floor(f):
-                here = shapely.make_valid(shapely.Polygon([
-                    planar.vertices[v].xy for v in planar.ring_vertices(f.ring)])).intersection(
-                        shapely.Point(xy[i]).buffer(1.5))
-                if not here.is_empty and (np.array(here.representative_point().coords[0])
-                                          - middle) @ walls.toward[k] > 0.0:
-                    out.add(ids[i])
+    floors = {k: fl for k, fl in floors.items() if fl.kind == AUTHORED}
+    past = None if walls is None else walls.past_smear(airport.dem.z_many)
+    out, low = set(), []
+    for v, x in planar.vertices.items():
+        faces = _faces(planar, v)
+        his = {f.ref.split("#")[0] for f in faces if _is_floor(f)} & set(floors)
+        beside = [f for f in faces if f.role in paved and not _is_floor(f)] if any(
+            map(_is_floor, faces)) else []
+        level = min((float(on_triangles(floors[r].faces, [x.xy])[0]) for r in his), default=np.inf)
+        at_end = bool(beside) and ends and ends.query(x.xy)[0] < _PAST_END_M
+        for f in beside:
+            if not (f.role in air and level < np.inf or at_end and f.role not in air):
+                continue
+            here = shapely.make_valid(shapely.Polygon([
+                planar.vertices[w].xy for w in planar.ring_vertices(f.ring)])).intersection(
+                    shapely.Point(x.xy).buffer(1.5))
+            if here.is_empty:
+                continue
+            q = np.array(here.representative_point().coords[0])
+            if f.role in air:
+                z = float(past(*q[:, None])[0]) if past else x.dem_z
+                if z is not None and (up := z - level) > BARE_M:
+                    low.append((up, v))
+            else:
+                k = int(walls.nearest(x.xy)[0][0])
+                if (q - (walls.front[k] + walls.back[k]) / 2.0) @ walls.toward[k] > 0.0:
+                    out.add(v)
+    if low:
+        to_ll = airport.frame.transformers()[1]
+        kept = dict((v, up) for up, v in sorted(low))
+        print(f"[{airport.icao}] {len(kept)} airside points kept from low ground, the most: "
+              + "; ".join(f"{kept[v]:.1f} m at " + "%.6f, %.6f" % to_ll(*planar.vertices[v].xy)
+                          for v in sorted(kept, key=kept.get)[:-4:-1]))
+        out |= set(kept)
     return out
 
 

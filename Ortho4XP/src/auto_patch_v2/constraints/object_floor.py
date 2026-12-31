@@ -72,7 +72,7 @@ from ..model.structures import (
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
 from .unrouted_pavement import JUNCTION_ROLE, _face_poly
-from .wall_heights import kept_at_ends
+from .wall_heights import kept_from_low
 from .water_deck import anchors
 
 __all__ = ["GEN", "object_floor_pins"]
@@ -124,8 +124,8 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     # first: where two share an edge a little apart in height, the first is the
     # ground there, as it is in plan)
     order = [fid for fid in floors if fid in by_floor and floors[fid].kind != UNDER_ROAD]
-    under, held = _kept_airside(planar, law, airport, floors, order, law_clearance)
-    under |= kept_at_ends(planar, law)
+    under, held = _kept_airside(planar, law, airport, floors, order, law_clearance,
+                                kept_from_low(planar, law, airport, {k: floors[k] for k in order}))
     over = _over_a_road(planar, law)
     rows += held
     STATS["object_floor_pins"]["author_pad_apron_pins"] = len(held)
@@ -209,9 +209,11 @@ def _road_ceilings(planar: PlanarMap, law: Law, pinned: set[int]) -> list[Row]:
 
 
 def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
-                 order: list[str], law_clearance: float) -> tuple[set[int], list[Row]]:
+                 order: list[str], law_clearance: float, low: set[int]
+                 ) -> tuple[set[int], list[Row]]:
     """The vertices airside pavement keeps at a pack's authored ground, and the
-    floors a pad of ours sets the apron's.  Kept: those inside a deck the file
+    floors a pad of ours sets the apron's.  Kept: those of ``low``
+    (``wall_heights.kept_from_low``), before any pin or floor; those inside a deck the file
     states, where the pavement is the deck's top; and those off his standing
     objects, where a ramp of his that runs along the apron meets the apron's
     own surface (owner RULINGS 2026-12-21d: beyond them the pavement is
@@ -239,19 +241,19 @@ def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
     apron, no apron vertex of its pad at the pad's level."""
     g = getattr(planar, "authored_ground", None)
     if g is None:
-        return set(), []
+        return low, []
     import shapely
     paved = set(airside_paved_roles(law))
     air = {v for v, vx in planar.vertices.items()
            if any(planar.faces[f].role in paved for f in vx.incident_faces)}
     if not air:
-        return set(), []
+        return low, []
     vs = list(air)
     tree = shapely.STRtree(shapely.points([planar.vertices[v].xy for v in vs]))
     kept = {vs[int(k)] for s in g.of("deck") for k in tree.query(
         s.polygon, predicate="intersects")}
     if g.outlines is None:
-        return kept, []
+        return kept | low, []
     reach = float(law.tables.structures.building_pad.author_object_pad_m)
     near = tree.query(np.array(g.outlines, object), "dwithin", distance=reach + NEAR_M)[1]
     off = set(vs) - {vs[int(k)] for k in near}
@@ -279,7 +281,7 @@ def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
         return not g.stated or bool(routes) and routes.read(_face_poly(planar, f))[0] == ""
     held: list[Row] = []
     on_ours: set[int] = set()
-    for v in sorted(air - kept):
+    for v in sorted(air - kept - low):
         vx = planar.vertices[v]
         fids = {r for f in vx.incident_faces
                 if (r := planar.faces[f].ref.split("#")[0]) in rank}
@@ -304,7 +306,7 @@ def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
             held.append(Band(v, z - down_to, None if road else z,
                              Source(GEN, AUTHORED_CONTACT if g.stated else MODELS_CONTACT,
                                     (fid, fl.object_id))))
-    return kept | off | on_ours, held
+    return kept | off | on_ours | low, held
 
 
 def _shape_n(fid: str) -> int:

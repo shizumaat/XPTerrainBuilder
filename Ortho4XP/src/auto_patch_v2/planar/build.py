@@ -39,7 +39,7 @@ from ..model.frame import XY, Key
 from ..model import clocks as _clocks
 from ..model import pulse as _pulse
 from ..model.road_yield import is_band_zone_ref
-from ..model.structures import WALL_BODY_REF
+from ..model.structures import BARE_M, WALL_BODY_REF
 from ..model.platform import stage_air_of
 from ..model.planar import (Breakline, Edge, EdgeKind, Face, PlanarMap,
                             Vertex, validate)
@@ -748,7 +748,7 @@ def _cut_at_walls(arr, walls, airport: Airport, law: Law):
     to_ll = airport.frame.transformers()[1]
     for what, (long, at) in (("aircraft", report.touching(True)), ("other", report.touching(False))):
         print(f"[{airport.icao}] low ground against {what} pavement and pads over "
-              f"{wall_bodies.BARE_M} m higher, no wall nor slope between: {long:.0f} m"
+              f"{BARE_M} m higher, no wall nor slope between: {long:.0f} m"
               + "".join(f"\n    {t.high - t.low:.1f} m at {'%.6f, %.6f' % to_ll(*t.at)}: {t.low_ref} "
                         f"under {t.role} {t.ref}" for t in at[:5]))
     if (wrong := wall_bodies.faults(report)):

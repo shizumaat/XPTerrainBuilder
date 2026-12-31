@@ -170,10 +170,14 @@ def test_a_current_corpus_costs_only_the_header_read(corpus, writers,
 
 def test_the_tiles_own_airport_roads_are_rederived_for_other_insets(
         corpus, writers, monkeypatch):
-    """The home tile's airport roads fetched for other airport boxes than
-    it has now are stale; a neighbour's are its own build's."""
+    """The home tile's airport roads are stale where an inset has no
+    sidecar and they do not say they were fetched round it; a neighbour's
+    are its own build's."""
     monkeypatch.setattr(VMAP, "_airport_inset_boxes",
                         lambda lat, lon: [(46.1, 6.1, 46.2, 6.2)])
+    import O4_Airport_Elevation_Insets as INSETS
+    monkeypatch.setattr(INSETS, "list_cached_inset_dems",
+                        lambda lat, lon: [os.path.join(corpus, "no_sidecar.tif")])
     for tlon in (6, 7):
         _feed_file(corpus, 46, tlon, "airport_small_roads", CURRENT)
 

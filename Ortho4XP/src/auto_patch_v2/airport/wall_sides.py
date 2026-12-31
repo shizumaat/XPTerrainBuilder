@@ -382,7 +382,9 @@ def _once(out: list[WallSides], comps: list[int]) -> tuple[WallSides, ...]:
     tree, twice = shapely.STRtree([w.poly for w in out]), set()
     long = [(not c, w.upper_face.length) for w, c in zip(out, comps, strict=True)]
     for i, w in enumerate(out):
-        for j in tree.query(w.poly, predicate="dwithin", distance=_FOOT_OVER_M) if comps[i] else ():
+        if not comps[i]:
+            continue
+        for j in tree.query(w.poly, predicate="dwithin", distance=_FOOT_OVER_M):
             q = out[int(j)]
             near = w.upper_face.intersection(q.poly.buffer(_FOOT_OVER_M)).length
             if comps[j] != comps[i] and (long[j], -j) > (long[i], -i) and j not in twice and (
@@ -469,11 +471,13 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                 part = bool(w.over) and holds and not _holds_as_part(
                     w, up, low, r, hi, lo, up is sides[0])
                 holds = holds and not part
-                case = "a building's" if part else ("airside on top" if "airside" in up.name[r] else
+                case = "a building's" if part else (
+                        "airside on top" if "airside" in up.name[r] else
                         "airside at the foot" if "airside" in low.name[r] else
                         "no airside") if holds else (
                     "stands" if not deep else "crossed" if through[r[0]] else "undecided")
-                rows.append((f"in a model: {case}" if w.over else case, len(r) * faces[0].length / len(st),
+                rows.append((f"in a model: {case}" if w.over else case,
+                             len(r) * faces[0].length / len(st),
                              tuple(sides[0].at[r[len(r) // 2]]), top, hi, lo))
                 if not holds:
                     continue

@@ -9,7 +9,6 @@ from types import SimpleNamespace as N
 import numpy as np
 import pytest
 import shapely
-
 from auto_patch_v2.airport import authored_links as AL
 from auto_patch_v2.airport.wall_sides import SideGround, sides_on_ground
 from auto_patch_v2.geom.authored_ground import Placed

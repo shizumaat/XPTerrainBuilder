@@ -3721,7 +3721,7 @@ def test_a_terminal_whose_parts_only_stand_near_each_other_is_one_complex(tmp_pa
     assert len({s.structure for s in apart.shapes}) == 2
     # (HECA 30.124402,31.405597: a city 2.5 km across was one along its fences: one beside
     # two of them ties neither to the other, and alone it is no complex)
-    fence = [(137, 10, 173, 10.3, 3.0, "walls"), (137, 10, 173, 10.3, 0.0)]
+    fence = [(145, 10, 165, 10.3, 3.0, "walls"), (145, 10, 165, 10.3, 0.0)]
     for name, more, n in (("f", halls(0, 40, 95, 175), 2), ("g", [], 0)):
         g, *_said = _native(tmp_path / name, rise=rise, terminal=([*more, *fence], (0.0, 0.0)))
         assert len({s.structure for s in g.shapes if s.polygon.area > 100.0}) == n

@@ -157,6 +157,9 @@ def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
             z = float(levels[r.v])
             off.setdefault(structure_said(r), []).append(z - min(max(
                 z, -math.inf if r.lo is None else r.lo), math.inf if r.hi is None else r.hi))
+    # (what moves as another does goes with it: its own contacts ask for nothing)
+    off = {k: v for k, v in off.items() if k not in g.led}
+    off |= {k: off[lead] for k, lead in g.led.items() if lead in off}
     by = {k: round(m, 3) for k, v in off.items() if abs(m := float(np.median(v))) > _ON_IT_M}
     return _dc.replace(cs, pins=with_structures_moved(cs.pins, by),
                        bands=with_structures_moved(cs.bands, by)) if by else cs, by
@@ -170,8 +173,8 @@ def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, f
     beyond ``[building_pad] native_hang_m``, half its edge never deeper than that in the
     ground (a door on the apron stays one).  A pad's own edge is at its level and a
     wall band takes the step, so no contact says it; where the ground runs to the
-    building's own edge it goes down with it, and nothing hangs.  One of several floors keeps its
-    height, the ground shaped to it (owner RULINGS 2026-12-24a).  MEASURED KRDM
+    building's own edge it goes down with it, and nothing hangs.  One of several floors (of one
+    model, or of those that move as one: ``Ground.led``) keeps its height, the ground shaped to it (owner RULINGS 2026-12-24a).  MEASURED KRDM
     44.259545,-121.146648: 1.4 m of a taxiway's strip under a side wall."""
     if (g := getattr(pm, "authored_ground", None)) is None or g.stated:
         return {}
@@ -188,7 +191,7 @@ def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, f
     floors: dict[int, list] = {}
     for s in g.ground():
         if s.n in g.added and s.z:
-            floors.setdefault(s.structure, []).append(s)
+            floors.setdefault(g.led.get(s.structure, s.structure), []).append(s)
     out = {}
     for k, own in sorted(floors.items()):
         zs = [q for s in own for q in s.z]

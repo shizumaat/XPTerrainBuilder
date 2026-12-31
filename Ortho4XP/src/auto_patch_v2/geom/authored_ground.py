@@ -544,6 +544,11 @@ class Ground:
     walls: "tuple[np.ndarray, np.ndarray] | None" = None
     #: the rail tracks that tilt between two complexes
     tracks: tuple[Bend, ...] = ()
+    #: of a pack that ships no ground, the pairs of structures whose floors on the ground
+    #: touch: one building (``airport/authored_links._joined``)
+    one: tuple[tuple[int, int], ...] = ()
+    #: ... and those of them that move as another one does (:func:`leads`), by structure
+    led: _t.Mapping[int, int] = _dc.field(default_factory=dict)
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`, read
@@ -899,7 +904,42 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, sto
         out[k] = _middle(dem.z_many(*a[:, :2].T) - a[:, 2])
     for k in g.bridges:
         out[k] = _ends_terrain([e for e in g.bridge_ends if e.structure == k], dem, cap)
-    return {k: out.get(k, (0.0, math.inf)) for k in g.moving()}
+    return {k: out.get(g.led.get(k, k), (0.0, math.inf)) for k in g.moving()}
+
+
+def leads(g: Ground, dem, **figures: float) -> dict[int, int]:
+    """``{structure: the one it moves as}`` of the models that are ONE BUILDING
+    (:attr:`Ground.one`; owner RULINGS 2026-12-24a: a complex keeps its author's heights):
+    from the one the aircraft pavement meets along the most of its edge, else the largest,
+    outward, each that the survey (:func:`ground_fit`) would move a ``storey`` or more off
+    the one it touches moves as that does.  Under a storey the survey is asked: the
+    zeros of two models are read off it at two places.  MEASURED KLAX
+    33.94384,-118.40997: a terminal's road floor went 6 m up to the apron, its glass
+    hall 1.5 m."""
+    if not g.one:
+        return {}
+    fit = ground_fit(_dc.replace(g, led={}), dem, **figures)
+    near: dict[int, set[int]] = {}
+    for a, b in g.one:
+        near.setdefault(a, set()).add(b)
+        near.setdefault(b, set()).add(a)
+    size = {k: [0.0, 0.0, -k] for k in near}
+    for s in g.shapes:
+        if s.structure in near and s.kind == "contact" and s.meets in ("airside", "pad"):
+            size[s.structure][0] += s.line.length
+        elif s.structure in near and s.n in g.added:
+            size[s.structure][1] += s.polygon.area
+    out: dict[int, int] = {}
+    left = sorted(near, key=size.get, reverse=True)
+    while left:
+        todo = left[:1]
+        for a in todo:                      # (grows as the building does)
+            left.remove(a)
+            for b in [b for b in left if b in near[a] and b not in todo]:
+                todo.append(b)
+                if abs(fit[b][0] - fit[out.get(a, a)][0]) >= figures["storey"]:
+                    out[b] = out.get(a, a)
+    return out
 
 
 def survey_off(g: Ground, s: Shape, xy: np.ndarray, dem, cap: float) -> np.ndarray:

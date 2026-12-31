@@ -1546,6 +1546,23 @@ def _parted(bits: np.ndarray, one: np.ndarray, pads: _t.Sequence[Shape], first: 
     return lambda q: of[tree.nearest(q)]
 
 
+def _joined(ground: Ground, law) -> tuple[tuple[int, int], ...]:
+    """The pairs of structures whose floors on the ground touch (:attr:`Ground.one`, as in
+    :func:`_parted`), a fence's never.  MEASURED KLAX: by all their models draw, footbridges
+    and roofs too, 16 structures of eight terminals were one, 1,350 m long."""
+    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    by: dict[int, list] = {}
+    for s in ground.shapes:
+        if s.n in ground.added:
+            by.setdefault(s.structure, []).append(s.polygon)
+    of, plans = [], []
+    for k, q in by.items():
+        if 2.0 * shapely.area(q).sum() > thick * shapely.length(q).sum():
+            of, plans = of + [k] * len(q), plans + q
+    met = shapely.STRtree(plans).query(plans, "dwithin", distance=_TOUCH_M).T.tolist()
+    return tuple(sorted({(of[i], of[j]) for i, j in met if of[i] < of[j]}))
+
+
 def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)`` of a pack that ships none (``Ground.stated``): the
     simulator drops each of its placements on our ground at its own origin, so each is a
@@ -1677,6 +1694,7 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                              s.n for s in shapes if s.kind in ("pad", "floor") and s.z),
                          outlines=tuple(outlines), outline_rows=tuple(rows_of),
                          tracks=tuple(tracks))
+    ground = _dc.replace(ground, one=_joined(ground, law))
     levels = [len({min(s.z) for s in shapes if s.n in p["n"]}) for p in pads]
     objects, kept = _on_drawn_floors(_rows_of(ground, placed), pack, placed, zero, drawn)
     return _dc.replace(ground, objects=objects), (

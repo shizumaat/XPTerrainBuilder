@@ -3561,7 +3561,7 @@ def test_a_native_building_meets_the_airside_as_solved():
         pins=(Pin(9, 50.0, said(4)), Pin(8, 50.0, said(5))),
         bands=tuple(Band(v, 50.0, 50.0, said(k, MODELS_CONTACT))
                     for v, k in ((1, 4), (2, 4), (3, 4), (6, 5))))
-    pm = SimpleNamespace(authored_ground=SimpleNamespace(stated=False))
+    pm = SimpleNamespace(authored_ground=SimpleNamespace(stated=False, led={}))
     got, by = restand(pm, cs, {1: 48.8, 2: 48.7, 3: 49.9, 6: 50.03})
     assert by == {4: pytest.approx(-1.2)} and [p.z for p in got.pins] == [48.8, 50.0]
     assert [b.lo for b in got.bands] == [48.8, 48.8, 48.8, 50.0]
@@ -3595,7 +3595,7 @@ def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():
             vertices={v: SimpleNamespace(xy=p, dem_z=10.0, incident_faces=tuple(
                 k for k, f in faces.items() if v in f.ring)) for v, p in enumerate(at)},
             authored_ground=SimpleNamespace(
-                stated=stated, ground=lambda: shapes, added=frozenset(s.n for s in shapes)))
+                stated=stated, led={}, ground=lambda: shapes, added=frozenset(s.n for s in shapes)))
     cs = ConstraintSet(pins=tuple(Pin(v, 10.0, Source("object_floor", "p", (
         "object_floor:ag7.1", "structure 7"))) for v in range(4)))
     z = [10.0] * 4 + [8.6] * 4 + [11.5]
@@ -3737,6 +3737,52 @@ def test_a_terminal_whose_parts_only_stand_near_each_other_is_one_complex(tmp_pa
         fit = ground_fit(dataclasses.replace(g, shapes=(*g.shapes, *more)), dem, step=1.0,
                          pad_floor=1.0, cap=0.015, storey=3.0)
         assert (fit[hall.structure][0], fit[slope][0]) == (0.0, off)
+
+
+def test_two_models_of_one_building_keep_their_authors_storey(tmp_path):
+    """KLAX 33.94384,-118.40997, LFPG 49.005,2.5623 (owner RULINGS 2026-12-24a): a
+    terminal's road floor, a storey and more under its hall in another model, went up to the
+    apron on its own.  It moves as the hall does, before and after the airside is solved.  A
+    fence that runs into two buildings joins neither, nor is one 2 m off part of either."""
+    from auto_patch_v2.constraints.agp_level import restand
+    from auto_patch_v2.geom.authored_ground import Shape, ground_fit, leads
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import ground_fit_figures
+    from auto_patch_v2.model.constraints import Band, ConstraintSet, Source
+    from auto_patch_v2.model.structures import MODELS_CONTACT
+    fig = ground_fit_figures(Law.for_airport(ICAO))
+
+    def rise(x, y):
+        return np.where(np.asarray(x, float) > 38.0, -5.0, 0.0)
+    halls = {"hall": (HALL, (0.0, 0.0)), "road": (HALL, (39.0, 0.0))}
+    g, *_said = _native(tmp_path / "a", rise=rise, **halls)
+    assert g.one == ((1, 2),) and g.led == {} and {p.group: p.z for p in g.placed} == {
+        1: 100.0, 2: 95.0}
+    edge = {1: (0.0, 100.0, 20.0), 2: (79.0, 95.0, 10.0)}
+
+    def met(*of):
+        """``g`` with an apron at 100 along the hall's west side and part of the road's east."""
+        return dataclasses.replace(g, shapes=(*g.shapes, *(Shape(
+            "contact", k, 90 + k, ((x, 0.0), (x, far)), (z, z), meets="pad")
+            for k in of for x, z, far in [edge[k]])))
+    dem = SimpleNamespace(z_many=lambda x, y: np.where(
+        np.abs(np.asarray(x, float) - 39.5) < 39.0, 100.0 + rise(x, y), 100.0))
+    both = met(1, 2)
+    alone = {k: m for k, (m, _s) in ground_fit(both, dem, **fig).items()}
+    assert alone == {1: 0.0, 2: 5.0} and leads(both, dem, **fig) == {2: 1}
+    one = dataclasses.replace(both, led=leads(both, dem, **fig))
+    assert {k: m for k, (m, _s) in ground_fit(one, dem, **fig).items()} == {1: 0.0, 2: 0.0}
+    cs = ConstraintSet(bands=tuple(Band(v, z, z, Source("object_floor", MODELS_CONTACT, (
+        f"object_floor:ag{k}.1",))) for v, k, z in ((1, 1, 100.0), (2, 2, 95.0))))
+    for ground, by in ((both, {1: -0.5, 2: 5.0}), (one, {1: -0.5, 2: -0.5})):
+        assert restand(SimpleNamespace(authored_ground=ground), cs, {1: 99.5, 2: 100.0})[1] == by
+    # (under a storey each is asked for its own ground: two zeros read off the survey)
+    near = SimpleNamespace(z_many=lambda x, y: np.where(np.asarray(x, float) > 70.0, 97.0, 100.0))
+    assert leads(both, near, **fig) == {}
+    fence = [(0, 0, 100, 0.3, 3.0, "walls"), (0, 0, 100, 0.3, 0.0)]
+    g, *_said = _native(tmp_path / "b", rise=rise, hall=halls["hall"], far=(HALL, (80.0, 0.0)),
+                        fence=(fence, (10.0, 5.0)), beside=(HALL, (0.0, 23.0)))
+    assert len({s.structure for s in g.ground()}) == 4 and g.one == ()
 
 
 def test_a_road_beside_the_houses_of_a_town_drawn_as_one_model_has_no_step(patch, tmp_path):

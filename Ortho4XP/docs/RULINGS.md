@@ -12054,3 +12054,7 @@ Recorded 2026-12-31 by the lane town654 on the master's order. The question, wit
 2026-12-31T13:52Z: "Based on the illustrations, yes, option 3, however if this is to scale and we are looking at a profile of the road, then the road would need leveling to ensure it doesn't exceed lateral grade laws. I checked the coordinates you provided and they look like they're inside a cargo building that should be connected to airside apron."
 
 RULE. What touches is one building and keeps one height; what stands across a street follows its own ground. The street between keeps the cross slope limit of a road. A building that fronts an apron belongs with that apron, with everything that touches it.
+
+## 2026-12-31b — OWNER: AN APRON MAY USE ITS FULL LEGAL SLOPE TO MEET THE REAL GROUND (amends 2026-10-09k)
+Owner 2026-12-31T16:35Z, verbatim: "Yes", to the master's question: "may an apron use its full legal slope where that brings it closer to the real ground, as at the KBIL cargo area?"
+RULE. An apron follows the real ground up to its legal slope; it is flatter than that only where the ground is. Its legal limits, the taxiways' and the runway ends stay as they are.

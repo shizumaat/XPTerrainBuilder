@@ -61,19 +61,21 @@ adjacent pads (08-24, 06w (3)) is NOT modelled yet — owed.
 AN APRON TIED TO A YIELDED RUNWAY (owner RULINGS 2026-10-10j, spec §50.8,
 issue #523): the HARD tier of such a face is the cap ``runway_yield.
 derive_taxi`` published for it (``vw.caps``, through ``precedence.
-face_cap`` — never a second derivation), and its preference row keeps the
-1 % bound but cites :data:`YIELDED_PREFERENCE_RULING`, the head
-``solve/design`` prices at ``[design] yielded_preference`` instead of
-``law``: the apron still prefers flat (09k) and the preference no longer
-outranks a taxiway's cap.  The 04t-2 edge portions read the cap of the
+face_cap`` — never a second derivation).
+
+TRIAL, NOT RULED (2026-10-09k stands until the owner says otherwise): on every apron
+``solve/design`` prices the 1 % row at ``[design] yielded_preference``, far
+under the caps and under the apron's trend, so an apron takes up to its full
+legal grade where that brings it to its ground (MEASURED HECA
+30.1168,31.4109: at the caps' own price the cargo apron lay 5 m under its
+survey and a third more of the 1.5 % rows were broken).  The 04t-2 edge portions read the cap of the
 apron each pair runs along (:func:`_portion_caps`).  A map with no
 yielded runway mints exactly the rows it always did.
 
 WHERE THE PACK SHIPS ITS OWN GROUND (``airport.authored_ground``; goal card
 ``author-heights-20261221`` rule 3) the aprons between the author's areas
 follow the survey: no preference row is minted, here or on the edge portions
-(:func:`_preferred_grade`), and the hard cap is unchanged.  Every other
-airport keeps the preference (2026-10-09k).
+(:func:`_preferred_grade`), and the hard cap is unchanged.
 
 UNDER A PAD ON AN AUTHORED SLOPED PLANE (owner RULINGS 2026-11-19q (1),
 #2184): a pair with both ends on ONE such pad — its footprint and the rim
@@ -108,7 +110,7 @@ from .taxi_route_yield import route_pair_caps
 
 __all__ = ["apron_within_shape", "apron_edge_portions", "shared_apron_runs",
            "face_width", "STATS", "PREFERENCE_GROUP", "PREFERENCE_RULING",
-           "YIELDED_PREFERENCE_RULING", "tiered_rows"]
+           "tiered_rows"]
 
 #: The preference rows' escalation-group prefix (``Weights.preference``
 #: key; ``solve/assemble.preference_weight``): ``apron:<face>:<k>``.
@@ -117,11 +119,6 @@ PREFERENCE_GROUP = "apron"
 #: tier (``solve.relax.stated_role`` reads the ``common.roles.apron``
 #: prefix; the row is never admitted to the relaxation — it is soft).
 PREFERENCE_RULING = "common.roles.apron preferred tier (2026-09-06w)"
-#: The same tier on a pair whose apron YIELDED with its runway (owner
-#: RULINGS 2026-10-10j): a head of its own, so the solve can price it
-#: under the taxi caps (``[design] yielded_preference_rulings``).
-YIELDED_PREFERENCE_RULING = ("common.roles.apron preferred tier under a "
-                             "yielded cap (2026-09-06w / 2026-10-10j)")
 
 #: The last run's generator statistics by generator function name
 #: (``generate`` publishes them as ``<generator>.<stat>``):
@@ -141,7 +138,7 @@ class _Tier:
     own group ``apron:<face>:<k>``."""
 
     def __init__(self, fid: int, ref: str, hard: float | None, preferred: float | None,
-                 generator: str = GEN, ruling: str = PREFERENCE_RULING,
+                 generator: str = GEN,
                  lift: _t.Mapping[tuple[int, int], float] | None = None) -> None:
         self.fid, self.hard, self.preferred = fid, hard, preferred
         #: 11-05a (owner 2026-11-05 13:02Z): a pair on a yielded taxi
@@ -151,7 +148,6 @@ class _Tier:
         self.lift = lift or {}
         self.k = 0
         self.generator = generator
-        self.ruling = ruling        # the preference row's citation
 
     def rows(self, a: int, b: int, d: float, src: Source) -> tuple[Row, ...]:
         """The hard row (none when ``hard`` is ``None``: the face's own cap
@@ -160,15 +156,14 @@ class _Tier:
         return self.mint(self.reserve(a, b, d, src))
 
     def rows_at(self, a: int, b: int, d: float, src: Source,
-                hard: float | None, ruling: str) -> tuple[Row, ...]:
-        """:meth:`rows` for ONE pair under another hard cap and preference
-        citation — the group index stays this face's own sequence."""
-        keep = self.hard, self.ruling
-        self.hard, self.ruling = hard, ruling
+                hard: float | None) -> tuple[Row, ...]:
+        """:meth:`rows` for ONE pair under another hard cap — the group index
+        stays this face's own sequence."""
+        keep, self.hard = self.hard, hard
         try:
             return self.rows(a, b, d, src) if self.n_rows else ()
         finally:
-            self.hard, self.ruling = keep
+            self.hard = keep
 
     #: how many rows one pair mints — the hard row and / or the preference
     #: row, so a caller that DEFERS the minting can still count them
@@ -202,7 +197,7 @@ class _Tier:
         if self.preferred is not None:
             g = f"{PREFERENCE_GROUP}:{self.fid}:{k}"
             out.append(Diff(a, b, self.preferred, d,
-                            Source(self.generator, self.ruling, src.inputs),
+                            Source(self.generator, PREFERENCE_RULING, src.inputs),
                             soft=g, ceiling=None))
         return tuple(out)
 
@@ -285,16 +280,13 @@ def apron_within_shape(planar: PlanarMap, law: Law, airport: Airport
     n_cross = 0
     for f in vw.faces_of_role(("apron",)):
         # 2026-10-10j: a face tied to a yielded runway is hard at ITS cap
-        # and its preference is the yielded head; every other face reads
-        # the table, as before
         own = vw.caps[f.id][0] if vw.caps[f.id] is not None else cap.longitudinal
         # RULINGS 2026-11-29a: a HELICOPTER APRON's preference is its cap
         # (no 1 % row): within 2 % the ground governs
         heli = is_helicopter_record((getattr(planar, "taxi_caps", None) or {}).get(f.id))
-        tier = (_Tier(f.id, f.ref, own, None if heli else pref_l,
-                      ruling=YIELDED_PREFERENCE_RULING, lift=lift)
-                if own > cap.longitudinal
-                else _Tier(f.id, f.ref, cap.longitudinal, pref_l, lift=lift))
+        wide = own > cap.longitudinal
+        tier = _Tier(f.id, f.ref, own if wide else cap.longitudinal,
+                     None if heli and wide else pref_l, lift=lift)
         src_ring = Source(GEN, "common.roles.apron ring edge (2026-08-21b)",
                           (f"face:{f.id}", f.ref))
         src_spine = Source(GEN, "common.roles.apron frontage chord (2026-08-21c)",
@@ -524,10 +516,9 @@ def apron_edge_portions(planar: PlanarMap, law: Law, airport: Airport
                         continue
                     # 2026-10-10j: the pair runs along an apron that
                     # YIELDED — hard at that apron's cap (where the face
-                    # is looser still), its preference the yielded head
+                    # is looser still)
                     rows.extend(tier.rows_at(
-                        a, b, d, src, along if face_cap > along else None,
-                        YIELDED_PREFERENCE_RULING))
+                        a, b, d, src, along if face_cap > along else None))
     return rows
 
 

@@ -3227,10 +3227,11 @@ def test_a_landing_shifts_no_other_number():
 NATIVE = "Earth nav data/+10+020/+10+020.dsf"
 
 
-def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), **models):
+def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), ways=(),
+            **models):
     """``(ground, warnings, log)`` of a pack of ``models`` (``name -> (slabs or text,
-    (x, y))``), 1e-5 of a degree a metre, no file but the ``listed`` one; the survey is
-    ``100 + rise``."""
+    (x, y))``), 1e-5 of a degree a metre, no file but the ``listed`` one, among the
+    mapped ``ways``; the survey is ``100 + rise``."""
     from auto_patch_v2.airport.authored_links import derived
     from auto_patch_v2.law import Law
     from test_underside_grid import model
@@ -3253,7 +3254,7 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
         return lon * 1e5, lat * 1e5
     ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy)
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
-    ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, dem, (), (),
+    ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, dem, ways, (),
                            Law.for_airport(ICAO))
     return ground, warn, said
 

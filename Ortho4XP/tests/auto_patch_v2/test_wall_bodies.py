@@ -1204,6 +1204,30 @@ def test_rule_4_a_wall_is_as_long_as_its_model():
         assert not cut_faults(report)
 
 
+def test_the_check_reads_pavement_at_its_own_edge():
+    """KPHX 33.434682,-112.003145: a strip 0.22 m wide at the low level in front of a wall was
+    read across it, 3 m up.  KMRY 36.587277,-121.849819: an apron 1.4 m over his floor that
+    rises 2 % was read 8 m in, with no wall within 28 m.  A real step at either is still one."""
+    walls = case(STRAIGHT, solid(STRAIGHT, 0.5, HIGH), [lot(STRAIGHT)])[0]
+    floor = Shape("pad", 0, 0, ((-90, -40), (90, -40), (90, 90), (-90, 90)), (LOW,) * 4,
+                  cls="level pad")
+
+    def metres(low, high, dem):
+        s = wb.Surface("object_floor:ag0.0", 0, low, floor.triangles(), 0.0)
+        faces = [(low, region("object_pad", s.ref, low)), (high, region("apron", "a", high))]
+        sides = wb._Sides(faces, [s], walls, dem)
+        return sum(t.long for t in wb._touching(faces, sides, walls, *wb._edges_of(faces, sides)))
+    before = shapely.box(-20, -40, 20, -0.22), shapely.box(-20, -0.22, 20, 0)
+    step = types.SimpleNamespace(z_many=lambda x, y: np.where(np.asarray(y) < 0.0, LOW, HIGH))
+    assert metres(*before, step) == 0.0
+    assert metres(shapely.box(-20, -40, 20, 0.6), shapely.box(-20, 0.6, 20, 30), step) == 40.0
+    far = shapely.box(-30, -40, 60, 0), shapely.box(60, -40, 80, 0)
+    for up, found in ((1.4, 0.0), (1.6, 40.0)):
+        slope = types.SimpleNamespace(z_many=lambda x, y, up=up: LOW + up + 0.02 * (
+            np.asarray(x) - 60.0))
+        assert metres(*far, slope) == found
+
+
 def test_rule_4_a_pier_before_a_wall_is_a_part_of_it():
     """KPHX 33.434670,-112.003454: a pier 1 m proud of a wall and 3 m long was too short for a
     wall of its own, and the wall had a gap there."""

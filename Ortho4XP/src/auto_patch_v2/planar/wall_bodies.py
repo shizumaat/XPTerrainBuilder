@@ -1770,10 +1770,14 @@ def _touching(faces, sides: _Sides, walls: WallBodies, ends, two) -> list[Touch]
         k = np.flatnonzero(~stated[:, s])
         p = polys[two[k, s]]
         way = np.where(shapely.contains_xy(p, *(mid[k] + 0.02 * out[k]).T), 1.0, -1.0)
-        read = []
-        for off in (1.0, 2.0, 4.0, REACH_M):
+        # (its height at the edge; further in, inside the face alone, only to get past what a
+        # wall beside it smears: elsewhere that adds the pavement's own slope)
+        at, d, _off = walls.nearest(mid[k])
+        smeared, read = d < walls.smear()[at], []
+        for off in (0.02, 1.0, 2.0, 4.0, REACH_M):
             q = mid[k] + (off * way)[:, None] * out[k]
-            read.append(np.where((off == 1.0) | shapely.contains_xy(p, *q.T), past(*q.T), -np.inf))
+            read.append(np.where((off == 0.02) | smeared & shapely.contains_xy(p, *q.T),
+                                 past(*q.T), -np.inf))
         z[k, s] = np.max(read, axis=0)
     row, lo = np.arange(len(two)), (z[:, 0] > z[:, 1]).astype(int)
     bad = is_low[two[row, lo]] & (z[row, 1 - lo] - z[row, lo] > BARE_M)

@@ -846,8 +846,9 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> G
             if a.level is not None:                 # (the larger pad's edge, where two meet)
                 plan = shapely.difference(plan, level_pads)
                 level_pads = shapely.union(level_pads, plan)
-                plan = shapely.union_all([p for p in shapely.get_parts(plan) if 2.0 * p.intersection(
-                    pits).area <= p.area]) if not pits.is_empty else plan
+                plan = plan if pits.is_empty else shapely.union_all([
+                    p for p in shapely.get_parts(plan)
+                    if 2.0 * p.intersection(pits).area <= p.area])
             parts = add("pad", plan, None if a.level is None else level)
             c = (a.stands if not a.stands.is_empty else plan).representative_point()
             pads.extend([{"n": parts,

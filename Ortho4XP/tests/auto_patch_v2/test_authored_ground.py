@@ -3910,7 +3910,8 @@ def test_the_knife_of_his_ground_is_the_ground_he_drew(world, far):
     (2.4, 1.0, "level pad", True, False, 2.4),      # a building's own pad
     (2.4, 1.0, "level pad", False, True, 2.4),      # a file that outlines its models
 ])
-def test_his_ground_slopes_to_the_pavement_it_ends_at(monkeypatch, over, at, cls, ours, outlined, want):
+def test_his_ground_slopes_to_the_pavement_it_ends_at(monkeypatch, over, at, cls, ours,
+                                                      outlined, want):
     """EFHK 60.313817,24.974022: 2.3 m up within 2 m of the apron, whose file outlines no
     model and whose pavement takes no height of his."""
     from auto_patch_v2.constraints import agp_level

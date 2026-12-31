@@ -204,11 +204,11 @@ def sloped_to_pavement(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
     """HIS GROUND COMES DOWN, OR UP, TO OUR PAVEMENT ON A BANK (after :func:`restand`):
     ``(cs, vertices that gave way)`` with each level the file states, at a pack whose
     file outlines no model, no farther off the locked airside's edge (``levels``; ``stage1``
-    where his ground cut a side of it anew) than ``[design] bank_slope`` reaches from it.  Such a structure has one change of height and the
-    pavement none of his, so what is left between the two has to slope (MEASURED EFHK
-    60.313817,24.974022: 2.3 m up within 2 m of the apron, 370 m of such edges).  Never his
-    cut, ramp or road (:meth:`Ground.on_road`: walls hold those), nor ground a storey
-    off, another floor."""
+    where his ground cut a side of it anew) than ``[design] bank_slope`` reaches from it.
+    Such a structure has one change of height and the pavement none of his, so what is left
+    between the two has to slope (MEASURED EFHK 60.313817,24.974022: 2.3 m up within 2 m of
+    the apron, 370 m of such edges).  Never his cut, ramp or road (:meth:`Ground.on_road`:
+    walls hold those), nor ground a storey off, another floor."""
     if (g := getattr(pm, "authored_ground", None)) is None or not g.all_ride:
         return cs, frozenset()
     import shapely
@@ -221,7 +221,7 @@ def sloped_to_pavement(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
         if f.role in paved:
             for ring in (f.ring, *f.holes):
                 vs = pm.ring_vertices(ring)
-                for e in zip(vs, (*vs[1:], vs[0])):
+                for e in zip(vs, (*vs[1:], vs[0]), strict=True):
                     side = frozenset(e)
                     (rim.remove if side in sides else rim.add)(side)
                     sides.add(side)

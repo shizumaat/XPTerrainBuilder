@@ -160,6 +160,12 @@ def _orthophoto_path(tile, texture, imagery):
             til_x, til_y, zoom, provider_code))
 
 
+def _have(path):
+    """Is the orthophoto there (``O4_Imagery_Utils.photo_state``)?"""
+    from O4_Imagery_Utils import photo_state
+    return photo_state(path) != "absent"
+
+
 def _texture_is_built(tile, texture):
     return os.path.exists(os.path.join(
         tile.build_dir, "textures",
@@ -204,7 +210,7 @@ def candidates(tile, imagery=None):
         texture = (til_x, til_y, zoom, source)
         if _texture_is_built(tile, texture):
             continue
-        if os.path.exists(_orthophoto_path(tile, texture, imagery)):
+        if _have(_orthophoto_path(tile, texture, imagery)):
             continue
         wanted.add(texture)
     # the highest zoom first: the airport cover textures (#1359, 26y)
@@ -220,11 +226,10 @@ def download_orthophoto(tile, texture):
     with _DOWNLOAD_LOCKS_GUARD:
         lock = _DOWNLOAD_LOCKS.setdefault(path, threading.Lock())
     with lock:
-        if os.path.exists(path):
+        if _have(path):
             return 1
         return IMG.download_orthophoto_once(
-            os.path.dirname(path), os.path.basename(path), *texture,
-            require_complete=True)
+            os.path.dirname(path), os.path.basename(path), *texture)
 
 
 def _fetch_for_imagery_step(tile, texture):
@@ -237,17 +242,17 @@ def _fetch_for_imagery_step(tile, texture):
     with _DOWNLOAD_LOCKS_GUARD:
         lock = _DOWNLOAD_LOCKS.setdefault(path, threading.Lock())
     with lock:
-        if os.path.exists(path):
+        if _have(path):
             return 1
         return IMG.download_orthophoto_once(
-            folder, name, *texture, require_complete=True, drop=drop)
+            folder, name, *texture, drop=drop)
 
 
 def _still_missing(tile, texture, imagery):
     if _texture_is_built(tile, texture):
         return False
     (folder, name, _drop) = imagery.imagery_step_source(tile, *texture)
-    return not os.path.exists(os.path.join(folder, name))
+    return not _have(os.path.join(folder, name))
 
 
 def _first_build_plan(tile, imagery=None, predict=PLAN.predicted_textures):
@@ -306,7 +311,7 @@ def fetch_airport_imagery(tile, dico_airports, fetch=None, find=airport_textures
     textures = sorted({t for ts in wanted.values() for t in ts},
                       key=lambda t: (-t[2], t[1], t[0], t[3]))
     missing = [t for t in textures
-               if not os.path.exists(photo_path(t, IMG))] if download else []
+               if not _have(photo_path(t, IMG))] if download else []
     if missing:
         UI.vprint(1, "    * Downloading", len(missing), "orthophotos of the "
                   "airports first: the patches are fitted to them.")
@@ -326,7 +331,7 @@ def fetch_airport_imagery(tile, dico_airports, fetch=None, find=airport_textures
     out = {}
     for name, ts in wanted.items():
         paths = tuple(p for p in (photo_path(t, IMG) for t in ts)
-                      if os.path.exists(p))
+                      if _have(p))
         if paths:
             out[name] = paths
     return out
@@ -669,4 +674,4 @@ def cached_airport_imagery(tile, icao):
     except Exception:
         return ()
     paths = [photo_path(t, IMG) for ts in wanted.values() for t in ts]
-    return tuple(sorted(p for p in paths if os.path.exists(p)))
+    return tuple(sorted(p for p in paths if _have(p)))

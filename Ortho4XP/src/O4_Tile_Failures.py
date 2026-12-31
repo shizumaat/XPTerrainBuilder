@@ -281,9 +281,9 @@ CATALOGUE = {
         "network"),
     # ── degraded: built, but not as asked (#853, docs/degraded-census.md)
     "imagery_incomplete": Entry(
-        "some of its aerial images are missing.",
-        "{textures} could not be downloaded from {imagery_source}, so they "
-        "show as white squares.", "network", severity="degraded"),
+        "some of its aerial images have white parts.",
+        "{textures} reach past the area {imagery_source} has imagery for.",
+        "settings", severity="degraded"),
     # the pack supplies its own ground and no terrain mesh of its own is
     # installed (#1362, owner RULINGS 2026-11-04 option A): built, with our
     # ground shaped under the pack's
@@ -375,7 +375,8 @@ CATALOGUE = {
         "texture, so the new scenery was not put in place.", "retry"),
     "imagery_download_failed": Entry(
         "its aerial images could not be downloaded.",
-        "None of the downloads from the imagery source succeeded.",
+        "{textures} did not arrive from {imagery_source}, so the new "
+        "scenery was not put in place. The ones that did arrive are kept.",
         "network"),
     "scenery_file_failed": Entry(
         "its scenery file could not be written.",

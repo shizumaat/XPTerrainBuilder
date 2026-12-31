@@ -50,8 +50,8 @@ function (docstrings excluded).
 | O4_Mask_Utils.py | build_masks | 1 | degraded | mask_extent_missing | the regular masks are built instead of the custom extent |
 | O4_Mask_Utils.py | delete_old_masks_in_tile | 1 | uncoded | | an old mask the build could not delete stays on disk |
 | O4_Mask_Utils.py | load_shallow_water_polygons | 2 | degraded | mask_shallow_water_skipped | a shallow-water category (reefs, tidal flats) is not shaded |
-| O4_Tile_Utils.py | download_textures | 1 | degraded | imagery_incomplete | textures that failed to download are white squares |
-| O4_Imagery_Utils.py | incomplete_texture_warning | 1 | degraded | imagery_incomplete | the same, said once at the step's end (`O4_Tile_Utils.warn_if_imagery_incomplete` publishes it) |
+| O4_Tile_Utils.py | download_textures | 1 | failure | imagery_download_failed | #2503: a texture whose photo did not arrive fails the tile, which is not activated |
+| O4_Imagery_Utils.py | blank_texture_warning | 1 | degraded | imagery_incomplete | textures with white parts where the source has no imagery, said once at the step's end (`O4_Tile_Utils.warn_if_imagery_incomplete` publishes it) |
 | O4_Imagery_Utils.py | artifact_state | 1 | diagnostic | | an unreadable artifact is kept, never deleted |
 | O4_Imagery_Utils.py | initialize_providers_dict | 1 | config | | an unreadable provider file is skipped |
 | O4_Imagery_Utils.py | convert_texture | 1 | failure | texture_convert_failed | #903: an unconverted texture fails the tile, which is not activated |

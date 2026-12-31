@@ -71,7 +71,7 @@ def main(argv: list[str]) -> int:
     IMG.download_jpeg_ortho(texture_dir, name, til_x, til_y, zoom, provider_code)
     wall = time.monotonic() - t0
     path = os.path.join(texture_dir, name)
-    complete = os.path.isfile(path) and not IMG.incomplete_imgs.get("selfcheck")
+    complete = os.path.isfile(path) and not IMG.blank_imgs.get("selfcheck")
     digest = ""
     if os.path.isfile(path):
         with open(path, "rb") as handle:

@@ -125,6 +125,7 @@ def fetch(engine: str, lat: int, lon: int, build_parent: str, zl: int,
     # the tier is the drape's own, whatever the region's on-demand switch
     setattr(tile, REGIONS.setting_name(REGIONS.region_of(lat, lon)), True)
     tile.color_harmonization = False
+    tile.background_scenery = True
     tile.provider_blend = blend() if blend is not None else None
     os.makedirs(os.path.join(tile.build_dir, "textures"), exist_ok=True)
     squares = [sq for sq in DRAPE.texture_squares(lat, lon, zl)

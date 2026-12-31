@@ -133,6 +133,7 @@ class TierLander:
                 lat, lon = _tile_latlon(row["tile"])
                 tile = CFG.Tile(lat, lon, "")
                 tile.build_dir = key
+                tile.background_scenery = True
                 tile.read_from_config()
                 tile._o4_ours = _ours(tile)
                 if not tile._o4_ours:
@@ -175,6 +176,7 @@ class TierLander:
     def local(self, row: dict, tier: int) -> bool:
         """Can ``tier`` of ``row`` land with no download?  Never raises."""
         import O4_DDS_Cache as DDSCACHE
+        import O4_Imagery_Utils as IMG
         try:
             if (self.from_source(row) and _source_width(
                     row["source_path"]) >= TIER_WIDTH[int(tier)]):
@@ -184,7 +186,7 @@ class TierLander:
                     and os.path.isfile(DDSCACHE.entry_path(key))):
                 return True
             jpeg = self._source_jpeg(row, tier)
-            return bool(jpeg) and os.path.isfile(jpeg)
+            return bool(jpeg) and IMG.photo_state(jpeg) == "present"
         except Exception:               # unreadable tile: not local
             return False
 
@@ -213,7 +215,7 @@ class TierLander:
             return _facts(final, width, None, None, True)
         drop = _drop(tier)
         jpeg = self._source_jpeg(row, tier)
-        cached = bool(jpeg) and os.path.isfile(jpeg)
+        cached = bool(jpeg) and IMG.photo_state(jpeg) == "present"
         if not IMG.build_jpeg_ortho(tile, *attrs, drop=drop):
             raise RuntimeError(f"{row['name']}: the {width} px imagery did "
                              "not download")

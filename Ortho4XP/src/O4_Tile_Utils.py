@@ -1,4 +1,3 @@
-import logging
 import os
 import time
 import queue
@@ -40,6 +39,12 @@ max_convert_slots = 4
 skip_downloads = False
 skip_converts = False
 
+#: A source is not asked again in a step once this many photos in a row
+#: failed and none arrived for this long (#2503: a server that was down took
+#: 40 s a photo, hours a tile).
+SILENT_AFTER = 6
+SILENT_AFTER_S = 180.0
+
 ################################################################################
 def download_textures(
     tile,
@@ -50,7 +55,8 @@ def download_textures(
     stats=None,
 ):
     """``stats`` (optional dict) is filled with the final "done"/"failed"
-    counts so the caller can distinguish a completed step from one that
+    counts (and ``failed_sources``, the sources the failed ones were asked
+    from) so the caller can distinguish a completed step from one that
     silently dropped textures (a permanently failed download is otherwise
     only visible as a per-texture console line)."""
     worker_count = max(
@@ -70,6 +76,14 @@ def download_textures(
     attempts = defaultdict(int)
     interrupted = False
     max_attempts = 3
+    # {source: [failures since its last photo, when that was]} (#2503)
+    silent = {}
+    failed_sources = set()
+
+    def _is_silent(source):
+        failures, since = silent.get(source, (0, 0.0))
+        return (failures >= SILENT_AFTER
+                and time.monotonic() - since >= SILENT_AFTER_S)
 
     detail_said = [0.0, ""]
 
@@ -101,29 +115,36 @@ def download_textures(
         asked.add(attrs[:4])
         with progress_lock:
             progress_state["pending"] += 1
+            silent.setdefault(attrs[3], [0, time.monotonic()])
+            asks = not _is_silent(attrs[3])
             _update_progress_locked()
 
         error = None
         try:
-            ok = IMG.build_jpeg_ortho(tile, *attrs)
+            ok = IMG.build_jpeg_ortho(tile, *attrs) if asks else 0
         except Exception as err:
             UI.vprint(2, f"Download failed: {err}")
             ok = 0
             error = err
 
-        should_retry = False
+        should_retry = gave_up = False
         with progress_lock:
             progress_state["pending"] -= 1
             if ok:
                 progress_state["done"] += 1
                 attempts.pop(attrs, None)
+                silent[attrs[3]] = [0, time.monotonic()]
             else:
                 attempt = attempts[attrs] + 1
                 attempts[attrs] = attempt
-                should_retry = attempt < max_attempts and not UI.red_flag
+                silent[attrs[3]][0] += 1
+                gave_up = asks and _is_silent(attrs[3])
+                should_retry = (attempt < max_attempts and not UI.red_flag
+                                and not _is_silent(attrs[3]))
                 if not should_retry:
                     attempts.pop(attrs, None)
                     progress_state["failed"] += 1
+                    failed_sources.add(attrs[3])
             _update_progress_locked()
         if error is not None and not should_retry and not ok:
             # The LAST attempt's reason, said at every verbosity: a
@@ -133,6 +154,11 @@ def download_textures(
                        % (FNAMES.dds_file_name_from_attributes(*attrs[:4]),
                           max_attempts, str(error).splitlines()[0]
                           if str(error) else type(error).__name__))
+
+        if gave_up:
+            UI.lvprint(1, "   No photo has arrived from %s for %d s: the "
+                       "remaining ones are not asked for now."
+                       % (attrs[3], SILENT_AFTER_S))
 
         if ok:
             # Color harmonization statistics are collected here, on the
@@ -178,6 +204,7 @@ def download_textures(
     if stats is not None:
         stats["done"] = progress_state["done"]
         stats["failed"] = progress_state["failed"]
+        stats["failed_sources"] = sorted(failed_sources)
     if interrupted or UI.red_flag:
         UI.vprint(1, "Download process interrupted.")
         return 0
@@ -621,24 +648,25 @@ def build_tile(tile):
         # COMPLETED build (owner ruling 2026-10-12h (3), #598).
         _say_stopped(tile, dsf_file_name)
         return 0
-    if (
-        download_launched
-        and download_stats.get("failed")
-        and not download_stats.get("done")
-    ):
-        UI.lvprint(
-            0,
-            "ERROR: every texture download failed (imagery source '%s') — "
-            "the new DSF was not activated." % (tile.default_website,),
-        )
-        UI.exit_message_and_bottom_line("", code="imagery_download_failed")
-        return 0
     # #901: X-Plane stops on a terrain file whose texture is missing.  The
     # guard judges a build that was asked to MAKE its textures; with
     # skip_downloads / skip_converts the person (or the release smoke)
     # supplies them, and the build stays DSF-only as it always was.
     missing = (STAGING.missing_textures(tile)
                if not (skip_downloads or skip_converts) else [])
+    failed = download_stats.get("failed", 0)
+    if failed and (missing or not download_stats.get("done")):
+        source = ", ".join(download_stats["failed_sources"])
+        UI.lvprint(
+            0,
+            "ERROR: %d texture(s) could not be downloaded from the imagery "
+            "source '%s' — the new DSF was not activated. The photos that "
+            "arrived are kept: build the tile again, or choose another "
+            "imagery source." % (failed, source),
+        )
+        UI.exit_message_and_bottom_line(
+            "", code="imagery_download_failed", count=failed, source=source)
+        return 0
     if missing:
         UI.lvprint(
             0,
@@ -796,26 +824,11 @@ def build_all(tile):
         UI.exit_message_and_bottom_line("", code=None)
         return 0
     build_tile(tile)
-    tile_coords = FNAMES.short_latlon(tile.lat, tile.lon)
-    if tile_coords in IMG.incomplete_imgs:
-        UI.lvprint(
-            1,
-            f"Attempting to rebuild textures with white squares: "
-            f"{IMG.incomplete_imgs[tile_coords]}",
-        )
-        delete_incomplete_imgs(tile)
-        build_tile(tile)
     if UI.red_flag:
         UI.exit_message_and_bottom_line("", code=None)
         return 0
     UI.is_working = 0
     UI.total_bottom_line(tile.lat, tile.lon)
-    if IMG.incomplete_imgs:
-        UI.lvprint(
-            0,
-            f"\nERROR: Parts of the following images could not be obtained "
-            f"and have been filled with white: {IMG.incomplete_imgs}",
-        )
     return 1
 
 ################################################################################
@@ -873,80 +886,26 @@ def remove_dsftool_dump_leftovers(tile):
                     pass
 
 def warn_if_imagery_incomplete(tile):
-    """End of the imagery step: STATE an incomplete result, once.
+    """End of the imagery step: say once which textures have white parts
+    because the source has no imagery there.
 
-    Connection failures are logged at verbosity 2-3 (the retry loop in
-    ``O4_Imagery_Utils``) — invisible at the default verbosity — and the
-    tile then finished, exit 0, with white textures the user met in the
-    simulator.  ``UI.loud_warning`` is the channel that reaches both
-    UIs' consoles and ``Ortho4XP.log``.  And the tile's ``BuildDone``
-    names it as a DEGRADED warning (#853, ``imagery_incomplete``): every
-    completed imagery step restates its row, empty when nothing is missing.
+    ``UI.loud_warning`` reaches both UIs' consoles and ``Ortho4XP.log``, and
+    the tile's ``BuildDone`` names it as a DEGRADED warning (#853,
+    ``imagery_incomplete``): every completed imagery step restates its row,
+    empty when nothing is missing.
     """
     tile_coords = FNAMES.short_latlon(tile.lat, tile.lon)
-    message = IMG.incomplete_texture_warning(tile_coords)
+    message = IMG.blank_texture_warning(tile_coords)
     rows = []
     if message:
         UI.loud_warning(message)
+        blank = IMG.blank_imgs[tile_coords]
         rows.append({
             "code": "imagery_incomplete", "detail": message,
-            "count": len(IMG.incomplete_imgs.get(tile_coords) or ()),
-            "source": ", ".join(sorted(
-                IMG.incomplete_img_providers.get(tile_coords) or ()))})
+            "count": len(blank),
+            "source": ", ".join(sorted(set(blank.values())))})
     UNPATCHED.record_degraded(tile, "imagery", rows)
     return message
-
-
-################################################################################
-
-################################################################################
-def delete_incomplete_imgs(tile):
-    """Delete the white-squared orthophotos THIS RUN WROTE, and their dds.
-
-    Only the artifacts registered in ``IMG.incomplete_img_paths`` are
-    touched: those are the exact paths ``download_jpeg_ortho`` saved a
-    white-filled image to, so they are proven bad.  A texture that is in
-    ``IMG.incomplete_imgs`` but not there — a fetch that failed AND whose
-    save then failed too — leaves the bytes on disk as the user's own,
-    and they are kept.
-
-    This is the 2026-08-12 KCLT incident's site: the registration used to
-    happen before the save, so a permission-denied window (a macOS
-    volume-access prompt killed unanswered) had the engine delete healthy
-    imagery it had never read.  A read that fails is evidence about the
-    ACCESS, never about the artifact.
-    """
-    tile_coords = FNAMES.short_latlon(tile.lat, tile.lon)
-    if tile_coords not in IMG.incomplete_imgs:
-        return
-    file_name_list = IMG.incomplete_imgs[tile_coords]
-    written = IMG.incomplete_img_paths.get(tile_coords, {})
-    for file_name in file_name_list:
-        file_path = written.get(file_name)
-        if not file_path:
-            UI.lvprint(
-                1,
-                f"KEPT: {file_name} — its parts could not be obtained, but "
-                "no white-squared file was written over it, so whatever is "
-                "on disk is not this run's product.",
-            )
-            continue
-        # The orthophoto jpeg this run white-filled.
-        IMG.remove_imagery_artifact(file_path, "white squares, rewritten")
-
-        # And the dds built from it, wherever it landed in the pack.
-        base_name, _ = os.path.splitext(file_name)
-        file_name_dds = f"{base_name}.dds"
-        for root, _, files in os.walk(tile.build_dir):
-            if file_name_dds in files:
-                IMG.remove_imagery_artifact(
-                    os.path.join(root, file_name_dds),
-                    "built from a white-squared orthophoto",
-                )
-
-    IMG.incomplete_imgs.pop(tile_coords, None)
-    IMG.incomplete_img_paths.pop(tile_coords, None)
-    IMG.incomplete_img_providers.pop(tile_coords, None)
 
 
 # The config's values for this module's settings (O4_Cfg_Module_Values),

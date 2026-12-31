@@ -68,19 +68,25 @@ def fetch_drape(engine: str, lat: int, lon: int, parent: str,
                 zoomlevel: int, provider: str, drop: int,
                 scenery_dir: str, water_wait_s: float,
                 core: Optional[Tuple[float, float, float]] = None,
-                route: Optional[dict] = None) -> dict:
+                route: Optional[dict] = None,
+                answers: Optional[dict] = None) -> dict:
     """Drape tile ``(lat, lon)``'s imagery at the tier ``drop``, with its
     water masks and its provider blend, then ``core`` ``(lat, lon,
     radius_s)`` again at full resolution; the fetch's record (module
     doc).  ``route``: the running flight's route split
     (``flight_imagery_route.RouteSplit.to_dict``, #2048), which the
-    blend's neighbours are read under."""
+    blend's neighbours are read under; ``answers``: the photo sources the
+    engine knows to answer or not (``O4_Imagery_Auto.answers``), likewise.
+    ``failed`` counts the photos of both that did not arrive."""
     import O4_World_Drape_Fetch as FETCH
 
     from . import flight_imagery_route as ROUTE
     from . import world_commands as WORLD
     if route is not None:
         ROUTE.set_active(ROUTE.RouteSplit.from_dict(route))
+    if answers:
+        import O4_Imagery_Auto as AUTO
+        AUTO.take_answers(answers)
     made: dict = {}
     tile = (int(lat), int(lon))
 
@@ -100,6 +106,8 @@ def fetch_drape(engine: str, lat: int, lon: int, parent: str,
                             water_wait_s=water_wait_s, near=tuple(core),
                             blend=blend)
         fetched["core_squares"] = cored.get("squares")
+        fetched["failed"] = ((fetched.get("failed") or 0)
+                             + (cored.get("failed") or 0))
     made_blend = made.get("blend")
     fetched["blend"] = made_blend.record() if made_blend is not None else None
     return fetched

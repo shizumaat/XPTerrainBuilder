@@ -40,6 +40,12 @@ def auto():
         os.chdir(old_cwd)
 
 
+@pytest.fixture(autouse=True)
+def every_source_answers(monkeypatch, auto):
+    monkeypatch.setattr(auto.SOURCES, "check_one",
+                        lambda *a, **k: ("online", ""))
+
+
 # --- the choice (spec §1) ---------------------------------------------------
 @pytest.mark.parametrize("tile, code", [
     ((48, 2), "FRorth"),      # inland France: the whole tile in the extent

@@ -46,6 +46,12 @@ def auto():
 
 
 @pytest.fixture(autouse=True)
+def every_source_answers(monkeypatch, auto):
+    monkeypatch.setattr(auto.SOURCES, "check_one",
+                        lambda *a, **k: ("online", ""))
+
+
+@pytest.fixture(autouse=True)
 def no_route():
     ROUTE.set_active(None)
     yield

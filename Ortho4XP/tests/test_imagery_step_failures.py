@@ -105,7 +105,7 @@ def test_download_textures_counts_permanent_failures(monkeypatch):
         None, download_queue, convert_queue, workers=2, stats=stats)
 
     assert result == 1  # not interrupted — the caller judges the counts
-    assert stats == {"done": 0, "failed": 1}
+    assert stats == {"done": 0, "failed": 1, "failed_sources": ["BI"]}
     assert len(attempts) == 3
     assert convert_queue.empty()
 
@@ -127,7 +127,7 @@ def test_a_raised_download_says_its_reason_once(monkeypatch):
     stats = {}
     TILE.download_textures(None, download_queue, queue.Queue(), workers=1,
                            stats=stats)
-    assert stats == {"done": 0, "failed": 1}
+    assert stats == {"done": 0, "failed": 1, "failed_sources": ["BI"]}
     reasons = [line for line in said if "not downloaded" in line]
     assert reasons == ["   Texture 2725_4096_BI16.dds not downloaded after "
                        "3 attempts: BLOCKED: write refused"]
@@ -150,7 +150,7 @@ def test_download_textures_counts_successes(monkeypatch):
         None, download_queue, convert_queue, workers=2, stats=stats)
 
     assert result == 1
-    assert stats == {"done": 2, "failed": 0}
+    assert stats == {"done": 2, "failed": 0, "failed_sources": []}
     assert convert_queue.qsize() == 2
 
 
@@ -187,6 +187,25 @@ def test_download_textures_full_width_despite_siblings(monkeypatch):
         None, download_queue, convert_queue, stats=stats)
 
     assert result == 1
-    assert stats == {"done": 6, "failed": 0}
+    assert stats == {"done": 6, "failed": 0, "failed_sources": []}
     assert launches == [2], (
         "the pool must open at full Auto width in one launch")
+
+
+def test_a_silent_source_is_not_asked_for_every_photo(monkeypatch):
+    """#2503: a server that is down is left after a few photos in a row, each
+    source by itself."""
+    asked = []
+    monkeypatch.setattr(TILE, "SILENT_AFTER_S", 0.0)
+    monkeypatch.setattr(UI, "red_flag", False)
+    monkeypatch.setattr(TILE.IMG, "build_jpeg_ortho", lambda tile, *attrs: (
+        asked.append(attrs) or int(attrs[3] == "BI")))
+    downloads = queue.Queue()
+    for i in range(40):
+        downloads.put((4096 + 16 * i, 2725, 16, "DOWN"))
+        downloads.put((4096 + 16 * i, 2741, 16, "BI"))
+    stats = {}
+    TILE.download_textures(None, downloads, queue.Queue(), workers=1,
+                           stats=stats)
+    assert stats == {"done": 40, "failed": 40, "failed_sources": ["DOWN"]}
+    assert sum(a[3] == "DOWN" for a in asked) == TILE.SILENT_AFTER

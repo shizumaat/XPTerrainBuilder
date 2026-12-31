@@ -46,7 +46,12 @@ lot may climb as steeply as a service road, and is not solved (:func:`_on_survey
 In the solve the ground was the weakest of some 25
 row families: MEASURED KBIL, 1,038 of 3,613 followers over 0.3 m off the survey with no
 row binding them, the lots at the terminal front 1.1 m under it.  Between two followers
-the survey decides, not their caps: it steps at walls and banks.
+the survey decides, not their caps: it steps at walls and banks.  A CONTACT ACROSS THE
+STAND-OFF (``constraints/gap_follow``) is a cap like any other here, and what touches a
+standing level there stands AT it: the paving in front of a building arrives at its
+floor and climbs to its own ground from there.  MEASURED KMSO 46.919350,-114.083650 (owner
+2026-12-31): the lots there went back to the survey, 0.7 m over the strip between them and
+the terminal that had met its floor.
 
 THE BUILDING THAT FOLLOWS ITS GROUND (a pack that ships no ground; owner RULINGS
 2026-12-24a) is one too: its level moves with it, the higher ground round it is graded
@@ -62,6 +67,8 @@ import numpy as np
 from ..airport.dem import on_survey
 from ..airport.wall_sides import smear_sampler
 from ..constraints.agp_level import hung
+from ..constraints.gap_follow import GEN as CONTACT_GEN
+from ..geom.authored_ground import PAD_ROLE
 from ..law.tables import family, role_cap
 from ..model.constraints import ConstraintSet, Linear, Source
 from ..model.lot_ground import LOT_DATUM_ROLE, lot_follower_vertices
@@ -109,7 +116,9 @@ def _cap_windows(cs: ConstraintSet, fixed: _t.Mapping[int, float],
     each follower reachable from the constants — ``hi`` the least of
     ``z_u + sum(cap x d)`` over every cap chain from a constant ``u``, ``lo``
     the greatest of ``z_u - sum(cap x d)`` (a row's relief target ``rel``
-    narrows its edge).  A follower no chain reaches is unbounded."""
+    narrows its edge).  A contact across the stand-off is a link of a chain too: to
+    the two ends of the edge it meets, as far along it as their own cap allows, or to
+    the level it holds.  A follower no chain reaches is unbounded."""
     adj: dict[int, list[tuple[int, float]]] = {}
     for d in cs.diffs:
         a, b = int(d.a), int(d.b)
@@ -118,11 +127,13 @@ def _cap_windows(cs: ConstraintSet, fixed: _t.Mapping[int, float],
         w = max(0.0, float(d.cap) * float(d.d) - abs(float(getattr(d, "rel", 0.0))))
         adj.setdefault(a, []).append((b, w))
         adj.setdefault(b, []).append((a, w))
+    at = _contact_links(cs, fixed, free, adj)
 
     def walk(sign: float) -> dict[int, float]:
         # multi-source shortest path from every constant, in sign x z
         best: dict[int, float] = {}
         heap = [(sign * float(fixed[u]), u) for u in adj if u not in free and u in fixed]
+        heap += [(sign * (hi if sign > 0.0 else lo), v) for v, lo, hi in at]
         heapq.heapify(heap)
         while heap:
             k, u = heapq.heappop(heap)
@@ -138,6 +149,35 @@ def _cap_windows(cs: ConstraintSet, fixed: _t.Mapping[int, float],
     return {v: (lo.get(v, -inf), hi.get(v, inf)) for v in free}
 
 
+def _contact_links(cs: ConstraintSet, fixed: _t.Mapping[int, float],
+                   free: _t.AbstractSet[int], adj: dict[int, list[tuple[int, float]]]
+                   ) -> list[tuple[int, float, float]]:
+    """The contacts across a stand-off (``constraints/gap_follow``) with a follower:
+    ``(follower, lowest, highest)`` of each with a standing level, every other one
+    added to the links ``adj``."""
+    at, along = [], {}
+    for r in cs.linears:
+        if r.source.generator != CONTACT_GEN:
+            continue
+        (v, _one), *ends = r.terms
+        if v in free and all(u in fixed and u not in free for u, _w in ends):
+            z = -sum(w * fixed[u] for u, w in ends)
+            at.append((v, z + r.lo, z + r.hi))
+            continue
+        for u, w in ends:
+            # (the rest of the edge, to its end ``u``, at the edge's own cap)
+            rest = 0.0
+            for q in (q for q, _w in ends if q != u):
+                if (u, q) not in along:
+                    along[u, q] = min((d for n, d in adj.get(u, ()) if n == q),
+                                      default=float("inf"))
+                rest = (1.0 + w) * along[u, q]
+            if rest < float("inf"):
+                adj.setdefault(v, []).append((u, r.hi + rest))
+                adj.setdefault(u, []).append((v, r.hi + rest))
+    return at
+
+
 def _stand(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
            by: _t.Mapping[int, float], law: _t.Any
            ) -> tuple[ConstraintSet, set[int], set[int]]:
@@ -148,8 +188,17 @@ def _stand(pm: PlanarMap, cs: ConstraintSet, z: _t.Sequence[float],
     between a building and the apron)."""
     roads = set(family(law, "road_cross_section").roles)
     road = {v for f in pm.faces.values() if f.role in roads for v in face_vertex_set(pm, f)}
+    # (what meets its floor across a stand-off meets it where it comes down to)
+    moved = {f"{f.role}:{str(f.ref).split('#')[0]}": by[k] for r in cs.pins
+             if (k := structure_said(r)) in by
+             for f in (pm.faces[q] for q in pm.vertices[int(r.v)].incident_faces)
+             if f.role == PAD_ROLE}
     cs = _dc.replace(cs, pins=with_structures_moved(cs.pins, by),
-                     bands=with_structures_moved(cs.bands, by))
+                     bands=with_structures_moved(cs.bands, by), linears=tuple(
+                         _dc.replace(r, lo=r.lo + moved.get(r.source.inputs[0], 0.0),
+                                     hi=r.hi + moved.get(r.source.inputs[1], 0.0))
+                         if r.source.generator == CONTACT_GEN and len(r.terms) == 1 else r
+                         for r in cs.linears))
     free: set[int] = set()
     for k in by:
         mine = {int(r.v): float(r.z) for r in cs.pins if structure_said(r) == k}
@@ -181,7 +230,8 @@ def _on_survey(pm: PlanarMap, cs: ConstraintSet, fixed: _t.Mapping[int, float],
                free: _t.AbstractSet[int], ground: _t.AbstractSet[int], survey, law: _t.Any
                ) -> tuple[dict[int, float], dict]:
     """``({vertex: level}, report)`` of the ``ground`` followers ``survey`` (of ``(xs, ys)``)
-    covers: its height there within its cap window, a cap of the lot's or more at the
+    covers: its height there (what touches a standing level across the stand-off: that
+    level) within its cap window, a cap of the lot's or more at the
     service road's (the ground is real, the window only keeps it from tearing off what is
     fixed.  MEASURED KBIL 45.803758,-108.535071: it climbs 10.3 % from the apron to the lot
     over the wall, which 5 % held half a metre low)."""
@@ -191,9 +241,13 @@ def _on_survey(pm: PlanarMap, cs: ConstraintSet, fixed: _t.Mapping[int, float],
     ids = sorted(ground)
     own = survey(*np.array([pm.vertices[v].xy for v in ids], float).reshape(-1, 2).T)
     at = {v: float(s) for v, s in zip(ids, own, strict=True) if np.isfinite(s)}
+    met = {int(r.terms[0][0]): 0.5 * (r.lo + r.hi) for r in cs.linears
+           if r.source.generator == CONTACT_GEN and len(r.terms) == 1}
+    at.update({v: z for v, z in met.items() if v in at})
     out = {v: min(max(s, win[v][0]), win[v][1]) for v, s in at.items()}
     off = sorted((v for v in out if out[v] != at[v]), key=lambda v: (-abs(out[v] - at[v]), v))
-    return out, {"on_survey": len(out), "clipped_by_caps": len(off), "worst_clipped": [
+    return out, {"on_survey": len(out), "at_contact": len(met.keys() & at.keys()),
+                 "clipped_by_caps": len(off), "worst_clipped": [
         (*pm.vertices[v].key, round(out[v] - at[v], 2)) for v in off[:5]]}
 
 

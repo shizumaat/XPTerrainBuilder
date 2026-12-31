@@ -171,6 +171,56 @@ def test_a_lot_at_a_wall_takes_its_own_side_s_ground_past_the_smear():
     assert [z[v] for v in range(5)] == pytest.approx([101.2, 101.2, 100.0, 100.0, 100.0])
 
 
+def test_the_paving_at_a_building_s_front_arrives_at_its_floor():
+    """KMSO 46.919350,-114.083650 (owner 2026-12-31): a terminal's floor (0), a strip of
+    paving in front of it (1 beside it, 2) and a lot (3 beside the strip, 4 far off), the
+    survey 0.7 m up and in a pit at the strip.  The lot went back to the survey over the
+    strip.  The strip stands at the floor, the rest climbs from there; a floor that comes
+    down takes the strip with it, the lot's own link to it two-way or read from its end."""
+    import types
+
+    import numpy as np
+    from auto_patch_v2.constraints.gap_follow import GEN
+    from auto_patch_v2.model.constraints import ConstraintSet, Diff, Linear, Pin, Source
+    from auto_patch_v2.pipeline.lot_follow import _cap_windows, lot_follow_rewrite
+    law = Law.for_airport("SYNT")
+    faces = {i: types.SimpleNamespace(id=i, role=role, ref=ref, ring=ring, holes=())
+             for i, role, ref, ring in ((1, "object_pad", "object_floor:ag7.1", (0,)),
+                                        (2, "groundside_pavement", "gap:0", (1, 2)),
+                                        (3, "parking_lot", "lot", (3, 4)))}
+    pm = types.SimpleNamespace(
+        faces=faces, ring_vertices=tuple, road_terrace={}, preferred_z={}, islands=(),
+        authored_ground=types.SimpleNamespace(stated=False), lot_ground=None,
+        vertices=[types.SimpleNamespace(xy=(x, 0.0), key=(45.0, x), dem_z=100.7,
+                                        incident_faces=(f,))
+                  for x, f in ((0.0, 1), (2.0, 2), (4.0, 2), (6.0, 3), (26.0, 3))])
+    src = Source("test", "common.roles longitudinal", ())
+    pad = "object_pad:object_floor:ag7.1"
+    cs = ConstraintSet.from_rows([
+        Pin(0, 100.0, Source("object_floor", "p", ("object_floor:ag7.1", "structure 7"))),
+        Diff(1, 2, 0.05, 2.0, src), Diff(3, 4, 0.05, 20.0, src),
+        Linear(((1, 1.0),), 99.9, 100.1, Source(GEN, "r", (pad, pad))),
+        Linear(((3, 1.0), (2, -1.0)), -0.1, 0.1, Source(GEN, "r", ("face:3", "lot", "gap:0")))])
+    survey = np.array([95.0, 95.0, 100.7, 100.7, 100.7])
+
+    def run(by=None):
+        return lot_follow_rewrite(pm, cs, [100.0] * 5, law, by, lambda x, _y: survey[
+            np.searchsorted([0.0, 2.0, 4.0, 6.0, 26.0], x)])
+    _cs, z, rep = run()
+    assert [z[v] for v in range(1, 5)] == pytest.approx([100.0, 100.3, 100.4, 100.7])
+    assert rep["at_contact"] == 1
+    _cs, z, _rep = run({7: -0.5})
+    assert [z[v] for v in range(1, 5)] == pytest.approx([99.5, 99.8, 99.9, 100.7])
+    # (met a quarter along the edge 0-1 of a lot, 4 m at 5 %: as far as each end)
+    cs = ConstraintSet.from_rows([Diff(0, 1, 0.05, 4.0, src), Linear(
+        ((2, 1.0), (0, -0.75), (1, -0.25)), -0.1, 0.1, Source(GEN, "r", ("a", "b", "c")))])
+    win = _cap_windows(cs, {0: 100.0}, {1, 2})
+    assert win[2] == pytest.approx((99.85, 100.15))
+    # (both ends stand: the level between them)
+    win = _cap_windows(cs, {0: 100.0, 1: 100.2}, {2})
+    assert win[2] == pytest.approx((99.95, 100.15))
+
+
 def test_the_cap_window_is_every_cap_chain_from_a_constant():
     """A follower 10 m from a road held at 97 m under a 5 % cap may stand
     within 0.5 m of it, and one 10 m further within 1.0 m: the lot ramps AT

@@ -59,6 +59,7 @@ from ..model.constraints import Linear, Source
 from ..model.planar import (PlanarMap, face_edge_ids as _edges,
                             face_vertex_set as _vertices, is_bank_ref, is_gap_ref,
                             is_sheet_ref, pad_block)
+from ..model.structures import SKIRT_ROLE, authored_floor_of
 
 __all__ = ["GEN", "RULING", "MEETS_RULING", "BehindStep", "Contact",
            "standing_rings", "bound_row", "reach_m", "connected_pavement",
@@ -183,7 +184,8 @@ def standing_rings(planar: PlanarMap, law: Law, fixed: _t.Mapping[int, float],
             continue
         rc = role_cap(law, f.role)
         cap = min(cap_p, float(rc.longitudinal)) if rc and rc.longitudinal else cap_p
-        pad = is_rigid_role(law, f.role)
+        pad = is_rigid_role(law, f.role) or (
+            f.role == SKIRT_ROLE and authored_floor_of(str(f.ref)) is not None)
         for e in _edges(f):
             if e in not_rim:
                 continue

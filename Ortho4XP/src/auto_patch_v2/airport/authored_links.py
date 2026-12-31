@@ -1704,8 +1704,8 @@ def _objects(texts: _t.Mapping[str, str]) -> list[str]:
 
 def reads(ground: Ground, root: str, texts: _t.Mapping[str, str], frame, osm_ways,
           ways: _t.Sequence, paved: _t.Sequence) -> dict[str, str]:
-    """What :func:`derived` (and ``underside_grid.under_tracks``) is a function of beside
-    the law and the survey (its record's witnesses): ``{name: digest}`` of the
+    """What :func:`derived` is a function of beside the law and the survey (its
+    record's witnesses): ``{name: digest}`` of the
     file's ground as read, the frame, the pristine DSF dumps, the CONTENT of every
     model they place (a file that is gone is one too), the mapped ways, the taxi
     lines and the pavement."""
@@ -1718,20 +1718,21 @@ def reads(ground: Ground, root: str, texts: _t.Mapping[str, str], frame, osm_way
             "paved": value_digest(tuple(paved))}
 
 
-def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, dem,
-            osm_ways, ways: _t.Sequence, law, models: _authored.Models
+def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy,
+            osm_ways, ways: _t.Sequence, paved: _t.Sequence, law, dem
             ) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: the pack's authored ``ground`` as read made the one
     the build takes: what each of his shapes is, as he drew it (owner RULINGS
     2026-12-22b), his ground wherever he shaped it (2026-12-25a), what of it
     moves together (:func:`_grouped`), and a pad of ours under the models he
     shaped no ground for, with what our ground stays under there (2026-12-21c).
-    ``models``: the pack's on that ground, their files read as they are asked for.
-    A function of :func:`reads`, the law and the survey ``dem`` alone, so a
-    build keeps it (``airport/stage_cache``)."""
+    Then what our ground does under a road, a ramp, a deck on columns, a track, a wall
+    and a bank of his.  A function of :func:`reads`, the law and the survey ``dem``
+    alone, so a build keeps it (``airport/stage_cache``)."""
     pad = law.tables.structures.building_pad
     laps = _clocks.Laps(announce=f"{icao} authored ground")
     laps.section("what his shapes are")
+    models = _authored.Models(ground, root, texts, to_xy)
     roads = _authored.road_ends(models, osm_ways, law)
     # (a face of a terrace MODEL is that model's, no ground of his: the simulator draws
     # the model over the ground whatever we lay under it.  MEASURED KMRY
@@ -1788,6 +1789,26 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
             f"of ours at the level of what they front, {len(ground.limits())} underside(s) "
             f"our ground stays under; a {bad[0]} shift(s) of their own, b {bad[1]} pad(s) "
             f"over another off its level, c {bad[2]} level(s) off his ground at the contact")
+    models = models.on(ground)
+    laps.section("roads and floors")
+    ground, line_ = _undersides.among(
+        _undersides.on_roads(ground, osm_ways, dem, law), models, dem, law)
+    said.append(line_)
+    laps.section("ramps")
+    ground, line_ = _authored.on_ramps(ground, models, osm_ways, law)
+    said.append(line_)
+    laps.section("columns")
+    ground, line_ = _undersides.on_columns(ground, models, osm_ways, law, paved)
+    said.append(line_)
+    laps.section("tracks")
+    ground, line_ = _undersides.under_tracks(ground, models, dem, law, paved)
+    said.append(line_)
+    laps.section("walls")
+    ground, line_ = _authored.with_walls(ground, models, law)
+    said.append(line_)
+    laps.section("banks")
+    ground, line_ = _authored.on_banks(ground, models, dem, law)
+    said.append(line_)
     laps.close()
-    print(f"[authored-ground] {icao}: derived in {sum(laps.laps.values()):.1f} s: {laps.line()}")
+    print(f"[authored-ground] {icao}: derived in {sum(laps.laps.values()):.1f} s: {laps.line(12)}")
     return ground, tuple(filter(None, said))

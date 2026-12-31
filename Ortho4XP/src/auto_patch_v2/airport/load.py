@@ -9,6 +9,7 @@ datum_lat/lon``, else the runway-end mean) and the identity precision is
 from __future__ import annotations
 
 import dataclasses as _dc
+import functools as _ft
 import logging
 import math
 import os
@@ -873,29 +874,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
             finally:
                 laps.section("authored ground: its record, or derived")
 
-        def derive(law_: _t.Any, dem_: _t.Any) -> tuple:
-            models = _authored.Models(ground, sel.root, texts, to_xy)
-            got, lines = _links.derived(
-                icao, ground, sel.root, texts, to_xy, dem_, osm_ways, ways, law_, models)
-            models = models.on(got)
-            after = _clocks.Laps(announce=f"{icao} authored ground")
-            after.section("roads and floors")
-            got, line_ = _undersides.among(
-                _undersides.on_roads(got, osm_ways, dem_, law_), models, dem_, law_)
-            after.section("ramps")
-            got, ramps = _authored.on_ramps(got, models, osm_ways, law_)
-            after.section("columns")
-            got, stood = _undersides.on_columns(got, models, osm_ways, law_, pavements)
-            after.section("tracks")
-            got, track_ = _undersides.under_tracks(got, models, dem_, law_, pavements)
-            after.section("walls")
-            got, walls_ = _authored.with_walls(got, models, law_)
-            after.section("banks")
-            got, banks_ = _authored.on_banks(got, models, dem_, law_)
-            after.close()
-            print(f"[authored-ground] {icao}: after it {sum(after.laps.values()):.1f} s: "
-                  f"{after.line()}")
-            return got, (*lines, *filter(None, (line_, ramps, stood, track_, walls_, banks_)))
+        derive = _ft.partial(_links.derived, icao, ground, sel.root, texts, to_xy, osm_ways,
+                             ways, pavements)
         laps.section("authored ground: its record, or derived")
         ground, said = derive(law, dem) if kept is None else kept(
             "authored_ground", sel, dem, read, derive)

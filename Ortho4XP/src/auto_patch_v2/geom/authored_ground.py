@@ -194,14 +194,15 @@ class Shape:
         ring."""
         z = self.z2 if second else self.z
         own = {p: h for p, h in zip(self.pts, z, strict=True)}
+        known = [own.get(pt) for pt in map(tuple, xy.tolist())]
+        if None not in known:
+            return np.asarray(known, float)
         ring = LineString([*self.pts, self.pts[0]])
         p = np.asarray(ring.coords)
         s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
         zz = np.asarray([*z, z[0]], float)
         out = np.interp(shapely.line_locate_point(ring, shapely.points(xy)), s, zz)
-        for i, pt in enumerate(map(tuple, xy.tolist())):
-            out[i] = own.get(pt, out[i])
-        return out
+        return np.array([o if h is None else h for h, o in zip(known, out, strict=True)], float)
 
     def _on_mesh(self, q: np.ndarray, second: bool) -> np.ndarray:
         """Linear on each own triangle at ``q`` (:func:`on_triangles`)."""

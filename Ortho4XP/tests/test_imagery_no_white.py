@@ -21,6 +21,7 @@ import O4_DDS_Cache as DDSCACHE  # noqa: E402
 import O4_File_Names as FNAMES  # noqa: E402
 import O4_Http_Pushback as PUSHBACK  # noqa: E402
 import O4_Imagery_Auto as AUTO  # noqa: E402
+import O4_Imagery_OnDemand_Convert as CONVERT  # noqa: E402
 import O4_Imagery_Placeholder as PLACEHOLDER  # noqa: E402
 import O4_Imagery_Utils as IMG  # noqa: E402
 import O4_Tile_Failures as FAILURES  # noqa: E402
@@ -367,6 +368,57 @@ def test_all_down_takes_a_coarser_photo_from_the_cache_or_nothing(
     assert list(built.stand_ins) == [(*SQUARES[0], 15, "FAKE")]
     assert _shows(built, SQUARES[0]) == (1024, "blue")
     assert not os.path.exists(_dds(built, SQUARES[1]))      # today's failure
+
+
+@pytest.mark.parametrize("code, floor, down, shown_zoom", [
+    ("FAKE", None, "/12/", 13), ("BI", None, "/BI/12/", 13),
+    ("FAKE", 13, "/13/", 14)], ids=["source", "bing", "coarsest zoom 13"])
+def test_an_on_demand_tile_takes_the_next_sharper_photo_of_the_source(
+        server, build, code, floor, down, shown_zoom):
+    """No tier is coarser than an on-demand tile's own (512 px): with Bing
+    down and nothing in the cache its source is asked one zoom sharper."""
+    if floor:                       # drops 3 and 2 are the same photo then
+        IMG.providers_dict[code]["min_source_zl"] = floor
+    server.answer = _down("/BI/" if code == "FAKE" else down, down)
+    tile, stats = build(code, placeholder_zl_drop=3)
+    assert (stats["done"], stats["failed"]) == (0, 3)
+    assert {_shows(tile, s, code) for s in SQUARES} == {
+        (512, "blue" if code == "BI" else "green")}
+    zooms = {int(path.replace("/BI", "").split("/")[1])
+             for path in server.asked if path.startswith("/BI/") == (code == "BI")}
+    assert zooms == {int(down.split("/")[-2]), shown_zoom}, "one zoom more"
+    assert all(PLACEHOLDER.needs_build(tile, _dds(tile, s, code))
+               for s in SQUARES)
+    assert not any(os.path.exists(PLACEHOLDER.kept_path(
+        tile, os.path.basename(_dds(tile, s, code)))) for s in SQUARES)
+    (row,) = tile.rows
+    assert (row["code"], row["count"], row["shown"]) == (
+        "imagery_stand_in", 3, "3 from %s at a higher zoom level" % (
+            "Bing (BI)" if code == "BI" else code))
+    # the source back: the next build has the real photos and no warning
+    server.answer = lambda path: 200
+    tile, stats = build(code, placeholder_zl_drop=3)
+    assert (stats["done"], stats["failed"], tile.rows) == (3, 0, [])
+    assert not any(PLACEHOLDER.needs_build(tile, _dds(tile, s, code))
+                   for s in SQUARES)
+
+
+def test_a_stand_in_cut_to_on_demand_size_is_still_asked_for_again(
+        server, build, tmp_path):
+    server.answer = _down("/15/50/")                # the second square only
+    tile, _stats = build(imagery_on_demand=False)
+    copy = tmp_path / "copy"
+    assert not CONVERT.convert_tile(CONVERT.plan_tile(tile.build_dir),
+                                    str(copy), "+45+009")["problems"]
+    lean = types.SimpleNamespace(**{**vars(tile), "build_dir": str(copy),
+                                    "imagery_on_demand": True,
+                                    "placeholder_zl_drop": 3})
+    for square in SQUARES:                          # as a conversion does
+        PLACEHOLDER.keep(lean, _dds(lean, square))
+    assert [_shows(lean, s) for s in SQUARES] == [
+        (512, "green"), (512, "blue"), (512, "green")]
+    assert [PLACEHOLDER.needs_build(lean, _dds(lean, s)) for s in SQUARES] == [
+        False, True, False]
 
 
 def test_background_scenery_gets_no_stand_in(server, build):

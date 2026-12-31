@@ -403,7 +403,11 @@ def _under_roads(airport, g, taken, standing, law, band: float, notes: list[str]
         q = s.into_ground(airport.dem)
         return q if s.structure not in lies else q.intersection(beside).union(
             s.into_ground(airport.dem, near - lies[s.structure]))
-    limits = [(s, q) for s in drawn_roads if (q := areal_part(meets(s))).area > 0.0]
+    # (a surface farther under the survey than the law calls ground is a stray part,
+    # as a basin's floor is: MEASURED RJTT 35.61762,139.83407, a scrap drawn 63 m down)
+    stray = float(law.tables.emit.cockpit.sentinel_drop_m)
+    limits = [(s, q) for s in drawn_roads if (q := areal_part(meets(s))).area > 0.0
+              and min(s.z2) >= float(airport.dem.z(*q.representative_point().coords[0])) - stray]
     drawn = fixed_difference(unary_union([q for _s, q in limits]), taken)
     if (lost := drawn.intersection(airside)).area > 0.0:
         notes.append(f"authored_road_under_airside: {lost.area:.0f} m2 of the roads the pack "

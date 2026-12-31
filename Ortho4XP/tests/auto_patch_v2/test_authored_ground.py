@@ -1561,6 +1561,7 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
                 meets="airside")
     of = {"contact": [met]}
     g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
+          bridge_ends=(),
           between=(), shut=None, on_road=lambda *_s: False, retaining=(), stood=(),
           of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(),
           moving=lambda: (1,))
@@ -1588,7 +1589,8 @@ def test_walls_that_end_by_one_another_make_one_line():
     z = (FIELD - 5.0,) * 4
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
-    g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(), between=(),
+    g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
+          bridge_ends=(), between=(),
           on_road=lambda *_s: False, shut=None, stood=(),
           retaining=tuple(
         N(poly=shapely.box(39.75, a, 40.25, b)) for a, b in ((0.0, 8.0), (9.7, 20.0))),
@@ -1852,7 +1854,8 @@ def test_a_street_beside_a_slab_takes_the_margin_of_its_pad(why, want):
     line = ((50.0, -20.0), (50.0, 20.0)) if "into" in why else ((-20.0, -1.0), (120.0, -1.0))
     met = Shape("contact", 1, 4, ((0.0, 40.0), (0.0, 45.0)), (
         106.0 if "down" in why else 100.0,) * 2, meets="airside")
-    g = N(outlines=(slab,), landings=(), banks=(), railed=(), uncut=(), added=frozenset(),
+    g = N(outlines=(slab,), landings=(), banks=(), railed=(), uncut=(),
+          bridge_ends=(), added=frozenset(),
           on_road=lambda _s: False, ground=lambda: [s],
           of=lambda _k: [met], shapes=(s, met), placed=(), bridges=(), moving=lambda: (1,))
     ap = N(osm_ways=(N(id=-1, points=line, tags={"highway": "service"}),),
@@ -3149,6 +3152,26 @@ def test_a_road_bridge_s_end_lands_level_and_keeps_off_the_aircraft_pavement():
     whole = shapely.union_all([s.polygon for s in land])
     assert whole.bounds == pytest.approx((0.0, 0.0, 12.0, 3.0), abs=0.05)
     assert whole.distance(shapely.box(-5, 2.0, 6, 9)) > 0.5
+
+
+@pytest.mark.parametrize("raised", [True, False])
+def test_the_survey_at_a_raised_bridge_is_read_past_the_bank_of_its_cut(raised):
+    """KDFW 32.889483,-97.059902: two taxiway bridges raised to the taxiways he drew
+    took their whole complex 3.4 m down, to the bank the survey has at their ends."""
+    from types import SimpleNamespace as NS
+
+    from auto_patch_v2.geom.authored_ground import RAISED, Ground, Shape, ground_fit
+    # a cut 40 m wide, its banks 10 m, taxiways at 9 on both sides; his deck at 10
+    dem = NS(z_many=lambda x, y: 9.0 - 6.0 * np.clip((30.0 - np.abs(x)) / 10.0, 0.0, 1.0))
+    ends = tuple(Shape("bridge end", 1, 8 + k, ((x, 0.0), (x, 30.0)), (10.0, 10.0), low=low,
+                       cls=RAISED if raised else "")
+                 for k, (x, low) in enumerate(((-20.0, "right"), (20.0, "left"))))
+    met = tuple(Shape("contact", 1, 2 + k, ((x, 0.0), (x, 30.0)), (10.0, 10.0), meets="airside")
+                for k, x in enumerate((-20.0, 25.0)))
+    pad = Shape("pad", 1, 0, ((25.0, 0.0), (60.0, 0.0), (60.0, 30.0), (25.0, 30.0)), (10.0,) * 4)
+    g = Ground("", "", "", (pad, *met), {}, outlines=(), bridge_ends=ends)
+    (moves, _spread), = ground_fit(g, dem, step=2.0, pad_floor=1.0, cap=0.015).values()
+    assert moves == pytest.approx(-1.1 if raised else -5.5, abs=0.1)
 
 
 def test_a_landing_does_not_move_the_ground_it_is_laid_at():

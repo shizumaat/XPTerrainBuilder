@@ -989,6 +989,7 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
              roads: _t.Callable = lambda *_model: (), spans: _t.Sequence = (),
              rails: _t.Sequence = (),
              driven: _t.Callable = lambda *_model: np.zeros((0, 3, 3)),
+             bores: _t.Sequence[tuple[_t.Any, float]] = (),
              stood_on: _t.Callable = lambda ground: (ground, "")
              ) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: ``ground`` with every
@@ -999,12 +1000,14 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     authored_ground.deck_ends``); ``roads``: that a road does (``road_ends``), a
     witness of its height alone; ``spans``: the mapped road and rail bridges
     (:func:`_complexes`); ``rails``: the mapped railways (:func:`_tracks`);
-    ``driven``: the faces of a model one drives on (``Models.driven``);
+    ``driven``: the faces of a model one drives on (``Models.driven``); ``bores``: the
+    tunnels under his own ground (``underside_grid.bored``);
     ``stood_on``: the ground with its outlines cut to where a deck on columns stands
     on it, for what is nobody's."""
     t1 = time.perf_counter()
     his = ground.height
     at_his = his(pack.xy)
+    at_his += _over_bores(pack, at_his, bores, law)
     known = pack.fixed | np.isfinite(at_his)
     z = np.where(pack.fixed, pack.over, at_his + pack.over)
     # (an unknown one is read as if his ground nearest to it lay under it)
@@ -1071,6 +1074,26 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     return ground, (*((decks,) if decks else ()), *_said(ground, pack, alone, ours, loops, sorted(
         asked[np.isnan(z[asked])], key=lambda k: -pack.size[k]), law,
         (pack.took, time.perf_counter() - t1)))
+
+
+def _over_bores(pack: _Pack, at_his: np.ndarray, bores: _t.Sequence[tuple[_t.Any, float]],
+                law) -> np.ndarray:
+    """How far over his ground under its origin (``at_his``) each model stands whose zero is
+    the ground OVER a tunnel (``bores``): one with no height of his, over that tunnel, its
+    origin a storey down in the cut before it, and its own solid as far under its zero as
+    the cut is deep (within ``shell_rim_ground_m``).  One that stands on its zero (a car on
+    the ramp, a wall beside it) stands in the cut.  MEASURED EFHK 60.329820,24.959412: the
+    portals of a taxiway's tunnel, 6.4 m low, their roof a pad across the taxiway."""
+    up = np.zeros(len(at_his))
+    reach = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
+    for ln, level in bores:
+        drop = level - at_his
+        for k in np.flatnonzero(~pack.fixed & (drop >= storey_m(law)) & (
+                pack.foot + pack.over <= reach - drop) & (shapely.distance(
+                    shapely.points(pack.xy), ln) <= pack.size)).tolist():
+            if _plans(pack, [k])[0].intersects(ln):
+                up[k] = drop[k]
+    return up
 
 
 def _off_what_is_not_kept(whole: Ground, ground: Ground, pack: _Pack, stand: _Stand,
@@ -1737,9 +1760,11 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     # 36.582611,-121.831465: a patchwork of trenches)
     faces = [s.polygon for s in ground.shapes if s.model]
     ground = _dc.replace(ground, shapes=tuple(s for s in ground.shapes if not s.model))
-    ground = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
+    ground, bores, bored = _undersides.bored(
+        _authored.named(ground, dem, osm_ways, law), osm_ways, ways, dem, law)
+    ground = _authored.outlined(ground, models)
     ground = _dc.replace(ground, between=_authored.between_walls(ground, models, law))
-    said, thin = [], ()
+    said, thin = [bored], ()
     if not ground.stated:
         laps.section("what stands where")
         with _Pack(ground, root, texts, to_xy, law).at_work() as pack:
@@ -1764,7 +1789,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
                                      spans=[ln for _w, ln in bridge_lines(osm_ways)],
                                      rails=[ln for _w, ln in bridge_lines(
                                          osm_ways, lambda t: "railway" in t)],
-                                     driven=models.driven,
+                                     driven=models.driven, bores=bores,
                                      stood_on=lambda g: _authored.stood_on(
                                          g, models, dem, ways, law))
             ground = _authored.walled(ground, models, dem, law)

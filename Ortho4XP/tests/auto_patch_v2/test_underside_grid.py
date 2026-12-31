@@ -11,6 +11,7 @@ import shapely
 from auto_patch_v2.airport.authored_ground import FREE_PAD, buildings
 from auto_patch_v2.airport.underside_grid import (
     among,
+    bored,
     on_columns,
     on_roads,
     one_level,
@@ -20,6 +21,7 @@ from auto_patch_v2.airport.underside_grid import (
     with_pads,
 )
 from auto_patch_v2.geom.authored_ground import Bend, Ground, Placed, Shape
+from auto_patch_v2.law import Law
 
 
 def model(path, *slabs, lod=None):
@@ -192,6 +194,14 @@ def test_a_roof_over_his_apron_says_nothing_of_the_level(tmp_path):
     (a,) = got
     assert (a.level, a.structure) == (103.0, 7)
     assert [p["level"] for p in stated(with_pads(g, got, Dem(), 3.0))] == [103.0]
+
+
+@pytest.mark.parametrize(("pit", "laid"), [((-5, -25, 35, 5), 0), ((30, -25, 60, 5), 1)])
+def test_no_pad_of_ours_at_his_level_beside_the_pit_before_a_tunnel(tmp_path, pit, laid):
+    """EFHK 60.326125,24.950682: ten crumbs of pad under the tops of a ramp's walls."""
+    g, got = areas(tmp_path, [("hall", 0, 0, None)], his(APRON), hall=HALL)
+    g = dataclasses.replace(g, bores={"1": shapely.box(*pit)})
+    assert len(with_pads(g, got, Dem()).added) == len(stated(with_pads(g, got, Dem()))) == laid
 
 
 def test_a_roof_in_a_row_of_its_own_gets_no_pad(tmp_path):
@@ -987,3 +997,32 @@ def test_a_wall_s_own_foot_is_no_floor(wide, floors):
     t = np.array([q for a, b, c, d in quads for q in ((a, b, c), (a, c, d))])
     got, _feet = floors_of(t, lambda q: np.full(len(q), -6.0), 3.0, 0.05, 2.0)
     assert len(got) == floors
+
+
+@pytest.mark.parametrize(("deep", "taxied", "cut"), [(7.0, True, True), (7.0, False, False),
+                                                     (2.0, True, False)])
+def test_the_pit_before_a_tunnel_his_ground_carries_a_taxiway_over_is_a_cut(deep, taxied, cut):
+    """EFHK 60.326045,24.951115: all his ground is drawn in strips, the taxiway and the ramp
+    down to its tunnel in one.  The ramp is a cut of his there, the rest what it was."""
+    at = [(0, 0), (80, 0), (82, -deep), (120, -deep), (122, 0), (200, 0)]
+    ring = [(x, y) for y, row in ((90, at), (110, at[::-1])) for x, _z in row]
+    z = [100.0 + h for row in (at, at[::-1]) for _x, h in row]
+    strip = Shape("floor", 0, 4, tuple(ring), tuple(z), cls="level pad", author_shape=7)
+    way = SimpleNamespace(id=1, tags={"highway": "service", "tunnel": "yes"},
+                          points=((40.0, 100.0), (81.0, 100.0)))
+    taxi = [shapely.LineString([(60, 0), (60, 200)] if taxied else [(300, 0), (300, 200)])]
+    g, bores, line = bored(Ground("", "", "", (strip,), {}, outlines=()), [way], taxi, Dem(),
+                           Law.for_airport("TEST"))
+    assert bool(line) == bool(bores) == cut
+    if not cut:
+        assert g.shapes == (strip,)
+        return
+    (_way, level), = bores
+    assert level == 100.0 and set(g.bores) == {"1"}
+    pit = shapely.union_all([s.polygon for s in g.shapes if s.cls == "cut"])
+    rest = shapely.union_all([s.polygon for s in g.shapes if s.cls == "level pad"])
+    assert pit.bounds == pytest.approx((80, 90, 122, 110), abs=1.5)
+    assert pit.intersection(rest).area < 1.0
+    assert pit.area + rest.area == pytest.approx(strip.polygon.area, abs=1.0)
+    xy = np.array([(60.0, 100.0), (85.0, 95.0), (100.0, 100.0), (150.0, 105.0)])
+    assert g.height(xy) == pytest.approx(strip.at(xy), abs=0.05)

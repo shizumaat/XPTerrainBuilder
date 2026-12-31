@@ -3910,11 +3910,14 @@ def test_the_knife_of_his_ground_is_the_ground_he_drew(world, far):
     (2.4, 1.0, "level pad", True, False, 2.4),      # a building's own pad
     (2.4, 1.0, "level pad", False, True, 2.4),      # a file that outlines its models
 ])
-def test_his_ground_slopes_to_the_pavement_it_ends_at(law, over, at, cls, ours, outlined, want):
+def test_his_ground_slopes_to_the_pavement_it_ends_at(over, at, cls, ours, outlined, want):
     """EFHK 60.313817,24.974022: 2.3 m up within 2 m of the apron, whose file outlines no
     model and whose pavement takes no height of his."""
     from auto_patch_v2.constraints.agp_level import sloped_to_pavement
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
     from auto_patch_v2.model.structures import AUTHORED_LEVEL
+    N = SimpleNamespace
     xy = {0: (0.0, 0.0), 1: (40.0, 0.0), 2: (40.0, 30.0), 3: (0.0, 30.0), 4: (20.0, -at)}
     s = N(n=7, structure=2, cls=cls)
     pm = N(authored_ground=N(all_ride=not outlined, ground=lambda: [s],
@@ -3925,5 +3928,6 @@ def test_his_ground_slopes_to_the_pavement_it_ends_at(law, over, at, cls, ours, 
                                      ("object_floor:ag2.7", "x")))
     # (the apron falls 1 m along its edge: 50.5 beside the point)
     cs, n = sloped_to_pavement(pm, ConstraintSet(pins=(pin,)), {0: 50.0, 1: 51.0, 2: 51.0,
-                                                               3: 50.0}, law)
+                                                               3: 50.0},
+                               Law.for_airport("TEST"))
     assert cs.pins[0].z == pytest.approx(50.5 + want) and n == (want != over)

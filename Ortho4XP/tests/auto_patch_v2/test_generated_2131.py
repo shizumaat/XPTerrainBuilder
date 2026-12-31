@@ -187,3 +187,21 @@ def test_a_deck_over_a_small_road_and_a_motorway_has_one_floor():
     shared = dg._shared_depths([small, big], LAW, R)
     assert shared == {"-1": dg._depth_m(LAW, (big,)), "-2": dg._depth_m(LAW, (big,))}
     assert dg._cut_reach([small], LAW, shared).area > dg._cut_reach([small], LAW).area
+
+
+def test_no_deck_over_a_tunnel_the_authors_own_ground_carries_the_taxiway_over(monkeypatch):
+    """EFHK 60.326045,24.951115: his ground is solid between the tunnel's portals; a deck of
+    ours over it took the ground under it down to 44.6 m."""
+    of = types.SimpleNamespace
+    cell = of(role="secondary_parallel", ref="pav0", holes=(),
+              ring=((0, 0), (40, 0), (40, 40), (0, 40)))
+    road = _road([(-5, 20), (45, 20)])
+    seen = []
+    monkeypatch.setattr(dg, "_covered_roads", lambda *_a: [road])
+    monkeypatch.setattr(dg, "_whole_cover", lambda roads, *_a: (seen.append(roads), ([], []))[1])
+    for bores in ((), (road.id,)):
+        airport = of(pavements=(), osm_ways=(), runways=(), icao="TEST", dem=None,
+                     authored_ground=of(bores=dict.fromkeys(bores)))
+        decks, notes = dg.generated_decks(of(cells=(cell,)), airport, LAW)
+        assert decks == () and any("own ground carries" in n for n in notes) == bool(bores)
+    assert [[r.id for r in q] for q in seen] == [[road.id]]

@@ -40,7 +40,9 @@ sys.path[:0] = [p for p in (os.path.join(ROOT, "src"), os.path.join(ROOT, "tools
 
 # UTF-8 before anything prints (#171, #125; tests/test_console_encoding.py)
 import O4_Console_Encoding as _o4console  # noqa: E402
+
 _o4console.configure_console_streams()
+
 import auto_patch_v2  # noqa: E402,F401
 import drawn_site as DS  # noqa: E402
 import numpy as np  # noqa: E402

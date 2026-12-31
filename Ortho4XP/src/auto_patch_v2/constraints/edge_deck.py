@@ -380,9 +380,12 @@ def _span_rows(planar: PlanarMap, oid: str, es, tunnels, air, ends, flush: float
                                                     join_style="mitre") for d in decks])
     ring_in = prep(ring_past)
     # THE BANK BLENDS OUT (:func:`_blend_drop`): the ground the bank's
-    # daylight cone reaches past the ring's run-on
+    # daylight cone reaches past the ring's run-on -- never round a bridge the
+    # author draws the ground of: ``constraints/deck_carve`` levels its cut
+    # (MEASURED KDFW 32.891244,-97.059500: 1.9 m under the cut 1 m beside it)
     wide_g = ring_past.buffer(max(float(e.depth) for e in es) / bank) \
-        if bank is not None and bank > 0.0 else None
+        if bank is not None and bank > 0.0 and not all(
+            getattr(d, "datum", ()) for d in decks) else None
     wide = prep(wide_g) if wide_g is not None else None
     kerb = _kerb(planar, air, decks, wide_g) if wide_g is not None else None
     # ONE EMBANKMENT ROUND THE CORNER (#2141, :func:`_blend_drop`) is a

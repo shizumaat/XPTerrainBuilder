@@ -810,6 +810,7 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     n_fill = n_land = 0
     landing = float(law.tables.structures.deck_gen.end_landing_m)
     margin = float(law.tables.structures.deck_gen.edge_margin_m)
+    fall = float(law.tables.zones.adjacent_ground.fall_skirt_slope)
     road_ends = _road_ends(decks, tops, roads, law) if roads else []
     cuts = np.nonzero(np.isfinite(t))[0]
     # the survey's ground (a corridor's vertex carries its own floor: KRDU
@@ -837,8 +838,10 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     t[cuts] = np.where(drawn[cuts], np.fmax(t[cuts], through), t[cuts])
     lid = _between_spans(pm, decks, tops, law, xy)
     down = ~np.isnan(through) & (lying > lies + _UNDER_M)      # the road's ground is cut
-    for i, g, low, on, under_deck in zip(cuts, lies.tolist(), down.tolist(), run.tolist(),
-                                         lid.tolist(), strict=True):
+    rises = drawn[cuts] & (lies >= lying - _UNDER_M)
+    for i, g, low, on, under_deck, up in zip(
+            cuts, lies.tolist(), down.tolist(), run.tolist(), lid.tolist(), rises.tolist(),
+            strict=True):
         v = vids[int(i)]
         vx = pm.vertices[v]
         pt = Point(vx.xy)
@@ -913,15 +916,19 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
             # the bank never undercuts the airside: over the deck's opened
             # pavement it rises to it; beyond, never over the ground.  A
             # road's floor is never raised: where the road needs it, the
-            # bank is a wall
+            # bank is a wall.  Beside a bridge of the author's, whose pavement keeps his
+            # height over the survey, the survey's ground comes up to it at the slope an
+            # edge falls away with (owner RULINGS 2026-12-23i; MEASURED KDFW
+            # 32.890301,-97.060270: 2.6 m under the taxiway 1 m beside it)
             tree, kz = kerb
             d, j = tree.query(vx.xy, k=min(_KERB_K, len(kz)))
-            lo = max((h for h, k in zip((np.atleast_1d(kz[j]) - bank * np.atleast_1d(d)).tolist(),
+            lo = max((h for h, k in zip((np.atleast_1d(kz[j]) - (
+                                            fall if up and not inside else bank) * np.atleast_1d(d)).tolist(),
                                         np.atleast_1d(j).tolist(), strict=True)
                       if h > cut and not crosses(vx.xy, tree.data[k], h)), default=-math.inf)
             if lo > cut:
                 n_fill += 1
-                cut = lo if inside else min(g, lo)
+                cut = lo if inside or up else min(g, lo)
         if land > cut:
             # the end's landing: graded up over the survey (module doc)
             n_land += 1

@@ -19,6 +19,7 @@ from __future__ import annotations
 import collections as _collections
 import dataclasses as _dc
 import threading as _threading
+import typing as _t
 import weakref as _weakref
 
 import shapely
@@ -44,9 +45,10 @@ from ..law.tables import (
 )
 from ..model.planar import is_gap_apron_ref, is_late_ref
 from .end_barriers import EndBarriers, runway_end_cut
+from .road_wall_witness import RoadWitness
 from .road_yield import BandYield, road_cut_pieces
 from .shore import SHORE_WALL_TAGS, ShoreVerdict, shore_contact, shore_declarations, shore_verdict
-from .terrain_edge import EdgeReport, clip_to_terrain_edge, taxi_banks
+from .terrain_edge import EdgeReport, clip_to_terrain_edge, road_banks, taxi_banks
 
 __all__ = ["ZoneRegion", "zone_regions", "shore_region", "shore_declarations",
            "SHORE_WALL_TAGS", "shore_wedge_m", "runway_end_breaks"]
@@ -328,7 +330,8 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
                  plates: tuple = (),
                  trenches=None,
                  wall_setbacks: tuple = (),
-                 end_barriers: EndBarriers | None = None) -> list[ZoneRegion]:
+                 end_barriers: EndBarriers | None = None,
+                 road_walls: _t.Callable[[], RoadWitness] = RoadWitness) -> list[ZoneRegion]:
     """Zone 1 / zone 2 regions around the airside runway and taxi faces,
     minus every cell (pavement, pads, roads), minus senior strips and
     minus the ``keepouts`` (structure footprints: the zones stop at the
@@ -368,7 +371,10 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
     ``end_barriers`` (``planar/end_barriers.end_barriers``, #2111 R2): a
     runway's end area ends at the first pack barrier standing across it —
     zones 1 and 2 lose the ground behind the barrier's far face; the claim
-    keeps the uncut extent."""
+    keeps the uncut extent.
+
+    ``road_walls`` gives the walls that line a road (``road_wall_witness``):
+    there a taxiway's strip leaves no bank to it (``terrain_edge.road_banks``)."""
     ag = law.tables.zones.adjacent_ground
     # groundside pavement (roads, lots) buffered by the stand-off: a zone
     # band never shares a vertex with it — the gap terraces (groundside
@@ -544,6 +550,7 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
     # the band stops at the road's edge.  Zone 1 keeps the outer cut (13ar:
     # the road there is welded to the lip).
     beside = through = None
+    road_cuts: list = []
     if carriageways and bands:
         airside = [Polygon(c.ring, c.holes) for c in cells
                    if c.side != "groundside" and len(c.ring) >= 3]
@@ -556,6 +563,9 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
             carriageways if rsa_carriageways is None else rsa_carriageways,
             unary_union([b[1] for b in bands.values()] + airside),
             cut, extent=envelope, cap_style="square")
+        road_cuts = [g for _a, _h, g in (*through, *road_cut_pieces(
+            carriageways, envelope, cut,
+            extent=envelope.buffer(float(ag.fall_skirt_max_run_m), **_MITRE)))]
     plate_u = _plate_union(plates)
     plate_near = (None if plate_u is None else
                   plate_u.buffer(float(law.tables.emit.design.edge_probe_m), **_MITRE))
@@ -578,8 +588,9 @@ def zone_regions(cells: tuple[Cell, ...], law: Law,
                      if c.side == "airside" and len(c.ring) >= 3])
     for key, (u, inner, outer) in bands.items():
         fam, cn, cl = key
-        banks = taxi_banks(u, cl, paved, survey, law) \
-            if fam == "taxi" and survey is not None else []
+        banks = [*taxi_banks(u, cl, paved, survey, law),
+                 *road_banks(u, cl, paved, road_cuts, dem, road_walls, law)] \
+            if fam == "taxi" else []
         if edge_report is not None:
             edge_report.banks.extend(banks)
         bank = unary_union([b.ground for b in banks]) if banks else None

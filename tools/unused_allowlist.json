@@ -460,11 +460,6 @@
   "reason": "return type of clearance_plan (callers read its fields, never name it); listed in __all__ (#2141 lessa4, test-555)"
  },
  {
-  "path": "Ortho4XP/src/auto_patch_v2/planar/road_wall_witness.py",
-  "name": "RoadWitness",
-  "reason": "return type of road_witness (planar/road_shadow reads it, never names it); listed in __all__ (lshadow, test-555)"
- },
- {
   "path": "Ortho4XP/src/auto_patch_v2/airport/pack_overlap_choice.py",
   "name": "kept_rows",
   "reason": "#2145/#2144: the winning pack's overlapping rows, the input the overlay re-seat (#2144, lane l2144) reads to fit the kept structures to the terrain; that caller lands on its own branch"

@@ -32,6 +32,15 @@ the taxiway ends its graded strip where it starts, whatever the taxiway's
 size letter says -- never short of the strip of the size the pavement's own
 width shows (:func:`taxi_banks`, handed to the clip as ``bank``).
 
+THE BANK DOWN (OR UP) TO A PUBLIC ROAD (owner RULINGS 2026-12-23b/23h, "a bank
+where it fits, a wall where it doesn't"): a strip ran on level to the edge of a
+mapped road, or near it, a drop of metres and no ground left to slope on.
+Where the ground at the road is a drop off the ground at the pavement, the
+strip ends the skirt's run (``fall_skirt_slope``) short of the road, never
+inside its lip (:func:`road_banks`); the survey's own bank, or the skirt
+(``emit/fall_skirt``), takes the rest.  With no room for the steepest fill, or
+where a wall lines the road (``planar/road_wall_witness``), it stays as it is.
+
 A part with no crest cell, no bank and no governing road is returned UNCHANGED —
 byte-identical to a build without this law.
 """
@@ -54,7 +63,7 @@ from ..law.tables import snap_margin_m, zone_edge_offset_m
 from ..airport.dem import dem_z_many
 
 __all__ = ["EdgeClip", "EdgeReport", "road_lines", "road_edges", "road_ways", "road_half_width_m",
-           "TaxiBank", "taxi_banks", "clip_to_terrain_edge"]
+           "TaxiBank", "taxi_banks", "road_banks", "clip_to_terrain_edge"]
 
 _MITRE = dict(join_style="mitre", mitre_limit=2.0)
 
@@ -102,7 +111,8 @@ class EdgeReport:
     #: to the survey (``zones._on_the_pavements_side``), and their area
     past_road: int = 0
     past_road_m2: float = 0.0
-    #: the banks that ended a taxiway's strip (:func:`taxi_banks`)
+    #: the banks that ended a taxiway's strip (:func:`taxi_banks`,
+    #: :func:`road_banks`)
     banks: list["TaxiBank"] = _dc.field(default_factory=list)
 
     def line(self) -> str:
@@ -128,9 +138,10 @@ class EdgeReport:
                    f"building left to the survey (RULINGS 2026-12-23k), "
                    f"{self.past_road_m2:,.0f} m²")
                 + ("" if not self.banks else
-                   f"; {len(self.banks)} surveyed bank(s) ended "
+                   f"; {len(self.banks)} bank(s) ended "
                    f"{sum(b.length_m for b in self.banks):,.0f} m of taxiway strip "
-                   "(RULINGS 2026-12-23l)"))
+                   f"(RULINGS 2026-12-23l), {sum(b.to_road for b in self.banks)} of them "
+                   "to a road (23b)"))
 
 
 @_dc.dataclass(frozen=True)
@@ -146,6 +157,7 @@ class TaxiBank:
     end_m: float                      #: where the strip ends now, past the edge (median)
     reach_m: float                    #: where the letter ended it
     rising: bool
+    to_road: bool = False             #: it runs to a road (:func:`road_banks`)
 
 
 def road_lines(osm_ways=()) -> tuple[LineString, ...]:
@@ -427,19 +439,66 @@ def taxi_banks(pavement, letter: str | None, paved: STRtree, survey, law: Law) -
         floor = None if shown is None else zone_edge_offset_m(law, "junction", None, shown)
         if floor is None or floor >= reach:
             continue
-        s = np.maximum(start[i:j], floor - 1.0)
-        ground = _beyond(p, q, s, reach + 1.0, edges)
-        body = pavement.intersection(shapely.box(*ground.bounds).buffer(reach, **_MITRE))
-        ground = ground.simplify(float(d.edge_bank_pixel_m)).difference(
-            body.buffer(floor, **_MITRE))
-        if ground.is_empty or ground.area <= 0.0:
-            continue
-        m = (i + j) // 2
-        end = np.maximum(start[i:j], floor)
-        out.append(TaxiBank(ground, tuple(xy[m] + start[m] * nrm[m]), (j - i) * step, letter,
-                            shown, float(np.median(start[i:j])), float(np.median(end)),
-                            float(reach), bool(sign[i] > 0)))
+        out += _ended(pavement, edges, xy, nrm, start, (i, j), floor, reach, law, letter=letter,
+                      shown=shown, rising=bool(sign[i] > 0))
     return out
+
+
+def road_banks(pavement, letter: str | None, paved: STRtree, cuts, dem, witness,
+               law: Law) -> list[TaxiBank]:
+    """The banks to the roads in or near the strip of the taxiways
+    ``pavement`` of size ``letter`` (module docstring).  ``cuts``: the ground
+    each road keeps (``planar/road_yield.road_cut_pieces``);
+    ``witness``: gives the walls that line a road (``road_wall_witness``)."""
+    ag, d = law.tables.zones.adjacent_ground, law.tables.emit.design
+    step, lip = float(d.edge_grid_m), float(ag.lip_width_m)
+    reach = zone_edge_offset_m(law, "junction", None, letter)
+    if dem is None or not cuts or reach is None or reach <= lip:
+        return []
+    xy, nrm, who = _stations(pavement, step)
+    if not len(xy):
+        return []
+    far = reach + float(ag.fall_skirt_max_run_m)
+    run = _bare_run(xy, nrm, far, STRtree(cuts))
+    keep = (run > lip) & (run < far) & (run <= _bare_run(xy, nrm, far, paved))
+    at = xy + run[:, None] * nrm
+    rise = dem_z_many(dem, *at.T) - dem_z_many(dem, *xy.T)
+    keep &= ((np.abs(rise) >= float(d.edge_min_drop_m))
+             & (np.abs(rise) <= float(ag.old_dem_fill_slope) * (run - lip)))
+    start = np.where(keep, np.maximum(run - np.abs(rise) / float(ag.fall_skirt_slope), lip), -1.0)
+    short = np.flatnonzero(keep & (start < reach))
+    if len(short):
+        lines = witness().lines
+        # (the cut's edge stands off the road: on to the road's own axis side)
+        for k in short:
+            if lines(shapely.Point(at[k] + step * nrm[k]), shapely.Point(xy[k])):
+                start[k] = -1.0
+    out: list[TaxiBank] = []
+    edges = STRtree(shapely.linestrings(_segment_ends(pavement)))
+    for i, j in _bank_runs(start, np.sign(rise), xy, who, step, float(d.edge_bank_run_m)):
+        out += _ended(pavement, edges, xy, nrm, start, (i, j), lip, reach, law, letter=letter,
+                      shown=letter or "", rising=bool(rise[i] > 0.0), to_road=True)
+    return out
+
+
+def _ended(pavement, edges: STRtree, xy: np.ndarray, nrm: np.ndarray, start: np.ndarray,
+           run: tuple[int, int], floor: float, reach: float, law: Law, **what) -> list[TaxiBank]:
+    """The bank of the stations ``run``, starting ``start`` past the pavement
+    edge and never inside ``floor``; none where it takes no ground."""
+    d = law.tables.emit.design
+    i, j = run
+    p, q = xy[i:j], nrm[i:j]
+    ground = _beyond(p, q, np.maximum(start[i:j], floor - 1.0), reach + 1.0, edges)
+    body = pavement.intersection(shapely.box(*ground.bounds).buffer(reach, **_MITRE))
+    ground = ground.simplify(float(d.edge_bank_pixel_m)).difference(
+        body.buffer(floor, **_MITRE))
+    if ground.is_empty or ground.area <= 0.0:
+        return []
+    m = (i + j) // 2
+    return [TaxiBank(ground, tuple(xy[m] + start[m] * nrm[m]), (j - i) * float(d.edge_grid_m),
+                     start_m=float(np.median(start[i:j])),
+                     end_m=float(np.median(np.maximum(start[i:j], floor))),
+                     reach_m=float(reach), **what)]
 
 
 def _beyond(xy: np.ndarray, nrm: np.ndarray, s: np.ndarray, far: float, edges: STRtree):

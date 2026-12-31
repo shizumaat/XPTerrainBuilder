@@ -213,3 +213,105 @@ def test_a_bank_ends_only_its_own_stretch(law):
     mid, end, banks = _north(law, _Survey(along=(200.0, 400.0)))
     assert mid == pytest.approx(16.0, abs=1.5) and end == pytest.approx(24.9, abs=0.05)
     assert len(banks) == 1 and banks[0].length_m == pytest.approx(200.0, abs=11.0)
+
+
+# ── the bank to a public road (owner RULINGS 2026-12-23b/23h) ──
+
+class _Bank(_Survey):
+    """Level ground at the taxiway, ``rise`` off it at a road ``gap`` metres past
+    the pavement; a 1:2 bank whose foot is at the road's edge."""
+
+    def __init__(self, gap, rise, pixel=10.0):
+        self.gap, self.rise, self.pixel = gap, rise, pixel
+
+    def z_many(self, xs, ys):
+        y = np.asarray(ys, float) - EDGE
+        return 100.0 + np.interp(y, [self.gap - 2.0 * abs(self.rise), self.gap], [0.0, self.rise])
+
+
+def _beside_road(law, gap, rise, wall=None):
+    """How far the strip reaches towards the road, its banks, and the strip's
+    ground without the road's bank (the control)."""
+    from auto_patch_v2.planar.road_wall_witness import RoadWitness
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    ring = ((0.0, 0.0), (600.0, 0.0), (600.0, EDGE), (0.0, EDGE))
+    half = 4.0
+    road = ((LineString([(-300.0, EDGE + gap + half), (900.0, EDGE + gap + half)]), half),)
+    rep = EdgeReport()
+    out = zone_regions([Cell(0, "primary_parallel", "pav1", ring, (), None, "C", "airside",
+                             "pav", {})], law, dem=_Bank(gap, rise), edge_report=rep,
+                       carriageways=road, rsa_carriageways=road,
+                       road_walls=lambda: RoadWitness(walls=wall))
+    cut = unary_union([r.polygon for r in out]).intersection(
+        LineString([(300.0, EDGE + 0.1), (300.0, EDGE + 60.0)]))
+    return cut.bounds[3] - EDGE, rep.banks
+
+
+@pytest.mark.parametrize("rise", [-4.0, 4.0])
+@pytest.mark.parametrize("gap,reach", [
+    (10.0, 3.0),        # the lip stays; the bank has the rest
+    (20.0, 4.95),       # the 1:4 bank, 14.1 m, short of the road's stand-off
+])
+def test_the_strip_ends_where_the_bank_to_a_road_starts(law, gap, reach, rise):
+    got, banks = _beside_road(law, gap, rise)
+    assert got == pytest.approx(reach, abs=0.4)
+    assert [(b.to_road, b.rising) for b in banks] == [(True, rise > 0.0)]
+
+
+@pytest.mark.parametrize("gap,rise", [
+    (5.0, -4.0), (5.0, 4.0),        # no room for the steepest fill: a wall, as it was
+    (10.0, -1.5),                   # no drop
+])
+def test_with_no_room_or_no_drop_the_strip_still_runs_to_the_road(law, gap, rise):
+    got, banks = _beside_road(law, gap, rise)
+    assert got == pytest.approx(gap - 0.95, abs=0.1) and banks == []
+
+
+def test_a_wall_along_the_road_keeps_the_strip_up_to_it(law):
+    from shapely.geometry import LineString
+    wall = LineString([(-300.0, EDGE + 9.8), (900.0, EDGE + 9.8)])
+    got, banks = _beside_road(law, 10.0, -4.0, wall)
+    assert got == pytest.approx(9.05, abs=0.1) and banks == []
+
+
+@pytest.mark.parametrize("rise", [-4.0, 4.0])
+def test_the_airport_built_beside_a_road_slopes_to_it_and_no_pavement_moves(
+        tmp_path, monkeypatch, rise):
+    """Built end to end, with the bank and without it."""
+    import authored_world as AW
+    from auto_patch_v2.model.airport import OsmWay
+    from auto_patch_v2.planar import zones
+    edge, gap = (20.0020, 10.000994513), 10.0
+
+    class Dem(AW.Dem):
+        def z_many(self, xs, ys):
+            y = np.asarray(ys, float)
+            return AW.FIELD + np.interp(self.y0 - y, [gap - 8.0, gap], [0.0, rise])
+
+    def dem(to_xy):
+        out = Dem()
+        out.y0 = to_xy(*edge)[1]
+        return out
+
+    def roads(to_xy, _south):
+        y = to_xy(*edge)[1] - gap - 4.0
+        return [OsmWay(-10, "airport_big_roads", ((-900.0, y), (3500.0, y)), False,
+                       {"highway": "secondary"})]
+    monkeypatch.setattr(AW, "_roads", roads)
+
+    def read(name):
+        w = AW.build(tmp_path / name, monkeypatch, doc=None, dem=dem, verify=False)
+        paved = {vx.xy: float(w.z[v]) for v, vx in w.pm.vertices.items() if any(
+            w.pm.faces[f].role != "graded_strip" for f in vx.incident_faces)}
+        ground = w.airport.dem
+        # the strip along the road, off the taxiway's two ends
+        off = [abs(float(w.z[v]) - ground.z(*vx.xy)) for v, vx in w.pm.vertices.items()
+               if -550.0 < vx.xy[0] < 150.0 and 2.0 < ground.y0 - vx.xy[1] < gap]
+        return paved, max(off)
+    (tmp_path / "with").mkdir(), (tmp_path / "without").mkdir()
+    paved, off = read("with")
+    monkeypatch.setattr(zones, "road_banks", lambda *_a: [])
+    before, stood = read("without")
+    assert paved == before
+    assert stood > 2.0 and off < 0.6

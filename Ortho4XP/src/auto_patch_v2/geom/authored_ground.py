@@ -490,6 +490,10 @@ class Ground:
     #: and those pads whole (``underside_grid.under_tracks``): :func:`ground_fit` reads these
     railed: frozenset = frozenset()
     uncut: tuple[Shape, ...] = ()
+    #: the mapped tunnels his own ground carries a taxiway over, by id, and the plan of the
+    #: pits before each with what stands at their edge (``airport/underside_grid.bored``): no
+    #: deck of ours is made there (``planar/deck_generated``) and no pad of ours laid
+    bores: _t.Mapping[str, _t.Any] = _dc.field(default_factory=dict)
     #: per pad of ours there, how its level was found (``underside_grid.with_pads``)
     pads: tuple = ()
     #: the models that state no height and hold our ground down, with the height we took for

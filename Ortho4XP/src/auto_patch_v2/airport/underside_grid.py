@@ -33,6 +33,7 @@ from ..geom.parts import areal_part, hole_free_parts, parts_met, polygon_parts_w
 from ..geom.place_matrix import anchor_at, place
 from ..law.tables import ground_fit_figures, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
+from .deck_signature import bridge_lines, is_tunnel_way
 from .dsf_rows import ON_TERRAIN, placement_rows
 from .obj8 import ObjGeometry, parse_obj8, stand_in
 from .pack_trees import flat_trees
@@ -672,7 +673,10 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
     below it, at the survey under its origin (MEASURED x1: such pins put two
     levels 12.7 / 17.1 / 22.3 m apart on one place at KMRY / KPHX / KDFW).  An
     origin off its pad, of a model with no height of its own, is given a disc of
-    it, never inside another pad.  Each pad's record is :attr:`Ground.pads`; the models
+    it, never inside another pad.  At the pit before a tunnel (:attr:`Ground.bores`) all the
+    ground is his: none of ours at his level there (MEASURED EFHK 60.326125,24.950682: ten
+    of 5 to 14 m2 under the tops of a ramp's walls; where three met the taxiway the survey
+    read the road below it, and 2 ha of his ground went 2.9 m down).  Each pad's record is :attr:`Ground.pads`; the models
     whose height we took so, over what they keep our ground under, are
     :attr:`Ground.assumed`."""
     n = max((s.n for s in ground.shapes), default=-1)
@@ -686,6 +690,7 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
                   key=lambda k: -areas[k].stands.area)
     plans = shapely.STRtree([areas[k].stands for k in keep])
     laid = level_pads = shapely.Polygon()
+    pits = shapely.union_all(list(ground.bores.values()))
     new: list[Shape] = []
     pads: list[dict] = []
     assumed: list[tuple] = []
@@ -719,6 +724,8 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem) -> Ground:
             if a.level is not None:                 # (the larger pad's edge, where two meet)
                 plan = shapely.difference(plan, level_pads)
                 level_pads = shapely.union(level_pads, plan)
+                plan = shapely.union_all([p for p in shapely.get_parts(plan) if 2.0 * p.intersection(
+                    pits).area <= p.area]) if not pits.is_empty else plan
             parts = add("pad", plan, None if a.level is None else level)
             c = (a.stands if not a.stands.is_empty else plan).representative_point()
             pads.extend([{"n": parts,
@@ -1254,6 +1261,78 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
         f"authored_track_cut: {sum(s.polygon.area for s in new):.0f} m2 of our ground lie under "
         f"the rail of {len({s.structure for s in new})} complex(es) that came down, between its "
         f"own walls, in {len(new)} piece(s)")
+
+
+def bored(ground: Ground, osm_ways, ways: _t.Sequence, dem, law
+          ) -> tuple[Ground, list[tuple[_t.Any, float]], str]:
+    """``(ground, bores, its log line)``: HIS GROUND CARRIES THE TAXIWAY OVER A ROAD'S
+    TUNNEL: solid between the tunnel's two ends, a storey deep pit down to one of them or
+    both.  The pit is a CUT of his there, whatever the piece it is drawn in is (a pack that
+    draws all its ground in strips has the pit and the plain beside it in one), so the
+    pavement outlined over it ends at its rim (``planar/author_pads``), and no deck of ours
+    is made there (:attr:`Ground.bores`).  ``bores``: the mapped tunnels
+    (``deck_signature.is_tunnel_way``) one of the taxi lines ``ways`` crosses where he did
+    so, each with the height of his ground over it.  A pit: what lies under his ground
+    round it, closed over the width of two roads, from the tunnel's end on.  MEASURED EFHK
+    60.326045,24.951115: a taxiway's outline 19 m past the tunnel's face, its pavement torn
+    from 52.2 to 44.6 m down his ramp."""
+    tn, by = law.tables.structures.tunnel, law.tables.structures.building_pad
+    taxi = shapely.STRtree(ways)
+    wide, near = int(sight_m(law) / CELL_M), float(by.author_object_pad_m)
+    beside = np.mgrid[-near:near + CELL_M:CELL_M, -near:near + CELL_M:CELL_M].reshape(2, -1).T
+    beside = beside[np.hypot(*beside.T) <= near]
+    bores, pits, at_pits = [], [], {}
+    for w, ln in bridge_lines(osm_ways, lambda t: is_tunnel_way(t, tn.admitted_values)):
+        over = ground.height(shapely.get_coordinates(ln.segmentize(CELL_M))) if len(
+            taxi.query(ln, predicate="intersects")) else np.zeros(0)
+        if not np.isfinite(over).any():
+            continue
+        level, ends = float(np.nanmedian(over)), shapely.get_coordinates(ln)[[0, -1]]
+        at = (ends[:, None] + beside).reshape(-1, 2)
+        if not (level - ground.height(at) >= storey_m(law)).any():
+            continue
+        box = np.array(ln.bounds)
+        lo = box[:2] - wide * CELL_M
+        size = np.ceil((box[2:] - box[:2]) / CELL_M).astype(int) + 2 * wide
+        i, j = np.indices(size).reshape(2, -1)
+        xy = lo + CELL_M * (np.c_[i, j] + 0.5)
+        z = ground.height(xy)
+        z = np.where(np.isfinite(z), z, dem.z_many(*xy.T)).reshape(size)
+        lab, _n = ndimage.label(ndimage.grey_closing(z, wide + 1) - z > ON_LEVEL_M)
+        i, j = ((at - lo) / CELL_M).astype(int).T
+        pit = np.isin(lab, np.setdiff1d(lab[i, j][level - z[i, j] >= storey_m(law)], 0))
+        if pit.any():
+            bores.append((ln, level))
+            # (to the rim: a cell more, for the side of a pit is steep)
+            pits.append(_plan(ndimage.binary_dilation(pit), lo))
+            at_pits[str(w)] = pits[-1].buffer(near)
+    if not bores:
+        return ground, [], ""
+    pit, n, out = canonical_union(pits), max(s.n for s in ground.shapes), []
+    about = pit.buffer(near)
+    for s in ground.shapes:
+        if s.kind not in ("pad", "floor") or not s.z or s.derived or s.cls == "cut" or (
+                s.polygon.intersection(pit).area <= _SPECK_M2):
+            out.append(s)
+            continue
+        # (along the edges of his own triangles: a floor has heights on its outline alone,
+        # so one cut across them would be another surface; one that runs far past the rim,
+        # a needle along his strip, is cut there)
+        faces = s.triangles()
+        plans = shapely.polygons(faces[:, :, :2])
+        both = shapely.intersection(plans, pit)
+        deep = 2.0 * shapely.area(both) > shapely.area(plans)
+        far = deep & ~shapely.covered_by(plans, about)
+        for of, more in (((*plans[~deep], *shapely.difference(plans[far], pit)), {}), (
+                (*plans[deep & ~far], *both[far]), {"cls": "cut", "author_shape": None})):
+            for q in hole_free_parts(canonical_union(of), _SPECK_M2):
+                xy = shapely.get_coordinates(q.exterior)[:-1]
+                n += 1
+                out.append(_dc.replace(s, n=n, pts=tuple(map(tuple, xy.tolist())),
+                                       z=tuple(s.at(xy).tolist()), **more))
+    return _dc.replace(ground, shapes=tuple(out), bores=at_pits), bores, (
+        f"authored_bore: his ground carries a taxiway over {len(bores)} mapped tunnel(s), at "
+        f"{', '.join(f'{z:.2f}' for _ln, z in bores)}; {pit.area:.0f} m2 down to them are his cut")
 
 
 def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()

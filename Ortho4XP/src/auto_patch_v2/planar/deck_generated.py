@@ -19,7 +19,8 @@ WHERE (spec A1; every threshold a ``[deck_gen]`` law key):
    RUNWAY-family pavement: a §34 (5) underpass bore
    (``structure_underpass.underpass_bores``) or a mapped tunnel way;
 2. no pack deck, trench, portal, object corridor or object floor
-   touches it -- the pack always wins;
+   touches it, and it is no tunnel the author's own ground carries the
+   taxiway over (``Ground.bores``) -- the pack always wins;
 3. every road under it is covered no longer than ``max_cover_m`` (Q2: a
    longer one is a TUNNEL, read on the road's own covered length);
 4. the airport has a pack DSF to write the deck into (a Global Airports
@@ -513,7 +514,12 @@ def generated_decks(classification, airport, law, taken: _t.Sequence = (),
     P = union_with(P, ribbons)
     notes += rib_notes
     roads = []
+    his = getattr(getattr(airport, "authored_ground", None), "bores", ())
     for r in _covered_roads(airport, law, classification) + list(covered):
+        if r.id in his:
+            notes.append(f"covered road {r.id}: the author's own ground carries the pavement "
+                         "over it (A1 (2)) -- no generated deck")
+            continue
         # the classification cuts a road's own ribbon out of the pavement
         # over it: the road is under the pavement within its half width
         if r.line.distance(P) > r.half_m + 1.0:

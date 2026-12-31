@@ -46,7 +46,7 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
           ends=lambda *_model: (), roads=lambda *_model: (),
           to_xy=lambda lon, lat: (lon, lat), spans=(), whole=(), rails=(),
           rises=lambda _outline: np.inf, over=(), driven=lambda *_model: np.zeros((0, 3, 3)),
-          **models):
+          bores=(), **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
     where not ``fixed``; an island 40 m square per ``(n, east, height)``; ``rises``: per
     outline how far its model stands up there; ``over``: ``(row, metres)`` of the fixed rows
@@ -70,7 +70,8 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
         stand = AL._standing(pack, ground, np.array([rises(q) for q, _r in outlines]), LAW)
         ground, _line = standing(ground, (), stand.aside)
         got, lines = AL._grouped(ground, pack, stand, dem or Dem(), LAW, ends=ends, roads=roads,
-                                 driven=driven, spans=(*spans, *rails), rails=rails)
+                                 driven=driven, spans=(*spans, *rails), rails=rails,
+                                 bores=bores)
     return got, lines, text
 
 
@@ -475,6 +476,23 @@ def test_two_chains_that_disagree_are_noted(tmp_path):
         ("track", 70, 200, 110.4, True)], track=RIB)
     assert any("authored_height_disputed" in q for q in lines)
     assert got.placed[1].z in (pytest.approx(110.0, abs=0.03), pytest.approx(110.4, abs=0.03))
+
+
+@pytest.mark.parametrize(("frame", "bored", "z"), [
+    ([(-30, 5, 10, 15, 0.0, -7.0)], True, 100.0), ([(-30, 5, 10, 15, 8.0, "walls")], True, 93.0),
+    ([(-30, 5, 10, 15, 0.0, -7.0)], False, 93.0), ([(5, 5, 10, 15, 0.0, -7.0)], True, 93.0),
+    ([(-30, 5, 10, 15, 0.0, -4.0)], True, 93.0)])
+def test_a_portal_with_its_origin_in_the_cut_stands_on_the_ground_over_the_tunnel(
+        tmp_path, frame, bored, z):
+    """EFHK 60.329820,24.959412: the portals of a taxiway's tunnel, drawn down from the
+    taxiway, their origin on the ramp: 6.4 m low.  What stands on its zero, what is not
+    over the tunnel, and what does not reach the ramp's floor stands on the ramp."""
+    bores = [(shapely.LineString([(-5, -10), (-5, -50)]), 100.0)] if bored else []
+    got, *_said = world(tmp_path, [("frame", 20, -20, 0.0, False), ("hall", -35, 0, 100.0, True)],
+                        [(0, -40, 100.0)], bores=bores, whole=(dataclasses.replace(
+                            Shape("floor", 0, 9, ((0.5, -40), (40, -40), (40, 0), (0.5, 0)),
+                                  (93.0,) * 4), cls="cut"),), frame=frame, hall=HALL)
+    assert [p.z for p in got.placed if p.name.startswith("frame")] == [z]
 
 
 @pytest.mark.parametrize("model", [FENCE, HALL, SPAN])

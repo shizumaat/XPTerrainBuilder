@@ -48,7 +48,7 @@ def lock_path(lat: int, lon: int) -> str:
 
 
 @contextlib.contextmanager
-def holding(lat: int, lon: int, should_stop=None):
+def holding(lat: int, lon: int, should_stop=None, on_join=None):
     """Run the block as the one writer of the tile's frame; yields False
     when Stop came first (the block must then do nothing).  A tile with
     no elevation folder yet runs the block unlocked (nothing of its frame
@@ -58,18 +58,18 @@ def holding(lat: int, lon: int, should_stop=None):
     if not os.path.isdir(os.path.dirname(path)):
         yield True
         return
-    with DOWNLOADS.hold_flight(path, should_stop) as held:
+    with DOWNLOADS.hold_flight(path, should_stop, on_join=on_join) as held:
         yield held
 
 
-def await_settled(lat: int, lon: int, should_stop=None) -> None:
+def await_settled(lat: int, lon: int, should_stop=None, on_join=None) -> None:
     """Return once no fetch of the tile's frame is in progress (at once,
     writing nothing, when none is).  Never raises: a lock that cannot be
-    had is no wait."""
+    had is no wait.  ``on_join()`` is called once when there is one."""
     if not os.path.exists(lock_path(lat, lon)):
         return
     try:
-        with holding(lat, lon, should_stop):
+        with holding(lat, lon, should_stop, on_join):
             pass
     except Exception:
         pass

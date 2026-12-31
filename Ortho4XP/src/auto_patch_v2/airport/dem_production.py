@@ -1186,7 +1186,11 @@ class ProductionDem:
         # composed once that fetch is done, so both tiles' builds of the
         # airport read the frame that tile meshes on.
         import O4_Tile_Frame_Lock as FRAME_LOCK
-        FRAME_LOCK.await_settled(lat, lon)
+        from ..model import pulse as _pulse
+        doing = _pulse.current()        # (LSGB: 98 minutes under another step's name)
+        FRAME_LOCK.await_settled(lat, lon, on_join=lambda: _pulse.tick(
+            f"waiting for the ground heights of tile {lat:+03d}{lon:+04d} to download"))
+        _pulse.tick(*(doing or (None,)))
         expects_inset = self._expects_inset(tile)
         state, problems = frame_state(self.elevation_root, self.osm_root,
                                       lat, lon, self.icao,

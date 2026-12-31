@@ -1129,6 +1129,16 @@ def _at_walls(ground: Ground, pack: _Pack, stand: _Stand, z: np.ndarray, group: 
     return _dc.replace(ground, shapes=tuple(shapes)), moved
 
 
+def _cells(plan, cell: float) -> tuple[tuple[float, float], np.ndarray]:
+    """``(corner, cells)`` of the grid of ``cell`` metres over ``plan`` and a cell round it."""
+    plan = plan.buffer(cell)
+    corner = np.floor(np.array(plan.bounds[:2]) / cell) * cell
+    n = np.ceil((np.array(plan.bounds[2:]) - corner) / cell).astype(int)
+    cells = np.argwhere(np.ones(n, bool))
+    return tuple(map(float, corner)), cells[shapely.contains_xy(
+        plan, *(corner + (cells + 0.5) * cell).T)]
+
+
 def _bends(ground: Ground, pack: _Pack, stand: _Stand, group: np.ndarray,
            track: _t.Mapping[int, _t.Mapping], ends: _t.Mapping[int, tuple],
            walls: _t.Mapping[int, tuple[float, float, float]]) -> tuple[Bend, ...]:
@@ -1139,14 +1149,10 @@ def _bends(ground: Ground, pack: _Pack, stand: _Stand, group: np.ndarray,
     for k, held in ends.items():
         if not held:
             continue
-        plan = stand.plans[k].buffer(_CELL_M)
-        corner = np.floor(np.array(plan.bounds[:2]) / _CELL_M) * _CELL_M
-        n = np.ceil((np.array(plan.bounds[2:]) - corner) / _CELL_M).astype(int)
-        cells = np.argwhere(np.ones(n, bool))
-        cells = cells[shapely.contains_xy(plan, *(corner + (cells + 0.5) * _CELL_M).T)]
+        corner, cells = _cells(stand.plans[k], _CELL_M)
         other = [j for j in at if j != k]
         near = shapely.dwithin(stand.plans[k], shapely.points(pack.foot_xy[other]), _TOUCH_M)
-        out.append(Bend(int(group[k]), tuple(map(float, corner)), _CELL_M, cells, at[k],
+        out.append(Bend(int(group[k]), corner, _CELL_M, cells, at[k],
                         tuple(map(float, pack.at[k])), held, tuple(
                             at[j] for j, on in zip(other, near, strict=True)
                             if on and j not in stand.plans and group[j] == group[k]),
@@ -1444,6 +1450,41 @@ def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:
 
 # ── a pack that ships no ground ──────────────────────────────────────────
 
+def _several(pack: _Pack, ids: _t.Sequence[int], apart: float
+             ) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    """Of each model of ``ids`` that is SEVERAL COMPLEXES (:func:`_complexes`, no part of
+    one within ``apart`` of the other, through any standing model of the pack; what lies
+    apart follows its own ground, owner RULINGS 2026-12-24a): its plan in pieces and
+    the complex of each.  One that moves is one: its file cannot be bent
+    (``airport/obj8_warp``)."""
+    if not any(pack.size[k] > apart for k in ids):
+        return {}
+    of = [k for k, p in enumerate(pack.parts) if len(p) and not pack.loose[k]
+          and pack.high[k] >= _LOOSE_H_M and pack.size[k] >= _undersides.SMALL_M]
+    plans = [shapely.get_parts(q) for q in _plans(pack, of)]
+    own = np.repeat(of, [len(q) for q in plans]).astype(int)
+    bits = np.concatenate([np.zeros(0, object), *plans])
+    one = _complexes(bits, apart)
+    return {k: (bits[own == k], one[own == k]) for k in ids
+            if len(np.unique(one[own == k])) > 1 and not pack.moving[pack.parts[k]].any()}
+
+
+def _parted(bits: np.ndarray, one: np.ndarray, pads: _t.Sequence, foot, first: int, home: int
+            ) -> _t.Callable[[_t.Any], np.ndarray]:
+    """Per plan its structure, of a model of several complexes (:func:`_several`): each
+    with a pad (``pads``) is one, numbered from ``first`` on, that nearest the model's
+    lowest point ``foot`` its ``home``; one that has none rides the nearest."""
+    held = np.isin(one, one[shapely.STRtree(bits).nearest(pads)])
+    whose, near = one[held], shapely.STRtree(bits[held])
+    rest = np.setdiff1d(whose, whose[near.nearest(foot)]).tolist()
+    number = {c: first + i for i, c in enumerate(rest)}
+    for c in np.unique(one[~held]).tolist():
+        at = whose[near.nearest(shapely.union_all(bits[one == c]))]
+        number[c] = number.get(int(at), home)
+    of, tree = np.array([number.get(c, home) for c in one.tolist()]), shapely.STRtree(bits)
+    return lambda q: of[tree.nearest(q)]
+
+
 def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)`` of a pack that ships none (``Ground.stated``): the
     simulator drops each of its placements on our ground at its own origin, so each is a
@@ -1455,7 +1496,12 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
     pad: drawn with its foot in the ground, under its zero (MEASURED KBDN
     44.092835,-121.198060: a tower 32 m high and 11 m wide, KTUS 32.122913,-110.938304: the
     girders of a solar roof, both begun at their zero, had their tops at the ground).  What
-    is flat, small or stands on posts stays on the ground as it is."""
+    is flat, small or stands on posts stays on the ground as it is.
+
+    A model of several complexes (:func:`_several`) is a structure per complex, each on its
+    own ground, and is drawn so (:attr:`Bend.parts`).  MEASURED LOWS 47.804961,13.004181:
+    the houses of a town 10 km across, one model on one plane, stood up to 13 m over their
+    ground with pads of ours under them, the streets between climbing to each."""
     pad, og = law.tables.structures.building_pad, law.tables.structures.outline_groups
     listed = {(dsf, r): n for n, (dsf, rows) in ground.listed.items() for r in rows}
     said_of: dict[int, list[Shape]] = {}
@@ -1478,6 +1524,8 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
             float(law.tables.structures.tunnel.object.wall_face_max_thickness_m))).items()}
     placed, stood, shapes, pads, outlines, rows_of, drawn = [], [], [], [], [], [], []
     count = {"by the file": 0, "by their models": 0}
+    apart = float(pad.complex_apart_m)
+    several, tracks, last = _several(pack, ids, apart), [], len(pack.rows)
     for k in ids:
         said = said_of.get(next((n for r in pack.rows[k][1]
                                  for n in [listed.get((pack.rows[k][0], r))] if n is not None), -1))
@@ -1513,32 +1561,52 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
             low = _undersides.drawn_low(floors, float(pad.low_level_min_step_m))
             mine = _undersides.floor_pads(floors, np.c_[to(feet), feet[:, 2]], low, float(
                 law.tables.structures.basin.floor_clearance_m))
-            drawn += [(k, q, h) for (q, h), deep in zip(floors, low, strict=True) if deep]
+            drawn += [[k, q, h, k + 1]
+                      for (q, h), deep in zip(floors, low, strict=True) if deep]
         else:
             mine = said
         count["by their models" if said is None else "by the file"] += 1
-        first = len(shapes)
-        for s in mine:
-            shapes.append(_dc.replace(s, structure=k + 1, n=len(shapes), z=tuple(
+        first, of = len(shapes), np.full(len(mine), k + 1)
+        level = [s.polygon for s in mine if s.kind in ("pad", "floor") and s.z]
+        if said is None and level and k in several:
+            part = _parted(*several[k], level, shapely.Point(pack.foot_xy[k]),
+                           last + 1, k + 1)
+            of = part([s.polygon for s in mine])
+            last = max(last, int(of.max()))
+            for q in drawn:
+                if q[0] == k:
+                    q[3] = int(part(q[1]))
+        for s, whose in zip(mine, of.tolist(), strict=True):
+            shapes.append(_dc.replace(s, structure=whose, n=len(shapes), z=tuple(
                 round(float(zero[k] + h), 3) for h in s.z), z2=tuple(
                 round(float(zero[k] + h), 3) for h in s.z2)))
-        own = [s for s in shapes[first:] if s.kind in ("pad", "floor") and s.z]
-        if not own:
+        if not level:
             continue
-        plan = shapely.union_all([s.polygon for s in own])
-        outlines.append(plan)
-        rows_of.append((pack.rows[k][0], tuple(pack.rows[k][1])))
-        c = plan.representative_point()
-        # (it fronts no ground of his: its level is its own alone)
-        at = round(float(zero[k]), 3)
-        pads.append({"n": [s.n for s in own], "level": at, "survey": at,
-                     "contact": (1.0, 0, at, at), "xy": (c.x, c.y), "m2": round(plan.area),
-                     "models": 1, "outside": 0, "in_other": 0, "own_shift": False, "clash": 0.0})
+        for whose in np.unique(of).tolist():
+            own = [s for s in shapes[first:] if s.structure == whose
+                   and s.kind in ("pad", "floor") and s.z]
+            plan = shapely.union_all([s.polygon for s in own])
+            outlines.append(plan)
+            rows_of.append((pack.rows[k][0], tuple(pack.rows[k][1])))
+            c = plan.representative_point()
+            # (it fronts no ground of his: its level is its own alone)
+            at = round(float(zero[k]), 3)
+            pads.append({"n": [s.n for s in own], "level": at, "survey": at,
+                         "contact": (1.0, 0, at, at), "xy": (c.x, c.y), "m2": round(plan.area),
+                         "models": 1, "outside": 0, "in_other": 0, "own_shift": False,
+                         "clash": 0.0})
+        if of.min() < of.max():
+            # (no point of one complex reads a cell of another: they are four cells apart)
+            corner, cells = _cells(shapely.union_all(several[k][0]), apart / 4.0)
+            tracks.append(Bend(k + 1, corner, apart / 4.0, cells, len(placed), tuple(
+                map(float, a)), parts=part(shapely.points(
+                    np.array(corner) + (cells + 0.5) * apart / 4.0))))
         placed.append(as_placed(k, float(zero[k]), float(pack.foot[k] + pack.over[k])))
     ground = _dc.replace(ground, placed=tuple(placed), stood=tuple(stood), pads=tuple(pads),
                          shapes=tuple(shapes), added=frozenset(
                              s.n for s in shapes if s.kind in ("pad", "floor") and s.z),
-                         outlines=tuple(outlines), outline_rows=tuple(rows_of))
+                         outlines=tuple(outlines), outline_rows=tuple(rows_of),
+                         tracks=tuple(tracks))
     levels = [len({min(s.z) for s in shapes if s.n in p["n"]}) for p in pads]
     objects, kept = _on_drawn_floors(_rows_of(ground, placed), pack, placed, zero, drawn)
     return _dc.replace(ground, objects=objects), (
@@ -1547,18 +1615,21 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
         f"of them on more than one level, and {len(stood)} wall(s) at the ground they hold; "
         f"{len(pack.of)} model file(s) read ({pack.took:.1f} s)",
         f"{len(drawn)} floor(s) of {len({k for k, *_ in drawn})} building(s) are drawn over ground "
-        f"cut for them ({sum(q.area for _k, q, _h in drawn):.0f} m2), our ground "
+        f"cut for them ({sum(q.area for _k, q, *_h in drawn):.0f} m2), our ground "
         f"{law.tables.structures.basin.floor_clearance_m:g} m under each; what stands on one stays "
-        "on it: " + ("; ".join(kept) or "nothing"), _unread(pack, placed))
+        "on it: " + ("; ".join(kept) or "nothing"), "; ".join(
+            f"{placed[b.model].name} is {len(np.unique(b.parts))} complexes more than {apart:g} m "
+            "apart, each on its own ground" for b in tracks), _unread(pack, placed))
 
 
 def _on_drawn_floors(objects: dict, pack: _Pack, placed: _t.Sequence[Placed], zero: np.ndarray,
                      drawn: _t.Sequence[tuple]) -> tuple[dict, list[str]]:
     """``(his rows, what was found)``: ``objects`` with what the pack puts on the ground
     where a model draws the floor over it (``drawn``: the model, the plan, its height over
-    the model's zero) at that floor, moving with the model: our ground is lower there."""
+    the model's zero, its structure) at that floor, moving with it: our ground is lower
+    there."""
     have, kept = {(p.dsf, r) for p in placed for r in p.rows}, []
-    for k, plan, h in drawn:
+    for k, plan, h, of in drawn:
         for i in np.flatnonzero(shapely.contains_xy(plan, *pack.xy.T) & ~pack.fixed):
             dsf, rows, names, lat, lon, _xy = pack.rows[i]
             if any((dsf, r) in have for r in rows):
@@ -1567,8 +1638,8 @@ def _on_drawn_floors(objects: dict, pack: _Pack, placed: _t.Sequence[Placed], ze
             z = round(float(zero[k] + pack.over[i] + (
                 on_triangles(h, pack.xy[i])[0] if np.ndim(h) else h)), 3)
             on = objects[dsf].joined
-            objects[dsf] = _dc.replace(objects[dsf], joined={**on, k + 1: tuple(sorted(
-                (*on.get(k + 1, ()), *((r, z) for r in rows))))})
+            objects[dsf] = _dc.replace(objects[dsf], joined={**on, of: tuple(sorted(
+                (*on.get(of, ()), *((r, z) for r in rows))))})
             kept.append(f"{os.path.basename(names[0])} at {lat:.6f},{lon:.6f}, {z:.2f} m")
     return objects, kept
 

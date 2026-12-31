@@ -991,7 +991,7 @@ def lines(rec: dict) -> list[str]:
     out += [f"authored ground: authored_track_between: {rec['models'][q['models'][0]][0]} takes a "
             f"grade of {100.0 * q['grade']:.2f} % more than its author's between " + " and ".join(
                 "{:+.2f} m at {:.6f},{:.6f}".format(e[2], *e[:2]) for e in q["ends"])
-            for q in rec.get("tracks", ())]
+            for q in rec.get("tracks", ()) if q["ends"]]
     out += ["authored ground: authored_station_ground: his ground under the station of "
             f"{rec['models'][q['models'][0]][0]} at {{:.6f}},{{:.6f}} is {{:+.2f}} m off where he "
             "drew it, at the foot of the station's walls: the gap between them was his, the "

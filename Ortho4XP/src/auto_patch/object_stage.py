@@ -922,7 +922,8 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
         return None
     cache = _dsf2.mod_cache_dir(FNAMES.airport_mod_cache_root(), pack_name)
 
-    tilts = [(other, g) for other in sorted(dsfs) for g in dsfs[other].get("bends", ())]
+    tilts = [(other, g) for other in sorted(dsfs) for g in dsfs[other].get("bends", ())
+             if not g.get("parted")]
     by: dict = {}
 
     def moved(m) -> "float | None":
@@ -962,7 +963,8 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     seats, splits, files, stiff = _authored.bent_splits(dsf, seats, target_root)
     if stiff:
         UI.vprint(0, f"  [v2 placement] {plan_.icao}: WARNING authored_track_stiff: {len(stiff)} "
-                     f"rail track(s) that tilt cannot be bent and stand as one: {stiff[:8]}")
+                     f"model(s) whose parts stand at heights of their own cannot be bent and stand "
+                     f"as one: {stiff[:8]}")
     digest = str(law_tables_digest().get("sha256") or "")
     plan = _pl.PlacementPlan(
         plan_.icao, pack_name, target_root, dsf_path, dsf_path + _pl.BACKUP_SUFFIX,

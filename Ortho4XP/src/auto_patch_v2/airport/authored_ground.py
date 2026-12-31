@@ -830,7 +830,7 @@ def with_walls(ground: Ground, models: "Models", law) -> tuple[Ground, str]:
             box = shapely.box(*t[..., :2].min(1).T, *t[..., :2].max(1).T)
             t = t[np.unique(edges.query(box, "dwithin", distance=reach)[0])]
             tris.append(t)
-            who.append(np.full(len(t), p.group))
+            who.append(ground.parts_of(p.group, t[..., :2].mean(axis=1)))
     got = np.concatenate(tris).astype(np.float32), np.concatenate(who)
     return _dc.replace(ground, walls=got), (
         f"{len(got[0])} upright faces of {len(tris) - 1} model(s) stand where a level of the "
@@ -1052,13 +1052,13 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law,
         met: dict[tuple, list[Shape]] = {}
         for low, xy, z, ring in ends(p.dsf, p.rows, p.xy, p.size) if p.group >= 0 else ():
             n += 1
-            new.append(Shape("bridge end", p.group, n, tuple(map(tuple, xy.tolist())),
-                             tuple((p.z + z).tolist()), low=low))
+            new.append(Shape("bridge end", int(ground.parts_of(p.group, xy[:1])[0]), n, tuple(
+                map(tuple, xy.tolist())), tuple((p.z + z).tolist()), low=low))
             met.setdefault(ring, []).append(new[-1])
         for low, xy, z, _ring in roads(p) if p.group >= 0 and not met else ():
             n += 1
-            new.append(Shape("bridge end", p.group, n, tuple(map(tuple, xy.tolist())),
-                             tuple((p.z + z).tolist()), low=low, meets="road"))
+            new.append(Shape("bridge end", int(ground.parts_of(p.group, xy[:1])[0]), n, tuple(
+                map(tuple, xy.tolist())), tuple((p.z + z).tolist()), low=low, meets="road"))
         for ring, at in met.items():
             a, b = max(itertools.combinations(at, 2),
                        key=lambda q: q[0].line.centroid.distance(q[1].line.centroid))
@@ -1199,7 +1199,8 @@ def on_ramps(ground: Ground, models: "Models", osm_ways, law) -> tuple[Ground, s
         ramps = [(q, ok) for q in _joined(t[tilted]) if (ok := good(q))]
         alone += [q for q, _ok in ramps]
         ramps = [q for q, (_walled, stands) in ramps if stands]
-        doubles += [(p.group, *q) for a, b in itertools.combinations(ramps, 2)
+        doubles += [(int(ground.parts_of(p.group, a[0, :1, :2])[0]), *q)
+                    for a, b in itertools.combinations(ramps, 2)
                     if (q := _double(a, b, t[~tilted], roads, law))]
     new, whole, n = [], [], max((s.n for s in ground.shapes), default=0)
     for of, plan, faces in sorted(doubles, key=lambda q: -q[1].area):
@@ -1632,7 +1633,8 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
         bends.setdefault(p.dsf, []).append({
             "corner": list(b.corner), "cell_m": b.cell_m, "cells": np.c_[
                 b.cells, q["moves_mm"]].tolist(), "rows": list(p.rows),
-            "own": of[p.dsf, p.rows[0]], "axes": [round(v, 6) for v in b.axes]})
+            "own": of[p.dsf, p.rows[0]], "axes": [round(v, 6) for v in b.axes],
+            **({"parted": True} if b.parts is not None else {})})
 
     def joined(name: str, d) -> list[tuple[int, float, float]]:
         """``(row, height, its move)`` of the rows over the ground that get a height."""
@@ -1696,7 +1698,9 @@ def bent_splits(dsf: _t.Mapping[str, _t.Any], seats: _t.Sequence[MslSeat], pack_
             splits.append(Split(PlacementRef(
                 m.index, m.resource, m.lon, m.lat, m.heading_deg), (Body(
                     "b0", "other", comps, Anchor(m.lon, m.lat, m.heading_deg), "a rail track "
-                    "that tilts between two complexes (RULINGS 2026-12-25b)", f.resource,
+                    "that tilts between two complexes (RULINGS 2026-12-25b)" if not g.get(
+                        "parted") else "several complexes, each on its own ground (RULINGS "
+                    "2026-12-24a)", f.resource,
                     surface_z=m.elevation, msl_z=m.elevation),)))
             del at[m.index]
     return tuple(at.values()), tuple(splits), tuple(files.values()), stiff

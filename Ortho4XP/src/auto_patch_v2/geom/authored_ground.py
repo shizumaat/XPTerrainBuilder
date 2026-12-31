@@ -548,19 +548,19 @@ class Ground:
         return s.polygon.difference(shapely.make_valid(shapely.clip_by_rect(self.ours, *box)))
 
     @property
-    def holds_airside(self) -> bool:
-        """Whether a height of it may bind aircraft pavement: his do under his standing
-        objects alone (owner RULINGS 2026-12-21d), so none does where his file outlines
-        no model.  (A file that states no outlines at all is an older one: it does.)"""
-        return self.stated and (self.outlines is None or bool(self.outlines))
+    def all_ride(self) -> bool:
+        """Whether his file outlines no model: all of them ride on his ground, and no height
+        of it binds aircraft pavement (his do under his standing objects alone, owner
+        RULINGS 2026-12-21d).  (A file that states no outlines at all is an older one.)"""
+        return self.stated and self.outlines == ()
 
     def without_ground(self) -> "Ground":
-        """What the airside is solved on (:func:`off_his_ground`): itself, but
-        where it can bind no aircraft pavement (:attr:`holds_airside`) his decks and the
-        ends of his bridges alone.  Nothing of his ground, of our pads on it, of the roads
-        read off it nor of what was found of them is on that map, so the pavement comes
-        out the same whatever his levels are (owner RULINGS 2026-12-25a)."""
-        if self.holds_airside or not self.stated:
+        """What the airside is solved on (:func:`off_his_ground`): itself, but where all
+        his models ride (:attr:`all_ride`) his decks and the ends of his bridges alone.
+        Nothing of his ground, of our pads on it, of the roads read off it nor of what was
+        found of them is on that map, so the pavement comes out the same whatever his
+        levels are (owner RULINGS 2026-12-25a)."""
+        if not self.all_ride:
             return self
         none: dict = dict.fromkeys(("added", "roads", "levels", "between", "railed",
                                     "landings"), frozenset())

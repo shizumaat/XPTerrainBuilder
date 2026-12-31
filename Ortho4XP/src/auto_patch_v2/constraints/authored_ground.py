@@ -114,7 +114,7 @@ def shifts(pm: PlanarMap, law: Law, airport: Airport) -> Shifts:
     from .runway_chord import with_runway_chord
     g = pm.authored_ground
     terrain, kept = _seated(g, law, airport)
-    if not g.holds_airside:
+    if not g.stated or g.all_ride:
         # (nothing here is one complex to place, and a pad of ours asks for its level by a
         # row every airside grade outranks: the airside as solved decides, its routes
         # yielding between two held places.  MEASURED KBIL 45.804134,-108.542393: one

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import importlib
 import json
 from types import SimpleNamespace
 
@@ -667,6 +668,29 @@ def test_the_airside_is_solved_off_his_ground_where_his_file_outlines_no_model(
         assert stage1.report["stage1_joined_on_edge"] >= 1
 
 
+@pytest.mark.parametrize("outlined", [False, True])
+def test_his_ground_refuses_no_bridge_of_a_taxiway_where_he_outlines_no_model(
+        patch, tmp_path, outlined):
+    """MEASURED NZWN -41.329914,174.810749: a pad of ours under the terminal refused the
+    bridge of the taxiway over a service road, and the taxiway came out 0.13 m off what it
+    is without his ground.  Where he outlines a model his ground refuses one as before."""
+    planar = importlib.import_module("auto_patch_v2.planar.build")
+    got, real = [], planar.decide_crossings
+
+    def seen(*a, **k):
+        got.append(a[7])
+        return real(*a, **k)
+    doc = document()
+    if not outlined:
+        doc["model_outlines"] = []
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(planar, "decide_crossings", seen)
+        w = build(tmp_path, patch, doc=doc, apt=_apt(APRON),
+                  drawn=lambda to_xy: _pad_at(900, *BESIDE, FIELD)(to_xy))
+    pad = [s for s in w.pm.authored_ground.ground() if s.n == 900][0].polygon
+    assert got and any(q.intersection(pad).area > 1.0 for q in got[0]) == outlined
+
+
 @pytest.mark.parametrize("outlines, same", [(None, True), ((shapely.box(0, 0, 9, 9),), True),
                                             ((), False)])
 def test_the_airside_leaves_out_his_ground_only_where_he_outlines_no_model(outlines, same):
@@ -1065,7 +1089,8 @@ def test_a_step_across_a_gap_the_map_welds_has_its_band(gap, up, walled, model):
     def face(n, x0, x1, z):
         s = Shape("pad", 1, n, ((x0, 0.0), (x1, 0.0), (x1, 20.0), (x0, 20.0)), (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=None, added=(), bridge_ends=(), retaining=[
+    low, high = _steps(N(
+        of=lambda *_k: [], all_ride=False, outlines=None, added=(), bridge_ends=(), retaining=[
         N(poly=shapely.box(20.0, 0.0, 22.0, 20.0))] * model), [
             face(1, 0.0, 20.0, 1.0), face(2, 20.0 + gap, 30.0, 1.0 + up)],
                        1.0, 0.7, 0.5, [], lambda *p: p)
@@ -1290,7 +1315,7 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
     kept = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (
         FIELD if why.endswith("street") or "between" in why else z,) * 2, meets="airside")
     of = {"contact": [] if "no contact" in why else [kept]}
-    g = N(added=frozenset() if why.startswith("his") else {3}, outlines=(),
+    g = N(all_ride=False, added=frozenset() if why.startswith("his") else {3}, outlines=(),
           landings=(), banks=(), railed=(), uncut=(), bridge_ends=(), stood=(),
           roads={3} if "road" in why and "up" not in why and not why.endswith("alone") else (),
           retaining=(
@@ -1650,7 +1675,8 @@ def test_a_pad_of_ours_ends_in_a_wall_where_a_mapped_road_leaves_a_bank_no_room(
     met = Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), (FIELD - moves,) * 2,
                 meets="airside")
     of = {"contact": [met]}
-    g = N(added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
+    g = N(all_ride=False,
+          added={3, 5}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
           bridge_ends=(),
           between=(), shut=None, on_road=lambda *_s: False, retaining=(), stood=(),
           of=lambda *k: of.get(k[0], []), shapes=(s, t, met), placed=(), bridges=(),
@@ -1679,7 +1705,8 @@ def test_walls_that_end_by_one_another_make_one_line():
     z = (FIELD - 5.0,) * 4
     s = Shape("floor", 1, 3, ((0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)), z)
     of = {"contact": [Shape("contact", 1, 4, ((0.0, 0.0), (5.0, 0.0)), z[:2], meets="airside")]}
-    g = N(added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
+    g = N(all_ride=False,
+          added={3}, roads=(), outlines=(), landings=(), banks=(), railed=(), uncut=(),
           bridge_ends=(), between=(),
           on_road=lambda *_s: False, shut=None, stood=(),
           retaining=tuple(
@@ -1706,7 +1733,8 @@ def test_a_corner_the_map_welds_to_a_higher_pad_has_its_band():
         s = Shape("pad", n, n, ((x, y), (x + 20.0, y), (x + 20.0, y + 20.0), (x, y + 20.0)),
                   (z,) * 4)
         return (s, 0, s.polygon)
-    low, high = _steps(N(of=lambda *_k: [], outlines=(), added={1, 2}, bridge_ends=(),
+    low, high = _steps(N(
+        of=lambda *_k: [], all_ride=False, outlines=(), added={1, 2}, bridge_ends=(),
                          retaining=()),
                        [face(1, 0.0, 0.0, 1.0), face(2, 20.12, 20.0, 6.0)],
                        1.0, 0.7, 0.5, [], lambda *p: p)
@@ -1944,7 +1972,8 @@ def test_a_street_beside_a_slab_takes_the_margin_of_its_pad(why, want):
     line = ((50.0, -20.0), (50.0, 20.0)) if "into" in why else ((-20.0, -1.0), (120.0, -1.0))
     met = Shape("contact", 1, 4, ((0.0, 40.0), (0.0, 45.0)), (
         106.0 if "down" in why else 100.0,) * 2, meets="airside")
-    g = N(outlines=(slab,), landings=(), banks=(), railed=(), uncut=(),
+    g = N(all_ride=False,
+          outlines=(slab,), landings=(), banks=(), railed=(), uncut=(),
           bridge_ends=(), added=frozenset(),
           on_road=lambda _s: False, ground=lambda: [s],
           of=lambda _k: [met], shapes=(s, met), placed=(), bridges=(), moving=lambda: (1,))
@@ -3276,7 +3305,7 @@ def test_a_landing_does_not_move_the_ground_it_is_laid_at():
     his = (pad(0, 0.0, 10.0), pad(1, 40.0, 50.0))
     dem = NS(z_many=lambda x, y: 10.0 + np.where((np.asarray(x) > 9) & (np.asarray(x) < 41), 3, 1))
     laid = pad(2, 10.0, 40.0)
-    alone = Ground("", "", "", his, {}, outlines=())
+    alone = Ground("", "", "", his, {}, outlines=(shapely.box(0, 0, 9, 9),))
     figures = {"step": 0.5, "pad_floor": 1.0, "cap": 0.03}
     want = ground_fit(alone, dem, **figures)
     got = dataclasses.replace(alone, shapes=(*his, laid), added=frozenset({2}))
@@ -3597,7 +3626,7 @@ def test_a_native_building_stands_at_its_survey_fit_whatever_the_routes_grant(mo
     monkeypatch.setattr(CG, "_seated", lambda g, law, airport: ({4: 0.0874, 7: -0.11}, []))
     monkeypatch.setattr(CG, "_net", lambda *a: pytest.fail("the routes were read"))
     got = CG.shifts(SimpleNamespace(authored_ground=SimpleNamespace(
-        stated=False, holds_airside=False, moving=lambda: (4, 7))), None, None)
+        stated=False, moving=lambda: (4, 7))), None, None)
     assert dict(got.of) == {4: 0.087, 7: -0.11} and got.terrain_only == (4, 7)
     assert got.moves == () and "2 structure(s) moved" in got.line()
 

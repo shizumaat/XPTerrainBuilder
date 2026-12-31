@@ -63,7 +63,8 @@ SLOPE_VERTEX_M = 5.0
 
 
 def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
-                cut_m: float, hairline_m: float, weld: _t.Sequence = ()
+                cut_m: float, hairline_m: float, weld: _t.Sequence = (),
+                step_m: float = FILL_SLOT_M
                 ) -> list[tuple[str, _t.Any]]:
     """``(ref, polygon)`` per wall-slope piece: every retaining wall's upper
     band (``WallSides.upper``; a re-seated wall's ``retained`` band, #2099
@@ -87,7 +88,8 @@ def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
     (``planar/zone_pass``) — stood off, a fill between two airside rims lost
     both its edges and no face (measured KATL replay, ``muro_concreto5``).
     A wall read by the ground beside it (``ON_GROUND``: every cell there is cut
-    at the wall) has its bands WELDED to that ground: it goes on to the face."""
+    at the wall) has its bands WELDED to that ground: it goes on to the face; off an
+    airside cell across the wall they stand ``step_m``."""
     live = [(w, band, other) for w in walls for band, other, read in
             ((getattr(w, "retained", None) or w.upper, getattr(w, "lower", None),
               getattr(w, "top_profile", None)),
@@ -99,9 +101,8 @@ def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
     zones = [g for g in taken if g is not None and not g.is_empty]
     cells = [g for g in apart if g is not None and not g.is_empty]
     welded = {id(g) for g in weld}
-    off = _stand_off(zones, cells, cut_m, welded)
-    flush = canonical_union(zones + cells) \
-        if any(w.low_side == ON_GROUND for w, _band, _other in live) else None
+    off = _stand_off(zones, cells, cut_m, welded, step_m,
+                     any(w.low_side == ON_GROUND for w, _band, _other in live))
     # the fill stands off a zone band crossing the footprint or meeting its
     # end, at its own level (measured KATL replay: welded, a zone vertex 4 m
     # from the held top stood 6.6 m under it), and welds to the airside
@@ -110,7 +111,7 @@ def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
         g.buffer(cut_m, join_style="mitre", mitre_limit=2.0)
         for g in cells if id(g) not in welded])
     live = [(w, fixed_difference(band, w.poly),
-             flush if w.low_side == ON_GROUND else off(w, band, other), "#")
+             off(w, band, other), "#")
             for w, band, other in live] \
         + [(w, f, held_fill, WALL_FILL_MARK) for w, f in fills]
     out: list[tuple[str, _t.Any]] = []
@@ -130,7 +131,8 @@ def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
     return out
 
 
-def _stand_off(zones: _t.Sequence, cells: _t.Sequence, cut_m: float, held: _t.Container[int]):
+def _stand_off(zones: _t.Sequence, cells: _t.Sequence, cut_m: float, held: _t.Container[int],
+               step_m: float, ground: bool):
     """``(wall, band, the band across it) -> what the band's slope keeps off``:
     the ``zones`` themselves and every cell grown by ``cut_m``, less what of a
     groundside cell stands across the wall (its footprint, its other band): the
@@ -140,19 +142,28 @@ def _stand_off(zones: _t.Sequence, cells: _t.Sequence, cut_m: float, held: _t.Co
     cell (``held``, by identity) is never cut at a wall, and the ground within
     the zones' weld spacing of it is joined to its rim (``planar/zone_pass``):
     across the wall the slope stands off :data:`FILL_SLOT_M` (``KBIL_Wall_G2``,
-    a taxiway under the wall: joined, the slope behind the wall solved 6 m over the ground)."""
+    a taxiway under the wall: joined, the slope behind the wall solved 6 m over the ground).
+    Behind a wall read by the ground beside it (``ON_GROUND``), welded to every cell on its own
+    side, it is ``step_m``, the least that shares no point after the snap: a thin wall's
+    ground begins that far behind its front, a thicker one's at its back (owner 2026-12-31;
+    MEASURED KBIL 45.801626,-108.522017: 0.4 m thick, 2.5 m of step drawn as a slope 3.5 m long)."""
     tree = shapely.STRtree(cells)
+    flush = canonical_union(zones + cells) if ground else None
 
     def off(w, band, other):
         across = canonical_union([w.poly, *([other] if other is not None else [])])
+        welded = w.low_side == ON_GROUND
+        slot = step_m if welded else FILL_SLOT_M
+        # (a pad of the low side that runs on into the wall has its upright band there already)
+        front = other if welded and other is not None else across
         # (a mitred corner reaches twice the stand-off)
         near = [cells[int(i)] for i in tree.query(band, predicate="dwithin",
                                                   distance=2.0 * max(cut_m, FILL_SLOT_M))]
-        grown = [fixed_difference(g, across).buffer(
-            cut_m, join_style="mitre", mitre_limit=2.0) for g in near]
-        grown += [shapely.intersection(g, across).buffer(
-            FILL_SLOT_M, join_style="mitre", mitre_limit=2.0) for g in near if id(g) in held]
-        return canonical_union([*zones, *(g for g in grown if not g.is_empty)])
+        grown = [flush] if welded else [*zones, *(fixed_difference(g, across).buffer(
+            cut_m, join_style="mitre", mitre_limit=2.0) for g in near)]
+        grown += [shapely.intersection(g, front).buffer(
+            slot, join_style="mitre", mitre_limit=2.0) for g in near if id(g) in held]
+        return canonical_union([g for g in grown if g is not None and not g.is_empty])
     return off
 
 

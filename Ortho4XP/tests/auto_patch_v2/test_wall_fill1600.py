@@ -143,3 +143,28 @@ def test_a_walls_fill_or_slope_is_never_a_sliver_zone():
     strip = [(fill, Region("graded_strip", "adjacent_ground:taxi:D:zone1#3", fill,
                            None, None, "airside", "zone")), faces[1]]
     assert dissolve_sliver_zones(strip, 50.0, 3.0, ("apron",))[1] == 1
+
+
+def test_the_ground_behind_a_thin_wall_shares_no_point_with_the_taxiway_before_it():
+    """KBIL 45.801626,-108.522017: 0.4 m of wall, the taxiway at its foot, its strip above it
+    joined to the taxiway's edge: a slope 3.5 m long in place of the step."""
+    from auto_patch_v2.law.tables import snap_margin_m
+    from auto_patch_v2.planar.zone_pass import join_zones
+    import shapely
+    apart = 2.0 * snap_margin_m(LAW)
+    taxiway, grid = box(60.4, -100.0, 90.0, 100.0), 0.5
+    for thick, off in ((0.4, apart), (2.0, 2.0)):
+        wall = box(60.4 - thick, -100.0, 60.4, 100.0)
+        up, lo = sorted(WS._wall_faces(wall), key=lambda f: f.centroid.x)
+        w = WS.WallSides(wall, 2.5, 3.0, box(57.4 - thick, -100.0, 60.4 - thick, 100.0),
+                         box(60.4, -100.0, 63.4, 100.0), 6.0, "w", None, up,
+                         ((0.0, 3.0), (200.0, 3.0)), lo, ((0.0, 0.5), (200.0, 0.5)), ON_GROUND)
+        got = wall_slopes([w], [], [taxiway], 1.0, 0.02, weld=[taxiway], step_m=apart)
+        strips = [types.SimpleNamespace(ref=r, polygon=g) for r, g in got]
+        assert strips and abs(min(g.distance(taxiway) for _r, g in got) - off) < 1e-6
+        rim = shapely.set_precision(taxiway, grid)
+        noded, _n = join_zones(shapely.MultiLineString([rim.exterior.coords]), strips, rim, LAW,
+                               grid, lambda zs: [z.polygon.exterior for z in zs])
+        faces = [g for g in shapely.get_parts(shapely.polygonize([noded]))
+                 if g.representative_point().x < rim.bounds[0]]
+        assert faces and all(g.distance(rim) > 0.0 for g in faces)

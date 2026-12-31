@@ -146,6 +146,15 @@ def _parts(g, least: float = 0.0) -> list:
             if p.geom_type == "Polygon" and p.area > least]
 
 
+def _whole(rings: np.ndarray) -> np.ndarray:
+    """``rings`` (``(n, 4, 2)``) as polygons, one that crosses itself as its hull (KDFW: ten a hair
+    wide, and GEOS refused the whole plan)."""
+    q = shapely.polygons(rings)
+    bad = ~shapely.is_valid(q)
+    q[bad] = shapely.convex_hull(shapely.multipoints(rings[bad]))
+    return q
+
+
 def _union(geoms: _t.Iterable):
     return areal_part(shapely.union_all([g for g in geoms if not g.is_empty]))
 
@@ -241,10 +250,7 @@ class WallBodies:
 
     def _quads(self, a, b) -> tuple[np.ndarray, np.ndarray]:
         i, j = self.pairs.T
-        ring = np.stack([a[i], a[j], b[j], b[i]], 1)
-        q = shapely.polygons(ring)
-        bad = ~shapely.is_valid(q)
-        q[bad] = shapely.convex_hull(shapely.multipoints(ring[bad]))
+        q = _whole(np.stack([a[i], a[j], b[j], b[i]], 1))
         k = shapely.area(q) > 1e-6
         return q[k], self.pairs[k]
 
@@ -256,7 +262,7 @@ class WallBodies:
         out = self._set_out(on)
         i, j = on[out].T                # (as deep as the shallower of the two)
         d = np.minimum(self.thick[i], self.thick[j])[:, None]
-        body = _union([*q[~self._turns(on) & ~out], *self._bends(), *self._tips(), *shapely.polygons(
+        body = _union([*q[~self._turns(on) & ~out], *self._bends(), *self._tips(), *_whole(
             np.stack([self.back[i] - d * self.toward[i], self.back[j] - d * self.toward[j],
                       self.back[j], self.back[i]], 1))])
         body = shapely.simplify(body, 0.008)
@@ -272,8 +278,8 @@ class WallBodies:
             "ij,ij->i", self.front[j] - self.front[i], self.toward[i])) >= 0.45)
 
     def _tips(self) -> np.ndarray:
-        """From the last station of a wall or of a pier to the end of its model (KPHX 33.434670,-112.003454:
-        1.00 m)."""
+        """From the last station of a wall or of a pier to the end of its model (KPHX
+        33.434670,-112.003454: 1.00 m)."""
         pairs = self.pairs[~self._set_out(self.pairs)]
         i, j = np.concatenate([pairs, pairs[:, ::-1]]).T
         left = np.c_[-self.toward[:, 1], self.toward[:, 0]]

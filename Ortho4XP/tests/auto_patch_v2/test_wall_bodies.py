@@ -235,6 +235,16 @@ def test_a_ramp_between_two_walls_of_a_yard_keeps_its_own_ground(floor):
     assert body.intersection(shapely.box(-28, 5, 28, 7)).area > 15.0
 
 
+@pytest.mark.xfail(strict=True, reason="RULINGS 2026-12-29a/30a 5, not in the code: it lost a sure "
+                   "wall (KMRY 36.586734,-121.850309) and 4 m of KPHX 33.434656,-112.006062")
+def test_rule_5_two_faces_of_two_heights_with_open_ground_between_are_two_walls():
+    """Owner 2026-12-29T23:28Z: one wall "only if they're the same height"."""
+    line = STRAIGHT
+    tris = solid(line, 0.0, HIGH - 1.0) + solid(offset(line, 0.8), 0.0, HIGH + 1.0)
+    walls, _faces, _report = case(line, tris, [lot(line, 1.0)])
+    assert len(walls.lengths()) == 2
+
+
 def test_two_faces_under_a_metre_apart_are_one_wall():
     line = STRAIGHT
     tris = solid(line, 0.0, HIGH - 1.0) + solid(offset(line, 0.8), 0.0, HIGH + 1.0)
@@ -1303,3 +1313,9 @@ def test_two_walls_ends_with_no_room_between_never_let_the_ground_touch(gap, met
         edge=[(-30, 0.4), (-gap / 2, 0.4), (gap / 2, 0), (30, 0)])
     assert report.touching(True)[0] == pytest.approx(metres, abs=0.3)
     assert bool(wb.faults(report)) == (metres > 0.0)
+
+
+def test_a_hair_wide_quad_that_crosses_itself_never_refuses_the_plan():
+    """KDFW: ten pairs of stations half a millimetre deep, their backs crossed."""
+    ring = np.array([[[0, 0], [0.4, 0], [0, 6e-4], [0.4, 6e-4]], [[0, 0], [1, 0], [1, 1], [0, 1]]])
+    assert not shapely.polygons(ring)[0].is_valid and shapely.is_valid(wb._whole(ring)).all()

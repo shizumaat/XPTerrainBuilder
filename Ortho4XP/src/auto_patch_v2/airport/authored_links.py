@@ -55,7 +55,7 @@ from .file_readings import file_shas
 from .line_object import columns_of, is_line_outline, is_line_shaped, line_law
 from .obj8 import solid_components
 from .obj8_split import has_motion
-from .outline_walls import is_wall
+from .outline_walls import is_wall, may_be_wall
 from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
 from .wall_class import WallComponent
@@ -1540,9 +1540,11 @@ def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":
         q = np.roll(q, 1, axis=0)
     lo, hi = float(t[:, :, 2].min()), float(t[:, :, 2].max())
     plan = t[:, :, :2].reshape(-1, 6)
-    if is_wall(plan, lo, hi, og, np.inf, float(np.hypot(*(q[1] - q[0])))):
+    b = _boxes(g, (at, parts))
+    if is_wall(plan, lo, hi, og, np.inf, float(np.hypot(*(q[1] - q[0]))),
+               float((b[:, 3:5] - b[:, :2]).max())):
         return [q], lo, hi
-    if not bends or not is_wall(plan, lo, hi, og, np.inf):
+    if not bends or not may_be_wall(plan, lo, hi, og, np.inf):
         return None
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     up = t[np.abs(n[:, 2]) <= _undersides._LEVEL * np.linalg.norm(n, axis=1)]
@@ -1556,6 +1558,10 @@ def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":
         len(got), len(got)).sum(axis=0) - 1
     # (one run from end to end: walls that close, or branch, are a building's)
     if not got or meet.sum() != 2 * len(got) - 2 or (meet > 2).any():
+        return None
+    # (last: the plan takes the longest.  MEASURED HECA: 4 of the 5 min its models took here
+    # to join the plan of one of two million triangles, that is no wall for its pieces)
+    if not is_wall(plan, lo, hi, og, np.inf):
         return None
     return [shapely.get_coordinates(p)[:4] for p in got], lo, hi
 

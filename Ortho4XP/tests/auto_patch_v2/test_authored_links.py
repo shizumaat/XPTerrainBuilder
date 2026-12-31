@@ -688,3 +688,16 @@ def test_a_model_off_our_map_over_it_is_written_at_the_height_we_took(origin, li
     assert [q[1:] for q in got if q[1] == 0] == rows
     entry = seat_rows(g, {1: 0.5}, assumed=got)["dsfs"][NAME]
     assert entry["joined"] == [*rows, [1, 90.5]] and "moves" not in entry
+
+
+@pytest.mark.parametrize("wide", (0.3, 1.0, 2.0, 2.98, 3.0, 3.01, 4.0, 9.0))
+def test_a_straight_wall_is_told_by_its_box_as_by_its_plan(wide):
+    from auto_patch_v2.airport import outline_walls as W
+    og = SimpleNamespace(wall_min_h_m=1.0, wall_max_w_m=3.0, wall_w_per_h=0.0, wall_min_len_m=5.0)
+    for long in (4.0, 4.999, 5.01, 40.0):
+        for turn in (0.0, 0.4):
+            c, s = np.cos(turn), np.sin(turn)
+            box = np.array([(0, 0), (long, 0), (long, wide), (0, wide)]) @ [[c, s], [-s, c]]
+            tri = box[[[0, 1, 2], [0, 2, 3], [0, 1, 1], [2, 3, 3]]].reshape(-1, 6)
+            assert W.is_wall(tri, 0.0, 6.0, og, np.inf, wide, np.ptp(box, axis=0).max()
+                             ) == W.is_wall(tri, 0.0, 6.0, og, np.inf, wide)

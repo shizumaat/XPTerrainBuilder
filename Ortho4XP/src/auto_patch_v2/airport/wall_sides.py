@@ -291,6 +291,7 @@ class _Side:
                                                   self.at + reach * self.out], axis=1))
         self.far, self.z = np.full(len(st), np.inf), np.full(len(st), np.nan)
         self.name = np.full(len(st), "", object)
+        self.own = np.zeros(len(st), bool)
         #: how far a pad of the OTHER side's runs on behind this face
         self.past = np.zeros(len(st))
 
@@ -311,6 +312,7 @@ class _Side:
                            for p in parts), key=np.min)
                 if run.min() < self.far[i] - 1e-6:
                     self.far[i], self.name[i] = run.min(), g.name
+                    self.own[i] = g.own
                     past[i] = min(max(self.smear, run.min()), run.max())
                     self.z[i] = np.nan if g.level is None else g.level(
                         self.at[i] + (run.min() + 1e-3) * self.out[i])[0]
@@ -337,6 +339,53 @@ class _Side:
                 for t, i in ((0.0, 0), (face.length, -1))]
         plan = Polygon([*face.coords, ends[1], *rim[::-1], ends[0]]).buffer(0.0)
         return face, tuple(zip((self.st[r] - a).tolist(), self.z[r].tolist(), strict=True)), plan
+
+
+def beside_faces(piece) -> "np.ndarray | None":
+    """``(side, off, place, xy)``: places along each long face of the wall ``piece``, as far
+    out of it as :data:`_BESIDE_M` (``None``: it has no two long faces)."""
+    f, faces, out = np.arange(0.05, 1.0, 0.1), _wall_faces(piece), []
+    if faces is None:
+        return None
+    for face in faces:
+        side = _Side(face, f * face.length, 0.0, 1.0)
+        out.append([side.at + d * side.out for d in _BESIDE_M])
+    return np.array(out)
+
+
+def _holds_as_part(w, up: _Side, low: _Side, r: np.ndarray, hi: float, lo: float, first: bool
+                   ) -> bool:
+    """Whether a wall ``w`` that is a part of a larger model holds the ground ``hi`` over
+    ``lo`` at its stations ``r`` (``first``: its upper face is its first).  A false wall is
+    worse than a bank (owner 2026-12-30): its foot is on the lower ground or in it; no
+    floor or roof of a model covers the ground at its top (the front of a building), nor,
+    where that is ours or the survey, the ground at its foot (a room); somebody states the
+    upper level; and it is not his ground on both sides, whose steps are his."""
+    def mostly(on: np.ndarray) -> bool:
+        return 2 * int(np.count_nonzero(on)) > len(r)
+    over_up, over_low = w.over if first else w.over[::-1]
+    his = [mostly((q.name[r] == "author") & ~q.own[r]) for q in (up, low)]
+    nobodys = mostly((low.name[r] == "") | low.own[r])
+    return not (float(w.seat_z) + float(w.top_y) - w.height_m > lo + _FOOT_OVER_M
+                or over_up > hi + _ROOM_M or over_low > hi + _ROOM_M and nobodys
+                or mostly(up.name[r] == "") or all(his)
+                or mostly(up.own[r]) and mostly(low.name[r] == ""))
+
+
+def _once(out: list[WallSides], comps: list[int]) -> tuple[WallSides, ...]:
+    """The stretches ``out`` without the parts of a model (``comps`` > 0) that are drawn
+    again, the same way round, within :data:`_FOOT_OVER_M` of a longer one of another wall."""
+    tree, twice = shapely.STRtree([w.poly for w in out]), set()
+    long = [(not c, w.upper_face.length) for w, c in zip(out, comps, strict=True)]
+    for i, w in enumerate(out):
+        for j in tree.query(w.poly, predicate="dwithin", distance=_FOOT_OVER_M) if comps[i] else ():
+            q = out[int(j)]
+            near = w.upper_face.intersection(q.poly.buffer(_FOOT_OVER_M)).length
+            if comps[j] != comps[i] and (long[j], -j) > (long[i], -i) and j not in twice and (
+                    2.0 * near > w.upper_face.length) and w.upper.intersection(
+                    q.upper).area > w.upper.intersection(q.lower).area:
+                twice.add(i)
+    return tuple(w for i, w in enumerate(out) if i not in twice)
 
 
 def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, level: float,
@@ -366,7 +415,7 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
     is a pavement that ends in the band of the other (:func:`overhang`); behind the wall the
     ground past it is read (KPHX Terminal 4: the road-level pad ran on 9 m
     behind the side walls, a trench along the apron)."""
-    out, rows = [], []
+    out, rows, comps = [], [], []
     tree = shapely.STRtree([g.polygon for g in ground])
     for w in walls:
         top = float(w.seat_z) + float(w.top_y)
@@ -410,11 +459,14 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                 holds = hi - lo > level and (
                     held or 0.5 < (hi - lo) / max(top - lo, 1e-9) < 2.0)
                 deep = 2.0 * lo > 2.0 * top - w.height_m
-                case = ("airside on top" if "airside" in up.name[r] else
+                part = bool(w.over) and holds and not _holds_as_part(
+                    w, up, low, r, hi, lo, up is sides[0])
+                holds = holds and not part
+                case = "a building's" if part else ("airside on top" if "airside" in up.name[r] else
                         "airside at the foot" if "airside" in low.name[r] else
                         "no airside") if holds else (
                     "stands" if not deep else "crossed" if through[r[0]] else "undecided")
-                rows.append((case, len(r) * faces[0].length / len(st),
+                rows.append((f"in a model: {case}" if w.over else case, len(r) * faces[0].length / len(st),
                              tuple(sides[0].at[r[len(r) // 2]]), top, hi, lo))
                 if not holds:
                     continue
@@ -428,7 +480,8 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                                      deep_.difference(plan), w.top_y, w.resource,
                                      None if core.is_empty else core, uf, tops, lf, foot,
                                      ON_GROUND))
-    return tuple(out), rows
+                comps.append(w.comp)
+    return _once(out, comps), rows
 
 
 def _between_walls(walls: _t.Sequence, wing_m: float, parallel_deg: float, least_m: float
@@ -654,6 +707,11 @@ def _ground_out(dem, face: LineString, stations: _t.Sequence[float], out_m: floa
 #: end, where the next wall of a row stands (MEASURED KBIL ``dsf:pol75`` at
 #: ``KBIL_Wall_F6..8``: 0.2-0.4 m2, a 0.15 m sliver kept along the foot)
 _OUTER_M = 1.0
+
+#: a wall in a larger model: how far out of its faces what is drawn over the ground there
+#: is looked for, how far its foot may stand over the lower ground, and the room under a
+#: floor or a roof (m)
+_BESIDE_M, _FOOT_OVER_M, _ROOM_M = (1.5, 3.0), 1.0, 2.0
 
 #: the models of one row of walls meet within this (its joints are no opening)
 _JOINT_M = 0.05

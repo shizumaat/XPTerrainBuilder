@@ -125,7 +125,7 @@ def _banks_flat(g, airport, law: Law, level: float, notes: list[str]):
     level of the complex (``Ground.levels``), a wall that stands on that level runs along
     most of it, and no mapped road on the ground goes along it: only then is it a ramp."""
     low = [s for s in g.ground() if s.n in g.levels]
-    walls = unary_union([p for w in g.stood for p in w.pieces])
+    walls = unary_union([p for w in g.stood if not w.comp for p in w.pieces])
     at, out = shapely.STRtree([s.polygon for s in low]), []
     ways = [ln for ln, _half in low_roads(airport.osm_ways, law)]
     roads = shapely.STRtree(ways)

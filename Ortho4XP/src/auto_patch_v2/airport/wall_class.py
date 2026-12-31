@@ -110,6 +110,10 @@ class WallComponent:
     #: (``sunk_frame.SunkReading.fill_drop_m``): its fill is carried by
     #: that face, ``None`` for every other wall (its fill at its top)
     fill_drop_m: float | None = None
+    #: a wall that is a PART of a larger model (``comp`` > 0, ``airport/authored_links.
+    #: _part_walls``): how high the highest level face of any model over the ground beside
+    #: each of its long faces is (``wall_sides._wall_faces``' order; ``-inf``: open sky)
+    over: tuple = ()
 
 
 #: RULINGS 2026-09-29h (Q-72b): a FENCE is not a wall.  A footprint cannot

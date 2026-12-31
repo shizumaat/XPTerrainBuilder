@@ -55,8 +55,8 @@ from .outline_walls import is_wall
 from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
 from .wall_class import WallComponent
-from .wall_geometry import _band_polygon, _straight_runs, farthest_ends
-from .wall_sides import upper_ground
+from .wall_geometry import _band_polygon, _straight_runs, farthest_ends, wall_stretches
+from .wall_sides import beside_faces, upper_ground
 
 __all__ = ["derived", "reads"]
 
@@ -983,8 +983,9 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     ground = _moving(ground, pack, group, piece, z, how,
                      ground.height if walls else his, dem)
     ground = _dc.replace(ground, tracks=_bends(ground, pack, stand, group, track, ends, walls))
-    ground = _dc.replace(ground, stood=tuple(_stood_walls(
-        pack, ground.placed, law.tables.structures.outline_groups).values()))
+    whole = _stood_walls(pack, ground.placed, law.tables.structures.outline_groups)
+    ground = _dc.replace(ground, stood=(*whole.values(), *_part_walls(
+        pack, ground.placed, whole, _railed(pack, stand, [*stand.plans], rails, law), law)))
     return ground, (*((decks,) if decks else ()), *_said(ground, pack, alone, ours, loops, sorted(
         asked[np.isnan(z[asked])], key=lambda k: -pack.size[k]), law,
         (pack.took, time.perf_counter() - t1)))
@@ -1010,6 +1011,15 @@ def _off_what_is_not_kept(whole: Ground, ground: Ground, pack: _Pack, stand: _St
     return group
 
 
+def _railed(pack: _Pack, stand: _Stand, ids: _t.Sequence[int], rails: _t.Sequence, law
+            ) -> list[int]:
+    """The models of ``ids`` that carry a mapped railway (``rails``) and are so long that a
+    storey is no more than a rail's grade (``rail_ramp_grade``)."""
+    least = storey_m(law) / float(law.tables.structures.tunnel.rail_ramp_grade)
+    return [k for i in sorted(bridge_plans(np.array([stand.plans[k] for k in ids], object), rails))
+            for k in [ids[i]] if pack.size[k] > least]
+
+
 def _tracks(pack: _Pack, stand: _Stand, stands: np.ndarray, rails: _t.Sequence, law
             ) -> dict[int, dict[int, tuple[float, float]]]:
     """THE LONG RAIL TRACKS (owner RULINGS 2026-12-25b): per model that carries a mapped
@@ -1017,12 +1027,10 @@ def _tracks(pack: _Pack, stand: _Stand, stands: np.ndarray, rails: _t.Sequence, 
     (``rail_ramp_grade``) and touches one or two others, what it touches and does not
     pass, and where."""
     ids = [k for k in stand.plans if pack.fixed[k] or stands[k]]
-    plans = np.array([stand.plans[k] for k in ids], object)
-    least = storey_m(law) / float(law.tables.structures.tunnel.rail_ramp_grade)
-    out = {}
-    for i in sorted(bridge_plans(plans, rails)):
-        k = ids[i]
-        if pack.size[k] <= least or pack.moving[pack.parts[k]].any():
+    plans, out = np.array([stand.plans[k] for k in ids], object), {}
+    for k in _railed(pack, stand, ids, rails, law):
+        i = ids.index(k)
+        if pack.moving[pack.parts[k]].any():
             continue
         met = [j for j in shapely.STRtree(plans).query(
             plans[i], "dwithin", distance=NEAR_M).tolist() if j != i]
@@ -1382,6 +1390,70 @@ def _stood_walls(pack: _Pack, placed: _t.Sequence[Placed], og, bends: tuple = ()
     return {i: WallComponent(tuple(map(shapely.Polygon, q)), hi - lo, placed[i].name, 0, top_y=hi,
                              seat_z=placed[i].z)
             for (i, _k), w in zip(of, got, strict=True) if w is not None for q, lo, hi in [w]}
+
+
+def _part_walls(pack: _Pack, placed: _t.Sequence[Placed], whole: _t.Container[int],
+                railed: _t.Container[int], law) -> list[WallComponent]:
+    """The straight walls that are part of a larger model of ``placed``, a stretch each,
+    numbered from 1 (``WallComponent.comp``), and what is drawn over the ground on both sides
+    of each: under a floor or a roof it is a building's (``wall_sides``).  None of a model
+    that is a wall itself (``whole``), nor of a rail track (``railed``, :func:`_railed`): a
+    slab under rails holds no ground (master 2026-12-30)."""
+    st = law.tables.structures
+    say = (float(st.cutout.wall_corridor.parallel_max_deg),
+           float(st.tunnel.object.wall_face_max_thickness_m),
+           float(st.outline_groups.wall_min_h_m), float(st.outline_groups.wall_min_len_m),
+           float(st.tunnel.object.shell_rim_ground_m))
+    row = {(d, tuple(r)): k for k, (d, r, *_rest) in enumerate(pack.rows)}
+    of = [(p, k) for i, p in enumerate(placed) if i not in whole and p.size >= say[3]
+          for k in [row[p.dsf, tuple(p.rows)]] if len(pack.parts[k]) and k not in railed]
+    got = pack.each(_walls_in, [(pack.at[k], pack.parts[k], say) for _p, k in of],
+                    [(pack.parts[k],) for _p, k in of], "authored ground: walls in models")
+    walls = [WallComponent((shapely.Polygon(q),), hi - lo, p.name, 0, top_y=hi, seat_z=p.z)
+             for (p, _k), w in zip(of, got, strict=True) for q, lo, hi in w]
+    walls = [w for w in walls if beside_faces(w.pieces[0]) is not None]
+    if not walls:
+        return []
+    at = np.array([beside_faces(w.pieces[0]) for w in walls])       # (wall, side, off, place)
+    xy = at.reshape(-1, 2)
+    tree, of = shapely.STRtree(shapely.points(xy)), []
+    for p in placed:
+        k = row[p.dsf, tuple(p.rows)]
+        if len(pack.parts[k]):
+            b = pack.boxes[k]
+            if len(i := np.sort(tree.query(shapely.box(*b[:, :2].min(0), *b[:, 3:5].max(0))))):
+                of.append((k, p.z, i))
+    z = np.full(len(xy), -np.inf)
+    for (_k, _z, i), top in zip(of, pack.each(
+            _over, [(pack.at[k], pack.parts[k], zero, xy[i]) for k, zero, i in of],
+            [(pack.parts[k],) for k, *_ in of], "authored ground: over the walls"), strict=True):
+        z[i] = np.fmax(z[i], top)
+    over = np.median(z.reshape(at.shape[:-1]), axis=-1).min(axis=-1)
+    return [_dc.replace(w, comp=n + 1, over=tuple(o)) for n, (w, o) in enumerate(
+        zip(walls, over.tolist(), strict=True))]
+
+
+def _walls_in(g, task) -> list[tuple[np.ndarray, float, float]]:
+    """:func:`wall_stretches` of every solid part of a model that is high and long enough
+    for a wall."""
+    at, parts, say = task
+    box, out = _boxes(g, (at, parts)), []
+    size = box[:, 3:] - box[:, :3]
+    for k in np.flatnonzero((size[:, 2] >= say[2]) & (np.hypot(*size[:, :2].T) >= say[3])):
+        t = _placed(g, at, parts[[k]], 0.0)
+        n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        out += wall_stretches(t[np.abs(n[:, 2]) <= _undersides._LEVEL * np.linalg.norm(
+            n, axis=1)], *say)
+    return out
+
+
+def _over(g, task) -> np.ndarray:
+    """The highest level face of a model over each of the points ``xy``."""
+    at, parts, zero, xy = task
+    t = _placed(g, at, parts, zero)
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    t = t[(np.abs(n[:, 2]) > 0.7 * np.linalg.norm(n, axis=1)) & (n[:, 2] != 0.0)]
+    return _authored._tops(t, xy) if len(t) else np.full(len(xy), np.nan)
 
 
 def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":

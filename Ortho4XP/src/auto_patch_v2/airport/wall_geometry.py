@@ -36,6 +36,8 @@ _MITRE = dict(join_style="mitre", mitre_limit=2.0)
 #: Face edges are densified this fine (the bottom profile reads the lowest
 #: sample within this of a station).
 _DENSIFY_M = 0.5
+#: a wall in a larger model is read this far at a time (m)
+_STRETCH_M = 20
 
 
 @_dc.dataclass(frozen=True)
@@ -313,6 +315,71 @@ def _rect_axis(poly: Polygon) -> tuple[LineString, float, float] | None:
     brg = (math.degrees(math.atan2(b[0] - a[0], b[1] - a[1])) + 360.0) % 180.0
     return LineString([a, b]), float(lens[li]), float(brg)
 
+
+
+def _stations(t: np.ndarray, o: np.ndarray, u: np.ndarray, join_m: float) -> np.ndarray:
+    """``(station, foot, top)`` per metre along ``u`` from ``o`` of the upright faces ``t``
+    there: the tallest of what stands with no gap over ``join_m`` in it."""
+    s, z = (t[:, :, :2] - o) @ u, t[:, :, 2]
+    first = np.ceil(s.min(axis=1) - 1e-9).astype(int)
+    n = np.maximum(np.floor(s.max(axis=1) + 1e-9).astype(int) - first + 1, 0)
+    k = np.repeat(np.arange(len(t)), n)
+    at = first[k] + np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n)
+    a, b, za, zb = s, np.roll(s, -1, axis=1), z, np.roll(z, -1, axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        f = (at[:, None] - a[k]) / (b - a)[k]
+        q = np.where((f > -1e-6) & (f < 1.0 + 1e-6), za[k] + f * (zb - za)[k], np.nan)
+    on = np.isfinite(q).any(axis=1)
+    lo, hi = np.nanmin(q[on], axis=1), np.nanmax(q[on], axis=1)
+    out: list[list[float]] = []
+    for i in np.lexsort((lo, at[on])).tolist():
+        if out and out[-1][0] == at[on][i] and lo[i] <= out[-1][2] + join_m:
+            out[-1][2] = max(out[-1][2], hi[i])
+        else:
+            out.append([at[on][i], lo[i], hi[i]])
+    best: dict[int, list[float]] = {}
+    for r in out:
+        if r[0] not in best or r[2] - r[1] > best[r[0]][2] - best[r[0]][1]:
+            best[r[0]] = r
+    return np.array(list(best.values())).reshape(-1, 3)
+
+
+def wall_stretches(t: np.ndarray, parallel_deg: float, thick_m: float, high_m: float,
+                   long_m: float, level_m: float) -> list[tuple[np.ndarray, float, float]]:
+    """``(rectangle, foot, top)`` of every stretch, :data:`_STRETCH_M` at most, of the
+    straight walls among the upright faces ``t`` (east, north, up) of one solid part of a
+    model: no thicker than ``thick_m``, ``high_m`` high somewhere and nowhere under half of
+    that, ``long_m`` long in all, foot and top within ``level_m`` along a stretch."""
+    ends, rows = farthest_ends(t[:, :, 0], t[:, :, 1])
+    segs = list(zip(map(LineString, ends), rows, strict=True))
+    out = []
+    for run in _straight_runs(segs, parallel_deg, thick_m) if segs else ():
+        plan, wide = _band_polygon([segs[k][0] for k in run])
+        if plan is None or wide > thick_m:
+            continue
+        q = shapely.get_coordinates(plan)[:4]
+        if np.hypot(*(q[1] - q[0])) < np.hypot(*(q[2] - q[1])):
+            q = np.roll(q, -1, axis=0)
+        long = float(np.hypot(*(q[1] - q[0])))
+        if long < long_m:
+            continue
+        u = (q[1] - q[0]) / long
+        got = _stations(t[[segs[k][1] for k in run]], q[0], u, level_m)
+        got = got[got[:, 2] - got[:, 1] >= 0.5 * high_m]
+        if len(got) < long_m or (got[:, 2] - got[:, 1]).max() < high_m:
+            continue
+        a = 0
+        for b in range(1, len(got) + 1):
+            if b < len(got) and got[b, 0] == got[b - 1, 0] + 1 and b - a < _STRETCH_M and (
+                    np.abs(got[b, 1:] - got[a, 1:]) <= level_m).all():
+                continue
+            if b - a > 2:
+                p, r = (q[0] + u * np.clip(s, 0.0, long) for s in (
+                    got[a, 0] - 0.5, got[b - 1, 0] + 0.5))
+                out.append((np.array([p, r, r + q[3] - q[0], p + q[3] - q[0]]),
+                            *map(float, np.median(got[a:b, 1:], axis=0))))
+            a = b
+    return out
 
 
 def _merge_walls(bands: list[WallBand], parallel_deg: float, t_max: float, gap_m: float

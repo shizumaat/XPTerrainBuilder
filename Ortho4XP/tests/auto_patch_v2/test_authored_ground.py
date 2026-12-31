@@ -3619,6 +3619,13 @@ def test_a_terminal_whose_parts_only_stand_near_each_other_is_one_complex(tmp_pa
     assert g.tracks == () and len(g.pads) == len({s.structure for s in g.shapes}) == 2
     apart, *_said = _native(tmp_path / "b", rise=rise, terminal=(halls(0, 40, 95, 175), (0.0, 0.0)))
     assert len({s.structure for s in apart.shapes}) == 2
+    # (LOWS 47.794931,12.998469: walls whose roof is another file's have a pad, but no plan)
+    from auto_patch_v2.airport.authored_links import _parted
+    hall = [shapely.box(x, 0, x + 40, 20) for x in (0, 90)]
+    pads = [SimpleNamespace(polygon=q) for q in (*hall, shapely.box(40, 0, 90, 1))]
+    of = [_parted(np.array(hall), np.arange(2), pads[:n], 7, 1)(
+        [s.polygon for s in pads]).tolist() for n in (2, 3)]
+    assert sorted(of[0][:2]) == [1, 7] and of[1] == [1, 1, 1]
     # GEML 35.283867,-2.960566: which floor of a house on a hillside its ground is at, its
     # author's height says alone: it moves as the halls do, but where an apron meets it
     from auto_patch_v2.geom.authored_ground import Shape, ground_fit

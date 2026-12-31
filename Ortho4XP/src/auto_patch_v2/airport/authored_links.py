@@ -1472,8 +1472,16 @@ def _parted(bits: np.ndarray, one: np.ndarray, pads: _t.Sequence[Shape], first: 
             ) -> _t.Callable[[_t.Any], np.ndarray]:
     """Per plan its structure, of a model of several complexes (:func:`_several`): each
     with a pad (``pads``) is one, numbered from ``first`` on, that with the most of them its
-    ``home``; one that has none rides the nearest."""
-    of_pad = one[shapely.STRtree(bits).nearest([s.polygon for s in pads])]
+    ``home``; one that has none rides the nearest.  What touches a pad is one
+    with it (MEASURED LOWS 47.794931,12.998469: the front of the terminal, walls whose roof
+    is another file's, has no plan, and its ends went with three complexes, 1 m off)."""
+    n, polys = len(bits), np.array([s.polygon for s in pads], object)
+    one, bits = np.r_[one, one[shapely.STRtree(bits).nearest(polys)]], np.r_[bits, polys]
+    tie = list(range(one.max() + 1))
+    for i, j in shapely.STRtree(bits).query(polys, "dwithin", distance=_TOUCH_M).T.tolist():
+        tie[find_root(tie, int(one[n + i]))] = find_root(tie, int(one[j]))
+    one = np.array([find_root(tie, c) for c in one.tolist()])
+    of_pad = one[n:]
     held = np.isin(one, of_pad)
     whose, near = one[held], shapely.STRtree(bits[held])
     size = np.bincount(of_pad, [s.polygon.area for s in pads])
@@ -1596,7 +1604,8 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                          "clash": 0.0})
         if of.min() < of.max():
             # (no point of one complex reads a cell of another: they are four cells apart)
-            corner, cells = _cells(shapely.union_all(several[k][0]), apart / 4.0)
+            corner, cells = _cells(shapely.union_all(
+                [*several[k][0], *(s.polygon for s in level)]), apart / 4.0)
             tracks.append(Bend(k + 1, corner, apart / 4.0, cells, len(placed), tuple(
                 map(float, a)), parts=part(shapely.points(
                     np.array(corner) + (cells + 0.5) * apart / 4.0))))

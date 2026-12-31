@@ -39,8 +39,8 @@ from ..law.tables import role_side, storey_m
 from ..model.stage_one import deriving
 from ..model.structures import WALL_BODY_REF, WALL_GROUND_REF
 
-__all__ = ["AIRCRAFT", "CutReport", "Surface", "WallBodies", "WallCutError", "cut", "faults",
-           "read", "stated_faces"]
+__all__ = ["AIRCRAFT", "CutReport", "Surface", "WallBodies", "WallCutError", "buried_feet", "cut",
+           "faults", "read", "stated_faces"]
 
 #: the columns of a face stand on one lattice of this step, so stacked courses meet
 STATION_M = 0.5
@@ -59,6 +59,9 @@ APART_AT_M = 1.5
 RAMP_M = 1.0
 #: how far behind a face the ground a model draws itself is read (``Ground.treads``)
 TREAD_M = 1.2
+#: a level we inferred that is no wider is a wall's own foot (three cells of
+#: ``airport/underside_grid``, which looks from no narrower floor)
+FOOTING_M = 3.0
 #: a wall is no shorter, nor is one with nothing drawn on one side
 SHORT_M, ALONE_M = 3.0, 10.0
 #: faces over one another with no more open between are courses of one
@@ -943,6 +946,36 @@ def stated_faces(walls: _t.Iterable) -> tuple[np.ndarray, np.ndarray]:
                                     np.stack([a[:-1], b[:-1], b[1:]], 1)]))
         who.append(np.full(len(tris[-1]), s.structure))
     return np.concatenate(tris), np.concatenate(who)
+
+
+def buried_feet(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],
+                lies: _t.Mapping[int, float]) -> dict[int, _t.Any]:
+    """``{the surface: the part of it that is no ground}``: A BURIED FOOT STATES NO GROUND.  A
+    level we inferred, no wider than a wall's foot, that comes to higher ground of the author's with no
+    face between them is dug beside what he drew: his ground is the low side of the wall there
+    (KPHX 33.436049,-112.007500: the garage's ramp ends 2.5 m short of the wall behind it, whose
+    foot runs down to the street, and a trench 1.7 to 5 m deep lay between)."""
+    his = [s for s in surfaces if not (s.ours or s.road)]
+    c, tree = _lifted(faces, lies), shapely.STRtree([s.polygon for s in his])
+    near, out = cKDTree(c.at) if len(c.at) else None, {}
+    for n, s in enumerate(surfaces):
+        if not s.ours or s.pad or s.polygon.buffer(-0.5 * FOOTING_M, join_style="mitre").area > 0.0:
+            continue
+        p = np.unique(shapely.get_coordinates(shapely.segmentize(
+            shapely.boundary(s.polygon), STATION_M)), axis=0)
+        i, j = tree.query(shapely.points(p), predicate="dwithin", distance=APART_AT_M)
+        to = shapely.get_coordinates(shapely.get_point(shapely.shortest_line(
+            shapely.points(p[i]), tree.geometries[j]), 1))
+        z, up = s.at(p), np.full(len(i), -np.inf)
+        for k in np.unique(j):
+            up[j == k] = his[k].at(to[j == k]) - z[i[j == k]]
+        bare = [m for m in np.flatnonzero(up > RIM_M) if near is None or not any(
+            c.foot[q] <= z[i[m]] + FOOT_M and c.top[q] >= z[i[m]] + 0.5 * up[m]
+            and shapely.LineString([p[i[m]], to[m]]).dwithin(shapely.Point(c.at[q]), SHEET_FROM_M)
+            for q in near.query_ball_point(p[i[m]], APART_AT_M))]
+        if bare:
+            out[n] = shapely.union_all(shapely.points(p[i[bare]])).buffer(FOOTING_M)
+    return out
 
 
 def read(faces: tuple[np.ndarray, np.ndarray], surfaces: _t.Sequence[Surface],

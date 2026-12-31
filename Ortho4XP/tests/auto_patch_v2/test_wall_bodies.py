@@ -177,21 +177,6 @@ def test_a_floor_of_the_author_s_a_road_is_mapped_through_a_wall_on_stays():
     assert low.intersection(shapely.box(-30, 0.6, 30, 40)).area > 100.0
 
 
-def test_a_level_of_ours_under_a_road_ends_at_the_front_of_the_wall():
-    """The street's level runs 10 m on under a terrace: what we inferred ends at the wall it is
-    the foot of, what the author drew stays (KPHX 33.436195,-111.999002)."""
-    walls, _out, _report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH), [lot(STRAIGHT, 10.0)])
-    level = shapely.box(-30, -40, 30, 10)
-    his, ours = types.SimpleNamespace(n=1), types.SimpleNamespace(n=2)
-    g = types.SimpleNamespace(added=frozenset({2}), roads=frozenset({2}))
-    (s, _k, kept), *cut = _to_the_walls([(his, 0, level), (ours, 0, level)], walls, g)
-    assert (s, kept) == (his, level)
-    assert cut and all(s is ours for s, _k, _q in cut)
-    assert len({k for _s, k, _q in cut}) == len(cut)
-    assert not shapely.union_all([q for _s, _k, q in cut]).intersection(
-        shapely.box(-28, 0.01, 28, 0.6)).area > 0.1
-
-
 def test_the_survey_is_read_past_what_it_smears_at_a_wall():
     """KPHX 33.436219,-112.001835: the street behind a wall followed the survey 1 m down."""
     walls, _out, _report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH + 1.0), [lot(STRAIGHT)])
@@ -1157,3 +1142,53 @@ def test_a_wall_that_stands_across_a_junction_stops_the_build():
         _w, _f, report = case(STRAIGHT, solid(STRAIGHT, 0.5, HIGH), [("junction", "way", way)],
                               edge=[(-30, -3), (30, -3)])
         assert any("stands across way" in f for f in wb.faults(report)) == stops
+
+
+def test_rule_1_low_ground_ends_at_the_front_of_the_wall_whoever_drew_it():
+    """His level runs 10 m on behind the wall it is the foot of: it ends at the wall (KPHX
+    33.435701,-112.024634, and what we inferred there, 33.436195,-111.999002).  Ground as high
+    as what the wall holds stays, and so does a bank from its foot up to that."""
+    walls, _out, _report = case(STRAIGHT, solid(STRAIGHT, 0.6, HIGH), [lot(STRAIGHT, 10.0)])
+    n, m = (int(q) for q in walls.foot_on[0].split("ag")[1].split("."))
+    level = shapely.box(-30, -40, 30, 10)
+    his, none = (types.SimpleNamespace(added=frozenset(q), roads=frozenset(q)) for q in (
+        (), (m + 1,)))
+
+    def shape(number, z=LOW):
+        return types.SimpleNamespace(n=number, structure=n, at=lambda p: np.full(len(p), z))
+    (s, k, kept), = _to_the_walls([(shape(m), 3, level)], walls, his, {})
+    assert k == 0 and kept.bounds == pytest.approx((-30, -40, 30, 0.0), abs=0.01)
+    # (not what is as high as the ground the wall holds)
+    (_s, _k, kept), = _to_the_walls([(shape(m, HIGH), 0, level)], walls, his, {})
+    assert kept.equals(level)
+    # (a level we inferred: behind any wall)
+    (_s, _k, kept), = _to_the_walls([(shape(m + 1), 0, level)], walls, none, {})
+    assert kept.bounds[3] == pytest.approx(0.0, abs=0.01)
+    # (a bank of his in two shapes, from the foot of the wall to the ground it holds)
+    toe, bank = shape(m), shape(m + 1, HIGH)
+    parts = _to_the_walls([(toe, 0, shapely.box(-30, -40, 30, 2)),
+                           (bank, 0, shapely.box(-30, 2, 30, 10))], walls, his, {})
+    assert [(s, k) for s, k, _q in parts] == [(toe, 0), (bank, 0)]
+
+
+def test_rule_1_a_wall_s_buried_foot_states_no_ground():
+    """KPHX 33.436049,-112.007500: a ramp he drew ends 2.5 m short of the wall behind it, whose
+    foot is a level of ours 4 m down.  The ramp is the low side; no trench is dug between."""
+    def of(ref, y0, y1, z, ours):
+        q = shapely.box(-30, y0, 30, y1)
+        c = np.c_[shapely.get_coordinates(q.exterior)[:4], np.full(4, z)]
+        return wb.Surface(ref, 0, q, np.array([c[[0, 1, 2]], c[[0, 2, 3]]]), 0.0, False, False,
+                          ours=ours)
+    foot, ramp = of("object_floor:ag0.2", -2.5, 0, LOW, True), of(
+        "object_floor:ag0.1", -20, -2.5, LOW + 2.0, False)
+    t = np.array(solid(STRAIGHT, 0.5, HIGH), float)
+    faces = t, np.zeros(len(t), int)
+    (n, gone), = wb.buried_feet(faces, [ramp, foot], {}).items()
+    assert n == 1 and foot.polygon.difference(gone).area == pytest.approx(0.0, abs=1e-6)
+    assert not wb.buried_feet(faces, [ramp, foot._replace(ours=False)], {})
+    wide = of("object_floor:ag0.2", -2.5, 6.0, LOW, True)
+    assert not wb.buried_feet(faces, [ramp, wide], {})
+    # (the ramp's own side wall between them: the low ground is the street's)
+    t = np.concatenate([t, np.array(upright([(-30, -2.5), (30, -2.5)], LOW - 0.5, LOW + 2.0,
+                                            True), float)])
+    assert not wb.buried_feet((t, np.zeros(len(t), int)), [ramp, foot], {})

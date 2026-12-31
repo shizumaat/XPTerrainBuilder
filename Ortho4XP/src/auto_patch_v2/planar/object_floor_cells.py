@@ -36,6 +36,8 @@ import typing as _t
 
 import numpy as np
 import shapely
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from shapely.ops import substring, unary_union
 
 from ..airport.dem import by_walls
@@ -66,8 +68,10 @@ from .deck_carve import end_walls
 from .floor_decks import floor_decks
 from .structure_approach import approach
 from .wall_bodies import (
+    RIM_M,
     Surface,
     WallBodies,
+    buried_feet,
     read,
     stated_faces,
 )
@@ -229,6 +233,12 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
         of[i] = parts
     faces = _wall_faces(g)
     plans, through = _roads_through(airport, plans, lies, law, band, notes, to_ll)
+    buried = buried_feet(faces, _surfaces(g, plans, through, (), lies), lies)
+    notes += [f"authored_foot_buried: {plans[i][2].intersection(q).area:.0f} m2 of "
+              f"{_named(plans[i][0])} at {_ll(to_ll, plans[i][2])}, a wall's foot beside higher "
+              "ground of his" for i, q in buried.items()]
+    plans = _numbered((s, p) for i, (s, _k, q) in enumerate(plans)
+                      for p in (_parts(q.difference(buried[i])) if i in buried else (q,)))
     own = unary_union([q for _s, _k, q in plans])
     # (nothing of ours is under his bridges, and the pavement on a deck he states is its)
     stated = [s.polygon for s in g.of("deck")]
@@ -240,7 +250,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
                                               if not is_rigid_role(law, c.role)],
                    his, lies, law, notes)
     if walls is not None:
-        plans = _to_the_walls(plans, walls.bodies, g)
+        plans = _to_the_walls(plans, walls.bodies, g, lies)
         own = unary_union([q for _s, _k, q in plans])
         walls = Walls(walls.bodies, _surfaces(g, plans, through, below[0], lies))
     shared = unary_union([s.line.buffer(_SAME_M, cap_style="flat") for s in g.of("contact")])
@@ -348,19 +358,66 @@ def _walls(airport, faces, surfaces, cells, his, lies, law, notes: list[str]) ->
     return Walls(bodies, surfaces)
 
 
-def _to_the_walls(plans: list[tuple], walls: WallBodies, g) -> list[tuple]:
-    """``plans`` with each level we inferred under a road ended at the front of the walls whose
-    foot it is: from there to where their high ground begins it is none (MEASURED KPHX
-    33.436195,-111.999002: 700 m2 of the street's level under a terrace)."""
-    behind = unary_union(walls.bands(0.0, walls.thick + walls.past)[0])
-    out, count = [], collections.Counter()
-    for s, k, q in plans:
-        if s.n not in g.added or s.n not in g.roads:
-            out.append((s, k, q))
-            continue
-        for part in _parts(q.difference(behind)):
-            out.append((s, count[s.n], part))
-            count[s.n] += 1
+def _to_the_walls(plans: list[tuple], walls: WallBodies, g, lies) -> list[tuple]:
+    """LOW GROUND ENDS AT THE WALL IT MEETS (owner 2026-12-30T19:51Z), whoever drew it: ``plans``
+    without what a wall shuts off, ground in one piece that comes to a wall's back, to the front
+    of none, and is lower everywhere than the middle of what that wall holds (KPHX
+    33.435701,-112.024634: his floor 1.3 m on past a wall; not a bank he drew in twenty shapes,
+    from the wall's foot to the ground it holds, KMRY 36.586704,-121.850084).  A level we
+    inferred also ends where it was seen to behind one (KPHX 33.436195,-111.999002: 700 m2 of the
+    street's level under a terrace)."""
+    quads, on = walls.bands(0.0, walls.thick + walls.past)
+    behind, middle = unary_union(quads), 0.5 * (walls.low + walls.high)
+    front = shapely.STRtree(shapely.linestrings(walls.front[walls.pairs]))
+    parts = [(n, p) for n, (s, _k, q) in enumerate(plans) for p in (
+        _parts(q.difference(behind if s.n in g.added and s.n in g.roads else walls.plan))
+        if q.intersects(behind) else (q,))]
+    if not parts:
+        return plans
+    pieces = [p for _n, p in parts]
+
+    def height(m: int, at) -> np.ndarray:
+        s = plans[parts[m][0]][0]
+        return s.at(shapely.get_coordinates(at)) + lies.get(s.structure, 0.0)
+    z = [height(m, p) for m, p in enumerate(pieces)]
+    # (in one piece: no step where two of them meet)
+    i, j = shapely.STRtree(pieces).query(pieces, predicate="dwithin", distance=_SAME_M)
+    ends = shapely.points(shapely.get_coordinates(shapely.shortest_line(
+        np.array(pieces)[i], np.array(pieces)[j])).reshape(-1, 2, 2))
+    flush = [abs(height(a, p)[0] - height(b, q)[0]) < RIM_M
+             for a, b, (p, q) in zip(i, j, ends, strict=True)]
+    i, j = i[flush], j[flush]
+    count, one = connected_components(coo_matrix((np.ones(len(i)), (i, j)), shape=(len(z),) * 2),
+                                      directed=False)
+    top, half = np.full((2, count), -np.inf)
+    np.maximum.at(top, one, [q.max() for q in z])
+
+    def low_at(tree, of) -> tuple[np.ndarray, np.ndarray]:
+        """``(part, station)``: where a part comes to these walls below their middle."""
+        i, k = tree.query(pieces, predicate="dwithin", distance=_SAME_M)
+        i, k = np.repeat(i, 2), of[k].ravel()
+        low = np.array([q.min() for q in z])[i] < middle[k]
+        return i[low], k[low]
+    i, k = low_at(shapely.STRtree(quads), on)
+    np.maximum.at(half, one[i], middle[k])
+    shut = top < half
+    shut[one[low_at(front, walls.pairs)[0]]] = False
+    left: list[list] = [[] for _ in plans]
+    for (n, p), gone in zip(parts, shut[one], strict=True):
+        left[n].append(None if gone else p)
+    # (a plan of his that loses nothing stays whole: the cut takes what is under a wall)
+    return _numbered((s, p) for (s, _k, q), kept in zip(plans, left, strict=True) for p in (
+        [p for p in kept if p is not None] if None in kept or s.n in g.added and s.n in g.roads
+        else [q]))
+
+
+def _numbered(parts: _t.Iterable[tuple]) -> list[tuple]:
+    """``(shape, polygon)`` as plans: ``(shape, the part's number, polygon)``."""
+    count: collections.Counter = collections.Counter()
+    out = []
+    for s, q in parts:
+        out.append((s, count[s.n], q))
+        count[s.n] += 1
     return out
 
 

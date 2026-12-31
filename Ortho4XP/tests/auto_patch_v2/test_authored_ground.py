@@ -3599,6 +3599,13 @@ def test_a_terminal_whose_parts_only_stand_near_each_other_is_one_complex(tmp_pa
         "ANIM_begin\nANIM_rotate 0 1 0 0 90 a\nTRIS 0 3\nANIM_end\n")
     whole, *_said = _native(tmp_path / "c", rise=rise, terminal=(moves, (0.0, 0.0)))
     assert whole.tracks == () and len({s.structure for s in whole.shapes}) == 1
+    # GEML 35.283867,-2.960566: which floor of a house on a hillside its ground is at, its
+    # author's height says alone
+    g, *_said = _native(tmp_path / "d", rise=rise, terminal=(
+        [*halls(0, 40), (175, 0, 195, 20, 0.0, "walls"), (175, 0, 195, 20, 0.0),
+         (195, 0, 215, 20, 0.0, -4.0), (195, 0, 215, 20, -4.0)], (0.0, 0.0)))
+    assert g.tracks == () and len({s.structure for s in g.shapes}) == 1
+    assert {float(min(s.z)) for s in g.shapes} >= {108.0, 103.5}
 
 
 def test_a_road_beside_the_houses_of_a_town_drawn_as_one_model_has_no_step(patch, tmp_path):

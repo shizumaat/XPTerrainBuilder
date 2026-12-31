@@ -1469,15 +1469,21 @@ def _several(pack: _Pack, ids: _t.Sequence[int], apart: float
             if len(np.unique(one[own == k])) > 1 and not pack.moving[pack.parts[k]].any()}
 
 
-def _parted(bits: np.ndarray, one: np.ndarray, pads: _t.Sequence, foot, first: int, home: int
-            ) -> _t.Callable[[_t.Any], np.ndarray]:
+def _parted(bits: np.ndarray, one: np.ndarray, pads: _t.Sequence[Shape], storey: float,
+            first: int, home: int) -> _t.Callable[[_t.Any], np.ndarray]:
     """Per plan its structure, of a model of several complexes (:func:`_several`): each
-    with a pad (``pads``) is one, numbered from ``first`` on, that nearest the model's
-    lowest point ``foot`` its ``home``; one that has none rides the nearest."""
-    held = np.isin(one, one[shapely.STRtree(bits).nearest(pads)])
+    with a pad (``pads``) is one, numbered from ``first`` on, that with the most of them its
+    ``home``; one that has none rides the nearest.  One of several floors, a ``storey``
+    apart, stays with the ``home`` (in doubt it is one complex, 2026-12-24a): which of them its ground
+    is at, its author's height says alone (MEASURED GEML 35.283867,-2.960566: a building
+    on a hillside went 6 m into the ground, its upper floor laid on it)."""
+    of_pad = one[shapely.STRtree(bits).nearest([s.polygon for s in pads])]
+    held, level = np.isin(one, of_pad), np.array([min(s.z) for s in pads])
     whose, near = one[held], shapely.STRtree(bits[held])
-    rest = np.setdiff1d(whose, whose[near.nearest(foot)]).tolist()
-    number = {c: first + i for i, c in enumerate(rest)}
+    size = np.bincount(of_pad, [s.polygon.area for s in pads])
+    kept = {int(size.argmax()), *(c for c in np.unique(of_pad).tolist()
+                                  if np.ptp(level[of_pad == c]) >= storey)}
+    number = {c: first + i for i, c in enumerate(sorted(set(whose.tolist()) - kept))}
     for c in np.unique(one[~held]).tolist():
         at = whose[near.nearest(shapely.union_all(bits[one == c]))]
         number[c] = number.get(int(at), home)
@@ -1567,10 +1573,9 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
             mine = said
         count["by their models" if said is None else "by the file"] += 1
         first, of = len(shapes), np.full(len(mine), k + 1)
-        level = [s.polygon for s in mine if s.kind in ("pad", "floor") and s.z]
+        level = [s for s in mine if s.kind in ("pad", "floor") and s.z]
         if said is None and level and k in several:
-            part = _parted(*several[k], level, shapely.Point(pack.foot_xy[k]),
-                           last + 1, k + 1)
+            part = _parted(*several[k], level, storey_m(law), last + 1, k + 1)
             of = part([s.polygon for s in mine])
             last = max(last, int(of.max()))
             for q in drawn:

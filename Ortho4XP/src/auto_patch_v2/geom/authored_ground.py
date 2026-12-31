@@ -544,7 +544,11 @@ class Ground:
         if not self.ours.intersects(s.polygon):
             return s.polygon
         box = shapely.box(*s.polygon.bounds).buffer(1.0, join_style="mitre").bounds
-        return s.polygon.difference(shapely.make_valid(shapely.clip_by_rect(self.ours, *box)))
+        try:
+            near = shapely.make_valid(shapely.clip_by_rect(self.ours, *box))
+        except shapely.errors.GEOSException:        # it stops on a spike (MEASURED NZWN)
+            near = self.ours.intersection(shapely.box(*box))
+        return s.polygon.difference(near)
 
     @property
     def all_ride(self) -> bool:

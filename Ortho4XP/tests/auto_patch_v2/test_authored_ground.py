@@ -720,6 +720,19 @@ def test_his_ground_refuses_no_bridge_of_a_taxiway_where_he_outlines_no_model(
     assert got and any(q.intersection(pad).area > 1.0 for q in got[0]) == outlined
 
 
+def test_our_pavement_with_a_spike_is_still_taken_off_his_shape():
+    """MEASURED NZWN: the fast clip of our pavement to a shape's box stops on a spike of
+    it, and stopped the airport."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    s = Shape("pad", 1, 0, ((0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)), (9.0,) * 4)
+    with pytest.MonkeyPatch.context() as mp:
+        def stops(*_a):
+            raise shapely.errors.GEOSException("Invalid number of points in LinearRing")
+        mp.setattr(shapely, "clip_by_rect", stops)
+        got = Ground("", "", "", (s,), {}, ours=shapely.box(10.0, -5.0, 90.0, 90.0)).own(s)
+    assert got.equals(shapely.box(0.0, 0.0, 10.0, 20.0))
+
+
 def test_his_ground_ends_at_a_runway_s_strip_where_he_outlines_no_model(patch, tmp_path):
     """MEASURED NZWN -41.319368,174.807050: he shaped the ground down both sides of the
     runway for his own; ours is up to 1.6 m off that, and stood in a step along 0.9 km of

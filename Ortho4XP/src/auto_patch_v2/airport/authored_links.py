@@ -1449,7 +1449,8 @@ def _as_wall(g, task) -> "tuple[list[np.ndarray], float, float] | None":
     models, three of them bent, stood at its two ends alone)."""
     at, parts, og, bends = task
     t = _placed(g, at, parts, 0.0)
-    box = rotated_rectangle(shapely.multipoints(t.reshape(-1, 3)[:, :2]))
+    # (one line, not a point each: a model of millions of triangles held 8 GB, HECA, RJTT)
+    box = rotated_rectangle(shapely.linestrings(t.reshape(-1, 3)[:, :2]))
     if box.geom_type != "Polygon":          # (a sheet: no thickness)
         box = box.buffer(NEAR_M, cap_style="flat")
     q = shapely.get_coordinates(box)[:4]

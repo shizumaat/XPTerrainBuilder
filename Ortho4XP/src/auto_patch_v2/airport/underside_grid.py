@@ -432,7 +432,7 @@ def floor_pads(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], feet: n
 
 
 def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, to_xy,
-                  reach: float, thin: _t.Collection = ()) -> tuple[Area, ...]:
+                  reach: float, storey: float, thin: _t.Collection = ()) -> tuple[Area, ...]:
     """The areas of the pack's DSF dumps ``texts`` (by DSF) outside ``ground``.  Models
     are one area where they stand on one patch of ground; what only passes
     overhead joins nothing (MEASURED KPHX: the elevated track made one area of
@@ -446,7 +446,8 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     (the object pad) of its faces at the level.  A patch of fences and free walls
     alone (``thin``: their rows, ``airport/authored_links``) is no area: they follow
     our ground.  MEASURED KPHX 33.436725,-112.005223: 23 concrete barriers in a
-    line had a pad 2.4 m under the ground beside it."""
+    line had a pad 2.4 m under the ground beside it.  What lies at the level over a road
+    of the pack's own is a deck and stands on nothing (:func:`_over_a_road`, ``storey``)."""
     own = ground.plan
     shapely.prepare(own)
     free = {k for k, apart in ground.unstated().items() if apart <= ON_LEVEL_M}
@@ -464,11 +465,15 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     lo = pts[:, :2].min(0) - 2.0 * CELL_M
     size = tuple(np.ceil((pts[:, :2].max(0) + 2.0 * CELL_M - lo) / CELL_M).astype(int) + 1)
     i, j = ((pts[:, :2] - lo) / CELL_M).astype(int).T
+    x, y = (lo[k] + CELL_M * (np.arange(size[k]) + 0.5) for k in (0, 1))
+    ours = ~shapely.contains_xy(own, *np.meshgrid(x, y, indexing="ij"))
     on = _on_level(pts, of, i, j)
     level = np.zeros(size, bool)
     level[i[on], j[on]] = True
+    level &= ~(decks := _over_a_road(pts, i, j, ours, storey))
+    on &= level[i, j]
     stands = ndimage.binary_fill_holes(ndimage.binary_closing(np.pad(level, 2), iterations=2)
-                                       )[2:-2, 2:-2]
+                                       )[2:-2, 2:-2] & ~decks
     lab, n = ndimage.label(stands, np.ones((3, 3)))
     fl = on & (pts[:, 3] == _UP)
     lab, n = _one_plan(lab, n, of[fl], i[fl], j[fl])
@@ -488,8 +493,6 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     home[who[where > 0]] = where[where > 0]         # (the most of its points come last)
     passes = _passing(home, of[on], i[on] * size[1] + j[on], lab, np.isfinite(held[:, 0]))
     home[passes] = n + 1 + passes
-    x, y = (lo[k] + CELL_M * (np.arange(size[k]) + 0.5) for k in (0, 1))
-    ours = ~shapely.contains_xy(own, *np.meshgrid(x, y, indexing="ij"))
     seam = _seam(ground, pts, reach)
     patch = ndimage.find_objects(lab)
     # (a model's points lie together: its patch's are the runs of its models)
@@ -665,6 +668,33 @@ def _by_level(lab: np.ndarray, n: int, level, on, z, i, j) -> tuple[np.ndarray, 
             n += 1
             lab[box][here & (own == q)] = n
     return lab, n
+
+
+def _over_a_road(pts: np.ndarray, i, j, ours: np.ndarray, storey: float) -> np.ndarray:
+    """The cells over a floor that lies more than a ``storey`` under the level, is seen from
+    above and is the ground there: over half of its plan is open to the sky, as
+    :func:`floors_of` has it (a cellar's is not).  Nothing of ``ours`` fills it: where it
+    runs on over ground the author shaped, his heights say what it is.  MEASURED LFPO
+    48.729641,2.369857: a raised road level with the terminal's floor had its pad, and the
+    road that passes 7 m under it was cut through that."""
+    z, up = pts[:, 2], (pts[:, 3] == _UP) & (pts[:, 2] < -storey)
+    if not up.any():
+        return np.zeros(ours.shape, bool)
+    low, top = np.full(ours.shape, -np.inf), np.full(ours.shape, -np.inf)
+    for grid, k in ((low, up), (top, pts[:, 3] != _FOOT)):
+        np.maximum.at(grid, (i[k], j[k]), z[k])
+    known = np.isfinite(low)
+    cell = np.where(known, np.cumsum(known).reshape(known.shape) - 1, -1)
+    next_to = np.concatenate([np.c_[q[1:].ravel(), q[:-1].ravel()] for q in (cell, cell.T)])
+    next_to = next_to[(next_to >= 0).all(1)]
+    next_to = next_to[np.abs(np.diff(low[known][next_to], axis=1)[:, 0]) <= _TERRACE_M]
+    n, floor = connected_components(sparse.coo_matrix(
+        (np.ones(len(next_to)), tuple(next_to.T)), shape=(int(known.sum()),) * 2))
+    seen, all_, his = (np.bincount(floor, w, minlength=n) for w in (
+        (top <= low + _TERRACE_M)[known], None, ~ours[known]))
+    out = np.zeros(ours.shape, bool)
+    out[known] = ((2 * seen > all_) & (his == 0))[floor]
+    return out
 
 
 def _held_down(p: np.ndarray, i, j, size, level: np.ndarray) -> np.ndarray:

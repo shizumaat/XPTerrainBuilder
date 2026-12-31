@@ -1772,7 +1772,8 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     if ground.outlines is not None:
         laps.section("undersides")
         areas = _undersides.undersides_of(root, texts, ground, to_xy,
-                                          float(pad.author_object_pad_m), thin)
+                                          float(pad.author_object_pad_m),
+                                          float(pad.low_level_min_step_m), thin)
         laps.section("pads and bridges")
         ground = _authored.bridged(_undersides.with_pads(
             ground, areas, dem, float(pad.low_level_min_step_m),

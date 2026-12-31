@@ -57,7 +57,7 @@ def areas(tmp_path, rows, ground=None, **models):
         f"OBJECT_AGL {names.index(n)} {e} {no} {over} 0" for n, e, no, over in rows])
     ground = ground or Ground("", "", "", (), {}, outlines=())
     return ground, undersides_of(str(tmp_path), {"a": dump}, ground,
-                                 lambda lon, lat: (lon, lat), 5.0)
+                                 lambda lon, lat: (lon, lat), 5.0, 3.0)
 
 
 HALL = [(0, 0, 40, 20, 8.0, "walls")]
@@ -125,6 +125,25 @@ def test_what_is_drawn_deep_under_level_ground_is_no_road_of_ours(
     assert what != "ramp" or min(min(s.z2) for s in low) == pytest.approx(95.2, abs=0.3)
 
 
+@pytest.mark.parametrize("shaped", [False, True])
+def test_a_road_that_passes_over_another_of_its_own_model_is_a_deck(tmp_path, shaped):
+    """LFPO 48.729641,2.369857: a raised road level with the terminal's floor, and 7 m under
+    it a road of the same model: our pad filled the raised one, and the road below was cut
+    through it.  The cellar of the house beside, under its floor alone, is not dug; and where
+    the author shaped the ground under the crossing, his heights say what it is."""
+    his = Ground("", "", "", (Shape("pad", 0, 0, tuple(shapely.box(30, 55, 40, 65).exterior.coords)
+                                    [:-1], (93.0,) * 4),), {}, outlines=()) if shaped else None
+    _g, got = areas(tmp_path, [("roads", 0, 0, None)], his, roads=[
+        (0, -20, 100, -8, 0.0), (0, 0, 20, 20, 0.0), (0, 0, 20, 20, -4.0),       # raised; a house
+        (30, -70, 40, 40, -7.0)])                                      # the road below, across it
+    stands = shapely.union_all([a.stands for a in got])
+    over = shapely.union_all([q for a in got for h, q in a.over if h == pytest.approx(-7.0)])
+    crossing, cellar = shapely.box(31, 9, 39, 19), shapely.box(2, -18, 18, -2)
+    assert stands.contains(cellar)
+    assert stands.contains(shapely.box(2, 10, 27, 18)) and stands.contains(crossing) is shaped
+    assert over.contains(crossing) is not shaped
+
+
 @pytest.mark.parametrize("gap, joined", [(400.0, False), (10.0, True)])
 def test_the_ground_at_one_bridge_says_nothing_of_another_s_footings(tmp_path, gap, joined):
     """ESSA 59.642417,17.937221: one model of every bridge along 1.7 km of motorway.  At one
@@ -153,7 +172,7 @@ def test_only_large_models_off_the_author_s_ground_are_read(tmp_path):
     names = {"hall": HALL, "hut": [(0, 0, 5, 5, 3.0, "walls")]}
     assert areas(tmp_path, [("hall", 0, 0, None), ("hut", 90, 0, None)], his, **names)[1] == ()
     dump = "OBJECT_DEF far.obj\nOBJECT_DEF hall.obj\nOBJECT 0 200 0 0\nOBJECT_MSL 1 300 0 95 0"
-    assert undersides_of(str(tmp_path), {"a": dump}, his, lambda a, b: (a, b), 5.0) == ()
+    assert undersides_of(str(tmp_path), {"a": dump}, his, lambda a, b: (a, b), 5.0, 3.0) == ()
 
 
 def test_an_area_beside_the_author_s_ground_stands_at_it_and_moves_with_him(tmp_path):
@@ -603,7 +622,7 @@ def test_a_model_of_the_file_s_height_that_moves_alone_has_a_pad_at_the_level_it
     for mates, z in ((0, 94.2), (1, None)):
         g = Ground("", "", "", (), {}, outlines=(), placed=(placed(3), *[
             placed(3)._replace(dsf="b")] * mates))
-        got = undersides_of(str(tmp_path), {"a": dump}, g, lambda a, b: (a, b), 5.0)
+        got = undersides_of(str(tmp_path), {"a": dump}, g, lambda a, b: (a, b), 5.0, 3.0)
         assert [(a.structure, round(a.level, 2)) for a in got] == ([(3, z)] if z else [])
 
 
@@ -677,7 +696,7 @@ def test_a_model_whose_height_we_took_is_recorded_with_its_row(tmp_path, over):
                       "OBJECT_MSL 0 0 0 106 0", *(row.format(k) for k in range(3)),
                       row.format(2)[:-1] + "90"])
     ground = Ground("", "", "", (), {}, outlines=())
-    got = undersides_of(str(tmp_path), {"a": dump}, ground, lambda lon, lat: (lon, lat), 5.0)
+    got = undersides_of(str(tmp_path), {"a": dump}, ground, lambda lon, lat: (lon, lat), 5.0, 3.0)
     g = with_pads(ground, got, Hill(), 3.0, 20.0)
     assert {q[:2] for q in g.assumed} == {("a", (1, 2, 3))}
     assert {q[2:5] for q in g.assumed} == {(0.0, 0.0, 100.0 + (over or 0.0))}
@@ -685,7 +704,7 @@ def test_a_model_whose_height_we_took_is_recorded_with_its_row(tmp_path, over):
     # a car of it drives a path the converter laid on the terrain: it stays there, whole
     (tmp_path / "pane_rt_0123456789.obj").write_bytes((tmp_path / "pane.obj").read_bytes())
     train = undersides_of(str(tmp_path), {"a": dump.replace("pane.obj", "pane_rt_0123456789.obj")},
-                          ground, lambda lon, lat: (lon, lat), 5.0)
+                          ground, lambda lon, lat: (lon, lat), 5.0, 3.0)
     assert with_pads(ground, train, Hill(), 3.0, 20.0).assumed == ()
     # (on flat ground only the slab of a row 0.5 m up is near it)
     assert bool(with_pads(ground, got, Dem(), 3.0, 20.0).assumed) is (over is not None)
@@ -702,7 +721,7 @@ def test_a_line_of_fences_alone_is_no_area_and_beside_a_body_it_changes_nothing(
     ground = Ground("", "", "", (Shape("pad", 2, 1, his, (98.0,) * 4),), {})
 
     def at(rows):
-        return sorted(undersides_of(str(tmp_path), {"a": dump}, ground, lambda a, b: (a, b), 5.0,
+        return sorted(undersides_of(str(tmp_path), {"a": dump}, ground, lambda a, b: (a, b), 5.0, 3.0,
                                     {("a", k) for k in rows}), key=lambda a: a.origins[:, 0].min())
     pit, hall = at(())
     assert (pit.level, len(pit.origins), len(hall.origins)) == (98.0, 12, 13)
@@ -953,7 +972,7 @@ def test_a_track_that_only_passes_a_hangar_says_nothing_of_its_pad(tmp_path, spr
     ground = Ground("", "", "", (far,), {}, outlines=(), placed=(Placed(
         "a", (1,), "track.obj", 0.0, 0.0, (0.0, 0.0), 95.0, 0.0, 600.0, (0.0, 0.0), 0.0,
         True, 0.0, "drawn with", 3),))
-    got = undersides_of(str(tmp_path), {"a": dump}, ground, lambda a, b: (a, b), 5.0)
+    got = undersides_of(str(tmp_path), {"a": dump}, ground, lambda a, b: (a, b), 5.0, 3.0)
     hall = max(got, key=lambda a: a.stands.area)
     assert hall.level == level
     if level is None:

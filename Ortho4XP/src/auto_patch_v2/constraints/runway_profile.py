@@ -383,7 +383,8 @@ def end_pin_cases(planar: PlanarMap, law: Law, airport: Airport) -> dict[int, En
 def _datum_line(airport: Airport, law: Law, rw, t, trends: dict, end_s: dict,
                 along: _t.Callable[[int], float]) -> _t.Callable[[int], float]:
     """THE APT.DAT DATUM LINE of runway ``rw`` (30z (2), :func:`end_pin_cases`):
-    vertex -> its value (``end_s``: each end's station).  Refuses an airport with no elevation record."""
+    vertex -> its value (``end_s``: each end's station).  Refuses an airport
+    with no elevation record."""
     elev = getattr(airport, "elevation_m", None)
     if elev is None or not math.isfinite(float(elev)):
         raise ValueError(

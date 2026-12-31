@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses as _dc
 import functools as _ft
+import itertools
 import os
 import time
 import typing as _t
@@ -1049,7 +1050,9 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     def numbered(ground: Ground) -> tuple:
         """:func:`_numbered` with the tracks that tilt: each round leaves out those that
         do not part two levels (:func:`_ends`), which join what they touch."""
-        track = _tracks(pack, stand, stands, rails, law)
+        track = {k: t[0][1] for k, t in _tracks(
+            pack, {k: q for k, q in stand.plans.items() if pack.fixed[k] or stands[k]},
+            law, rails).items()}
         while True:
             got = _numbered(ground, pack, stand, stands, pad, spans, track, heights.ended)
             ends = _ends(ground, pack, stand, track, got[0], got[1], dem, law)
@@ -1100,16 +1103,29 @@ def _off_what_is_not_kept(whole: Ground, ground: Ground, pack: _Pack, stand: _St
     return group
 
 
-def _tracks(pack: _Pack, stand: _Stand, stands: np.ndarray, rails: _t.Sequence, law
-            ) -> dict[int, dict[int, tuple[float, float]]]:
-    """THE LONG RAIL TRACKS (owner RULINGS 2026-12-25b): per model that carries a mapped
-    railway (``rails``), is so long that a storey is no more than a rail's grade
-    (``rail_ramp_grade``) and touches one or two others, what it touches and does not
-    pass, and where."""
-    ids = [k for k in stand.plans if pack.fixed[k] or stands[k]]
-    plans = np.array([stand.plans[k] for k in ids], object)
+def _tracks(pack: _Pack, plans: _t.Mapping[int, _t.Any], law, rails: _t.Sequence = (),
+            dem=None) -> dict[int, list[tuple[_t.Any, dict[int, tuple[float, float]]]]]:
+    """THE LONG RAIL TRACKS (owner RULINGS 2026-12-04c, 2026-12-25b): per model of ``plans``
+    each of its tracks, what holds it and where.  LONG: a storey is no more than a rail's
+    grade over it (``rail_ramp_grade``).  Two things tell one:
+
+    - a mapped railway (``rails``) on the model, which touches one or two others: the whole
+      model is one, held by what it touches and does not pass;
+    - (over the survey ``dem``) no map, a NARROW run of the model that links wide pieces of
+      it, two of them that far apart on ground a storey or more apart, no steeper than a
+      rail goes (``rail_ramp_max_grade``): all of them hold it.  Narrow: that long it is
+      ``connector_thin_ratio`` times its width.  MEASURED HECA 30.11937,31.40267: the people
+      mover, unmapped, held Terminal 1, on ground at 72 m, to a hall on ground at 91; KLAX
+      Bradley's roof edge, 7 m by 271, lies along one hall; LOWS 47.80108,13.03870: a lane
+      of houses goes 50 m up the castle hill."""
+    ids, plans = list(plans), np.array(list(plans.values()), object)
     least = storey_m(law) / float(law.tables.structures.tunnel.rail_ramp_grade)
     out = {}
+    if dem is not None:
+        half = 0.5 * least / float(law.tables.structures.placement.connector_thin_ratio)
+        for k, plan in zip(ids, plans, strict=True):
+            out[k] = [t for q in shapely.get_parts(plan) if q.length > 2.0 * least
+                      for t in _runs(q, half, least, dem, law)]
     for i in sorted(bridge_plans(plans, rails)):
         k = ids[i]
         if pack.size[k] <= least or pack.moving[pack.parts[k]].any():
@@ -1119,8 +1135,28 @@ def _tracks(pack: _Pack, stand: _Stand, stands: np.ndarray, rails: _t.Sequence, 
         at = [(shapely.shortest_line(plans[i], plans[j]) if both.is_empty else both).centroid
               for j in met for both in [plans[i].intersection(plans[j])]]
         if 0 < len(met) <= 2:
-            out[k] = {ids[j]: (c.x, c.y) for j, c in zip(met, at, strict=True)
-                      if not _passes(plans[i], c)}
+            out[k] = [(plans[i], {ids[j]: (c.x, c.y) for j, c in zip(met, at, strict=True)
+                                  if not _passes(plans[i], c)})]
+    return out
+
+
+def _runs(plan, half: float, least: float, dem, law) -> list[tuple[_t.Any, dict]]:
+    """The runs of the piece ``plan`` nowhere wider than twice ``half`` that link wider
+    ones, two of them ``least`` or more apart on two levels (:func:`_tracks`)."""
+    wide = shapely.get_parts(plan.buffer(-half).buffer(half + _TOUCH_M, join_style="mitre"))
+    wide = wide[shapely.area(wide) >= _undersides.LEAST_M2]
+    lie = [np.nanmedian(dem.z_many(*shapely.get_coordinates(
+        w.exterior.segmentize(_WINDOW_M)).T)) for w in wide]
+    out, most = [], float(law.tables.structures.tunnel.rail_ramp_max_grade)
+    for q in shapely.get_parts(plan.difference(shapely.union_all(wide))):
+        met = np.flatnonzero(shapely.dwithin(wide, q, _TOUCH_M))
+        far = [(d, a, b) for a, b in itertools.combinations(met, 2)
+               for d in [wide[a].distance(wide[b])]
+               if storey_m(law) <= abs(lie[a] - lie[b]) <= most * d]
+        if far and max(far)[0] >= least:
+            _d, a, b = max(far)
+            out.append((q, {int(j): shapely.shortest_line(wide[j], q).coords[0]
+                            for j in (a, *(j for j in met if j not in (a, b)), b)}))
     return out
 
 
@@ -1549,18 +1585,22 @@ def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:
 
 # ── a pack that ships no ground ──────────────────────────────────────────
 
-def _several(pack: _Pack, ids: _t.Sequence[int], thick: float) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+def _several(pack: _Pack, ids: _t.Sequence[int], thick: float, dem, law
+             ) -> dict[int, tuple[np.ndarray, np.ndarray, list]]:
     """Of each model of ``ids`` that is SEVERAL COMPLEXES (:func:`_complexes`, no part of
     one touches the other, through any standing model of the pack, or is so near that no
     cell of the grid it is drawn by, :data:`_CELL_M`, tells them apart; what lies across a
-    street follows its own ground, owner RULINGS 2026-12-31a): its plan in pieces and
-    the complex of each.  A fence or a free wall (no thicker than ``thick``) goes with the
-    one it touches and joins no two (2026-12-24c; MEASURED HECA 30.124402,31.405597:
-    along its fences too, a city 2.5 km across, on ground from 71 to 103 m, was one, its
-    houses up to 19 m up)."""
+    street follows its own ground, owner RULINGS 2026-12-31a): its plan in pieces, the
+    complex of each, and the tracks between them (:func:`_tracks`). A fence or a free wall (no
+    thicker than ``thick``) goes with the one it touches and joins no two (2026-12-24c; MEASURED
+    HECA 30.124402,31.405597: along its fences too, a city 2.5 km across, on ground from 71 to
+    103 m, was one, its houses up to 19 m up)."""
     of = [k for k, p in enumerate(pack.parts) if len(p) and not pack.loose[k]
           and pack.high[k] >= _LOOSE_H_M and pack.size[k] >= _undersides.SMALL_M]
-    plans = [shapely.get_parts(q) for q in _plans(pack, of)]
+    plans = dict(zip(of, _plans(pack, of), strict=True))
+    tracks = _tracks(pack, plans, law, dem=dem)
+    plans = [q[shapely.area(q) > _TOUCH_M] if tracks[k] else q for k, p in plans.items() for q in [
+        shapely.get_parts(shapely.difference(p, shapely.union_all([t for t, _held in tracks[k]])))]]
     own = np.repeat(of, [len(q) for q in plans]).astype(int)
     bits = np.concatenate([np.zeros(0, object), *plans])
     wide = 2.0 * shapely.area(bits) > thick * shapely.length(bits)
@@ -1569,7 +1609,7 @@ def _several(pack: _Pack, ids: _t.Sequence[int], thick: float) -> dict[int, tupl
     one = _led(one, bits)
     alone = one < 0
     one[alone] = one.max(initial=-1) + 1 + _complexes(bits[alone], _TOUCH_M)
-    return {k: (bits[own == k], one[own == k]) for k in ids
+    return {k: (bits[own == k], one[own == k], tracks[k]) for k in ids
             if len(np.unique(one[own == k])) > 1}
 
 
@@ -1664,7 +1704,7 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
             walls[deep[i]] = w
     placed, stood, shapes, pads, outlines, rows_of, drawn = [], [], [], [], [], [], []
     count = {"by the file": 0, "by their models": 0}
-    several, tracks, last = _several(pack, ids, thick), [], len(pack.rows)
+    several, tracks, last = _several(pack, ids, thick, dem, law), [], len(pack.rows)
     for k in ids:
         said = said_of.get(next((n for r in pack.rows[k][1]
                                  for n in [listed.get((pack.rows[k][0], r))] if n is not None), -1))
@@ -1705,10 +1745,17 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
         else:
             mine = said
         count["by their models" if said is None else "by the file"] += 1
+        # (what is under a track is at neither end's height)
+        rail = several[k][2] if said is None and k in several else []
+        over = shapely.union_all([q for q, _ends in rail])
+        mine = [s for s in mine if 2.0 * s.polygon.intersection(over).area <= s.polygon.area
+                ] if rail else mine
+        drawn = [q for q in drawn if q[0] != k or not rail or
+                 2.0 * q[1].intersection(over).area <= q[1].area]
         first, of = len(shapes), np.full(len(mine), k + 1)
         level = [s for s in mine if s.kind in ("pad", "floor") and s.z]
         if said is None and level and k in several:
-            part = _parted(*several[k], level, last + 1, k + 1)
+            part = _parted(*several[k][:2], level, last + 1, k + 1)
             of = part([s.polygon for s in mine])
             last = max(last, int(of.max()))
             for q in drawn:
@@ -1736,10 +1783,15 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
         if of.min() < of.max():
             # (no point of one complex is nearest a cell of another: :func:`_several`)
             corner, cells = _cells(shapely.union_all(
-                [*several[k][0], *(s.polygon for s in level)]), _CELL_M)
+                [*several[k][0], *(q for q, _ends in rail), *(s.polygon for s in level)]), _CELL_M)
+            at = shapely.points(np.array(corner) + (cells + 0.5) * _CELL_M)
+            on = np.full(len(cells), -1)
+            for n, (q, _held) in enumerate(rail):
+                on[shapely.dwithin(q, at, _CELL_M) & (on < 0)] = n
+            spans = tuple(tuple((*xy, int(part(shapely.Point(xy)))) for xy in held.values())
+                          for _q, held in rail)
             tracks.append(Bend(k + 1, corner, _CELL_M, cells, len(placed), tuple(
-                map(float, a)), parts=part(shapely.points(
-                    np.array(corner) + (cells + 0.5) * _CELL_M))))
+                map(float, a)), parts=part(at), on=on, spans=spans))
         placed.append(as_placed(k, float(zero[k]), float(pack.foot[k] + pack.over[k])))
     ground = _dc.replace(ground, placed=tuple(placed), stood=tuple(stood), pads=tuple(pads),
                          shapes=tuple(shapes), added=frozenset(

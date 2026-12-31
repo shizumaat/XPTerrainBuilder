@@ -406,6 +406,10 @@ class Bend:
     #: per cell the structure of the complex there, of a model that is not one
     #: (``airport/authored_links._from_models``; it has no :attr:`ends`)
     parts: "np.ndarray | None" = None
+    #: the tracks in such a model, each what holds it as :attr:`ends`, and per cell which
+    #: of them it is on (-1: none)
+    spans: tuple[tuple[tuple[float, float, int], ...], ...] = ()
+    on: "np.ndarray | None" = None
 
     @property
     def at_xy(self) -> np.ndarray:
@@ -420,17 +424,24 @@ class Bend:
     def between(self, of: _t.Mapping[int, float]) -> tuple[np.ndarray, float]:
         """``(moves, grade)`` of its cells, its :attr:`ends` moved by ``of``: from the
         one to the next in proportion to how far along the way each is, past the last
-        with that; and the steepest of it.  Of several complexes each its own."""
-        if self.parts is not None:
-            return np.array([of[k] for k in self.parts.tolist()], float), 0.0
-        at = np.array([e[:2] for e in self.ends])
-        way = (at[-1] - at[0]) / np.hypot(*(at[-1] - at[0]))
-        t, move = (at - at[0]) @ way, np.array([of[k] for *_xy, k in self.ends])
-        by = np.argsort(t, kind="stable")
-        t, move = t[by], move[by]
-        step = np.abs(np.diff(move))
-        return (np.interp((self.at_xy - at[0]) @ way, t, move),
-                float((step[step > 0] / np.diff(t)[step > 0]).max(initial=0.0)))
+        with that; and the steepest of it.  Of several complexes each its own, and so a
+        track between them (:attr:`spans`)."""
+        def along(ends, xy: np.ndarray) -> tuple[np.ndarray, float]:
+            at = np.array([e[:2] for e in ends])
+            way = (at[-1] - at[0]) / np.hypot(*(at[-1] - at[0]))
+            t, move = (at - at[0]) @ way, np.array([of[k] for *_xy, k in ends])
+            by = np.argsort(t, kind="stable")
+            t, move = t[by], move[by]
+            step = np.abs(np.diff(move))
+            return (np.interp((xy - at[0]) @ way, t, move),
+                    float((step[step > 0] / np.diff(t)[step > 0]).max(initial=0.0)))
+        if self.parts is None:
+            return along(self.ends, self.at_xy)
+        moves, grade = np.array([of[k] for k in self.parts.tolist()], float), 0.0
+        for n, ends in enumerate(self.spans):
+            moves[self.on == n], steep = along(ends, self.at_xy[self.on == n])
+            grade = max(grade, steep)
+        return moves, grade
 
     def part_at(self, xy) -> np.ndarray:
         """Per point the structure of the complex nearest it (:attr:`parts`)."""
@@ -439,17 +450,19 @@ class Bend:
 
     def at(self, xy, moves: np.ndarray) -> np.ndarray:
         """The move at points, linear between the middles of the cells; off
-        the plan, and of several complexes (:attr:`parts`), the nearest cell's."""
+        the plan, and where two complexes (:attr:`parts`) are a step apart, the nearest
+        cell's."""
         q = (np.asarray(xy, float).reshape(-1, 2) - self.corner) / self.cell_m - 0.5
-        if self.parts is not None:
-            return moves[self._tree.query(q)[1]]
         lo = np.floor(q)
         u, v = (q - lo).T
         four = (lo[:, None] + [[0, 0], [1, 0], [0, 1], [1, 1]]).reshape(-1, 2)
         node, back = np.unique(four, axis=0, return_inverse=True)
         m = moves[self._tree.query(node)[1]][back.ravel()].reshape(-1, 4)
-        return ((1 - u) * (1 - v) * m[:, 0] + u * (1 - v) * m[:, 1]
-                + (1 - u) * v * m[:, 2] + u * v * m[:, 3])
+        out = ((1 - u) * (1 - v) * m[:, 0] + u * (1 - v) * m[:, 1]
+               + (1 - u) * v * m[:, 2] + u * v * m[:, 3])
+        if self.parts is not None:
+            out = np.where(np.ptp(m, axis=1) < STEP_RISE_M, out, moves[self._tree.query(q)[1]])
+        return out
 
     @_ft.cached_property
     def _tree(self) -> cKDTree:
@@ -747,6 +760,13 @@ class Ground:
             if b.parts is not None and (b.structure == k or k in b.parts):
                 return b.part_at(xy)
         return np.full(len(np.asarray(xy, float).reshape(-1, 2)), k)
+
+    def tilts(self, k: int, xy) -> bool:
+        """Is what a model of the structure ``k`` has at the point ``xy`` a track between two
+        of its complexes (:attr:`Bend.spans`): it moves with neither."""
+        return any(b.spans and (b.structure == k or k in b.parts) and b.on[
+            b._tree.query((np.asarray(xy, float) - b.corner) / b.cell_m - 0.5)[1]] >= 0
+            for b in self.tracks if b.parts is not None)
 
     def zeros(self) -> dict[int, float]:
         """Per structure with models the height of the zero of one of them."""

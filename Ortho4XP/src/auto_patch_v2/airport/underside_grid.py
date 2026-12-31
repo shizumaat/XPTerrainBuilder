@@ -828,6 +828,8 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float) -> G
             for p in (hole_free_parts if kind == "pad" and h is not None
                       else polygon_parts_with_area)(q, _SPECK_M2):
                 pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
+                if kind == "deck" and ground.tilts(of, p.representative_point().coords[0]):
+                    continue
                 n += 1
                 out.append(n)
                 z = () if h is None else _between(level_of, of, np.array(pts), p, h, a.sunk) \

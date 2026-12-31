@@ -3708,6 +3708,40 @@ def test_the_houses_of_a_town_drawn_as_one_model_stand_each_on_its_own_ground(tm
         assert mine[:, 1].min() == pytest.approx(3.0 if x == at[3] else 0.0, abs=0.002)
 
 
+@pytest.mark.parametrize("high", [8.0, 2.0])
+def test_a_track_drawn_in_one_piece_with_its_stations_tilts_between_them(tmp_path, high):
+    """HECA 30.12250,31.40275 (owner RULINGS 2026-12-04c: a long thin connector joins no
+    buildings): the people mover held Terminal 1 to a hall 20 m up the slope.  Each stands
+    on its own ground, the track runs from the one to the other without a step; less than a
+    storey apart they stay one."""
+    from auto_patch_v2.constraints.authored_ground import _tracks
+
+    def rise(x, y):
+        return np.clip((np.asarray(x, float) - 60.0) / 280.0, 0.0, 1.0) * high
+    ends = [q for x in (0, 340) for q in ((x, 0, x + 60, 40, 9.0, "walls"),
+                                          (x, 0, x + 60, 40, 0.0), (x, 0, x + 60, 40, 9.0))]
+    pier = [(200, 17, 206, 23, 8.0, "walls"), (200, 17, 206, 23, 0.0)]
+    g, *_said = _native(tmp_path, rise=rise, mover=(
+        [*ends, *pier, (59, 17, 341, 23, 8.0)], (0.0, 0.0)))
+    if high < 3.0:
+        assert g.tracks == ()
+        return
+    bend, = g.tracks
+    a, b = np.unique(bend.parts).tolist()
+    if bend.part_at((30.0, -20.0))[0] != a:
+        a, b = b, a
+    moves, grade = bend.between({a: 0.0, b: 8.0})
+    x = np.arange(1.0, 400.0)
+    got = bend.at(np.c_[x, 0.0 * x - 20.0], moves)
+    assert got[:58] == pytest.approx(0.0) and got[342:] == pytest.approx(8.0)
+    assert np.abs(np.diff(got)).max() < 0.1 and grade == pytest.approx(8.0 / 280.0, rel=0.05)
+    # (its piers are on no ground of ours, and what is under it is at neither's height)
+    assert not [s for s in g.shapes if s.polygon.intersects(shapely.box(70, -40, 330, 0))]
+    assert g.tilts(a, (200.0, -20.0)) and not g.tilts(a, (30.0, -20.0))
+    rec, = _tracks(g, {a: 0.0, b: 8.0}, lambda x, y: (y, x))
+    assert rec["grade"] == pytest.approx(grade, abs=1e-4)
+
+
 def test_only_what_touches_is_one_complex(tmp_path):
     """Owner RULINGS 2026-12-24a: a large complex keeps its author's heights with one
     change.  Halls that touch, or that another model of the pack ties in, are one; one

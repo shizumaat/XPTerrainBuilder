@@ -67,7 +67,7 @@ def test_stage_ones_rows_part_at_the_full_maps_wall():
           4330: (63.5, -419.5), 4590: (66.0, -405.0), 4591: (63.0, -408.0),
           4592: (65.0, -404.5), 4244: (-77.0, -408.4)}
     planar = SimpleNamespace(vertices={v: SimpleNamespace(xy=p) for v, p in xy.items()},
-                             faces={}, authored_ground=SimpleNamespace())
+                             faces={}, authored_ground=SimpleNamespace(stated=False))
     apron = Source("apron", "x")
 
     def rows(*pairs):
@@ -75,10 +75,10 @@ def test_stage_ones_rows_part_at_the_full_maps_wall():
     across = rows((4328, 4329), (4329, 4591), (4244, 4329))
     kept = rows((4329, 4330), (4329, 4590), (4328, 4591), (4327, 4328), (4591, 4592),
                 (4327, 4330), (4590, 4592))
-    full = SimpleNamespace(authored_ground=SimpleNamespace(stated=False, retaining=held))
+    full = SimpleNamespace(authored_ground=SimpleNamespace(retaining=held))
     with from_full(full):
         assert sws.authored_wall_release([*across, *kept], planar, {}) == kept
-        full.authored_ground.stated = True
+        planar.authored_ground.stated = True
         assert sws.authored_wall_release([*across, *kept], planar, {}) == across + kept
     assert sws.authored_wall_release([*across, *kept], planar, {}) == across + kept
 

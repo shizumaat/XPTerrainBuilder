@@ -883,7 +883,11 @@ _POSTS = [q for x in (0, 26) for z in (0, 26) for q in _walls(x, z, x + 1, z + 1
     # beam a floor of its own); a hall's footing
     (_walls(0, 0, 10, 60, -7.5, 1) + [q for z in range(6, 60, 8) for q in _slab(
         0, z, 10, z + 1, 0, 0)], 0.0, 0.0, [-7.5, 0.0]),
-    (_walls(0, 0, 10, 60, -7.5, 1) + _slab(0, 0, 10, 60, 1, 1), 0.0, 0.0, [])])
+    (_walls(0, 0, 10, 60, -7.5, 1) + _slab(0, 0, 10, 60, 1, 1), 0.0, 0.0, []),
+    # GEML 35.273535,-2.952199: a wall's top, the survey blurred from 8 m under it to the field
+    # behind; KATL 33.638386,-84.451839: a deck from bank to bank over a road's cut
+    (_slab(0, 0, 60, 8, -16, -16), lambda z: np.interp(z, [-4, 12], [-24, -17]), 0.0, [-16.0]),
+    (_slab(0, 0, 60, 8, -16, -16), lambda z: np.where(abs(z - 4) < 5, -24.0, -17.0), 0.0, [])])
 def test_a_height_a_storey_off_is_ground_where_the_survey_is_there(model, ground, stands, want):
     from auto_patch_v2.airport.underside_grid import floors_of
     floors, _feet = floors_of(np.array(model, float), lambda q: ground(np.asarray(q)[:, 1]) if (

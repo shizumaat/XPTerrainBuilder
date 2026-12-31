@@ -38,6 +38,7 @@ from .obj8 import ObjGeometry, parse_obj8, stand_in
 from .pack_trees import flat_trees
 from .pool import map_files
 from .road_ways import low_roads, off_ground
+from .wall_sides import side_ground
 
 __all__ = ["Area", "among", "drawn_low", "floor_pads", "floors_of", "ground_model", "on_columns",
            "on_roads", "one_level", "under_tracks", "undersides_of", "ways_off", "with_lead", "with_pads"]
@@ -122,6 +123,15 @@ def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
         return None
 
 
+class _Survey(_t.NamedTuple):
+    """The survey over a model, in its axes, as the ground of ``wall_sides``."""
+
+    of: _t.Callable
+
+    def z_many(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return self.of(np.c_[x, y])
+
+
 def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
               wall: float = 0.0, stands: float = 0.0
               ) -> tuple[list[tuple[_t.Any, "float | np.ndarray"]], np.ndarray]:
@@ -145,7 +155,11 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     by the model's own x and z) is within a storey of it and nearer to it than to that
     height: floors, wall feet and the far end of a ramp; and so is what lies lower with over
     half of its plan open to the sky, which our ground would hide (KLAX 33.941249,-118.378706:
-    a railway's trench, walls and beams alone).  Else it is a cellar, a foundation or a deck
+    a railway's trench, walls and beams alone); and what stands on the upper side of a step
+    the survey blurs: past the blur the ground is there on one side, and under it already
+    over the lower one (GEML 35.273535,-2.952199: a wall's top; under KATL's bridges the
+    survey is no higher than at either side).  A garage's deck against a hillside, level with
+    the ground above it, is read as ground too.  Else it is a cellar, a foundation or a deck
     (MEASURED SPJC -12.031057,-77.113781: a road's side walls drawn 9 m into level
     ground were pits; KBUR 34.195452,-118.353234: a canopy's roof was ground; KATL
     33.645029,-84.449953: a bridge the pack hangs 8.5 m up).  A model that has nothing on
@@ -189,10 +203,9 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
                 floor[i, j] = higher[i, j]
                 foot[i, j] = np.where(foot[i, j] < -storey, np.inf, foot[i, j])
 
-    def there(h: float, i: np.ndarray, j: np.ndarray) -> bool:
-        """Whether the ground is at the height ``h`` the model has over the cells ``i, j``."""
-        return abs(h - stands) <= storey or (
-            abs((at_ := ground(i, j)) - h) < min(abs(at_ - stands), storey))
+    def there(h: float, at_: float) -> bool:
+        """Whether the ground, the survey ``at_`` there, is at the height ``h`` of the model."""
+        return abs(h - stands) <= storey or abs(at_ - h) < min(abs(at_ - stands), storey)
     z = np.where(floor <= foot + _TERRACE_M, floor, foot)
     known = np.isfinite(z)
     cell = tuple(((p[:, [0, 2]] - corner) / CELL_M).astype(int).T)
@@ -263,14 +276,22 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
 
     @functools.lru_cache(maxsize=None)
     def stood(k: int) -> bool:
-        """Whether floor ``k`` is :func:`there`, a ramp where it is furthest from the zero, or
-        low and :func:`seen`."""
+        """Whether floor ``k`` is :func:`there`, a ramp where it is furthest from the zero;
+        or low and :func:`seen`; or high, at the upper side of a step the survey blurs."""
         q, h = cells[k], level[k]
         if on_ramp[q[0]]:
             h = high[q][np.argmax(np.abs(high[q] - stands))]
             q = q[np.abs(high[q] - h) <= _TERRACE_M]
         ij = [i[q] for i in at_known]
-        return there(h, *ij) or h < min(stands, ground(*ij)) and seen(k)
+        if there(h, at_ := ground(*ij)):
+            return True
+        if h < at_:
+            return h < stands and seen(k)
+        plan = np.zeros(size, bool)
+        plan[tuple(ij)] = True
+        sides = (side_ground(_Survey(survey), q, h - at_) for q in
+                 polygon_parts_with_area(_cells(plan, corner).simplify(0.75 * CELL_M)))
+        return any(at_ - low > ON_LEVEL_M and there(h, high) for low, high in sides)
 
     if not (on := reached(stood)):
         return [], np.zeros((0, 3))
@@ -287,7 +308,8 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     at_foot = [i[order] for i in np.nonzero(feet)]
     for q in np.split(np.arange(len(order)), np.flatnonzero(np.diff(beside)) + 1):
         if len(q) and (k := int(beside[q[0]])) not in ramp and (
-                h := np.median(down[q])) < level[k] and there(h, *(i[q] for i in at_foot)):
+                h := np.median(down[q])) < level[k] and there(
+                    h, ground(*(i[q] for i in at_foot))):
             level[k] = h
     # (one floor however many rooms it is drawn as: the largest first)
     levels: list[float] = []

@@ -58,7 +58,7 @@ from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
            "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground", "overhang",
-           "ramps_between", "short_of_walls", "upper_ground"]
+           "ramps_between", "short_of_walls", "side_ground", "upper_ground"]
 
 
 @_dc.dataclass(frozen=True)
@@ -185,12 +185,19 @@ def _median_ground(dem, face: LineString, out_m: float) -> float:
     return float(np.median(z)) if z.size else math.nan
 
 
-def upper_ground(dem, piece: Polygon, height_m: float) -> float:
-    """The survey at the higher of the two long sides of a wall ``piece``, past what the
-    lidar smears of its step (nan: no two sides)."""
+def side_ground(dem, piece: Polygon, height_m: float) -> tuple[float, float]:
+    """The survey at the lower and the higher of the two long sides of a wall ``piece``,
+    past what the lidar smears of its step (nan: no two sides)."""
     faces, smear = _wall_faces(piece), wall_smear_m(height_m)
-    return max((_median_ground(dem, f, smear) for f in faces), default=math.nan) \
-        if faces is not None else math.nan
+    if faces is None:
+        return math.nan, math.nan
+    a, b = (_median_ground(dem, f, smear) for f in faces)
+    return min(a, b), max(a, b)
+
+
+def upper_ground(dem, piece: Polygon, height_m: float) -> float:
+    """The higher of :func:`side_ground`."""
+    return side_ground(dem, piece, height_m)[1]
 
 
 def wall_sides(airport, cfg, comps=None, top_of=None, foot_of=None

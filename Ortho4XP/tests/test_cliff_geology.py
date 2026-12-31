@@ -78,6 +78,7 @@ def _answer(zxy):
 
 
 def test_the_map_is_asked_once_and_kept(tile, monkeypatch):
+    pytest.importorskip("osgeo")
     asked = []
     monkeypatch.setattr(GEOLOGY, "_map_tiles", lambda lat, lon: [
         (10, 163, 380)])

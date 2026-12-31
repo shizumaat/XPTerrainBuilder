@@ -26,7 +26,7 @@ from shapely.geometry import LineString, Polygon
 
 from .fixed_overlay import canonical_union
 from .exact import hypot_array
-from .parts import parts_met, polygon_parts_with_area
+from .parts import hole_free_parts, parts_met, polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 
 __all__ = ["Shape", "Deck", "DsfRows", "Ground", "Bend", "NEAR_M", "STEP_M", "SLOPE",
@@ -782,8 +782,16 @@ class Ground:
         return shapely.union_all([s.polygon for s in self.of("pad", "floor", "deck")])
 
     def rings(self) -> list[tuple[tuple[float, float], ...]]:
-        """The outer rings of :attr:`plan`."""
-        return [tuple(p.exterior.coords) for p in shapely.get_parts(self.plan)]
+        """The outer rings of :attr:`plan`; where the file outlines no model, of what
+        is his of it (:attr:`ours`) and of his cuts and decks: under our pavement on a
+        lot of his the survey IS the ground.  MEASURED NZWN -41.323109,174.807844: half
+        the runway lay on one, its profile was drawn without the survey there and came
+        up to 0.5 m over it."""
+        if self.outlines != ():
+            return [tuple(p.exterior.coords) for p in shapely.get_parts(self.plan)]
+        his = [s.polygon if s.cls == "cut" or s.kind == "deck" or s.n in self.added
+               else self.own(s) for s in self.of("pad", "floor", "deck")]
+        return [tuple(p.exterior.coords) for p in hole_free_parts(shapely.union_all(his), 1.0)]
 
 
 #: the step the survey is read at outside the end of a bridge (m)

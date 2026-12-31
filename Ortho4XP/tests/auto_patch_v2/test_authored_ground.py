@@ -1716,6 +1716,22 @@ def test_a_flat_pad_of_ours_never_carries_his_height_onto_aircraft_pavement(met,
     assert len(notes) == (not met)
 
 
+@pytest.mark.parametrize("outlines, blind", [((), False), ((shapely.box(0, 0, 9, 9),), True)])
+def test_the_survey_is_read_under_our_pavement_on_a_lot_of_his(outlines, blind):
+    """NZWN: half the runway on a lot of his was drawn without the survey under it; his
+    cut under a deck stays blind."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+
+    def at(n, x, cls):
+        return Shape("floor", 0, n, tuple(shapely.box(x, 0, x + 100, 100).exterior.coords[:-1]),
+                     (99.0,) * 4, cls=cls)
+    g = Ground("", "", "", (at(0, 0.0, "sloped lot"), at(1, 200.0, "cut")), {}, outlines=outlines,
+               ours=shapely.box(40, 40, 260, 60))
+    rings = shapely.union_all([shapely.Polygon(r) for r in g.rings()])
+    assert rings.contains(shapely.Point(50, 50)) == blind
+    assert rings.contains(shapely.Point(250, 50)) and rings.contains(shapely.Point(20, 20))
+
+
 # ── between the author's shapes (goal card author-heights 2026-12-21) ─────
 
 #: structure 1's deck in the file, south and north edge

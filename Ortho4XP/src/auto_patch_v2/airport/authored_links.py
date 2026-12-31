@@ -28,6 +28,7 @@ import dataclasses as _dc
 import os
 import time
 import typing as _t
+from types import SimpleNamespace
 
 import numpy as np
 import shapely
@@ -46,6 +47,7 @@ from . import outline_nodes as _on
 from . import underside_grid as _undersides
 from .contact import _point_tri_dist2_rows
 from .deck_signature import bridge_lines, bridge_plans
+from .dem import on_survey
 from .dsf_rows import placement_rows
 from .file_readings import file_shas
 from .line_object import is_line_outline, is_line_shaped, line_law
@@ -56,7 +58,7 @@ from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
 from .wall_class import WallComponent
 from .wall_geometry import _band_polygon, _straight_runs, farthest_ends
-from .wall_sides import upper_ground
+from .wall_sides import sides_on_ground, upper_ground
 
 __all__ = ["derived", "reads"]
 
@@ -1454,7 +1456,10 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
     that is a wall has its top at the ground it holds, the higher of its two sides, and no
     pad: drawn with its foot in the ground, under its zero (MEASURED KBDN
     44.092835,-121.198060: a tower 32 m high and 11 m wide, KTUS 32.122913,-110.938304: the
-    girders of a solar roof, both begun at their zero, had their tops at the ground).  What
+    girders of a solar roof, both begun at their zero, had their tops at the ground), and
+    holding ground as he placed it (``wall_sides.sides_on_ground``, by the survey: MEASURED
+    LESO 43.374594,-1.791871: 882 sails of boats, a keel under their zero, and 21 fronts of
+    houses had theirs at the ground, 15 to 21 m down).  What
     is flat, small or stands on posts stays on the ground as it is."""
     pad, og = law.tables.structures.building_pad, law.tables.structures.outline_groups
     listed = {(dsf, r): n for n, (dsf, rows) in ground.listed.items() for r in rows}
@@ -1472,10 +1477,16 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                       tuple(map(float, pack.foot_xy[k])), over, False, float(pack.over[k]),
                       "our ground", k + 1)
     deep = [k for k in ids if pack.over[k] + pack.foot[k] < -_FOOT_M]
-    walls = {deep[i]: w for i, w in _stood_walls(pack, [
-        as_placed(k, float(zero[k]), 0.0) for k in deep], og, (
-            float(law.tables.structures.cutout.wall_corridor.parallel_max_deg),
-            float(law.tables.structures.tunnel.object.wall_face_max_thickness_m))).items()}
+    tunnel = law.tables.structures.tunnel.object
+    thick = float(tunnel.wall_face_max_thickness_m)
+    survey, walls = on_survey(SimpleNamespace(dem=dem)).dem, {}
+    for i, w in _stood_walls(pack, [as_placed(k, float(zero[k]), 0.0) for k in deep], og, (
+            float(law.tables.structures.cutout.wall_corridor.parallel_max_deg), thick)).items():
+        # (one begun at its lower side reaches up to the ground it holds)
+        up = upper_ground(survey, w.pieces[0], w.height_m) - w.top_y
+        if sides_on_ground((_dc.replace(w, seat_z=float(np.fmax(w.seat_z, up))),), (), survey,
+                           float(tunnel.shell_rim_ground_m), 0.5 * thick)[0]:
+            walls[deep[i]] = w
     placed, stood, shapes, pads, outlines, rows_of, drawn = [], [], [], [], [], [], []
     count = {"by the file": 0, "by their models": 0}
     for k in ids:
@@ -1502,8 +1513,7 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
                              a[1] + q[:, 0] * a[4] + q[:, 1] * a[5]]
             floors, feet = _undersides.floors_of(t, lambda q, k=k, to=to: np.asarray(
                 dem.z_many(*to(q).T), float) - zero[k], float(pad.low_level_min_step_m), float(
-                    law.tables.common.roles["parking_lot"].longitudinal), float(
-                    law.tables.structures.tunnel.object.wall_face_max_thickness_m))
+                    law.tables.common.roles["parking_lot"].longitudinal), thick)
             if sum(q.area for q, _h in floors) < _undersides.LEAST_M2 or min(
                     np.min(h if np.ndim(h) == 0 else h[..., 2]) for _q, h in floors
                     ) > _undersides.ON_LEVEL_M:

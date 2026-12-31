@@ -3299,13 +3299,28 @@ def test_a_wall_holds_ground_where_it_is_drawn_into_it_and_a_tower_stands_on_it(
     a wall's that holds it; so had the girders of KTUS' solar roofs (32.122913,-110.938304),
     as slim as a wall and begun at their zero.  A wall that holds ground is drawn into it."""
     g, *_said = _native(
-        tmp_path, tower=([(0, 0, 11, 11.5, 32.0, "walls")], (0.0, 0.0)),
+        tmp_path, rise=lambda x, y: np.where((np.asarray(x) > 150.0) & (
+            np.asarray(y) < -0.2), -2.0, 0.0),
+        tower=([(0, 0, 11, 11.5, 32.0, "walls")], (0.0, 0.0)),
         girder=([(0, 0, 14.7, 0.7, 6.1, "walls")], (100.0, 0.0)),
         wall=([(0, 0, 17, 0.45, 0.4, -1.8)], (200.0, 0.0)))
     assert [w.resource for w in g.stood] == ["wall.obj"]
     z = {p.name: p.z for p in g.placed}
     assert z.pop("wall.obj") == pytest.approx(99.6, abs=0.01)
     assert set(z.values()) <= {100.0}
+
+
+@pytest.mark.parametrize("low", [0.0, -2.0])
+def test_what_stands_high_over_the_ground_on_either_side_of_it_is_no_wall(tmp_path, low):
+    """LESO 43.374594,-1.791871: the sails of boats, a keel under their zero, and the fronts
+    of houses, a storey under it, were walls: their tops at the ground.  Each stands where
+    it was put, on open water as on the edge of a quay."""
+    g, *_said = _native(
+        tmp_path, rise=lambda x, y: np.where(np.asarray(y) < -0.2, low, 0.0),
+        sail=([(0, 0, 12.7, 0.3, 15.3, -0.35)], (0.0, 0.0)),
+        front=([(0, 0, 17, 0.4, 15.3, -3.0)], (100.0, 0.0)))
+    assert g.stood == () and g.shapes == ()
+    assert not any(r for d in g.objects.values() for r in d.joined.values())
 
 
 def test_a_model_of_no_straight_run_is_no_bent_wall():

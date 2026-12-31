@@ -10,8 +10,11 @@ at ``apron - mouth_depth_m``, climbing back to the ground beyond the run; a
 lower viaduct, a short run or a run outside the boundary builds nothing."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from auto_patch_v2.classify.roles import Cell
+from auto_patch_v2.constraints.viaduct_floor import is_viaduct_half
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import Boundary, OsmWay
 from auto_patch_v2.model.structures import profile_z
@@ -173,7 +176,7 @@ def test_a_half_opening_onto_level_b_does_not_climb():
     """Q340 a (#1638 / #1808, MEASURED LFPG T2): a half whose far end meets
     a LOWER LEVEL's face (``building35/p2#strip``) runs on at the floor —
     no climb rows; a half ending on ordinary ground climbs."""
-    from types import SimpleNamespace as NS
+    NS = SimpleNamespace
 
     from auto_patch_v2.constraints.viaduct_floor import _half_rows, _opens_onto_level_b
     from auto_patch_v2.model.constraints import Linear, Pin, Source
@@ -279,10 +282,38 @@ def test_the_runs_preselect_their_roads_by_box_and_answer_as_before(law):
 
 def test_a_road_whose_level_the_packs_ground_states_is_not_dug(law):
     """docs/SEATING-CONTRACT.md, "Depth of a cut": the author's level first."""
-    from types import SimpleNamespace as NS
+    NS = SimpleNamespace
     cells, polys = _cells()
     ap = _Field(_ways())
     ap.authored_ground = NS(ground=lambda: (NS(polygon=Polygon(
         ((-50.0, -20.0), (50.0, -20.0), (50.0, 20.0), (-50.0, 20.0)))),))
     groups, _notes, refused = viaduct_road_groups(ap, law, cells, polys)
     assert groups == [] and len(refused) == 1 and "the pack's ground gives" in refused[0]
+
+
+@pytest.mark.parametrize("east, seen", [(95.0, True), (99.0, False)])
+def test_a_road_the_survey_has_in_the_open_past_both_ends_is_no_lower(law, east, seen):
+    """KDFW 32.898471,-97.043835: the lower road of a terminal at 171.6 and 174.6 on either
+    side of its departures deck, dug to 170.3 under an apron at 177.8.  Its floor runs from
+    the one level to the other under what the survey reads of the deck, and stops there; a
+    road at the apron's own level past one end is not seen (the formula)."""
+    cells, polys = _cells()
+    ap = _Field(_ways())
+    ap.dem = type("D", (), {"z": lambda _s, x, y: GROUND if y > 50.0 else (
+        94.0 if x < -104.0 else east if x > 104.0 else 104.0)})()
+    groups, notes, refused = viaduct_road_groups(ap, law, cells, polys)
+    assert len(groups) == 2 and len(notes) == 1 and not refused
+    floor = GROUND - law.tables.structures.tunnel.mouth_depth_m
+    if not seen:
+        assert {min(z for _s, z in g.profile) for g in groups} == {floor}
+        return
+    a, b = groups
+    assert a.profile[0][1] == b.profile[0][1]
+    assert (a.profile[-1], b.profile[-1]) == ((105.0, pytest.approx(95.0, abs=0.3)),
+                                              (105.0, pytest.approx(94.0, abs=0.3)))
+    assert min(z for g in groups for _s, z in g.profile) >= 94.0
+    cap = law.tables.structures.tunnel.ramp_grade
+    for g in groups:
+        assert not is_viaduct_half(SimpleNamespace(id=g.tid)) and g.kind == "sunken_road"
+        for (s0, z0), (s1, z1) in zip(g.profile, g.profile[1:], strict=False):
+            assert s1 > s0 and abs(z1 - z0) <= cap * (s1 - s0) + 1e-9

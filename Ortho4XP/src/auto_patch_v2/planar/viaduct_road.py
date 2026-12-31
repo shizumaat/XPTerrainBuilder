@@ -19,7 +19,12 @@ THE LEVEL: the road along the covered run is lowered to ``apron −
 every airside apron cell within ``[tunnel] viaduct_apron_reach_m`` of the
 run; beyond each end of the run it climbs back along its own mapped chain at
 the tunnel's design grade (R4: ``ramp_grade``, never above
-``ramp_max_grade``) to meet the ground.  That level is the PLAN the trench and its
+``ramp_max_grade``) to meet the ground.  But where the survey has the road itself in the
+open past both ends of the run, half a storey or more under the apron, it is that low
+and no lower: its floor is under the viaducts what the survey leaves room for at that
+grade (:func:`_seen`), and it climbs nowhere.  MEASURED KDFW 32.898471,-97.043835: a
+terminal's lower road at 171.6 and 174.6 on either side of its departures deck, dug to
+170.3 on formula, a pit 4.5 m deep in the forecourt.  That level is the PLAN the trench and its
 climbs are laid out by; the solve holds each run's floor the same depth
 under the SOLVED airside beside it (owner RULINGS 2026-11-03b Q342 a;
 ``constraints/viaduct_floor``, #1808).
@@ -38,13 +43,14 @@ import math
 import statistics
 import typing as _t
 
+import numpy as np
 from shapely.geometry import LineString, Point
 from shapely.ops import substring, unary_union
 from shapely.strtree import STRtree
 
 from ..airport.dem import dem_z_at
 from ..law import Law
-from ..law.tables import apron_roles, role_side
+from ..law.tables import apron_roles, role_side, storey_m
 from ..model.frame import XY
 from .door_ramps import RampCorridor
 from .object_corridor import Group
@@ -53,6 +59,9 @@ from .structure_approach import carriageway_width_m, is_bridge, is_tunnel, unit
 __all__ = ["viaduct_road_groups", "passage_roads", "ID_PREFIX"]
 
 ID_PREFIX = "viaduct-road"
+#: ... of a road whose level the survey has: its floor is the plan's, never tied to the
+#: apron (``constraints/viaduct_floor``)
+SEEN_PREFIX = "viaduct-road-seen"
 #: the station step the covered run is read at (the §45 lateral step)
 _STEP_M = 5.0
 #: Law B's group kind: the profile is pinned per station by the generator
@@ -268,15 +277,38 @@ def _side(route: LineString, mid: float, end: float, floor: float, half_w: float
     return run, run.length - rise / g, ground
 
 
-def _half(axis_ln: LineString, flat_m: float, top_z: float, floor: float, rid: str,
-          sib: str, half_w: float, law: Law, ground: float, notes: tuple) -> Group:
-    """One half: s = 0 at the run's midpoint, level at ``floor`` to
-    ``flat_m``, climbing to ``top_z`` at the axis end."""
+def _seen(airport, law: Law, route: LineString, s0: float, s1: float, apron: float
+          ) -> "tuple[list[float], list[float]] | None":
+    """``(stations along the route, the road's level)`` from where the road of the run
+    ``s0`` to ``s1`` comes into the open to where it does again, the survey having it there
+    half a storey or more under ``apron`` (``None``: it has not, within what the climb from a
+    mouth's depth takes).  Over the run the survey reads decks too: the road is at the
+    highest that stays under all it reads at the ramp's design grade."""
+    tn = law.tables.structures.tunnel
+    past = tn.mouth_depth_m / tn.ramp_grade
+    a, b = max(0.0, s0 - past), min(route.length, s1 + past)
+    ss = np.unique([*np.linspace(a, b, max(2, int((b - a) // _STEP_M) + 1)), s0, s1])
+    read = np.array([dem_z_at(airport, route.interpolate(s).coords[0]) for s in ss])
+    ss, read = ss[~np.isnan(read)], read[~np.isnan(read)]
+    if not len(ss):
+        return None
+    z = (read + tn.ramp_grade * np.abs(ss[:, None] - ss)).min(axis=1)
+    open_ = read - z <= law.tables.structures.placement.split_tol_m
+    near, far = np.flatnonzero(open_ & (ss <= s0)), np.flatnonzero(open_ & (ss >= s1))
+    if not len(near) or not len(far) or max(z[near[-1]], z[far[0]]) > apron - 0.5 * storey_m(law):
+        return None
+    on = slice(int(near[-1]), int(far[0]) + 1)
+    return ss[on].tolist(), z[on].tolist()
+
+
+def _half(axis_ln: LineString, profile: tuple, rid: str, sib: str, half_w: float, law: Law,
+          ground: float, notes: tuple) -> Group:
+    """One half: s = 0 at the run's midpoint, its floor along it ``profile``."""
     tn = law.tables.structures.tunnel
     rim = tn.wall_gap_m + tn.wall_band_width_m
     axis = [(float(x), float(y)) for x, y in axis_ln.coords]
     length = axis_ln.length
-    profile = ((0.0, floor), (flat_m, floor), (length, top_z))
+    floor = min(z for _s, z in profile)
     u0 = unit(axis[0], axis[1])
     trench = axis_ln.buffer(half_w, cap_style="flat")
     foot = axis_ln.buffer(half_w + rim, cap_style="flat")
@@ -408,6 +440,22 @@ def viaduct_road_groups(airport, law: Law, cells, polys, seeds: _t.Sequence = ()
                            f"{floor:.2f} (apron {apron:.2f} − {tn.mouth_depth_m})")
             continue
         mid = 0.5 * (s0 + s1)
+        g_mid = statistics.median(dem)
+        if (seen := _seen(airport, law, route, s0, s1, apron)) is not None:
+            note = (f"R6: road {ids} runs {s1 - s0:.0f} m under layer>={tn.viaduct_min_layer} "
+                    f"viaducts inside the aerodrome boundary — the survey has it past both ends, "
+                    f"at {seen[1][0]:.2f} and {seen[1][-1]:.2f} under the apron at {apron:.2f}: "
+                    f"its floor runs from the one to the other",)
+            z_mid = float(np.interp(mid, *seen))
+            ends = [(f"{SEEN_PREFIX}:{k}/a", seen[0][-1]), (f"{SEEN_PREFIX}:{k}/b", seen[0][0])]
+            for (name, end), (sib, _e) in zip(ends, ends[::-1], strict=True):
+                inner = [(abs(s - mid), z) for s, z in zip(*seen, strict=True)
+                         if min(mid, end) <= s <= max(mid, end) and s != mid]
+                axis = LineString(list(substring(route, mid, end).coords))
+                groups.append(_half(axis, ((0.0, z_mid), *sorted(inner)), name, sib, half_w,
+                                    law, g_mid, note))
+            notes.append(note[0])
+            continue
         up = _side(route, mid, s1, floor, half_w, airport, law)
         dn = _side(route, mid, s0, floor, half_w, airport, law)
         if up is None or dn is None:
@@ -416,7 +464,6 @@ def viaduct_road_groups(airport, law: Law, cells, polys, seeds: _t.Sequence = ()
                            f"{'far' if up is None else 'near'} end (within "
                            f"{tn.max_ramp_length_m:.0f} m) nor inside the run")
             continue
-        g_mid = statistics.median(dem)
         note = (f"R6 (RULINGS 2026-10-28k Q228 a): road {ids} runs {s1 - s0:.0f} m under "
                 f"layer>={tn.viaduct_min_layer} viaducts inside the aerodrome boundary — "
                 f"floor {floor:.2f} = apron {apron:.2f} − {tn.mouth_depth_m}, trench "
@@ -425,8 +472,9 @@ def viaduct_road_groups(airport, law: Law, cells, polys, seeds: _t.Sequence = ()
                 f"grade {100.0 * tn.ramp_grade:.1f} %, steeper up to the cap only inside the "
                 f"run)",)
         a, b = f"{rid}/a", f"{rid}/b"
-        groups.append(_half(up[0], up[1], up[2], floor, a, b, half_w, law, g_mid, note))
-        groups.append(_half(dn[0], dn[1], dn[2], floor, b, a, half_w, law, g_mid, note))
+        for (axis, flat, top_z), me, sib in ((up, a, b), (dn, b, a)):
+            groups.append(_half(axis, ((0.0, floor), (flat, floor), (axis.length, top_z)), me, sib,
+                                half_w, law, g_mid, note))
         notes.append(note[0])
     return groups, notes, refused
 

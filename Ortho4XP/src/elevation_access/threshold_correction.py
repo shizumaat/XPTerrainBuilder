@@ -21,7 +21,7 @@ __all__ = [
     "BAR_M", "CAP_M", "MIN_WITNESSES", "DISC_RADIUS_M", "SOFTEN_M",
     "TAPER_M", "BASE_SIGMA_M", "BASE_TOL_M", "BASE_PRIOR", "MATERIALITY_M",
     "MODEL_B", "SLOPE_M", "GRADE_MAX", "LIDAR_PIXEL_M", "ONE_HEIGHT",
-    "lidar_inset", "one_height_on_a_slope", "disc_median_m", "threshold_readings", "verdict",
+    "disc_median_m", "threshold_readings", "verdict",
     "taper", "correction_field", "provenance_record",
 ]
 
@@ -68,7 +68,7 @@ LIDAR_PIXEL_M = 2.0
 _M_PER_DEG_LAT = 111_320.0
 
 
-def lidar_inset(inset_path):
+def _lidar_inset(inset_path):
     """Whether the inset's sidecar states a lidar source pixel."""
     try:
         with open(str(inset_path)[:-4] + ".json", encoding="utf-8") as handle:
@@ -141,7 +141,7 @@ def threshold_readings(inset_path, thresholds, radius_m=DISC_RADIUS_M):
     out = []
     ends = {float(pin["elevation_m"]) for runway, pin in (thresholds or {}).items()
             if str(runway).upper().startswith("RW")}
-    one_height = len(ends) == 1 and lidar_inset(inset_path)
+    one_height = len(ends) == 1 and _lidar_inset(inset_path)
     for runway in sorted(thresholds or {}):
         if not str(runway).upper().startswith("RW"):
             continue
@@ -168,7 +168,7 @@ def _other_end(runway):
             if digits.isdigit() else None)
 
 
-def one_height_on_a_slope(readings):
+def _one_height_on_a_slope(readings):
     """Whether the ends of :func:`threshold_readings` are published at one
     height while the lidar shows a clear slope between them: over
     :data:`SLOPE_M`, and no runway read at both ends steeper than
@@ -192,13 +192,13 @@ def one_height_on_a_slope(readings):
 
 def verdict(readings):
     """``{"status": "none"|"apply"|"refused"|"one_height", "why"}`` for one
-    inset's readings (spec §3; :data:`ONE_HEIGHT`).  No outlier rejection: the thresholds are hard pins
-    in the solve, so the ground follows the airside there."""
+    inset's readings (spec §3; :data:`ONE_HEIGHT`).  No outlier rejection: the
+    thresholds are hard pins in the solve, so the ground follows the airside there."""
     if len(readings) < MIN_WITNESSES:
         return {"status": "none",
                 "why": f"{len(readings)} threshold witness(es) "
                        f"(< {MIN_WITNESSES})"}
-    if one_height_on_a_slope(readings):
+    if _one_height_on_a_slope(readings):
         heights = [r["inset_m"] for r in readings if r["ground"]]
         return {"status": ONE_HEIGHT,
                 "why": f"one published height for every runway end, and the "

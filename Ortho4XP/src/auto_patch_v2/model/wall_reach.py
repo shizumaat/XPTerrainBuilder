@@ -7,7 +7,7 @@ from __future__ import annotations
 
 __all__ = ["BEHIND_SHARE", "wall_reach_m", "wall_smear_m", "WALL_SLOPE_REF_PREFIX",
            "is_wall_slope_ref", "FILL_SLOT_M", "WALL_FILL_MARK", "is_wall_fill_ref",
-           "wall_slot", "ON_GROUND"]
+           "wall_slot", "ON_GROUND", "END_RUN", "end_share"]
 
 #: the face ref of a wall-slope piece (``planar/wall_slope``, #1661):
 #: ``adjacent_ground:wall:<resource>#<k>``
@@ -29,6 +29,15 @@ BEHIND_SHARE = 0.25
 #: ``low_side`` of a wall read by ``airport/wall_sides.sides_on_ground``: the ground on either
 #: side goes on to its face (``constraints/wall_zone.carried``)
 ON_GROUND = "ground"
+#: the ground behind a wall falls to the low side's before the wall's end over this many
+#: times the drop (owner 2026-12-29 22:24Z, "4B"; the figure is the master's)
+END_RUN = 2.0
+
+
+def end_share(ends, s: float) -> float:
+    """How much of its height a wall holds at the station ``s`` of its upper face, 0 to 1:
+    all of it but at its ``ends``, ``(station, how far the slope runs, the share left)``."""
+    return min([1.0, *(left + (1.0 - left) * abs(s - at) / run for at, run, left in ends)])
 
 
 def wall_reach_m(height_m: float) -> float:

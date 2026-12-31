@@ -43,6 +43,7 @@ and carried as :attr:`Airport.retaining_walls`."""
 from __future__ import annotations
 
 import dataclasses as _dc
+import itertools
 import math
 import typing as _t
 
@@ -54,7 +55,7 @@ from shapely.ops import nearest_points, substring, unary_union
 
 from ..geom.parts import polygon_parts_with_area
 from ..geom.rotated_rect import rectangle_axes
-from ..model.wall_reach import BEHIND_SHARE, ON_GROUND, wall_reach_m, wall_smear_m
+from ..model.wall_reach import BEHIND_SHARE, END_RUN, ON_GROUND, wall_reach_m, wall_smear_m
 
 __all__ = ["WallSides", "wall_sides", "far_side_cut", "split_at_walls", "crosses_wall",
            "smear_sampler", "band_setbacks", "SideGround", "sides_on_ground", "overhang",
@@ -109,6 +110,13 @@ class WallSides:
     #: (``WallComponent.fill_drop_m``): its fill is carried by that face
     #: (``constraints/wall_zone.fill_row``); ``None``: its fill at its top
     fill_drop_m: float | None = None
+    #: THE TERRACE behind this wall (:func:`_terraces`): the ground between it and a
+    #: higher wall close behind, at this wall's top; ``None`` for every other wall
+    terrace: _t.Any = None
+    #: where the ground behind it comes down before the wall ends (:func:`_open_ends`):
+    #: ``(station of the upper face, how far the slope runs, the share of the wall's
+    #: height left at the end)`` each
+    ends: tuple = ()
 
     def side_of(self, xy) -> str | None:
         """``"upper"`` / ``"lower"`` for a point in one of the bands, else
@@ -293,6 +301,8 @@ class _Side:
         self.name = np.full(len(st), "", object)
         #: how far a pad of the OTHER side's runs on behind this face
         self.past = np.zeros(len(st))
+        #: where the ground is a terrace between two walls (:func:`_terraces`)
+        self.terrace = np.zeros(len(st), bool)
 
     def run_out(self, plan) -> np.ndarray:
         """How far ``plan`` runs on out of the face at each station."""
@@ -328,15 +338,126 @@ class _Side:
         b = self.face.length if b > self.face.length - 2.5 or b - a < 1.0 else b
         a = min(a, max(b - 1.0, 0.0))
         deep = np.maximum(np.where(np.isfinite(self.far), self.far, 0.0),
-                          np.maximum(self.past, self.smear))[r]
+                          np.maximum(self.past, self.smear))
+        deep = np.where(self.terrace, self.far, deep)[r]
         # (a bend sharper than the shift leaves crumbs of the curve beside it)
         face = max(shapely.get_parts(shapely.offset_curve(substring(self.face, a, b), -back)),
                    key=lambda q: q.length)
         rim = self.at[r] + deep[:, None] * self.out[r]
-        ends = [shapely.get_coordinates(face.interpolate(t))[0] + deep[i] * self.out[r[i]]
+        ends = [shapely.get_coordinates(face.interpolate(t))[0] + (
+                    deep[i] - back * self.terrace[r[i]]) * self.out[r[i]]
                 for t, i in ((0.0, 0), (face.length, -1))]
         plan = Polygon([*face.coords, ends[1], *rim[::-1], ends[0]]).buffer(0.0)
         return face, tuple(zip((self.st[r] - a).tolist(), self.z[r].tolist(), strict=True)), plan
+
+
+class _Read(_t.NamedTuple):
+    """One ``piece`` of the ``wall`` with its two :class:`_Side` as read, its ``top``, and
+    the stations aircraft pavement runs ``through`` at."""
+
+    wall: _t.Any
+    piece: Polygon
+    top: float
+    sides: list
+    through: np.ndarray
+
+
+def _holds(hi: float, lo: float, top: float, level: float) -> bool:
+    """A wall with its ``top`` holds ground at ``hi`` over ground at ``lo``: more than
+    ``level`` apart, filling more of the face than stands free over it."""
+    return hi - lo > level and 0.5 < (hi - lo) / max(top - lo, 1e-9) < 2.0
+
+
+def _to_top(up: "_Side", top: float) -> np.ndarray:
+    """The heights of the side ``up``, the wall's ``top`` where only the survey says one."""
+    return np.where(up.name == "", top, up.z)
+
+
+def _terraces(read: _t.Sequence[_Read], level: float) -> None:
+    """BETWEEN TWO CLOSE WALLS THE GROUND STANDS AT THE FRONT WALL'S TOP (owner 2026-12-29
+    22:24Z, "3B"): the sides in ``read`` that face each other are set to it where nobody
+    states a level between them and the survey cannot: no point there is clear of what it
+    smears of both steps.  Read as any wall's, the ground was the one's across the other,
+    and the two held the same step twice.  The FRONT wall holds its own top over the ground
+    before it, the one behind holds its ground over that top: a ramp between two walls, the
+    lower ground, is none; nor are two walls of one height (owner 2026-12-29 23:28Z)."""
+    tree = shapely.STRtree([q.piece for q in read])
+    reach = 2.0 * max((q.sides[0].smear for q in read), default=0.0)
+
+    def facing(a: _Read, side: "_Side", b: _Read):
+        """``(stations, how far)`` of ``side`` of ``a`` straight across from ``b``."""
+        on = shapely.intersection(side.rays, b.piece)
+        gap = np.where(shapely.is_empty(on), np.inf, shapely.distance(
+            shapely.points(side.at), on))
+        return gap < a.sides[0].smear + b.sides[0].smear, gap
+    pairs = []
+    for i, a in enumerate(read):
+        for j in sorted(tree.query(a.piece, predicate="dwithin", distance=reach).tolist()):
+            b = read[int(j)]
+            if j == i or b.top - a.top <= level:
+                continue
+            for up, low in (a.sides, a.sides[::-1]):
+                on, gap = facing(a, up, b)
+                on &= (up.far >= gap) & ~a.through
+                if not on.any():
+                    continue
+                back, before = min((b.sides, b.sides[::-1]), key=lambda q: float(
+                    q[1].face.distance(Point(up.at[np.argmin(gap)]))))
+                at, off = facing(b, before, a)
+                at &= ~b.through
+                if not at.any():
+                    continue
+                lo, hi = float(np.median(low.z[on])), float(np.median(back.z[at]))
+                air = (low.name[on] == "airside").all()
+                if air and hi - a.top > level:
+                    hi = float(np.median(_to_top(back, b.top)[at]))
+                # (what each holds, not how deep it is drawn into the ground)
+                close = wall_smear_m(a.top - lo) + wall_smear_m(hi - a.top)
+                on, at = on & (gap < close), at & (off < close)
+                if on.any() and at.any() and _holds(a.top, lo, a.top, level) \
+                        and _holds(hi, a.top, b.top, level):
+                    pairs.append((up, on, gap, before, at, off, a.top, "airside" if air else ""))
+    # (all are found on the ground as read, then set)
+    for up, on, gap, before, at, off, top, name in pairs:
+        for side, k, far, named in ((up, on, gap, ""), (before, at, off, name)):
+            k = k & (far <= side.far)
+            side.far[k], side.z[k], side.past[k] = far[k], top, 0.0
+            side.name[k], side.terrace[k] = named, True
+
+
+def _open_ends(up: "_Side", low: "_Side", r: np.ndarray, faces, others, ground, tree, dem,
+               level: float, step: float) -> tuple[tuple[float, float, float], ...]:
+    """WHERE A WALL ENDS THE GROUND BEHIND IT HAS COME DOWN TO THE LOW SIDE'S, so no bare
+    end of it stands in the air (owner 2026-12-29 22:24Z, "4B"): :attr:`WallSides.ends` of
+    the stretch ``r`` with the ``faces`` ``(upper, lower)``.  It comes down to the ground
+    straight past the end, which is the low side's where that goes round it, and to
+    nothing where the wall runs into the hill (less than ``level``).  An end is open
+    where within a ``step`` of it stands neither another wall (``others``, a tree of their
+    pieces and this one's) nor a model with a pad of ours.  Pavement, a road or a stated
+    level behind it nearer than the slope is long keeps its height."""
+    upper, lower = faces
+    by, s = r[np.argsort(up.st[r])], np.sort(up.st[r])
+    ways = []
+    for at, k, edge in (
+            (0.0, by[0], (lower.coords[-1], upper.coords[0])),
+            (upper.length, by[-1], (upper.coords[-1], lower.coords[0]))):
+        drawn = up.st[k] < 2.5 if at == 0.0 else up.st[k] > up.face.length - 2.5
+        hi, lo, edge = float(up.z[k]), float(low.z[k]), LineString(edge)
+        smear = wall_smear_m(hi - lo)
+        if not drawn or hi - lo <= level or edge.length <= 0.02 or len(
+                others.query(edge, predicate="dwithin", distance=step)) > 1:
+            continue
+        past = [ground[int(i)] for i in sorted(tree.query(
+            edge, predicate="dwithin", distance=smear))]
+        to = max(lo, float(_Side(edge, np.array([0.5 * edge.length]), smear, smear).read(
+            past, dem).z[0]))
+        run = END_RUN * (hi - to)
+        near = np.abs(s - s[0 if at == 0.0 else -1]) < run
+        if hi - to > level and not ((up.name[by] != "") & (up.far[by] < run) & near).any() \
+                and not any(g.own and g.polygon.dwithin(edge, step) for g in past):
+            ways.append((at, run, (to - lo) / (hi - lo)))
+    # (a short wall holds its height along as much of it as each slope is long)
+    return tuple((at, min(run, upper.length / (len(ways) + 1)), left) for at, run, left in ways)
 
 
 def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, level: float,
@@ -365,13 +486,14 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
     wall is the ground of the side it runs further on, and so (``lap``)
     is a pavement that ends in the band of the other (:func:`overhang`); behind the wall the
     ground past it is read (KPHX Terminal 4: the road-level pad ran on 9 m
-    behind the side walls, a trench along the apron)."""
-    out, rows = [], []
+    behind the side walls, a trench along the apron).  Between two close walls the
+    ground is the front one's (:func:`_terraces`), and before a wall's open end it has
+    come down (:func:`_open_ends`)."""
+    out, rows, read = [], [], []
     tree = shapely.STRtree([g.polygon for g in ground])
     for w in walls:
         top = float(w.seat_z) + float(w.top_y)
         reach, smear = wall_reach_m(w.height_m), wall_smear_m(w.height_m)
-        first = len(out)        # (its longest piece says for the ones round a corner of it)
         for piece in sorted(w.pieces, key=lambda q: -q.length):
             faces = _wall_faces(piece)
             if faces is None:
@@ -400,35 +522,52 @@ def sides_on_ground(walls: _t.Sequence, ground: _t.Sequence[SideGround], dem, le
                     sides[k].past = np.maximum(sides[k].past, run[k])
             for q, gs in zip(sides, here, strict=True):
                 q.read(gs, dem)
-            held = len(out) > first
+            read.append(_Read(w, piece, top, sides, through))
+    _terraces(read, level)
+    pieces = shapely.STRtree([q.piece for q in read])
+    for _id, of in itertools.groupby(read, key=lambda q: id(q.wall)):
+        first = len(out)        # (its longest piece says for the ones round a corner of it)
+        for w, piece, top, sides, through in of:
+            st, held = sides[0].st, len(out) > first
             for r in np.split(np.arange(len(st)), np.flatnonzero(np.diff(through)) + 1):
                 z = [float(np.median(q.z[r])) for q in sides]
                 up, low = sides if z[0] >= z[1] else sides[::-1]
                 if abs(z[0] - z[1]) > level and (low.name[r] == "airside").all():
-                    up.z = np.where(up.name == "", top, up.z)
+                    up.z = _to_top(up, top)
                 hi, lo = float(np.median(up.z[r])), float(np.median(low.z[r]))
-                holds = hi - lo > level and (
-                    held or 0.5 < (hi - lo) / max(top - lo, 1e-9) < 2.0)
+                holds = hi - lo > level and held or _holds(hi, lo, top, level)
                 deep = 2.0 * lo > 2.0 * top - w.height_m
                 case = ("airside on top" if "airside" in up.name[r] else
                         "airside at the foot" if "airside" in low.name[r] else
                         "no airside") if holds else (
                     "stands" if not deep else "crossed" if through[r[0]] else "undecided")
-                rows.append((case, len(r) * faces[0].length / len(st),
+                rows.append((case, len(r) * sides[0].face.length / len(st),
                              tuple(sides[0].at[r[len(r) // 2]]), top, hi, lo))
                 if not holds:
                     continue
-                back = max(0.0, step - float(np.median(shapely.distance(
+                # (two walls closer than a step have no ground of ours between them)
+                shut = [q.terrace[r].any() and float(np.median(q.far[r][q.terrace[r]])) < step
+                        for q in (up, low)]
+                back = 0.0 if shut[0] else max(0.0, step - float(np.median(shapely.distance(
                     shapely.points(up.at), low.face))))
                 (uf, tops, high), (lf, foot, deep_) = up.stretch(r, back), low.stretch(r)
+                at = r[up.terrace[r]]
+                between = up.stretch(at, back)[2] if len(at) else None
+                high, deep_ = (Polygon() if no else g for no, g in zip(
+                    shut, (high, deep_), strict=True))
                 plan = piece if len(r) == len(st) and not back else Polygon(
                     [*uf.coords, *lf.coords]).buffer(0.0)
                 core = plan.buffer(-min(0.5, plan.area / (2.0 * plan.length)))
                 out.append(WallSides(plan, hi - lo, smear, high.difference(plan),
                                      deep_.difference(plan), w.top_y, w.resource,
                                      None if core.is_empty else core, uf, tops, lf, foot,
-                                     ON_GROUND))
-    return tuple(out), rows
+                                     ON_GROUND, terrace=between, ends=_open_ends(
+                                         up, low, r, (uf, lf), pieces, ground, tree, dem,
+                                         level, step)))
+    # (the ground of a terrace is behind the front wall's own step)
+    fronts = unary_union([w.poly for w in out if w.terrace is not None])
+    return tuple(w if fronts.is_empty else _dc.replace(
+        w, lower=w.lower.difference(fronts)) for w in out), rows
 
 
 def _between_walls(walls: _t.Sequence, wing_m: float, parallel_deg: float, least_m: float
@@ -450,9 +589,8 @@ def _between_walls(walls: _t.Sequence, wing_m: float, parallel_deg: float, least
             a, b = min(t.max(), t2.max()), max(t.min(), t2.min())
             if hi > lo and b > a:       # (else one goes on where the other ends)
                 quads.append((Polygon(np.array([(lo, a), (hi, a), (hi, b), (lo, b)]) @ to), u))
-    grown = unary_union([g.buffer(_JOINT_M, join_style="mitre") for g, _u in quads])
     out = []
-    for g in polygon_parts_with_area(grown.buffer(-_JOINT_M, join_style="mitre")):
+    for g in polygon_parts_with_area(_as_one([g for g, _u in quads])):
         u = next(u for q, u in quads if q.intersects(g))
         if np.ptp(shapely.get_coordinates(g) @ u) >= least_m:
             out.append((g, u))
@@ -511,7 +649,10 @@ def short_of_walls(walls: _t.Sequence, pavements: _t.Sequence, dem, level: float
     out = []
     for p, q in zip(pavements, plans, strict=True):
         at = [held[int(i)] for i in sorted(near.query(q, predicate="intersects"))]
-        cut = far_side_cut(q, at, page=True)
+        # (nor does it run on into the joint of two walls of a row: MEASURED KBIL
+        # 45.804022,-108.535690, 0.09 m of apron there tied the lot behind the row to the
+        # apron before it, the lot 1 m too low along 10 m of wall)
+        cut = far_side_cut(q, at, page=True).difference(_as_one([w.poly for w in at]))
         if not at or q.area - cut.area < 0.01:
             out.append(p)
             continue
@@ -655,6 +796,12 @@ _OUTER_M = 1.0
 
 #: the models of one row of walls meet within this (its joints are no opening)
 _JOINT_M = 0.05
+
+
+def _as_one(plans: _t.Sequence):
+    """The union of ``plans`` with the joints between them (:data:`_JOINT_M`) closed."""
+    return unary_union([g.buffer(_JOINT_M, join_style="mitre") for g in plans]).buffer(
+        -_JOINT_M, join_style="mitre")
 
 
 def overhang(g, w, ring_m: float):

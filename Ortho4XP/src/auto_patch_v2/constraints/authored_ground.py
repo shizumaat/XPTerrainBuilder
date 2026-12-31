@@ -43,6 +43,7 @@ from ..model.airport import Airport
 from ..model.constraints import Diff
 from ..model.planar import PlanarMap, face_cycles
 from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF
+from ..model.wall_reach import end_share
 
 __all__ = ["Shifts", "shifts", "with_shift", "with_thresholds", "restood", "record",
            "said", "lines"]
@@ -925,8 +926,11 @@ def _walls_stood(pm: PlanarMap, g, z, dem, at_zero) -> dict[int, list[float]]:
                 continue
             face = shapely.offset_curve(w.upper_face, -_BEHIND_M)
             n = max(1, int(face.length))
+            at = (np.arange(n) + 0.5) / n
+            # (before its open ends the ground has left its top)
+            full = np.array([end_share(w.ends, t * w.upper_face.length) for t in at]) == 1.0
             up += _ours(pm, z, shapely.get_coordinates(face.interpolate(
-                (np.arange(n) + 0.5) / n, normalized=True)), dem).tolist()
+                at[full] if full.any() else at, normalized=True)), dem).tolist()
         up = [u for u in up if math.isfinite(u)]
         if up:
             out[q.group] = [float(np.median(up)) - float(wall.top_y) - q.z]

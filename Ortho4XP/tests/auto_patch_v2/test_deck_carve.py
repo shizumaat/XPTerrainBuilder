@@ -11,7 +11,14 @@ import types
 import numpy as np
 import pytest
 from auto_patch_v2.geom.authored_ground import Ground, Shape
-from auto_patch_v2.geom.carve_profile import PathFrame, floor_profile, lateral, ramp_lengths
+from auto_patch_v2.geom.carve_profile import (
+    PathFrame,
+    carried_road,
+    dug,
+    floor_profile,
+    lateral,
+    ramp_lengths,
+)
 from shapely.geometry import LineString
 
 CAP, RATE = 0.10, 0.01 / 3.0
@@ -696,3 +703,143 @@ def test_between_two_spans_of_a_bridge_he_drew_the_ground_stays_under_its_deck()
     assert lid[:2] == pytest.approx([99.95, 100.95])        # just under the nearer span's end
     assert 102.0 < lid[2] < 105.0 and lid[3] > 300.0        # beside it a bank up
     assert np.isinf(_between_spans(pm, spans[:1], tops, Law.load(), xy)).all()
+
+
+def test_a_road_that_lies_at_its_floor_is_one_cut_whatever_the_surveys_noise():
+    s = np.arange(0.0, 201.0, 2.0)
+    r = 100.0 + 0.05 * np.where(np.arange(len(s)) % 2, 1.0, -1.0)      # the survey, noisy
+    z = np.full(len(s), 100.0)
+    z[(s >= 60.0) & (s <= 140.0)] = 98.0
+    cut = dug(s, z, r, [(90.0, 110.0, 98.0)])
+    assert np.count_nonzero(np.diff(cut.astype(int))) == 2              # in once, out once
+    assert s[cut].min() >= 56.0 and s[cut].max() <= 144.0
+
+
+def test_the_road_under_a_deck_keeps_its_own_slope():
+    s = np.arange(0.0, 201.0, 2.0)
+    road = 100.0 + 0.03 * s
+    survey = np.where((s > 80.0) & (s < 120.0), 110.0, road)            # the deck, not the road
+    at = np.arange(80.0, 121.0, 5.0)
+    assert np.allclose(carried_road(s, survey, 80.0, 120.0, 30.0, at), 100.0 + 0.03 * at)
+    assert np.isinf(carried_road(s[:0], survey[:0], 80.0, 120.0, 30.0, at)).all()
+
+
+def test_a_rule_read_station_by_station_is_never_exceeded_and_keeps_the_cap():
+    s = np.arange(0.0, 401.0, 2.0)
+    terrain = np.full(len(s), 173.0)
+    rule = [(q, q, 166.0 + 0.03 * (q - 180.0)) for q in np.arange(180.0, 221.0, 2.0)]
+    z = floor_profile(s, terrain, rule, CAP, RATE, eased=[(180.0, 220.0)])
+    under = (s >= 180.0) & (s <= 220.0)
+    want = np.array([q[2] for q in rule])
+    assert np.all(z[under] <= want + 1e-6)
+    assert np.all(z[under] >= want - 0.05)                              # and no deeper than it
+    assert np.abs(np.diff(z) / np.diff(s)).max() <= CAP + 1e-6
+
+
+_CROSSING_APT = """I
+1100 made up
+
+1 330 0 0 TEST Made-up airport
+100 45 1 0 0.25 1 2 1 09 10.007 19.994531546 0 0 3 0 0 0 27 10.007 20.012759726 0 0 3 0 0 0
+110 1 0.25 0 taxi
+111 10.000994513 19.998177182
+111 10.000994513 20.008
+111 10.001356154 20.008
+111 10.001356154 19.998541746
+111 10.0068 19.998541746
+113 10.0068 19.998177182
+1201 10.001175334 19.998359464 both 0 n0
+1201 10.001175334 20.0075 both 1 n1
+1201 10.007 19.998359464 both 2 n2
+1201 10.007 20.01 both 3 n3
+1202 0 1 twoway taxiway_E A
+1202 0 2 twoway taxiway_E A
+1202 2 3 twoway runway 09/27
+99
+"""
+
+
+@pytest.mark.parametrize("skew, dual, slope, cutting, along", [
+    (0.0, False, 0.0, 0.0, 0.0),
+    (35.0, False, 0.02, 0.0, 0.0),
+    (0.0, True, 0.02, 0.0, 0.0),
+    # the road in its own cutting, 5 cm of noise on the survey
+    (35.0, False, 0.0, 6.5, 0.0),
+    (0.0, False, 0.0, 6.5, 0.02),
+], ids=["straight", "skewed on 2 %", "dual on 2 %", "skewed in a cutting", "sloping in a cutting"])
+def test_a_generated_crossing_clears_its_road_and_no_more(tmp_path, monkeypatch, skew, dual,
+                                                          slope, cutting, along):
+    """End to end: a taxiway over a road the pack ships no bridge for.  The road keeps
+    its clearance (deeper only where the survey has it deeper), its grade cap from end to
+    end, and the foot of the cut's side under the deck runs along it."""
+    import math
+    from pathlib import Path
+
+    import authored_world as aw
+    from auto_patch_v2.constraints.deck_floor_follow import _StageTwo
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    from deck_bank_perimeter import _interp
+    from deck_carve_bars import carve_bars
+    u = (math.sin(math.radians(skew)), math.cos(math.radians(skew)))
+    lines, tops = [], {}
+
+    def dem(to_xy):
+        x0, y0 = to_xy(20.003, 10.001175)
+
+        class Survey(aw.Dem):
+            def z_many(self, xs, ys):
+                x, y = np.asarray(xs, float) - x0, np.asarray(ys, float) - y0
+                s, n = x * u[0] + y * u[1], np.abs(x * u[1] - y * u[0])
+                deep = np.clip(cutting + along * s - 0.05 * np.maximum(np.abs(s) - 60.0, 0.0),
+                               0.0, None)
+                deep = np.maximum(deep - np.maximum(n - 4.5, 0.0) / 1.5, 0.0)
+                noise = 0.05 * np.sin(1.7 * x) * np.cos(1.3 * y) if cutting else 0.0
+                return aw.FIELD + slope * x - deep + noise
+        return Survey()
+
+    def roads(to_xy, _south):
+        x0, y0 = to_xy(20.003, 10.001175)
+        under, k = 30.0 / u[1], 0
+        for off in (-9.0, 9.0) if dual else (0.0,):
+            cx, cy = x0 + u[1] * off, y0 - u[0] * off
+            ends = [(cx + u[0] * s, cy + u[1] * s) for s in (-600.0, -under, under, 430.0 / u[1])]
+            lines.append((ends[0], ends[-1]))
+            for a, b, tags in zip(ends[:-1], ends[1:], ({}, {"tunnel": "yes", "layer": "-1"}, {}),
+                                  strict=True):
+                yield OsmWay(-100 - k, "airport_big_roads", (a, b), False,
+                             {"highway": "primary", "lanes": "2", **tags})
+                k += 1
+
+    stage_two = _StageTwo.stage_two
+    monkeypatch.setattr(_StageTwo, "stage_two",
+                        lambda self, rep: (tops.update(self.tops), stage_two(self, rep))[1])
+    monkeypatch.setattr(aw, "_roads", roads)
+    w = aw.build(tmp_path, monkeypatch, doc=None, apt=_CROSSING_APT, dem=dem, verify=False)
+    z = {v: float(w.z[v]) for v in w.pm.vertices}
+    rows = carve_bars(w.pm, z, Law.load(), tops)
+    assert rows
+    for r in rows:
+        assert r["clearance_short_m"] >= -0.01
+        # "whichever is greater": the survey's own road may lie deeper
+        assert r["clearance_min_m"] <= r["need_m"] + (0.3 if cutting else 0.1)
+    surf = _interp(w.pm, z, LineString(lines[0]).buffer(60.0))
+    for ends in lines:
+        frame = PathFrame(ends)
+        road = surf(*zip(*(frame.at(s)[0] for s in np.arange(0.0, frame.length, 1.0)),
+                         strict=True))
+        g = np.abs(np.diff(road))
+        assert np.nanmax(g) <= CAP + 0.005
+    # the foot of the side: how far off the road the ground stands 0.5 m over it
+    (path,) = {d.carve.paths[0] for d in w.pm.decks if d.carve is not None}
+    frame = PathFrame(path.coords)
+    a, b, _oid = path.stretches[0]
+    off = np.arange(0.0, 45.0, 0.25)
+    for side in (1.0, -1.0):
+        foot = []
+        for s in np.arange(a, b, 1.0):
+            (x, y), (ux, uy) = frame.at(s)
+            q = surf(x - uy * side * off, y + ux * side * off)
+            foot.append(off[np.flatnonzero(q > q[0] + 0.5)[0]])
+        assert np.ptp(foot) <= 2.0

@@ -14,9 +14,9 @@ read off a ``--solved-out`` pickle, per deck and per path of its cut
   ``constraints/deck_floor_follow._patch`` -- less ``[deck_gen]
   thickness_m``) over the solved surface; bar ``>= `` the road's clearance;
 * FLOOR: the solved floor under the deck against the rule
-  ``min(lidar road floor, underside - clearance)`` (the lidar road its
-  lowest survey within ``[deck_gen] level_probe_m`` of the stretch; the
-  deck's one floor is the deepest any of its roads asks);
+  ``min(lidar road, underside - clearance)`` at its lowest (the lidar road
+  ``geom/carve_profile.carried_road``'s, off the survey within ``[deck_gen]
+  level_probe_m`` of the stretch);
 * RAMPS: from each outermost stretch outward, the solved surface along the
   path until it stands within :data:`MEET_M` of the surveyed ground -- the
   ramp's length (``None``: it never met it, the shortfall) and its steepest
@@ -41,6 +41,8 @@ the pickle's map and ``z``; writes nothing.
 from __future__ import annotations
 
 import math
+
+import numpy as np
 
 __all__ = ["STEP_M", "MEET_M", "END_PAST_M", "END_GAP_M", "EDGE_STEP_M", "GRADE_WINDOW_M",
            "BANK_WINDOW_M", "EDGE_M",
@@ -149,7 +151,6 @@ def _grade(ss, zs, window: float = GRADE_WINDOW_M) -> float:
 
 def _ramp(frame, surf, terrain, start: float, sign: float) -> tuple:
     """``(length or None, steepest grade)`` from ``start`` outward."""
-    import numpy as np
     ts = np.array([t[0] for t in terrain])
     tz = np.array([t[1] for t in terrain])
     ss, zs = [], []
@@ -200,7 +201,7 @@ def _bank(pm, surf, db, top, frame, s_mid: float) -> "float | None":
 def carve_bars(pm, z, law, tops=None) -> list[dict]:
     """One row per path of every generated deck's cut (module doc);
     ``tops``: the published tops by deck id (:func:`_top`)."""
-    from auto_patch_v2.geom.carve_profile import PathFrame, smoothed
+    from auto_patch_v2.geom.carve_profile import PathFrame, carried_road, smoothed
     from auto_patch_v2.model.road_clearance import design_clearance_m
     from auto_patch_v2.planar.deck_bridge import deck_polygon
     from shapely.geometry import Point
@@ -272,7 +273,8 @@ def carve_bars(pm, z, law, tops=None) -> list[dict]:
                                     short = (under - q - p.clearance_m, p.clearance_m)
                         s += STEP_M
             for a, b in own:
-                lidar += [zz for ss, zz in terrain if a - probe <= ss <= b + probe]
+                lidar += carried_road(*zip(*terrain, strict=True), a, b, probe,
+                                      np.arange(a, b, STEP_M)).tolist()
             row["clearance_min_m"] = round(min(clear), 3) if clear else None
             row["edge_short_m"] = round(min(edge), 3) if edge else None
             row["clearance_short_m"] = round(short[0], 3) if short else None

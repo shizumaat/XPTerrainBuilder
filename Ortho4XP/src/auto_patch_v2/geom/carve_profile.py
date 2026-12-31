@@ -9,8 +9,10 @@ levelled) read ONE definition.
 
 * :class:`PathFrame` -- a polyline's arclength frame: each point's station
   ``s`` and distance ``n`` off the line.
-* :func:`floor_profile` -- the cut's FLOOR along its path: level at each
-  deck's floor over the stretch under that deck (``z <= zf``), straight
+* :func:`carried_road` -- the surveyed road under a deck, carried through
+  from where it lies open at the deck's two ends.
+* :func:`floor_profile` -- the cut's FLOOR along its path: each deck's floor
+  over the stretch under that deck (``z <= zf``), straight
   at full depth through the gap between two decks that are one cut
   (:func:`merged`), then ramping back out of both ends at
   the grade cap until it meets the terrain along the path, with vertical
@@ -20,7 +22,8 @@ levelled) read ONE definition.
 * :func:`lateral` -- the cut across its path: the floor from ``lo`` to
   ``hi`` (signed offsets), then the bank at ``bank`` (rise/run).
 * :func:`ramp_lengths` -- how far each ramp runs before it meets the
-  terrain (``inf`` when the path ends first: the shortfall).
+  terrain (``inf`` when the path ends first: the shortfall); :func:`dug` --
+  the stations of the cut, up to there.
 
 Nothing here names an airport.
 """
@@ -33,7 +36,8 @@ import numpy as np
 
 from .exact import hypot_array, sq
 
-__all__ = ["PathFrame", "floor_profile", "lateral", "merged", "ramp_lengths", "smoothed"]
+__all__ = ["PathFrame", "carried_road", "dug", "floor_profile", "lateral", "merged",
+           "ramp_lengths", "smoothed"]
 
 XY = tuple[float, float]
 
@@ -149,13 +153,30 @@ def _design(s: np.ndarray, stretches: _t.Sequence[tuple[float, float, float]],
     return d, inside
 
 
+def carried_road(s, terrain, a: float, b: float, probe: float, at) -> np.ndarray:
+    """The road at the stations ``at`` of the stretch ``[a, b]`` under a deck, off
+    the survey ``terrain`` at ``s``: straight between the lowest survey within
+    ``probe`` past either end, where the road lies open (the survey under a bridge
+    may read its deck or its fill), each at its own station -- a road on a slope
+    keeps its slope -- or the survey itself where that lies lower.  ``inf``: none."""
+    s, r = np.asarray(s, dtype=np.float64), np.asarray(terrain, dtype=np.float64)
+    at = np.asarray(at, dtype=np.float64)
+    ends = [np.flatnonzero(m) for m in ((s >= a - probe) & (s <= a), (s >= b) & (s <= b + probe))]
+    low = [int(k[np.argmin(r[k])]) for k in ends if len(k)]
+    if not low:
+        return np.full(len(at), np.inf)
+    return np.minimum(np.interp(at, s, r), np.interp(at, s[low], r[low]))
+
+
 def floor_profile(s: _t.Sequence[float], terrain: _t.Sequence[float],
                   stretches: _t.Sequence[tuple[float, float, float]], cap: float,
-                  rate: float, fill_tol: float = 0.3) -> np.ndarray:
+                  rate: float, fill_tol: float = 0.3,
+                  eased: _t.Sequence[tuple[float, float]] = ()) -> np.ndarray:
     """The floor at stations ``s`` (module doc).  ``terrain``: the ground
     along the path there; ``stretches``: ``(s0, s1, floor)`` under each
     deck; ``cap``: the grade cap; ``rate``: the vertical curve's grade
-    change per metre."""
+    change per metre; ``eased``: the spans of ``s`` whose stretches are a rule
+    read station by station -- there the floor holds the cap and the curves under it."""
     s = np.asarray(s, dtype=np.float64)
     r = np.asarray(terrain, dtype=np.float64)
     if len(s) < 2 or not stretches:
@@ -165,11 +186,23 @@ def floor_profile(s: _t.Sequence[float], terrain: _t.Sequence[float],
     upper = np.maximum(r + fill_tol, design)
     upper[inside] = design[inside]
     target[inside] = design[inside]
-    # the floor under a deck is the rule's, level: the curves stand outside
-    lower = np.where(inside, design, -np.inf)
     try:
-        from O4_Road_Grade import _smooth_grade_changes
-        got = _smooth_grade_changes(s, target, cap, rate, lower=lower, upper=upper)
+        from O4_Road_Grade import _smooth_grade_changes as curved
+        # a rule read station by station takes its own curves first, never over it
+        for a, b in eased:
+            m = (s >= a) & (s <= b)
+            got = curved(s[m], design[m], cap, rate, upper=design[m]) if m.sum() > 2 else None
+            if got is not None:
+                design[m] = target[m] = upper[m] = got
+        # the floor under a deck is the rule's: the curves stand outside
+        lower = np.where(inside, design, -np.inf)
+        got = curved(s, target, cap, rate, lower=lower, upper=upper)
+        if got is None and eased:
+            # two decks whose floors no curve joins in the gap between them: deeper
+            # under them, by no more than the cap and the curves ask
+            for a, b in eased:
+                lower[(s >= a) & (s <= b)] = -np.inf
+            got = curved(s, target, cap, rate, lower=lower, upper=upper)
     except Exception:          # noqa: BLE001 -- the LP refines; the capped target stands
         got = None
     return np.minimum(target, upper) if got is None else np.minimum(got, upper)
@@ -195,3 +228,21 @@ def ramp_lengths(s, z, terrain, stretches, tol: float = 0.05) -> tuple[float, fl
     before = [lo - x for x, m in zip(s, met, strict=True) if m and x < lo]
     after = [x - hi for x, m in zip(s, met, strict=True) if m and x > hi]
     return (min(before) if before else math.inf, min(after) if after else math.inf)
+
+
+def dug(s, z, terrain, stretches, tol: float = 0.05) -> np.ndarray:
+    """The stations where the floor ``z`` is a CUT: under every stretch and on
+    from each of its two ends in one run, until the floor first stands within
+    ``tol`` of the terrain (that station too).  There the ramp is over for good:
+    read station by station, a road that lies at its floor is in and out of the cut with every
+    centimetre of the survey (its sides toothed, metres deep in a cutting
+    narrower than the floor)."""
+    s = np.asarray(s, dtype=np.float64)
+    met = np.asarray(z, dtype=np.float64) >= np.asarray(terrain, dtype=np.float64) - tol
+    out = np.zeros(len(s), dtype=bool)
+    for a, b, _z in stretches:
+        out |= (s >= a) & (s <= b)
+        on, back = np.flatnonzero(met & (s > b)), np.flatnonzero(met & (s < a))
+        out |= (s > b) & (s <= (s[on[0]] if len(on) else np.inf))
+        out |= (s < a) & (s >= (s[back[-1]] if len(back) else -np.inf))
+    return out

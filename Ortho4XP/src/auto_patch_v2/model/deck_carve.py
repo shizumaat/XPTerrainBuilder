@@ -61,6 +61,9 @@ class CarvePath:
     #: survey: its index, and the structure he moves it with (``constraints/
     #: authored_ground.with_shift``)
     his: tuple[tuple[int, int], ...] = ()
+    #: ``(s0, s1)``: the stations its minted cells run over (none minted: empty) --
+    #: the cut as the planar estimate of its floor ends it
+    run: tuple[float, float] = ()
 
 
 @_dc.dataclass(frozen=True)

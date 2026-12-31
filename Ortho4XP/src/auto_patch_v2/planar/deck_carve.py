@@ -31,7 +31,7 @@ own cut in the patch, ribbon or not, mapped road or not:
   levels where they stand).
 
 Stage 2 levels them (``constraints/deck_carve``): the floor at
-``min(lidar road floor, underside - clearance)`` under the deck, ramping
+``min(lidar road, underside - clearance)`` under the deck, ramping
 back along the path at the grade cap with vertical curves until it meets
 the terrain, the banks at 1V:1.5H, each abutment's embankment from the
 pavement.  Never on stage 1's map (its generated decks are withheld,
@@ -45,12 +45,14 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
+import numpy as np
+import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import substring, unary_union
 from shapely.strtree import STRtree
 
 from ..airport.deck_signature import is_bridge_way
-from ..geom.carve_profile import PathFrame, floor_profile, smoothed
+from ..geom.carve_profile import PathFrame, carried_road, dug, floor_profile, smoothed
 from ..geom.exact import hypot
 from ..geom.fixed_overlay import canonical_union, fixed_difference
 from ..geom.parts import densified_parts, polygon_parts_with_area
@@ -220,19 +222,23 @@ def _reach_m(db, cap: float, rate: float) -> float:
     return depth / max(cap, 1e-6) + cap / max(rate, 1e-9) + _REACH_MARGIN_M
 
 
-def _stretches(frame: PathFrame, line: LineString, decks, past: float
-               ) -> list[tuple[float, float, str]]:
+def _stretches(frame: PathFrame, line: LineString, decks, past: float,
+               need: tuple[float, float] = ()) -> list[tuple[float, float, str]]:
     """``(s0, s1, deck id)`` of the path under each generated deck's ring
-    grown by ``past``."""
+    grown by ``past``, as far as any of its floor's least width ``need`` is
+    (across a skewed deck one edge of the road is under it past the other)."""
     from .deck_bridge import deck_polygon
+    strip = [line, *(line.buffer(n, cap_style="flat", single_sided=True) for n in need if n)]
     out = []
     for d in decks:
-        x = line.intersection(deck_polygon(d).buffer(past, join_style="mitre"))
+        q = deck_polygon(d).buffer(past, join_style="mitre")
+        x = line.intersection(q)
         pts = [p for g in getattr(x, "geoms", [x]) if not g.is_empty
                for p in getattr(g, "coords", [])]
         if len(pts) < 2 or x.length < 1.0:
             continue
-        s, _n = frame.project([p[0] for p in pts], [p[1] for p in pts])
+        s, _n = frame.project(*np.concatenate([
+            shapely.get_coordinates(g.intersection(q)) for g in strip]).T)
         out.append((float(s.min()), float(s.max()), d.object_id))
     return out
 
@@ -273,20 +279,25 @@ def _ground(airport, pts, decks) -> list[tuple[float, "int | None"]]:
     return out
 
 
-def _estimate_floor(db, terrain, s0: float, s1: float, clearance: float, law) -> float:
-    """The planar estimate of the floor under ``db`` (stage 2 re-reads it
-    from the solved top, ``constraints/deck_carve``): the deeper of the
-    lidar road -- its lowest survey within ``[deck_gen] level_probe_m`` of
-    the stretch, the road open past the bridge -- and the pre-solve top
-    less the slab and clearance; under a deck on supports,
+def _estimate_floor(db, s, r, s0: float, s1: float, clearance: float, law
+                    ) -> list[tuple[float, float, float]]:
+    """The planar estimate of the floor under ``db`` over the stretch ``[s0, s1]``
+    as ``geom/carve_profile.floor_profile`` takes it (stage 2 re-reads it from the
+    solved top, ``constraints/deck_carve``): at every station of ``s`` the deeper of
+    the surveyed road ``r`` (:func:`~..geom.carve_profile.carried_road`) and the
+    pre-solve top less the slab and clearance; under a deck on supports, one level,
     :meth:`DeckBridge.foot_level`."""
     probe = float(law.tables.structures.deck_gen.level_probe_m)
-    under = [z for s, z in terrain if s0 - probe <= s <= s1 + probe]
     slab = float(law.tables.structures.deck_gen.thickness_m)
     if db.stated:
-        here = [z for s, z in terrain if s0 <= s <= s1] or under or [float("inf")]
-        return db.foot_level(float(db.deck_z), sorted(here)[len(here) // 2])
-    return min([float(db.deck_z) - slab - clearance] + under)
+        here = r[(s >= s0) & (s <= s1)]
+        if not len(here):
+            here = r[(s >= s0 - probe) & (s <= s1 + probe)]
+        level = float(np.sort(here)[len(here) // 2]) if len(here) else float("inf")
+        return [(s0, s1, db.foot_level(float(db.deck_z), level))]
+    at = np.array([s0, *s[(s > s0) & (s < s1)], s1])
+    z = np.minimum(float(db.deck_z) - slab - clearance, carried_road(s, r, s0, s1, probe, at))
+    return list(zip(at.tolist(), at.tolist(), z.tolist(), strict=True))
 
 
 def _covered_roads(db) -> list[tuple[str, str, dict, LineString]]:
@@ -385,9 +396,10 @@ def _deck_paths(db, decks, airport, law, lines=None, tree=None, main=None) -> De
     cp = _path(way, kind, max(-lo, hi), clearance, cap, rate, path, decks, past, airport,
                span, (lo, hi))
     own = [(a, b) for a, b, oid in cp.stretches if oid == db.object_id]
-    if own and any(_estimate_floor(db, cp.terrain, a, b, 0.0, law) <= float(db.deck_z)
-                   - float(law.tables.structures.deck_gen.thickness_m) - clearance
-                   for a, b in own):
+    st, sr = (np.array([t[k] for t in cp.terrain]) for k in (0, 1))
+    if len(st) and any(z <= float(db.deck_z) - float(law.tables.structures.deck_gen.thickness_m)
+                       - clearance for a, b in own
+                       for _a, _b, z in _estimate_floor(db, st, sr, a, b, 0.0, law)):
         evidence.append("lidar trench")
     return DeckCarve(tuple(evidence), direction, (cp,))
 
@@ -470,59 +482,57 @@ def _path(way: str, kind: str, half: float, clearance: float, cap: float, rate: 
     terrain, his = _terrain(frame, airport, decks)
     return CarvePath(way, kind, round(half, 3), round(clearance, 3), cap, rate,
                      tuple((round(x, 3), round(y, 3)) for x, y in line.coords),
-                     tuple(_stretches(frame, line, decks, past)),
+                     tuple(_stretches(frame, line, decks, past, need)),
                      terrain, tuple(round(v, 3) for v in span),
                      tuple(round(v, 3) for v in need), his)
 
 
 def _path_cells(p: CarvePath, decks_by_id, law, airport, owner: str = "") -> tuple:
-    """``(floor, bank)``: the planar estimate of the path's cut -- its
+    """``(floor, bank, run)``: the planar estimate of the path's cut -- its
     floor strip and its banks out to the daylight line plus a metre --
-    over the stations where the estimated floor stands under the ground."""
-    import numpy as np
+    over the stations ``run`` of the cut (:func:`~..geom.carve_profile.dug`): a
+    floor strip past them would lift the road in a cutting to its banks' level."""
     if not p.stretches or len(p.terrain) < 2:
-        return None, None
+        return None, None, ()
     bank = deck_bank_slope(law)
     frame = PathFrame(p.coords)
     s = np.array([t[0] for t in p.terrain])
     r = smoothed([t[1] for t in p.terrain])
-    st = []
+    st, eased = [], []
     for a, b, oid in p.stretches:
         d = decks_by_id.get(oid)
         if d is not None:
-            st.append((a, b, _estimate_floor(d, p.terrain, a, b, p.clearance_m, law)))
+            st += _estimate_floor(d, s, r, a, b, p.clearance_m, law)
+            eased += [] if d.stated else [(a, b)]
     if not st:
-        return None, None
-    z = floor_profile(s, r, st, p.cap, p.rate)
+        return None, None, ()
+    z = floor_profile(s, r, st, p.cap, p.rate, eased=eased)
     # the full span less the embankments (``constraints/deck_carve._floor_band``)
     own = decks_by_id.get(owner)
     fz = min(f for _a, _b, f in st)
     lo, hi = floor_band(p, None if own is None else float(own.deck_z) - fz, law)
-    left, right, fl, fr, idx = [], [], [], [], []
-    shipped = getattr(airport, "authored_ground", None)
+    left, right, fl, fr = [], [], [], []
     at = [frame.at(float(sk)) for sk in s]
     side = [g for g, _who in _ground(airport, [
         (x - uy * off, y + ux * off) for (x, y), (ux, uy) in at for off in (hi + 4.0, lo - 4.0)],
         decks_by_id.values())]
-    for k, sk in enumerate(s):
+    for k in range(len(s)):
         (x, y), (ux, uy) = at[k]
         nx, ny = -uy, ux
         depth = max([0.0] + [g - float(z[k]) for g in (r[k], *side[2 * k:2 * k + 2]) if g == g])
-        # (beside the ground a pack ships the ramp ends where its way meets it)
-        if (depth if shipped is None else r[k] - float(z[k])) > 0.05 or any(
-                a - 4.0 <= sk <= b + 4.0 for a, b, _z in st):
-            idx.append(k)
         w = depth / bank + 1.0
         left.append((x + nx * (hi + w), y + ny * (hi + w)))
         right.append((x + nx * (lo - w), y + ny * (lo - w)))
         fl.append((x + nx * hi, y + ny * hi))
         fr.append((x + nx * lo, y + ny * lo))
+    idx = np.flatnonzero(dug(s, z, r, st) | np.any(
+        [(s >= a - NODE_M) & (s <= b + NODE_M) for a, b, _z in st], axis=0))
     if len(idx) < 2:
-        return None, None
-    k0, k1 = max(0, idx[0] - 2), min(len(s) - 1, idx[-1] + 2)
+        return None, None, ()
+    k0, k1 = int(idx[0]), int(idx[-1])
     floor = Polygon(fl[k0:k1 + 1] + list(reversed(fr[k0:k1 + 1]))).buffer(0.0)
     band = Polygon(left[k0:k1 + 1] + list(reversed(right[k0:k1 + 1]))).buffer(0.0)
-    return floor, band.difference(floor)
+    return floor, band.difference(floor), (float(s[k0]), float(s[k1]))
 
 
 def _untouched(c, law) -> bool:
@@ -838,11 +848,14 @@ def deck_carve(classification, decks, airport, law, tunnels=()
     for d in gen:
         dc = carves[d.object_id]
         floors, banks = [], []
+        runs = []
         for p in dc.paths:
-            f, b = _path_cells(p, by_id, law, airport, d.object_id)
+            f, b, run = _path_cells(p, by_id, law, airport, d.object_id)
+            runs.append(_dc.replace(p, run=run))
             if f is not None:
                 floors.append(f)
                 banks.append(b)
+        carves[d.object_id] = _dc.replace(dc, paths=tuple(runs))
         ground = unary_union([deck_polygon(d)] + [Polygon(q).buffer(0.0) for q in d.approach
                                                   if len(q) >= 3]).buffer(past, join_style="mitre")
         regions += [(d.object_id, "floor", unary_union(floors) if floors else None),

@@ -611,6 +611,10 @@ def build_arrangement(airport: Airport, classification: Classification,
                                                       cells=cells,
                                                       unborne=classification.unborne_pads)
         _pad_clip.update(_reach)
+        # RULINGS 2026-12-29a/30a (9): a building known from the map's outline
+        # alone, over a step of the ground, gets no flat pad
+        from .platform import platform_split, without_stepped_outlines
+        pad_regions = without_stepped_outlines(pad_regions, airport, law, _pad_clip)
         # RULINGS 2026-09-28a (6) / 28b (#11): a pad welds to the apron it
         # FRONTS; a touching apron at another level is split off as a
         # declared terrace — at the one site the weld is made
@@ -623,7 +627,6 @@ def build_arrangement(airport: Airport, classification: Classification,
         # terrace), so no airside vertex is created or moved
         from .group_up import upper_pad_reads
         from ..classify.outline_cells import addition_refs
-        from .platform import platform_split
         pad_regions, _plat = platform_split(base_regions, pad_regions, law,
                                             float(grid),
                                             getattr(airport, "dem", None),

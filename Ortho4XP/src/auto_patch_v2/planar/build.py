@@ -32,7 +32,8 @@ from ..classify.rules import load_rules
 from ..classify.wall_cutback import cut_lines_at_walls, cut_roads_at_walls
 from ..law import Law
 from ..law.reference_code import status_by_ref
-from ..law.tables import is_rigid_role, road_family_roles, role_side, snap_margin_m
+from ..law.tables import (ground_fit_figures, is_rigid_role, road_family_roles, role_side,
+                          snap_margin_m)
 from ..model.airport import Airport
 from ..model.frame import XY, Key
 from ..model import clocks as _clocks
@@ -88,6 +89,7 @@ from .road_shadow import road_shadow
 from .road_wall_witness import road_witness
 from ..airport.network_pages import taxi_lines
 from ..airport.underside_grid import one_level, with_lead
+from ..geom.authored_ground import leads
 from ..geom.fixed_overlay import canonical_union
 from ..airport.bridge_ground import BridgeGround, bridge_ground, bridge_runs
 from ..airport.dem import dem_z_at, on_survey
@@ -363,6 +365,10 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
             taxi_lines(airport.taxi_nodes, airport.taxi_edges))
         ground, led = with_lead(ground, plans, airport.dem)
         notes += [n for n in (line, led) if n]
+    if tied := leads(ground, airport.dem, **ground_fit_figures(law)):
+        ground = _dc.replace(ground, led=tied)
+        notes.append("one_building_one_change: " + "; ".join(
+            f"structure {k} moves as {a}" for k, a in tied))
     airport = _dc.replace(airport, authored_ground=ground)
     airport = _dc.replace(airport, retaining_walls=(
         () if deriving() else airport.authored_ground.retaining))

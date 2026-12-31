@@ -926,12 +926,15 @@ def with_pads(ground: Ground, areas: _t.Sequence[Area], dem, storey: float, apar
             for p in (hole_free_parts if kind == "pad" and (h is not None or ways.area)
                       else polygon_parts_with_area)(q, _SPECK_M2):
                 pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
+                if kind == "deck" and ground.tilts(of, p.representative_point().coords[0]):
+                    continue
                 n += 1
                 out.append(n)
                 z = () if h is None else _between(level_of, of, np.array(pts), p, h, a.sunk) \
                     if kind == "pad" else (h,) * len(pts)
-                new.append(Shape(kind, of, n, pts, z, z if kind == "deck" else _to_feet(
-                    a.feet, np.array(pts), z), derived=kind == "deck"))
+                new.append(Shape(kind, int(ground.parts_of(of, pts[:1])[0]), n, pts, z,
+                                 z if kind == "deck" else _to_feet(
+                                     a.feet, np.array(pts), z), derived=kind == "deck"))
             return out
         if k in keep:
             plan, disc, inside = _discs(a, k, keep, plans, laid)
@@ -1085,7 +1088,7 @@ def _held(ground: Ground, a: Area) -> int:
     terminals' structure, stood 7 m over the trench it runs into)."""
     at = a.stands if not a.stands.is_empty else shapely.MultiPoint(a.origins)
     for b in ground.tracks:
-        if b.structure == a.structure and shapely.dwithin(
+        if b.structure == a.structure and b.parts is None and shapely.dwithin(
                 at, shapely.multipoints(b.at_xy), CELL_M):
             c = at.representative_point()
             return min(b.ends, key=lambda e: c.distance(shapely.Point(e[:2])))[2]
@@ -1404,12 +1407,13 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
     stands, comes down into one, the cut takes its place, and runs on to where the
     track's floor is over the pad (MEASURED KPHX 33.431400,-112.036650: the pad the track
     stands on where it is level, held flat over 10 m of it on its way down)."""
-    if not ground.tracks:
+    tracks = [b for b in ground.tracks if b.parts is None]
+    if not tracks:
         return ground, ""
     fit = {k: d for k, (d, spread) in ground_fit(
         ground, dem, **ground_fit_figures(law)).items() if np.isfinite(spread)}
     far = {k for k, d in fit.items() if abs(d) >= storey_m(law)}
-    bends = {b.model: b for b in ground.tracks if all(e[2] in fit for e in b.ends)}
+    bends = {b.model: b for b in tracks if all(e[2] in fit for e in b.ends)}
     pads = {s.n: s for s in ground.ground() if s.n in ground.added and s.structure in fit
             and max(s.z) - min(s.z) <= ON_LEVEL_M}
     taken = canonical_union([*(s.polygon for s in ground.ground() if s.n not in pads),

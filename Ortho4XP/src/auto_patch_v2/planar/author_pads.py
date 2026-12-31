@@ -317,7 +317,7 @@ def _own_walls(g, level: float, storey: float):
     the ground beside.  (Less deep is a loading dock: its yard comes down to it.)
     MEASURED KMSO 46.919811,-114.084779: a ramp and a yard between walls of the terminal's
     own model, the apron drawn down over the wall to them, 60 m of it."""
-    zero = {p.group: p.z for p in g.placed}
+    zero = g.zeros()
     low = [s for s in g.ground() if s.n in g.added
            and min(s.z) < zero.get(s.structure, -np.inf) - storey]
     if g.stated or g.walls is None or not low:

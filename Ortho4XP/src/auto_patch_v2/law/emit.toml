@@ -724,7 +724,7 @@ pad_flat = 3000.0
 # 3.0 %, 0.3 -> 2.6 %, 0.03 -> 0.8 / 1.4 %.  CONSEQUENCE, stated: on a tied
 # apron the preference also sits under ``apron_trend`` (30), so such an
 # apron follows its ground's long-wave trend inside the wider cap — 09k's
-# order (flat over the trend) is set aside on every apron in this TRIAL; not ruled.
+# order (flat over the trend) is amended on every apron (RULINGS 2026-12-31b).
 yielded_preference = 0.03
 yielded_preference_rulings = [
   "common.roles.apron preferred tier",   # constraints/apron.PREFERENCE_RULING

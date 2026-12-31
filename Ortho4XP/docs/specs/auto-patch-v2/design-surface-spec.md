@@ -16880,6 +16880,10 @@ with a face of the yielded runway itself. One hop, never apron to apron. A pad's
 an apron no yielded runway's family reaches keep the table cap. Several yielded runways: the
 steepest (30ah's rule).
 
+(AMENDED by RULINGS 2026-12-31b: EVERY apron's preference is priced this way, under one
+citation, `common.roles.apron preferred tier`; an apron may use its full legal slope to meet
+the real ground.)
+
 (3) **THE PREFERENCE STAYS 1 % AND IS PRICED UNDER THE TAXI CAPS.** The tied face's preference
 row keeps its bound and cites its own head, `common.roles.apron preferred tier under a yielded
 cap`, which `solve/design` prices at `[design] yielded_preference` (0.03 — 10⁴ under `law`, the

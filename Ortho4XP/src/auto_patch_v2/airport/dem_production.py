@@ -402,9 +402,8 @@ class TileWater:
         self.kinds = kinds
         self.n_sea = kinds.count("sea")
         self.n_inland = kinds.count("inland")
-        self._level: list[float | None] = [
+        self._level: list[float | str | None] = [
             0.0 if k == "sea" else None for k in kinds]
-        self._running: set[int] = set()
         self._tree = STRtree(polys) if polys else None
         self._bounds: np.ndarray | None = None
 
@@ -444,11 +443,11 @@ class TileWater:
         """The water level of polygon ``index`` (class docstring);
         ``None`` for running water, which has no one level."""
         lvl = self._level[index]
-        if lvl is not None or index in self._running:
-            return lvl
+        if lvl is not None:
+            return None if lvl == "running" else lvl
         gx, gy = self._level_posts(self.polys[index])
         if 0 < gx.size <= _LEVEL_GRID:
-            self._running.add(index)
+            self._level[index] = "running"
             return None
         z = (np.asarray(sampler(gy + self.lat, gx + self.lon), float)
              if gx.size else np.empty(0))

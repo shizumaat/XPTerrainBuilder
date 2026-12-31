@@ -347,10 +347,11 @@ def _road_along(face: Polygon, edge, roads: _t.Sequence, rules: Rules):
     """The ground in ``face`` of the ``roads`` that run along ``edge``, with
     the sliver between; empty where none runs a road's length."""
     half, reach = 0.5 * float(rules.service.road_width_m), float(rules.lot.narrow_road_width_m)
-    # (a face or an edge cut on the snap grid carries its precision into the
-    # overlay, which GEOS refused: MEASURED KPHX, "side location conflict"; the
-    # edge's own buffer came back invalid at LDSP, "Ring edge missing")
-    edge = shapely.set_precision(edge, 0.0)
+    # (a face cut on the snap grid carries its precision into the overlay, which
+    # GEOS refused: MEASURED KPHX, "side location conflict"; an edge's own buffer
+    # came back invalid at LDSP, "Ring edge missing")
+    if not edge.buffer(reach).is_valid:
+        edge = shapely.set_precision(edge, 0.0)
     side = valid_area(face).intersection(edge.buffer(reach))
     on = line_parts(unary_union(roads).intersection(side)) if roads and not side.is_empty else []
     if sum(ln.length for ln in on) < max(float(rules.service.min_run_m), reach):

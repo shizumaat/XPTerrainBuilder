@@ -3590,6 +3590,49 @@ def test_the_ground_behind_a_wall_stands_over_the_apron_as_solved():
     assert _over_the_foot(pm, held, at, None, {"apron"})(4, 16.0, src, round_it) is round_it
 
 
+@pytest.mark.parametrize("low, high, zero, over", [
+    # the bottom on the low ground, the top 0.8 m over the high ground
+    ((10.0, 10.0), (11.4, 11.4), 10.0, []),
+    # the ground falls along the row: on it at its lowest, under it at the other end
+    ((10.6, 10.0), (11.4, 11.4), 10.0, []),
+    # a step taller than the wall: its top at the high ground, the place named
+    ((10.0, 10.0), (13.0, 13.0), 10.8, [0.8, 0.8])])
+def test_a_wall_stands_on_the_low_ground_and_a_row_keeps_its_joints(
+        monkeypatch, low, high, zero, over):
+    """Owner 2026-12-31T17:45Z.  Two walls 2.2 m tall end to end at x = 30, the second one's
+    model drawn 0.3 m lower where they meet: it stands 0.3 m higher, in one line with it."""
+    import auto_patch_v2.constraints.authored_ground as CG
+    from auto_patch_v2.airport.wall_class import WallComponent
+    walls = [WallComponent((shapely.box(x, 0.0, x + 30.0, 0.4),), 2.2, n, 0, top_y=2.2 - d,
+                           seat_z=5.0, crest=(((x, 0.2, 2.2 - d), (x + 30.0, 0.2, 2.2 - d)),))
+             for x, n, d in ((0.0, "a", 0.0), (30.0, "b", 0.3))]
+    held = tuple(SimpleNamespace(
+        resource=w.resource, poly=w.pieces[0],
+        lower_face=shapely.LineString([(x, 0.0), (x + 30.0, 0.0)]),
+        upper_face=shapely.LineString([(x + 30.0, 0.4), (x, 0.4)]))
+        for w, x in zip(walls, (0.0, 30.0), strict=True))
+    monkeypatch.setattr(CG, "_ours", lambda _pm, _z, at, _dem: np.where(
+        at[:, 1] < 0.2, np.where(at[:, 0] < 30.0, *low), np.where(at[:, 0] < 30.0, *high)))
+    g = SimpleNamespace(stood=walls, retaining=held, placed=[
+        SimpleNamespace(name=w.resource, z=5.0, agl=0.0, over=np.inf, group=k + 1,
+                        xy=(30.0 * k + 15.0, 0.2)) for k, w in enumerate(walls)])
+    got, listed = CG._walls_stood(None, g, None, None, [0.0, 0.0])
+    assert got[1][0] + 5.0 == pytest.approx(zero, abs=1e-6)
+    assert got[2][0] - got[1][0] == pytest.approx(0.3, abs=1e-6)
+    assert [o for _i, o in listed] == pytest.approx(over, abs=0.01)
+    # (the second holds nothing, beside ground 0.3 m lower: no bottom over that)
+    g.retaining = held[:1]
+    monkeypatch.setattr(CG, "_ours", lambda _pm, _z, at, _dem: np.where(
+        at[:, 0] < 30.0, np.where(at[:, 1] < 0.2, 10.6, 11.4), np.where(
+            at[:, 1] < 0.2, 10.3, 11.0)))
+    got, listed = CG._walls_stood(None, g, None, None, [0.0, 0.0])
+    assert got[1][0] + 5.0 == pytest.approx(10.3, abs=1e-6) and not listed
+    # (one that holds nothing: where the simulator drops it)
+    g.retaining = ()
+    got, listed = CG._walls_stood(None, g, None, None, [9.0, np.nan])
+    assert got == {1: [4.0]} and not listed
+
+
 def test_a_native_building_meets_the_airside_as_solved():
     """KBIL 45.8034,-108.5323: the airside stood 1.2 m under a building's survey height
     (its grades outrank it): the building goes down to it with every level it states,

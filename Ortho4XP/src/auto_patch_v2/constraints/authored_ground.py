@@ -35,6 +35,7 @@ import highspy
 import numpy as np
 import shapely
 
+from ..airport.wall_sides import _wall_faces
 from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, ground_fit, outward, survey_off
 from ..geom.exact import dist, hypot_array
 from ..law import Law
@@ -249,9 +250,10 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
             # two halves asked for 1.03 and -0.10 m, and 2 m of edge more in one
             # lowered the terminal by 0.3 m)
             mine = off[np.isfinite(off) & ((by == q) | (s.structure not in stated))]
+            fit = float(np.median(mine)) if len(mine) and s.structure not in aside else math.nan
             pts[at[n, v]] = (s.structure, top[v], n, *ref.vertices[v].xy, len(
-                off[(by == q) & np.isfinite(off)]) * s.line.length / m, float(np.median(mine)) if len(
-                    mine) and s.structure not in aside else math.nan, 2 + (s.meets == "pad"))
+                off[(by == q) & np.isfinite(off)]) * s.line.length / m, fit,
+                2 + (s.meets == "pad"))
     routed, k = len({n for n, _v in at}), len(met)
     for e, s, z_e, z_s in ground.at_ends:
         rows[len(pts), len(pts) + 1, -1] = float(law.tables.structures.bridge.deck_flush_m)
@@ -804,8 +806,8 @@ def record(pm: PlanarMap, z: _t.Sequence[float], law: Law, to_ll,
 
 
 #: the fields of a row of the sidecar's ``models``
-#: how far behind a wall's upper face our ground there is read (m)
-_BEHIND_M = 1.0
+#: how far off a wall's faces our ground beside it is read (m)
+_BESIDE_M = 1.0
 
 MODEL = ("name", "lat", "lon", "structure", "how", "size_m", "z", "foot", "over_his", "ours",
          "ours_at_zero", "agl", "dsf", "rows", "foot_ll")
@@ -887,10 +889,14 @@ def _models(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
         if q.group not in land and not q.over > floor and math.isfinite(h):
             over = q.over if math.isfinite(q.over) else 0.0
             stood.setdefault(q.group, []).append(float(h) - (q.z + q.foot - over))
+    over_low: list = []
     if not g.stated:
-        stood |= _walls_stood(pm, g, z, dem, ours[1])
+        shift, over_low = _walls_stood(pm, g, z, dem, ours[1])
+        stood |= shift
     alone = {k: round(float(np.median(v)), 3) for k, v in sorted(stood.items())}
-    return {"alone": {str(k): v for k, v in alone.items() if abs(v - of[k]) <= storey_m(law)},
+    return {"walls_over_low": [[p[i].name, round(p[i].lat, 6), round(p[i].lon, 6), over]
+                               for i, over in over_low],
+            "alone": {str(k): v for k, v in alone.items() if abs(v - of[k]) <= storey_m(law)},
             "model_fields": MODEL, "models": [
         [q.name, round(q.lat, 7), round(q.lon, 7), q.group, q.how, round(q.size, 1), q.z,
          round(q.foot, 3), m(q.over), m(h), m(o),
@@ -899,35 +905,116 @@ def _models(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
         for q, h, o in zip(p, *ours, strict=True)]}
 
 
-def _walls_stood(pm: PlanarMap, g, z, dem, at_zero) -> dict[int, list[float]]:
-    """Per wall of a pack that ships no ground the shift that stands its top at our solved
-    ground behind it, along what of it holds ground (``Ground.retaining``; its top there
-    is that ground, whatever its height: owner 2026-12-19); one that holds none stands as
-    the simulator drops it, its zero on our ground (``at_zero``)."""
-    held = shapely.STRtree([w.poly for w in g.retaining])
-    out = {}
-    for q, h in zip(g.placed, at_zero, strict=True):
+def _stations(pm: PlanarMap, g, z, dem, wall, held: shapely.STRtree) -> np.ndarray:
+    """``(low, high, top)`` every metre along what of ``wall`` holds ground
+    (``Ground.retaining``): our solved ground before and behind it, a metre off its faces,
+    and its own top over its zero there (``WallComponent.crest``).  Of one that holds none
+    the low ground alone, on the lower of its long sides: a row's bottom is not over it
+    (MEASURED KBIL 45.803721,-108.542116: 0.15 m over the ramp)."""
+    def ours(face, on) -> np.ndarray:
+        off = shapely.offset_curve(face, -_BESIDE_M)
+        return _ours(pm, z, shapely.get_coordinates(off.interpolate(
+            shapely.line_locate_point(off, on))), dem)
+    out = [np.empty((0, 3))]
+    for i in held.query(wall.pieces[0], predicate="intersects"):
+        w = g.retaining[int(i)]
+        if w.resource != wall.resource or not w.poly.intersection(wall.pieces[0]).area:
+            continue
+        on = _each_metre(w.upper_face)
+        out.append(np.c_[ours(w.lower_face, on), ours(w.upper_face, on), _top_of(wall, on)])
+    faces = _wall_faces(wall.pieces[0]) if len(out) == 1 else None
+    if faces is not None:
+        on = _each_metre(faces[0])
+        low = min((ours(f, on) for f in faces), key=np.median)
+        out.append(np.c_[low, np.full((len(on), 2), np.nan)])
+    return np.concatenate(out)
+
+
+def _each_metre(face) -> np.ndarray:
+    """A point every metre along ``face``."""
+    n = max(1, int(face.length))
+    return face.interpolate((np.arange(n) + 0.5) / n, normalized=True)
+
+
+def _top_of(wall, points) -> np.ndarray:
+    """The top of ``wall`` over its zero at the place on it nearest to each of ``points``."""
+    if not wall.crest:
+        return np.full(len(points), float(wall.top_y))
+    ends = np.array(wall.crest)
+    lines = shapely.linestrings(ends[:, :, :2])
+    k = np.argmin(shapely.distance(np.asarray(points)[:, None], lines), axis=1)
+    t = shapely.line_locate_point(lines[k], points, normalized=True)
+    return (1.0 - t) * ends[k, 0, 2] + t * ends[k, 1, 2]
+
+
+def _rows_of_walls(walls: _t.Sequence) -> list[dict[int, float]]:
+    """``walls`` in rows, a wall's end at the next one's: per row the zero of each over the
+    first one's, their tops one line through every joint as they are drawn."""
+    plans = np.array([shapely.union_all(w.pieces) for w in walls], object)
+    near: dict[int, list[int]] = {}
+    for a, b in shapely.STRtree(plans).query(plans, "dwithin", distance=NEAR_M).T.tolist():
+        near.setdefault(a, []).append(b)
+    out, seen = [], set()
+    for first in range(len(walls)):
+        if first in seen:
+            continue
+        row, todo = {first: 0.0}, [first]
+        for a in todo:
+            for b in near[a]:
+                if b not in row:
+                    joint = shapely.shortest_line(plans[a], plans[b]).interpolate(
+                        0.5, normalized=True)
+                    ta, tb = (float(_top_of(walls[k], [joint])[0]) for k in (a, b))
+                    row[b] = row[a] + ta - tb
+                    todo.append(b)
+        seen |= row.keys()
+        out.append(row)
+    return out
+
+
+def _walls_stood(pm: PlanarMap, g, z, dem, at_zero
+                 ) -> tuple[dict[int, list[float]], list[tuple[int, float]]]:
+    """Per wall of a pack that ships no ground its shift, and the walls (their place in
+    ``Ground.placed``) whose bottom stays over the low ground, with how far.  THE LOW GROUND
+    GRADES TO THE BOTTOM OF A WALL, the high ground meets its face below its top, and the
+    wall stands where both are so (owner 2026-12-31T17:45Z): its bottom on our solved ground
+    before it, no gap under it anywhere, higher only where its top would else be under the
+    ground behind.  The walls of a row keep their joints (:func:`_rows_of_walls`): one height
+    for all of it.  A row that holds none stands as the simulator drops it, each wall's zero
+    on our ground (``at_zero``)."""
+    held, walls = shapely.STRtree([w.poly for w in g.retaining]), []
+    for i, q in enumerate(g.placed):
         if math.isfinite(q.over):
             continue
         # (its model may lie far from the point it is placed at: MEASURED YBBN, 100 m)
         same = [w for w in g.stood if w.resource == q.name and w.seat_z == q.z]
-        wall = same[int(np.argmin(shapely.distance(
-            shapely.Point(q.xy), [w.pieces[0] for w in same])))]
-        up = []
-        for i in held.query(wall.pieces[0], predicate="intersects"):
-            w = g.retaining[int(i)]
-            if w.resource != q.name or not w.poly.intersection(wall.pieces[0]).area:
-                continue
-            face = shapely.offset_curve(w.upper_face, -_BEHIND_M)
-            n = max(1, int(face.length))
-            up += _ours(pm, z, shapely.get_coordinates(face.interpolate(
-                (np.arange(n) + 0.5) / n, normalized=True)), dem).tolist()
-        up = [u for u in up if math.isfinite(u)]
-        if up:
-            out[q.group] = [float(np.median(up)) - float(wall.top_y) - q.z]
-        elif math.isfinite(h):
-            out[q.group] = [float(h) + q.agl - q.z]
-    return out
+        walls.append((i, same[int(np.argmin(shapely.distance(
+            shapely.Point(q.xy), [w.pieces[0] for w in same])))]))
+    out: dict[int, list[float]] = {}
+    over: list[tuple[int, float]] = []
+    for row in _rows_of_walls([w for _i, w in walls]) if walls else ():
+        read = {k: _stations(pm, g, z, dem, walls[k][1], held) for k in row}
+        # (what each station asks of the row's zero: at most, at least)
+        ask = {k: np.c_[r[:, 0] - (walls[k][1].top_y - walls[k][1].height_m) - row[k],
+                        r[:, 1] - r[:, 2] - row[k]] for k, r in read.items()}
+        most, least = (np.concatenate([a[np.isfinite(a[:, c]), c] for a in ask.values()])
+                       for c in (0, 1))
+        if not len(least):
+            for k in row:
+                i, _w = walls[k]
+                if math.isfinite(at_zero[i]):
+                    q = g.placed[i]
+                    out[q.group] = [float(at_zero[i]) + q.agl - q.z]
+            continue
+        zero = max(float(least.max()), float(most.min(initial=np.inf))
+                   if len(most) else -np.inf)
+        for k in row:
+            i, _w = walls[k]
+            out[g.placed[i].group] = [zero + row[k] - g.placed[i].z]
+            gap = zero - float(np.nanmin(ask[k][:, 0], initial=np.inf))
+            if gap > STEP_M:
+                over.append((i, round(gap, 3)))
+    return out, over
 
 
 def _on_runway(pm: PlanarMap, g, of, z, law: Law, ll) -> list:
@@ -992,6 +1079,9 @@ def lines(rec: dict) -> list[str]:
             "drew it, at the foot of the station's walls: the gap between them was his, the "
             "ground there is ours".format(*q["station"]) for q in rec.get("tracks", ())
             if q["station"]]
+    out += [f"authored ground: authored_wall_over_low_ground: {name} at {lat:.6f},{lon:.6f} "
+            f"stands with its bottom {over:.2f} m over the ground before it: its top would be "
+            "under the ground it holds" for name, lat, lon, over in rec.get("walls_over_low", ())]
     return out + [f"authored ground: {name} lies under a runway: {m2:.0f} m2 at {lat:.6f},{lon:.6f}"
                   + (f", worst {dz:+.2f} m from the file" if dz is not None else "")
                   + "; the runway keeps its own law there"

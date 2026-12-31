@@ -779,8 +779,8 @@ class StepAtWall:
             sides = [_less(as_one([self._front([q.reverse()]) for q in side]), room)
                      for side in zip(*row, strict=True)]
             by = [f for f in self._about(slot) if f not in self.still or f in self.bands]
-            on = {f: int(np.argmax([self.plan[f].intersection(g).area for g in sides]))
-                  for f in by}
+            at = {f: [self.plan[f].intersection(g).area for g in sides] for f in by}
+            on = {f: int(np.argmax(a)) for f, a in at.items()}
             slot = _less(slot, kept)
             for f in by:
                 # (what the wall cuts off as crumbs lies on its other side)
@@ -802,7 +802,7 @@ class StepAtWall:
                     # (an author's level ends where he drew it, on this side of a wall too)
                     for f in (f for f in by if on[f] == k
                               and not self.ref[f].startswith(OBJECT_FLOOR_REF)):
-                        free = self._on_to(f, free, cap)
+                        free = self._on_to(f, free, cap, at[f][k] <= self.crumb)
         for s in self.strips:                       # (a rim goes with the ground it bounds)
             if s.rims and s.plan.dwithin(room, self.step):
                 self.replanned.add(id(s))
@@ -810,8 +810,11 @@ class StepAtWall:
                 s.plan = _less(_area(s.plan, near), _area(*(
                     self.plan[f] for f in self._about(s.plan))))
 
-    def _on_to(self, f: int, free, cap: str):
-        """``free`` less what of it the face ``f`` goes on over: straight out of its edge."""
+    def _on_to(self, f: int, free, cap: str, few: bool):
+        """``free`` less what of it the face ``f`` goes on over: straight out of its edge; one
+        with a ``few`` crumbs on this side of the wall not along pavement a step off (MEASURED
+        KBIL 45.803790,-108.542110: the ramp before a wall went on behind it and drew the
+        apron there 0.9 m down)."""
         edge = line_parts(shapely.line_merge(MultiLineString(line_parts(
             self.plan[f].boundary.intersection(free.buffer(2.0 * _GRID_M))))))
         if not edge:
@@ -819,6 +822,11 @@ class StepAtWall:
         for part in polygon_parts_with_area(_both(_area(*(q.buffer(
                 self.thick, cap_style=cap, join_style="mitre") for q in edge)), free)):
             part = self._with_crumbs(self.plan[f], part)
+            p = part.representative_point().coords[0]
+            z, *paved = (self._height([[*q, q[0]] for q in self.rings[g]], p) for g in (
+                f, *(g for g in self._beside(part) if few and g in self.still - self.bands)))
+            if any(abs(z - q) > STEP_RISE_M for q in paved):
+                continue
             if part.boundary.intersection(self.plan[f]).length > _TOUCH_M and self._take(
                     "the ground at a wall", f, _area(self.plan[f], part)):
                 free = _less(free, part)

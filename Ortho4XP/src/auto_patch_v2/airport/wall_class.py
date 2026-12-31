@@ -110,6 +110,10 @@ class WallComponent:
     #: (``sunk_frame.SunkReading.fill_drop_m``): its fill is carried by
     #: that face, ``None`` for every other wall (its fill at its top)
     fill_drop_m: float | None = None
+    #: a standing wall's top over its zero at the two ends of each of its pieces,
+    #: ``((x, y, top), (x, y, top))`` (``authored_links._as_wall``): it falls with the ground
+    #: it holds, and the walls of a row meet at one top (``constraints/authored_ground``)
+    crest: tuple = ()
 
 
 #: RULINGS 2026-09-29h (Q-72b): a FENCE is not a wall.  A footprint cannot

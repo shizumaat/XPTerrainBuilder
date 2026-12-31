@@ -368,6 +368,12 @@ class TileWater:
       mean, i.e. it converges a body to ONE level; the body's own DEM
       median is that level, robust to the bank cells the polygon edge
       clips.
+    * RUNNING WATER → NO one level: the survey at each point asked.  A
+      creek or river falls along its course; one height for all of it
+      stood the ground 72 m down beside a creek that reaches a lake.  It
+      is told by its shape: the level grid finds no more than one post a
+      row in it.  A level canal or lake arm so narrow loses nothing — the
+      survey reads its level at every point.
 
     Queries are vectorised through a shapely ``STRtree`` — never a
     per-point containment loop.
@@ -398,6 +404,7 @@ class TileWater:
         self.n_inland = kinds.count("inland")
         self._level: list[float | None] = [
             0.0 if k == "sea" else None for k in kinds]
+        self._running: set[int] = set()
         self._tree = STRtree(polys) if polys else None
         self._bounds: np.ndarray | None = None
 
@@ -433,12 +440,16 @@ class TileWater:
             out.reshape(-1)[int(i)] = int(j)
         return out
 
-    def level_of(self, index: int, sampler) -> float:
-        """The water level of polygon ``index`` (module docstring)."""
+    def level_of(self, index: int, sampler) -> float | None:
+        """The water level of polygon ``index`` (class docstring);
+        ``None`` for running water, which has no one level."""
         lvl = self._level[index]
-        if lvl is not None:
+        if lvl is not None or index in self._running:
             return lvl
         gx, gy = self._level_posts(self.polys[index])
+        if 0 < gx.size <= _LEVEL_GRID:
+            self._running.add(index)
+            return None
         z = (np.asarray(sampler(gy + self.lat, gx + self.lon), float)
              if gx.size else np.empty(0))
         z = z[np.isfinite(z)]
@@ -933,7 +944,8 @@ class ProductionDem:
             sampler = (baked.sample if baked is not None
                        else (lambda la, lo: np.zeros(np.shape(la))))
             for j in sorted(set(idx[hit].tolist())):
-                sub_l[idx == j] = w.level_of(int(j), sampler)
+                at, lvl = idx == j, w.level_of(int(j), sampler)
+                sub_l[at] = sampler(lat[m][at], lon[m][at]) if lvl is None else lvl
             wet[m] = sub_w
             level[m] = sub_l
         return wet, level

@@ -2455,6 +2455,23 @@ def test_his_ramp_between_the_walls_of_a_riding_model_is_kept(tmp_path, walls, k
     assert between == (frozenset({1}) if kept else frozenset())
 
 
+def test_the_models_on_another_ground_read_no_file_again(tmp_path):
+    """A pack's model is parsed once whatever is found of the ground it stands on."""
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from test_underside_grid import model
+
+    def at(z):
+        return Ground("", "", "", (Shape("floor", 0, 1, (
+            (-50.0, -50.0), (50.0, -50.0), (50.0, 50.0), (-50.0, 50.0)), (z,) * 4),), {})
+    model(tmp_path / "hut.obj", (-5, -5, 5, 5, 3.0, "walls"))
+    models = AG.Models(at(10.0), str(tmp_path), {"a": "OBJECT_DEF hut.obj\nOBJECT 0 0 0 0"},
+                       lambda lon, lat: (lon, lat))
+    low = models.points("a", 0)[:, 2].min()
+    (tmp_path / "hut.obj").unlink()
+    assert models.on(at(12.0)).points("a", 0)[:, 2].min() == low + 2.0
+    assert models.points("a", 0)[:, 2].min() == low
+
+
 def test_a_model_the_pack_draws_as_ground_is_no_standing_object():
     """RULINGS 2026-12-21d, KMRY's terraces off runway 28L's end: the faces
     the converter took from a terrace model are that model's, no ground of his
@@ -3258,7 +3275,8 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
     ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy)
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
     ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, dem, ways, (),
-                           Law.for_airport(ICAO))
+                           Law.for_airport(ICAO),
+                           AG.Models(ground, str(tmp_path), {NATIVE: text}, to_xy))
     return ground, warn, said
 
 

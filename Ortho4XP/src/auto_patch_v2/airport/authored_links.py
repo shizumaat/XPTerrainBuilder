@@ -1719,18 +1719,19 @@ def reads(ground: Ground, root: str, texts: _t.Mapping[str, str], frame, osm_way
 
 
 def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, dem,
-            osm_ways, ways: _t.Sequence, law) -> tuple[Ground, tuple[str, ...]]:
+            osm_ways, ways: _t.Sequence, law, models: _authored.Models
+            ) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: the pack's authored ``ground`` as read made the one
     the build takes: what each of his shapes is, as he drew it (owner RULINGS
     2026-12-22b), his ground wherever he shaped it (2026-12-25a), what of it
     moves together (:func:`_grouped`), and a pad of ours under the models he
     shaped no ground for, with what our ground stays under there (2026-12-21c).
+    ``models``: the pack's on that ground, their files read as they are asked for.
     A function of :func:`reads`, the law and the survey ``dem`` alone, so a
     build keeps it (``airport/stage_cache``)."""
     pad = law.tables.structures.building_pad
     laps = _clocks.Laps(announce=f"{icao} authored ground")
     laps.section("what his shapes are")
-    models = _authored.Models(ground, root, texts, to_xy)
     roads = _authored.road_ends(models, osm_ways, law)
     # (a face of a terrace MODEL is that model's, no ground of his: the simulator draws
     # the model over the ground whatever we lay under it.  MEASURED KMRY

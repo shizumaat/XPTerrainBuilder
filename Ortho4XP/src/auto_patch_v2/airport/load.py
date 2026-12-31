@@ -859,9 +859,10 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         ways = _netpages.taxi_lines(taxi_nodes, taxi_edges)
 
         def derive(law_: _t.Any, dem_: _t.Any) -> tuple:
+            models = _authored.Models(ground, sel.root, texts, to_xy)
             got, lines = _links.derived(
-                icao, ground, sel.root, texts, to_xy, dem_, osm_ways, ways, law_)
-            models = _authored.Models(got, sel.root, texts, to_xy)
+                icao, ground, sel.root, texts, to_xy, dem_, osm_ways, ways, law_, models)
+            models = models.on(got)
             got, line_ = _undersides.among(
                 _undersides.on_roads(got, osm_ways, dem_, law_), models, dem_, law_)
             got, ramps = _authored.on_ramps(got, models, osm_ways, law_)

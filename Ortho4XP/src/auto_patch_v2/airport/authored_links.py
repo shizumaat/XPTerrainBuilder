@@ -969,13 +969,20 @@ def _standing(pack: _Pack, whole: Ground, rises: np.ndarray, law) -> _Stand:
     ids = [*plans, *small]
     lead = np.array([k if k in plans else -1 for k in ids], int)
     geoms = np.array([*plans.values(), *small.values()], object)
-    i, j = shapely.STRtree(geoms).query(geoms, "dwithin", distance=_TOUCH_M)
-    while (new := (lead[i] < 0) & (lead[j] >= 0)).any():
-        lead[i[new][::-1]] = lead[j[new][::-1]]
+    lead = _led(lead, geoms)
     led = {k: int(m) for k, m in zip(ids, lead, strict=True) if k in small and m >= 0}
     return _Stand(plans, led, frozenset(low | {
         n for n, k in enumerate(of) if k >= 0 and k not in plans and k not in led}),
         {k: shapely.union_all(q) for k, q in flat.items()}, frozenset(free))
+
+
+def _led(lead: np.ndarray, geoms: np.ndarray) -> np.ndarray:
+    """``lead`` with each of ``geoms`` that has none (-1) with the one it touches, itself or
+    by others that have none."""
+    i, j = shapely.STRtree(geoms).query(geoms, "dwithin", distance=_TOUCH_M)
+    while (new := (lead[i] < 0) & (lead[j] >= 0)).any():
+        lead[i[new][::-1]] = lead[j[new][::-1]]
+    return lead
 
 
 def _tallest(t: np.ndarray) -> float:
@@ -1542,12 +1549,15 @@ def _rows_of(ground: Ground, placed: _t.Iterable[Placed]) -> dict:
 
 # ── a pack that ships no ground ──────────────────────────────────────────
 
-def _several(pack: _Pack, ids: _t.Sequence[int], apart: float
+def _several(pack: _Pack, ids: _t.Sequence[int], apart: float, thick: float
              ) -> dict[int, tuple[np.ndarray, np.ndarray]]:
     """Of each model of ``ids`` that is SEVERAL COMPLEXES (:func:`_complexes`, no part of
     one within ``apart`` of the other, through any standing model of the pack; what lies
     apart follows its own ground, owner RULINGS 2026-12-24a): its plan in pieces and
-    the complex of each."""
+    the complex of each.  A fence or a free wall (no thicker than ``thick``) goes with the
+    one it touches and joins no two (2026-12-24c; MEASURED HECA 30.124402,31.405597:
+    along its fences too, a city 2.5 km across, on ground from 71 to 103 m, was one, its
+    houses up to 19 m up)."""
     if not any(pack.size[k] > apart for k in ids):
         return {}
     of = [k for k, p in enumerate(pack.parts) if len(p) and not pack.loose[k]
@@ -1555,7 +1565,12 @@ def _several(pack: _Pack, ids: _t.Sequence[int], apart: float
     plans = [shapely.get_parts(q) for q in _plans(pack, of)]
     own = np.repeat(of, [len(q) for q in plans]).astype(int)
     bits = np.concatenate([np.zeros(0, object), *plans])
-    one = _complexes(bits, apart)
+    wide = 2.0 * shapely.area(bits) > thick * shapely.length(bits)
+    one = np.full(len(bits), -1)
+    one[wide] = _complexes(bits[wide], apart)
+    one = _led(one, bits)
+    alone = one < 0
+    one[alone] = one.max(initial=-1) + 1 + _complexes(bits[alone], _TOUCH_M)
     return {k: (bits[own == k], one[own == k]) for k in ids
             if len(np.unique(one[own == k])) > 1}
 
@@ -1652,7 +1667,7 @@ def _from_models(ground: Ground, pack: _Pack, dem, law) -> tuple[Ground, tuple[s
     placed, stood, shapes, pads, outlines, rows_of, drawn = [], [], [], [], [], [], []
     count = {"by the file": 0, "by their models": 0}
     apart = float(pad.complex_apart_m)
-    several, tracks, last = _several(pack, ids, apart), [], len(pack.rows)
+    several, tracks, last = _several(pack, ids, apart, thick), [], len(pack.rows)
     for k in ids:
         said = said_of.get(next((n for r in pack.rows[k][1]
                                  for n in [listed.get((pack.rows[k][0], r))] if n is not None), -1))

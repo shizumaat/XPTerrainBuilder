@@ -216,3 +216,19 @@ def test_the_lane_along_the_wall_under_the_storey_is_an_airside_service_road():
                                  evidence=lanes[0][4])
     assert cell_region(cell).service_lane and not cell_region(
         types.SimpleNamespace(**{**vars(cell), "evidence": {}})).service_lane
+
+
+def test_an_edge_on_the_snap_grid_reads_as_the_floating_edge():
+    """An edge cut on the snap grid carries its precision into its own
+    buffer, whose outline GEOS then handed back crossing itself (LDSP: "Ring
+    edge missing", the whole airport lost)."""
+    from auto_patch_v2.classify.reachability import _road_along
+    from shapely import set_precision
+    from shapely.geometry import LineString, box
+
+    face = box(0.0, 0.0, 200.0, 100.0)
+    edge = LineString([(1.0, 20.0), (199.0, 53.0)])
+    road = LineString([(1.0, 23.0), (199.0, 56.0)])
+    snapped = _road_along(face, set_precision(edge, 1.0), [road], RULES)
+    assert not snapped.is_empty
+    assert snapped.symmetric_difference(_road_along(face, edge, [road], RULES)).area < 1e-6

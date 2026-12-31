@@ -20,7 +20,7 @@ THE WITNESS (geometry and the map only -- RULINGS 05e): a groundside road or
 lot face (the classes ``constraints/roads.road_within_shape`` prices) that a
 mapped bridge's centreline crosses (``deck_signature.is_bridge_way``; a
 bridge the structures built a DECK for is graded as that deck and is out --
-unless one of OUR decks' cuts runs under it, :func:`_over_our_cut`: the cut takes
+unless one of OUR decks' cuts runs under it, :func:`bridges_over`: the cut takes
 that deck's ground down with it, so its face is a page over the span like any
 other, all of it, and never holds the roads at its two ends down in the cut).
 Its SPAN vertices are those whose foot on the bridge's centreline falls
@@ -40,54 +40,46 @@ pack, a resource or an airport."""
 from __future__ import annotations
 
 from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import substring
 from shapely.strtree import STRtree
 
 from ..law import Law
 from ..law.tables import family
 from ..model.planar import PlanarMap, face_vertex_set
-from .deck_signature import bridge_lines, is_bridge_way
+from .deck_signature import is_bridge_way
 from .road_ways import ribbon_half_width_m
 
-__all__ = ["bridge_span_faces"]
+__all__ = ["APPROACH", "bridge_span_faces", "bridges_over", "place"]
 
-_SPAN, _APPROACH = 1, 2
+_SPAN, APPROACH = 1, 2
 
 #: the groundside classes without a cross-section axis that
 #: ``constraints/roads.road_within_shape`` prices beside the road family
 _SPAN_ROLES_EXTRA = ("groundside_pavement", "parking_lot")
 
 
-def _over_our_cut(pm: PlanarMap, airport) -> set[int]:
-    """The mapped bridges over a cut of our own decks', which runs along each of its
-    paths as far as its cells do (``model/deck_carve.CarvePath.run``)."""
-    cuts = [substring(LineString(p.coords), *p.run) for d in pm.decks or ()
-            for p in getattr(getattr(d, "carve", None), "paths", ()) if p.run]
-    return {i for i, ln in bridge_lines(getattr(airport, "osm_ways", ()) or ())
-            if any(ln.intersects(c) for c in cuts)} if cuts else set()
+def bridges_over(airport, law: Law, cut) -> tuple:
+    """``(way, its line, lateral reach)`` of the mapped bridges over ``cut``, the line
+    of a cut of our own decks' (``model/deck_carve.CarvePath.over``)."""
+    return tuple((w, tuple(ln.coords), reach) for w, ln, reach in _bridges(airport, law)
+                 if ln.intersects(cut))
 
 
-def _bridges(airport, law: Law, decked: set[int]) -> list[tuple[LineString, float]]:
-    """``(centreline, lateral reach)`` per mapped bridge but the ``decked`` ones."""
+def _bridges(airport, law: Law) -> list[tuple[str, LineString, float]]:
+    """``(way, centreline, lateral reach)`` per mapped bridge."""
     ribbon = float(law.tables.emit.road_contact.pair_lateral_m)
     out = []
     for w in getattr(airport, "osm_ways", ()) or ():
         tags = w.tags or {}
         if not is_bridge_way(tags) or len(w.points) < 2:
             continue
-        try:
-            if int(w.id) in decked:
-                continue
-        except (TypeError, ValueError):
-            pass
         ln = LineString(w.points)
         if ln.length > 0.0:
-            out.append((ln, ribbon_half_width_m(tags, law) + ribbon))
+            out.append((str(w.id), ln, ribbon_half_width_m(tags, law) + ribbon))
     return out
 
 
-def _place(ln: LineString, reach: float, p: Point, eps: float) -> int:
-    """:data:`_SPAN`, :data:`_APPROACH` or 0 for one vertex and one bridge."""
+def place(ln: LineString, reach: float, p: Point, eps: float) -> int:
+    """:data:`_SPAN`, :data:`APPROACH` or 0 for one vertex and one bridge."""
     t = ln.project(p)
     if eps < t < ln.length - eps:
         return _SPAN if ln.distance(p) <= reach else 0
@@ -100,7 +92,7 @@ def _place(ln: LineString, reach: float, p: Point, eps: float) -> int:
     ux, uy = dx / n, dy / n
     px, py = p.x - ax, p.y - ay
     beyond = px * ux + py * uy
-    return _APPROACH if beyond > 0.0 and abs(px * uy - py * ux) <= reach else 0
+    return APPROACH if beyond > 0.0 and abs(px * uy - py * ux) <= reach else 0
 
 
 def bridge_span_faces(pm: PlanarMap, law: Law, airport
@@ -110,9 +102,11 @@ def bridge_span_faces(pm: PlanarMap, law: Law, airport
     classes, no bridge deck, holding span and approach vertices of one
     bridge, or the deck face of a bridge over a cut of ours.  Every other face is
     absent."""
-    decks = {d.ref: int(d.way) for tn in pm.structures for d in tn.decks}
-    cut = _over_our_cut(pm, airport)
-    bridges = _bridges(airport, law, set(decks.values()) - cut)
+    decks = {d.ref: str(d.way) for tn in pm.structures for d in tn.decks}
+    cut = {w for d in pm.decks or () for p in getattr(getattr(d, "carve", None), "paths", ())
+           for w, _ln, _reach in p.over}
+    decked = set(decks.values()) - cut
+    bridges = [(ln, reach) for w, ln, reach in _bridges(airport, law) if w not in decked]
     if not bridges:
         return {}
     roles = set(family(law, "road_cross_section").roles) | set(_SPAN_ROLES_EXTRA)
@@ -133,8 +127,8 @@ def bridge_span_faces(pm: PlanarMap, law: Law, airport
         span: set[int] = set()
         for k in tree.query(poly, predicate="intersects"):
             ln, reach = bridges[int(k)]
-            at = {v: _place(ln, reach, Point(pm.vertices[v].xy), eps) for v in vs}
-            if own or _APPROACH in at.values():
+            at = {v: place(ln, reach, Point(pm.vertices[v].xy), eps) for v in vs}
+            if own or APPROACH in at.values():
                 span.update(v for v, x in at.items() if x == _SPAN)
         if span:
             out[int(fid)] = frozenset(span)

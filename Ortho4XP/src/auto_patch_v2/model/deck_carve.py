@@ -18,6 +18,8 @@ __all__ = ["CarvePath", "DeckCarve", "CARVE_REF", "floor_band"]
 
 #: the ref prefix of every cell a deck's cut mints (``planar/deck_carve``)
 CARVE_REF = "deck_carve"
+#: no bank of a cut reaches farther past its floor.
+BANK_REACH_M = 40.0
 
 XY = tuple[float, float]
 
@@ -64,6 +66,9 @@ class CarvePath:
     #: ``(s0, s1)``: the stations its minted cells run over (none minted: empty) --
     #: the cut as the planar estimate of its floor ends it
     run: tuple[float, float] = ()
+    #: ``(way, its line, its reach)`` of each mapped bridge over those stations
+    #: (``airport/bridge_span.bridges_over``)
+    over: tuple[tuple[str, tuple[XY, ...], float], ...] = ()
 
 
 @_dc.dataclass(frozen=True)

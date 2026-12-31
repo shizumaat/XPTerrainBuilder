@@ -43,6 +43,7 @@ few hundred DEM samples, one small LP per path and a shapely knife.
 from __future__ import annotations
 
 import dataclasses as _dc
+import math
 import typing as _t
 
 import numpy as np
@@ -51,13 +52,14 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import substring, unary_union
 from shapely.strtree import STRtree
 
+from ..airport.bridge_span import bridges_over
 from ..airport.deck_signature import is_bridge_way
 from ..geom.carve_profile import PathFrame, carried_road, dug, floor_profile, smoothed
 from ..geom.exact import hypot
 from ..geom.fixed_overlay import canonical_union, fixed_difference
 from ..geom.parts import densified_parts, polygon_parts_with_area
 from ..model.deck_bank import bank_past_m, deck_bank_slope
-from ..model.deck_carve import CARVE_REF, CarvePath, DeckCarve, floor_band
+from ..model.deck_carve import BANK_REACH_M, CARVE_REF, CarvePath, DeckCarve, floor_band
 from ..model.road_clearance import carriageway_width_m, design_clearance_m
 from ..model.structures import is_carved
 
@@ -490,8 +492,9 @@ def _path(way: str, kind: str, half: float, clearance: float, cap: float, rate: 
 def _path_cells(p: CarvePath, decks_by_id, law, airport, owner: str = "") -> tuple:
     """``(floor, bank, run)``: the planar estimate of the path's cut -- its
     floor strip and its banks out to the daylight line plus a metre --
-    over the stations ``run`` of the cut (:func:`~..geom.carve_profile.dug`): a
-    floor strip past them would lift the road in a cutting to its banks' level."""
+    over the stations ``run`` of the cut (:func:`~..geom.carve_profile.dug`, and
+    as far as the survey beside its floor stands higher than a bank there), and
+    past its two ends as far as a bank takes to come up to the ground there."""
     if not p.stretches or len(p.terrain) < 2:
         return None, None, ()
     bank = deck_bank_slope(law)
@@ -511,28 +514,47 @@ def _path_cells(p: CarvePath, decks_by_id, law, airport, owner: str = "") -> tup
     own = decks_by_id.get(owner)
     fz = min(f for _a, _b, f in st)
     lo, hi = floor_band(p, None if own is None else float(own.deck_z) - fz, law)
-    left, right, fl, fr = [], [], [], []
+    left, right, fl, fr, deep = [], [], [], [], []
     at = [frame.at(float(sk)) for sk in s]
-    side = [g for g, _who in _ground(airport, [
-        (x - uy * off, y + ux * off) for (x, y), (ux, uy) in at for off in (hi + 4.0, lo - 4.0)],
-        decks_by_id.values())]
+    # a cutting's own sides rise beyond the first metres: the bank runs to where it
+    # comes out of the ground
+    off = np.arange(4.0, BANK_REACH_M, STEP_M)
+    out, whose = zip(*_ground(airport, [
+        (x - uy * o, y + ux * o) for (x, y), (ux, uy) in at
+        for o in (*(hi + off), *(lo - off))], decks_by_id.values()), strict=True)
+    out = np.array(out).reshape(len(s), 2, -1)
+    ours = np.array([q is None for q in whose]).reshape(out.shape)[:, :, 0]
+
+    def daylight(k: int, e: int) -> float:
+        up = out[k, e] <= z[k] + bank * off
+        return float(off[np.argmax(up)]) if up.any() else 0.0
+
     for k in range(len(s)):
         (x, y), (ux, uy) = at[k]
         nx, ny = -uy, ux
-        depth = max([0.0] + [g - float(z[k]) for g in (r[k], *side[2 * k:2 * k + 2]) if g == g])
-        w = depth / bank + 1.0
-        left.append((x + nx * (hi + w), y + ny * (hi + w)))
-        right.append((x + nx * (lo - w), y + ny * (lo - w)))
+        deep.append(max([0.0] + [
+            g - float(z[k]) for g in (r[k], *out[k, :, 0].tolist()) if g == g]))
+        wl, wr = (max(deep[-1] / bank, daylight(k, e)) + 1.0 for e in (0, 1))
+        left.append((x + nx * (hi + wl), y + ny * (hi + wl)))
+        right.append((x + nx * (lo - wr), y + ny * (lo - wr)))
         fl.append((x + nx * hi, y + ny * hi))
         fr.append((x + nx * lo, y + ny * lo))
-    idx = np.flatnonzero(dug(s, z, r, st) | np.any(
-        [(s >= a - NODE_M) & (s <= b + NODE_M) for a, b, _z in st], axis=0))
+    # (a road that lies at its floor in a cutting narrower than ours has the survey stand
+    # beside it as a wall: there too the cut has its banks -- never into the author's own,
+    # and with room on its path for the bank at its end)
+    far = np.array(deep) / bank + 1.0
+    walled = (ours & (out[:, :, 0] > (z + bank * off[0])[:, None])).any(axis=1) & (
+        s - far >= s[0]) & (s + far <= s[-1])
+    idx = np.flatnonzero(dug(s, z, np.where(walled, math.inf, r), [
+        (a - NODE_M, b + NODE_M, f) for a, b, f in st]))
     if len(idx) < 2:
         return None, None, ()
-    k0, k1 = int(idx[0]), int(idx[-1])
+    run = float(s[idx[0]]), float(s[idx[-1]])
+    k0 = int(np.searchsorted(s, run[0] - far[idx[0]]))
+    k1 = int(np.searchsorted(s, run[1] + far[idx[-1]], "right")) - 1
     floor = Polygon(fl[k0:k1 + 1] + list(reversed(fr[k0:k1 + 1]))).buffer(0.0)
     band = Polygon(left[k0:k1 + 1] + list(reversed(right[k0:k1 + 1]))).buffer(0.0)
-    return floor, band.difference(floor), (float(s[k0]), float(s[k1]))
+    return floor, band.difference(floor), run
 
 
 def _untouched(c, law) -> bool:
@@ -851,7 +873,8 @@ def deck_carve(classification, decks, airport, law, tunnels=()
         runs = []
         for p in dc.paths:
             f, b, run = _path_cells(p, by_id, law, airport, d.object_id)
-            runs.append(_dc.replace(p, run=run))
+            runs.append(_dc.replace(p, run=run, over=bridges_over(
+                airport, law, substring(LineString(p.coords), *run)) if run else ()))
             if f is not None:
                 floors.append(f)
                 banks.append(b)

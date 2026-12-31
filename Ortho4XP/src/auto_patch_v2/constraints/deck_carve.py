@@ -60,7 +60,7 @@ from ..geom.carve_profile import (
     smoothed,
 )
 from ..model.deck_bank import deck_bank_slope
-from ..model.deck_carve import CARVE_REF, floor_band
+from ..model.deck_carve import BANK_REACH_M, CARVE_REF, floor_band
 
 __all__ = ["carve_levels", "in_slab"]
 
@@ -264,8 +264,9 @@ def _profiles(decks, tops, law, below) -> tuple[list, dict, dict]:
                                              None if math.isinf(rb) else round(rb, 1)],
                                   "max_grade": round(float(g.max()) if len(g) else 0.0, 4)})
             # (and as far as its own cells run, which the planar floor ended)
-            own = (s >= p.run[0]) & (s <= p.run[1]) if p.run else False
-            out.append((p, frame, s, z, band, dug(s, z, r, st) | own))
+            on = s[dug(s, z, r, st)]
+            out.append((p, frame, s, z, band,
+                        (min((on[0], *p.run[:1])), max((on[-1], *p.run[1:])))))
     return out, rep, floors
 
 
@@ -742,8 +743,8 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     (MEASURED KPHX taxiway R: its floor, run on 60 m, raised the roads there
     2.8 m over the ground they join).  Nor does a bank run on behind a wall
     (:func:`_behind_walls`)."""
-    from shapely.geometry import Point
-    from shapely.ops import unary_union
+    from shapely.geometry import LineString, Point
+    from shapely.ops import substring, unary_union
     from shapely.prepared import prep
 
     from ..geom.walled_trench import deck_polygon
@@ -760,18 +761,28 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         for d in decks if getattr(d, "carve", None) is not None]))
     # a vertex farther off every path than its floor and the deepest bank
     # can reach is never the cut's
-    reach = max(max(-b[0], b[1]) for _p, _f, _s, _z, b, _c in profs) + 40.0
+    reach = max(max(-b[0], b[1]) for _p, _f, _s, _z, b, _c in profs) + BANK_REACH_M
     vids = [v for v in pm.vertices if v not in air and v not in fixed and v not in stands]
     shipped = getattr(pm, "authored_ground", None) is not None
     # a ROAD's own vertex near a path's floor takes the floor, never the
     # bank (lane lcross21, KJFK ``o4gen_e74205d8``: the ribbon of ``-41758``
     # flaring off ``-6514`` 1.5 m past the floor band stood 1.2 m over it,
     # 12 % over 10 m along the ramp)
+    from ..airport.bridge_span import APPROACH, place
     from ..law.tables import family
     road_roles = set(family(law, "road_cross_section").roles)
     road_v = np.array([any(getattr(pm.faces[f], "role", "") in road_roles
                            for f in pm.vertices[v].incident_faces)
                        for v in vids], dtype=bool)
+    # -- but the road onto a mapped bridge over the cut, which keeps its own level up to
+    # the bridge's end (owner 2026-11-13T22:48Z: the bridge is not graded, the cut stays):
+    # the bank beside it comes up to it
+    held = np.zeros(len(vids), dtype=bool)
+    for _w, ln, wide in {q for p_, *_r in profs for q in p_.over}:
+        ln = LineString(ln)
+        ln = substring(ln, _SNAP_M, max(_SNAP_M, ln.length - _SNAP_M))
+        for i in np.flatnonzero(road_v & ~held):
+            held[i] = place(ln, wide, Point(pm.vertices[vids[i]].xy), 0.0) == APPROACH
     flare = _ROAD_FLARE_M
     xs = np.array([pm.vertices[v].xy[0] for v in vids], dtype=np.float64)
     ys = np.array([pm.vertices[v].xy[1] for v in vids], dtype=np.float64)
@@ -785,7 +796,7 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     along = np.zeros((len(vids), 2))
     floor_at = np.full(len(vids), np.inf)       # the floor of the path each is nearest under
     bank_of: dict[int, tuple] = {}
-    for p_, frame, s, z, (lo, hi), cut_ in profs:
+    for p_, frame, s, z, (lo, hi), (s0, s1) in profs:
         # every point of the path, both ends (a path may run either way:
         # KPHX 1.0.565 ``-4247`` ran west, and the bounds of its segment
         # starts / ends dropped its two ends -- the ramp's vertices there
@@ -800,18 +811,24 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         # far round the end of the way, 2-4 m into the ground beside the roads there)
         sv, nv, past = frame.beyond(xs[m], ys[m])
         fz = np.interp(sv, s, z)
+        # (past its run the cut is the road's own width: beside it there the ground comes
+        # up at the bank's slope, from the run's end and from the road)
+        over = np.maximum(np.maximum(s0 - sv, sv - s1), 0.0)
+        a, b = floor_band(p_, None, law)
+        aside = np.minimum(over, np.maximum(np.maximum(a - nv, nv - b) - _SNAP_M, 0.0))
         lo_, hi_ = lo - _SNAP_M, hi + _SNAP_M
-        band = (nv >= lo_) & (nv <= hi_) & (past <= _SNAP_M)
+        band = (nv >= lo_) & (nv <= hi_) & (past <= _SNAP_M) & (road_v[m] | (aside <= _SNAP_M))
         strict[m] |= band
-        on = band | (road_v[m] & (nv >= lo_ - flare) & (nv <= hi_ + flare) & (past <= flare))
+        on = band | (road_v[m] & ~held[m] & (nv >= lo_ - flare) & (nv <= hi_ + flare)
+                     & (past <= flare))
         on_floor[m] = np.where(on, np.minimum(on_floor[m], fz), on_floor[m])
-        side = lateral(fz, nv, lo_, hi_, bank) + bank * past
+        side = lateral(fz, nv, lo_, hi_, bank) + bank * (past + np.where(on, 0.0, aside))
         # (past a bridge he draws the ground under, his ground runs on or the survey
         # lies: MEASURED KDFW, a rail's floor as wide as its bridge, 95 m on
         # across three roads, 5 m into them)
         his = any(oid in below.drawn for _a, _b, oid in p_.stretches)
         in_cut[m] = np.where(side < t[m], not his and (
-            np.interp(sv, s, cut_) > 0.5), in_cut[m])
+            over <= np.where(road_v[m], 0.0, BANK_REACH_M)), in_cut[m])
         drawn[m] = np.where(side < t[m], his, drawn[m])
         floor_at[m] = np.where(side < t[m], fz, floor_at[m])
         at = np.nonzero(m)[0]
@@ -826,7 +843,9 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     walled = _behind_walls(pm, decks, [b for i, b in bank_of.items() if not floor_v[i]])
     gen_tn, pack_tn = _tunnel_regions(pm, {d.object_id for d in decks
                                            if getattr(d, "carve", None) is not None})
-    kerb, crosses = _kerb(pm, air, {**values, **fixed}), _over_lower_ground(pm, law)
+    kept = {vids[i]: pm.vertices[vids[i]].dem_z for i in np.flatnonzero(held & ~strict)}
+    kerb = _kerb(pm, {*air, *kept}, {**kept, **values, **fixed})
+    crosses = _over_lower_ground(pm, law)
     rings = [(prep(deck_polygon(d)), tops[d.object_id],
               floors[d.object_id] if d.stated else None) for d in decks
              if d.object_id in floors and tops.get(d.object_id) is not None]
@@ -909,6 +928,8 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         land = -math.inf if fv or trench else max(
             _landing(rings, vx.xy, bank, landing),
             _road_landing(road_ends, vx.xy, bank, landing) if road_ends else -math.inf)
+        if v in kept and flat is None and land == -math.inf:
+            continue
         if not (mine or low or cut < g - _UNDER_M or land > cut + _UNDER_M or flat is not None
                 or under_deck < cut):
             continue

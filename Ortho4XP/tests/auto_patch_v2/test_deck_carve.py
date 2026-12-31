@@ -764,11 +764,20 @@ _CROSSING_APT = """I
 """
 
 
+_APRON_APT = """110 1 0.25 0 apron
+111 10.00020 20.003146
+111 10.00020 20.003602
+111 10.00065 20.003602
+113 10.00065 20.003146
+"""
+
+
 def _crossing(tmp_path, monkeypatch, *, skew=0.0, dual=False, slope=0.0, cutting=0.0, along=0.0,
-              rail=False, bridge=0.0):
+              rail=False, bridge=0.0, apron=False):
     """The made-up airport whose taxiway passes over a road (or railway) with no bridge in
     the pack: ``(world, z, its surface by the road, the roads' ends, the tops, the pieces
-    of the service road whose mapped bridge, ``bridge`` each way, is over it 60 m off)``."""
+    of the service road whose mapped bridge, ``bridge`` each way, is over it 60 m off)``;
+    ``apron``: with one beside the road, south of the taxiway."""
     import math
     from pathlib import Path
 
@@ -820,7 +829,9 @@ def _crossing(tmp_path, monkeypatch, *, skew=0.0, dual=False, slope=0.0, cutting
     monkeypatch.setattr(_StageTwo, "stage_two",
                         lambda self, rep: (tops.update(self.tops), stage_two(self, rep))[1])
     monkeypatch.setattr(aw, "_roads", roads)
-    w = aw.build(tmp_path, monkeypatch, doc=None, apt=_CROSSING_APT, dem=dem, verify=False)
+    w = aw.build(tmp_path, monkeypatch, doc=None, dem=dem, apt=_CROSSING_APT.replace(
+        "130 boundary\n", _APRON_APT + "130 boundary\n" if apron else "130 boundary\n"),
+        verify=False)
     z = {v: float(w.z[v]) for v in w.pm.vertices}
     return w, z, _interp(w.pm, z, LineString(lines[0]).buffer(60.0)), lines, tops, over
 
@@ -844,6 +855,7 @@ def test_a_generated_crossing_clears_its_road_and_no_more(tmp_path, monkeypatch,
     from deck_carve_bars import carve_bars
     rows = carve_bars(w.pm, z, Law.load(), tops)
     assert rows
+    edge = w.airport.frame.transformers()[0](20.003, 10.0)[1]
     for r in rows:
         assert r["clearance_short_m"] >= -0.01
         # "whichever is greater": the survey's own road may lie deeper
@@ -853,6 +865,9 @@ def test_a_generated_crossing_clears_its_road_and_no_more(tmp_path, monkeypatch,
         road = surf(*zip(*(frame.at(s)[0] for s in np.arange(0.0, frame.length, 1.0)),
                          strict=True))
         g = np.abs(np.diff(road))
+        # (at the tile's edge the ground is held at the survey: ``constraints/seams``)
+        y = [frame.at(s)[0][1] for s in np.arange(0.5, frame.length - 0.5, 1.0)]
+        g[np.abs(np.array(y) - edge) <= 12.0] = 0.0
         assert np.nanmax(g) <= CAP + 0.005
     # the foot of the side: how far off the road the ground stands 0.5 m over it
     (path,) = {d.carve.paths[0] for d in w.pm.decks if d.carve is not None}
@@ -885,3 +900,29 @@ def test_a_mapped_road_bridge_over_our_cut_keeps_its_ends_up(tmp_path, monkeypat
         z = np.array(surf(x, np.full(len(x), y0)))
         assert np.abs(np.diff(z)).max() <= 0.055
         assert z[0] >= w.airport.dem.z(x[0], y0) - 0.6
+
+
+@pytest.mark.parametrize("how", [{"apron": True}, {"bridge": 14.0}, {"skew": 35.0}],
+                         ids=["an apron", "a crossing road", "a skewed bridge"])
+def test_the_cut_has_its_banks_to_its_very_end(tmp_path, monkeypatch, how):
+    """Owner 2026-11-17T20:43Z: the cut runs past the bridge, "then blends back to the
+    cut and natural terrain".  A road in a cutting narrower than our floor: at every
+    station, and on out over the patch's edge, the ground comes up from the road's floor
+    as a bank, never as a wall, with an apron or another road at the end of it too."""
+    w, _z, surf, _lines, _tops, over = _crossing(tmp_path, monkeypatch, cutting=6.5, **how)
+    (path,) = {d.carve.paths[0] for d in w.pm.decks if d.carve is not None}
+    frame = PathFrame(path.coords)
+    a, b, _oid = path.stretches[0]
+    n = np.arange(-40.0, 40.5, 0.5)
+    walls = {}
+    for s in np.arange(a - 78.0, b + 78.0, 2.0):
+        (x, y), (ux, uy) = frame.at(s)
+        if a - 2.0 <= s <= b + 2.0 or over and abs(y - over[0][0][1]) <= 8.0:
+            continue                            # under the two bridges
+        x, y = x - uy * n, y + ux * n
+        z = np.array(surf(x, y))
+        z = np.where(np.isnan(z), w.airport.dem.z_many(x, y), z)
+        step = np.abs(z[2:] - z[:-2]).max()
+        if step > 1.0:
+            walls[float(s)] = round(float(step), 2)
+    assert not walls

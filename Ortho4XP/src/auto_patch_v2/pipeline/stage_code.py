@@ -4227,7 +4227,7 @@ for _stage in ("planar", "solve", "late_cut", "late_solve"):
 # lcross20 (2026-11-20, one decision per crossing): the deck frame moved
 # into geom, the road decks' spans read by the planar cut, the pack bridge
 # census reader; emit reads the road decks' published top (coons patch)
-_GROWN_CROSS = "geom.deck_frame geom.road_span"
+_GROWN_CROSS = "airport.bridge_span geom.deck_frame geom.road_span"
 for _stage in ("planar", "solve", "late_cut", "late_solve", "emit"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_GROWN_CROSS)}))
 CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(

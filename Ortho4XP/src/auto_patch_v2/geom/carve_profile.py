@@ -23,7 +23,7 @@ levelled) read ONE definition.
   ``hi`` (signed offsets), then the bank at ``bank`` (rise/run).
 * :func:`ramp_lengths` -- how far each ramp runs before it meets the
   terrain (``inf`` when the path ends first: the shortfall); :func:`dug` --
-  the stations of the cut, up to there.
+  the stations of the cut, one run.
 
 Nothing here names an airport.
 """
@@ -231,18 +231,16 @@ def ramp_lengths(s, z, terrain, stretches, tol: float = 0.05) -> tuple[float, fl
 
 
 def dug(s, z, terrain, stretches, tol: float = 0.05) -> np.ndarray:
-    """The stations where the floor ``z`` is a CUT: under every stretch and on
-    from each of its two ends in one run, until the floor first stands within
-    ``tol`` of the terrain (that station too).  There the ramp is over for good:
-    read station by station, a road that lies at its floor is in and out of the cut with every
-    centimetre of the survey (its sides toothed, metres deep in a cutting
-    narrower than the floor)."""
+    """The stations where the floor ``z`` is a CUT: one run, under every stretch and
+    from the first station where the floor stands ``tol`` under the terrain to the
+    last.  Read station by station, a road that lies at its floor is in and out of the
+    cut with every centimetre of the survey: its sides toothed, metres deep in a
+    cutting narrower than the floor."""
     s = np.asarray(s, dtype=np.float64)
-    met = np.asarray(z, dtype=np.float64) >= np.asarray(terrain, dtype=np.float64) - tol
-    out = np.zeros(len(s), dtype=bool)
+    out = np.asarray(terrain, dtype=np.float64) - np.asarray(z, dtype=np.float64) > tol
     for a, b, _z in stretches:
         out |= (s >= a) & (s <= b)
-        on, back = np.flatnonzero(met & (s > b)), np.flatnonzero(met & (s < a))
-        out |= (s > b) & (s <= (s[on[0]] if len(on) else np.inf))
-        out |= (s < a) & (s >= (s[back[-1]] if len(back) else -np.inf))
+    on = np.flatnonzero(out)
+    if len(on):
+        out[on[0]:on[-1] + 1] = True
     return out

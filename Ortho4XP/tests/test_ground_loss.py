@@ -60,8 +60,9 @@ def _product(tmp_path, name, faces, shift=0.0, **side):
            "vertices": verts, "faces": out, "breaklines": [], "provenance": {"pack": "none"}}
     if shift is not None:
         side["authored_ground"] = {"file": FILE, "shifts": {"0": shift}}
-    (folder / "KTST.graded.json").write_text(json.dumps(doc), encoding="utf-8")
-    (folder / "KTST_auto.patch.osm.axes.json").write_text(json.dumps(side), encoding="utf-8")
+    (folder / "KTST.graded.json").write_text(json.dumps(doc), encoding="utf-8", newline="")
+    (folder / "KTST_auto.patch.osm.axes.json").write_text(
+        json.dumps(side), encoding="utf-8", newline="")
     return GL.Product(str(folder), "KTST", FR)
 
 
@@ -253,12 +254,13 @@ def test_the_command(tmp_path, capsys):
     new = _product(tmp_path, "new", {k: v for k, v in AIRPORT.items() if k != "road"})
     (tmp_path / "pack").mkdir()
     walls, rows, out = (tmp_path / n for n in ("walls.json", "rows.md", "out.json"))
-    walls.write_text(json.dumps({"walls": [WALL]}), encoding="utf-8")
+    walls.write_text(json.dumps({"walls": [WALL]}), encoding="utf-8", newline="")
     rows.write_text("| KTST wall | {:.6f}, {:.6f} | a step | C7 | x |\n".format(*_ll(50.0, 23.0)),
-                    encoding="utf-8")
+                    encoding="utf-8", newline="")
     args = ["--pack", str(tmp_path / "pack"), "--walls", str(walls), "--rows", str(rows)]
     assert GL.main(["KTST", base.folder, base.folder, *args]) == 0
     assert GL.main(["KTST", new.folder, base.folder, *args, "--json", str(out)]) == 1
     said = capsys.readouterr().out
     assert "FAIL  places: owner's walls" in said and "FAIL  ground graded" in said
-    assert "row 1 KTST wall" in said and json.loads(out.read_text())["ground graded"]["ok"] is False
+    assert "row 1 KTST wall" in said
+    assert json.loads(out.read_text(encoding="utf-8"))["ground graded"]["ok"] is False

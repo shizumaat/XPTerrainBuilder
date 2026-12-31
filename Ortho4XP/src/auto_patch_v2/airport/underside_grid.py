@@ -1570,7 +1570,9 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
     n, shut, hidden = max(s.n for s in ground.shapes), [], set()
     models.read((p.dsf, p.rows) for p in ground.placed)
     walls = models.walls(((p.dsf, r, p.z) for p in ground.placed for r in p.rows), ON_LEVEL_M)
-    taken = canonical_union([s.polygon for s in ground.ground()])
+    # (its parts: a level is laid against those it meets, never the whole again.  MEASURED
+    # LOWS: a town of 3,681 houses, each on its own ground, an hour)
+    taken = shapely.get_parts(canonical_union([s.polygon for s in ground.ground()]))
     new: list[Shape] = []
     levels: list[tuple[float, dict[int, Shape]]] = []
     for z, level in floors:
@@ -1580,10 +1582,13 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
                 s.polygon for s in level.values())]), z, dem)) < storey_m(law):
             continue
         levels.append((z, level))
-        for p in hole_free_parts(shapely.difference(more, taken), _SPECK_M2):
+        met = shapely.STRtree(taken).query(more)
+        for p in hole_free_parts(shapely.difference(more, shapely.union_all(taken[met])),
+                                 _SPECK_M2):
             pts = tuple(map(tuple, shapely.get_coordinates(p.exterior)[:-1].tolist()))
             new.append(Shape("pad", of, n + len(new) + 1, pts, (round(z, 3),) * len(pts)))
-        taken = canonical_union([taken, more])
+        taken = np.r_[np.delete(taken, met), shapely.get_parts(
+            canonical_union([*taken[met], more]))]
         shut.append(barred)
         hidden |= _behind(ground, of, z, canonical_union([
             more, *(s.polygon for s in level.values())]), taken, barred, law)
@@ -1693,6 +1698,8 @@ def _stands(q: np.ndarray, z: float, tall: float, corner, size) -> np.ndarray:
     ``z``: from a foot less than that over it (a gap no higher than the least wall is
     no opening: the foot of a retaining wall stands on its own verge) up without a gap,
     one wall being often drawn as a base and what stands on it."""
+    ends = q[:, :4].reshape(-1, 2, 2)
+    q = q[((ends.max(1) >= corner) & (ends.min(1) <= corner + CELL_M * np.array(size))).all(1)]
     lines = shapely.segmentize(shapely.linestrings(q[:, :4].reshape(-1, 2, 2)), 0.5 * CELL_M)
     xy, of = shapely.get_coordinates(lines, return_index=True)
     at = np.floor((xy - corner) / CELL_M).astype(int)

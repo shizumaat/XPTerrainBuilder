@@ -69,6 +69,7 @@ from ..model.structures import (
     AUTHORED_MARK,
     MODELS_CONTACT,
     UNDER_ROAD,
+    shape_said,
 )
 from ..model.structures import OBJECT_FLOOR_REF as FLOOR_REF
 from ..model.structures import OBJECT_FLOOR_WALL_REF as FLOOR_WALL_REF
@@ -151,11 +152,11 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
             # own height, the one number both are pinned at)
             his = met.get(fid[len(FLOOR_REF + AUTHORED_MARK):].split(".")[0], {})
             zs = np.array([his.get(v, z) for v, z in zip(ids, zs.tolist(), strict=True)])
-            if _shape_n(fid) in over:
+            if shape_said(fid) in over:
                 survey = np.array([planar.vertices[v].dem_z for v in ids], float)
                 zs = np.fmin(zs, np.fmin(survey, undersides(
                     planar.authored_ground.limits(), xy, NEAR_M) - STEP_M))
-            src = _dc.replace(src, ruling=PAD_RULING if _shape_n(fid) in
+            src = _dc.replace(src, ruling=PAD_RULING if shape_said(fid) in
                               planar.authored_ground.added else AUTHORED_LEVEL)
             rows += _authored_pins(planar, ids, zs - clearance, done, src, under)
             continue
@@ -256,7 +257,7 @@ def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
     give = float(d.level_give_m[d.level_tiers.index("pad")])
     shapes = {s.n: s for s in g.ground()}
     of = {fid: s for fid in order if floors[fid].kind == AUTHORED
-          for s in [shapes[_shape_n(fid)]]}
+          for s in [shapes[shape_said(fid)]]}
     ours = {fid for fid, s in of.items() if s.n in g.added}
     down = {fid for fid, s in of.items() if fid not in ours and g.on_road(s)}
     rank = {fid: k for k, fid in enumerate(order)}
@@ -299,12 +300,6 @@ def _kept_airside(planar: PlanarMap, law: Law, airport: Airport, floors: dict,
                              Source(GEN, AUTHORED_CONTACT if g.stated else MODELS_CONTACT,
                                     (fid, fl.object_id))))
     return kept | off | on_ours, held
-
-
-def _shape_n(fid: str) -> int:
-    """The number of the shape of the pack's ground a floor's id names (one in
-    parts has its part's number last)."""
-    return int(fid[len(FLOOR_REF + AUTHORED_MARK):].split(".")[1])
 
 
 def _snap_m(law: Law) -> float:
@@ -412,7 +407,7 @@ def _walled_over(planar: PlanarMap, law: Law, walls: set[int], done: set[int], u
     of = {int(v): {f.ref.split("#")[0] for i in planar.vertices[int(v)].incident_faces
                    for f in [planar.faces[i]] if f.role == "retaining_wall"} for v in ids}
     head = FLOOR_WALL_REF + AUTHORED_MARK
-    own = {v: {_shape_n(FLOOR_REF + r[len(FLOOR_WALL_REF):]) for r in refs if r.startswith(head)}
+    own = {v: {shape_said(FLOOR_REF + r[len(FLOOR_WALL_REF):]) for r in refs if r.startswith(head)}
            for v, refs in of.items()}
     best: dict[int, tuple[float, float, bool]] = {}
     tree = shapely.STRtree(at)

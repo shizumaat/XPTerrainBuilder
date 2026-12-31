@@ -201,7 +201,8 @@ def test_no_pad_of_ours_at_his_level_beside_the_pit_before_a_tunnel(tmp_path, pi
     """EFHK 60.326125,24.950682: ten crumbs of pad under the tops of a ramp's walls."""
     g, got = areas(tmp_path, [("hall", 0, 0, None)], his(APRON), hall=HALL)
     g = dataclasses.replace(g, bores={"1": shapely.box(*pit)})
-    assert len(with_pads(g, got, Dem()).added) == len(stated(with_pads(g, got, Dem()))) == laid
+    flat = with_pads(g, got, Dem(), 3.0)
+    assert len(flat.added) == len(stated(flat)) == laid
 
 
 def test_a_roof_in_a_row_of_its_own_gets_no_pad(tmp_path):

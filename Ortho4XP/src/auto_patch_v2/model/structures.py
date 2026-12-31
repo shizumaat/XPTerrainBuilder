@@ -205,6 +205,12 @@ AUTHORED = "authored"
 UNDER_ROAD = "under_road"
 
 
+def shape_said(fid: str) -> int:
+    """The number of the shape of the pack's ground a floor's id names (one in
+    parts has its part's number last)."""
+    return int(fid[len(OBJECT_FLOOR_REF + AUTHORED_MARK):].split(".")[1])
+
+
 def structure_said(row) -> "int | None":
     """The structure of a pack's ground a level row (``Pin`` | ``Band``) speaks for."""
     of = row.source.inputs[:1]

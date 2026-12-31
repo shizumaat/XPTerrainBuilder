@@ -36,6 +36,7 @@ from ..model.planar import PlanarMap
 from ..model.structures import (
     AUTHORED_LEVEL,
     MODELS_CONTACT,
+    shape_said,
     structure_said,
     with_structures_moved,
 )
@@ -214,7 +215,6 @@ def sloped_to_pavement(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
     import shapely
 
     from ..law.tables import airside_paved_roles, storey_m
-    from .object_floor import _shape_n
     level = {s.n for s in g.ground() if s.cls == "sloped lot" or not g.on_road(s)}
     paved, sides, rim = airside_paved_roles(law), set(), set()
     for f in pm.faces.values():
@@ -232,7 +232,7 @@ def sloped_to_pavement(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
     rim = [tuple(e) for e in rim if len(e) == 2 and e <= levels.keys()]
     his = [k for k, r in enumerate(cs.pins) if r.source.ruling == AUTHORED_LEVEL
            and len(r.source.inputs) > 1 and r.v not in levels
-           and _shape_n(r.source.inputs[0]) in level]
+           and shape_said(r.source.inputs[0]) in level]
     if not rim or not his:
         return cs, frozenset()
     lines = shapely.linestrings([[pm.vertices[v].xy for v in e] for e in rim])

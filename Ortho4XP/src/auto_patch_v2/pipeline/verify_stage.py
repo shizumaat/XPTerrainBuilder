@@ -17,7 +17,7 @@ import typing as _t
 from ..law import Law
 from ..model import pulse as _pulse
 
-__all__ = ["Verdict", "verify", "judge", "install"]
+__all__ = ["Verdict", "verify", "judge", "with_folds", "install"]
 
 
 class Verdict(_t.NamedTuple):
@@ -100,19 +100,22 @@ def judge(icao: str, *, surf, pub, pm, law: Law, airport, pool_out: list,
     return Verdict(vrows, defects, under_floor, v_pref, _v_census_s, walls)
 
 
+def with_folds(defects: dict, rows: dict, folds: _t.Sequence[dict]) -> tuple[dict, dict]:
+    """THE EMITTED RING IS SIMPLE (issue #1275): ``(defects, rows)`` of the gate with the
+    folded rings the emit stage read on the rings as written, a structural DEFECT too."""
+    from ..emit.ring_fold import FAMILY_RING_FOLD
+    if not folds:
+        return defects, rows
+    return {**defects, FAMILY_RING_FOLD: len(folds)}, {**rows, FAMILY_RING_FOLD: list(folds)}
+
+
 def install(icao: str, v: Verdict, served: bool, report: dict, wall: dict,
             out: _t.Callable[[str], None], t: float) -> dict:
     """Say the verdict's lines and write ``report["verify"]`` (a served
     verdict says "served" where the census clock was); returns the rows."""
     from ..verify.census import under_floor_text
     vrows, defects, under_floor = v.rows, v.defects, v.under_floor
-    # THE EMITTED RING IS SIMPLE (issue #1275): a folded ring the emit stage
-    # read on the rings as written is a structural DEFECT of the product
-    from ..emit.ring_fold import FAMILY_RING_FOLD
-    folds = report.get("ring_folds") or []
-    if folds:
-        defects = {**defects, FAMILY_RING_FOLD: len(folds)}
-        vrows = {**vrows, FAMILY_RING_FOLD: folds}
+    defects, vrows = with_folds(defects, vrows, report.get("ring_folds") or [])
     summary = {k: len(rows) for k, rows in vrows.items()}
     clock = "served" if served else f"{v.census_s:.2f} s"
     out(f"[{icao}] verify {clock}  rows "

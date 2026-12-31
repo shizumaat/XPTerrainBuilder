@@ -1881,6 +1881,7 @@ def reads(ground: Ground, root: str, texts: _t.Mapping[str, str], frame, osm_way
             "paved": value_digest(tuple(paved))}
 
 
+@_undersides.read_once()
 def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy,
             osm_ways, ways: _t.Sequence, paved: _t.Sequence, law, dem
             ) -> tuple[Ground, tuple[str, ...]]:

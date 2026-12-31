@@ -12,6 +12,8 @@ Nothing here names an airport, a pack or a resource.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import dataclasses as _dc
 import functools
 import math
@@ -41,8 +43,8 @@ from .road_ways import low_roads, off_ground
 from .wall_sides import side_ground
 
 __all__ = ["Area", "among", "drawn_low", "floor_pads", "floors_of", "ground_model", "on_columns",
-           "on_roads", "one_level", "under_tracks", "undersides_of", "ways_off",
-           "with_lead", "with_pads"]
+           "on_roads", "one_level", "read_once", "under_tracks", "undersides_of",
+           "ways_off", "with_lead", "with_pads"]
 
 #: the grid (m), and what a face within this of the level stands on it (m)
 CELL_M = 1.0
@@ -110,6 +112,39 @@ class Area(_t.NamedTuple):
     rows: tuple = ()
 
 
+#: what :func:`read_once` holds: per question and file its answer (``None``: nothing is kept)
+_KEPT: contextvars.ContextVar = contextvars.ContextVar("models read once", default=None)
+
+
+@contextlib.contextmanager
+def read_once() -> _t.Iterator[None]:
+    """Within it :func:`ground_model` reads a file once in this process, whoever asks: a
+    build with one worker read each model of KPHX up to four times.  (The workers of a
+    pool keep nothing: their pool ends with its question.)"""
+    was = _KEPT.set({})
+    try:
+        yield
+    finally:
+        _KEPT.reset(was)
+
+
+def _once(fn: _t.Callable, path: str) -> _t.Any:
+    if (kept := _KEPT.get()) is None:
+        return fn(path)
+    if (fn, path) not in kept:
+        kept[fn, path] = fn(path)
+    return kept[fn, path]
+
+
+def _at_rest(path: str) -> "ObjGeometry | None":
+    """The model at rest; ``None``: a plant."""
+    if flat_trees(path) is not None:
+        return None
+    g = parse_obj8(path, at_rest=True)
+    # (its corners alone, not the whole table they are three columns of)
+    return _dc.replace(g, vertices=np.ascontiguousarray(g.vertices))
+
+
 def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
     """THE ONE DOOR by which a model of the pack may say anything of the ground: its
     geometry at rest; ``None`` for one that does not parse, a plant (``pack_trees.
@@ -117,9 +152,7 @@ def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
     ``afar``, a stand-in drawn from afar alone.  MEASURED 3S7 45.6982,-123.9296: 868
     rows of bushes had 880 pads of the 883."""
     try:
-        if not afar and stand_in(path) or flat_trees(path) is not None:
-            return None
-        return parse_obj8(path, at_rest=True)
+        return None if not afar and _once(stand_in, path) else _once(_at_rest, path)
     except (OSError, ValueError, IndexError):
         return None
 

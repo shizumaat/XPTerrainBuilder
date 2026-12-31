@@ -1186,7 +1186,7 @@ def _solid(_state, path: str) -> "tuple[np.ndarray, np.ndarray, np.ndarray] | No
     if (g := ground_model(path, afar=True)) is None:
         return None
     over = ~g.under_terrain if len(g.under_terrain) else np.ones(len(g.solid), bool)
-    f = g.solid[over]
+    f = g.solid if over.all() else g.solid[over]
     return (g.vertices, f, g.solid[over & (g.hardness > 0)]) if len(f) else None
 
 

@@ -52,7 +52,7 @@ from ..classify.pad_cut_corridor import is_covered
 from ..classify.roles import Cell
 from ..classify.rules import load_rules
 from ..geom.authored_ground import NEAR_M, PAD_ROLE, ROLE_OF, STEP_M, ground_fit, on_triangles
-from ..geom.fixed_overlay import fixed_difference
+from ..geom.fixed_overlay import canonical_union, fixed_difference, fixed_intersection
 from ..geom.parts import areal_part, densified_parts, line_parts, polygon_parts_with_area
 from ..geom.plane_groups import plane_fit_m, plane_groups
 from ..geom.valid_area import valid_area
@@ -500,7 +500,8 @@ def _pads_on_one_level(g, cells, law, notes: list[str], to_ll) -> list[Cell]:
     tilt = float(law.tables.emit.within_shape.pad_slope_max)
     contacts = [s for s in g.of("contact") if s.z]
     tree = shapely.STRtree([s.line for s in contacts])
-    fixed = unary_union([*(g.outlines or ()), *(s.polygon for s in g.ground() if s.n in g.added)]) \
+    # (on the grid: MEASURED LFLL, a "ring edge missing" failed the airport)
+    fixed = canonical_union([*g.outlines, *(s.polygon for s in g.ground() if s.n in g.added)]) \
         if g.outlines else shapely.Polygon()
     out, none = [], []
     for c in cells:
@@ -969,7 +970,7 @@ def _steps(g, plans, band: float, weld: float, level: float, notes: list[str], t
                                             2.0 * band):
                     strip = run.buffer(band, cap_style="flat", join_style="mitre")
                     low, high = (j, i) if dz > 0 else (i, j)
-                    under = areal_part(strip.intersection(plans[high][2]))
+                    under = areal_part(fixed_intersection(strip, plans[high][2]))
                     out[high if 2.0 * under.intersection(models).area > under.area > 0.0
                         else low].append(strip)
                     notes.append(f"authored_edge_no_wall: {run.length:.1f} m between {_named(a)} "

@@ -32,7 +32,7 @@ from .parts import parts_met, polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 
 __all__ = ["Shape", "Deck", "DsfRows", "Ground", "Bend", "NEAR_M", "STEP_M", "SLOPE",
-           "on_triangles", "ground_fit", "undersides", "joined_rows",
+           "on_triangles", "ground_fit", "undersides", "joined_rows", "ROADWAY_END",
            "ROLE_OF", "PAD_ROLE"]
 
 #: the format's own figures (``terrain_contract.NEAR_M`` / ``STEP_M`` /
@@ -105,6 +105,11 @@ def _fields_of(obj) -> dict:
     """What a record is pickled and digested as: its fields, never what was
     derived from them and kept (a stage's key would name who had asked)."""
     return {f.name: getattr(obj, f.name) for f in _dc.fields(obj)}
+
+
+#: the kind of an end in :attr:`Ground.bridge_ends` whose deck is one with a building
+#: (``airport/authored_ground.roadways``): it holds the ground to it and moves nothing
+ROADWAY_END = "roadway end"
 
 
 @_dc.dataclass(frozen=True)
@@ -865,8 +870,8 @@ class Ground:
         """The structures that are a bridge alone (:attr:`bridge_ends`): none of
         his ground is theirs, only what we lay at their ends and past their cuts
         (MEASURED LGAV 37.937521,23.945429: a railway's run-out laid as his ground put
-        the bridge 1.8 m higher than its ends say)."""
-        return frozenset({e.structure for e in self.bridge_ends} - {
+        the bridge 1.8 m higher than its ends say).  A roadway joined to a building is none."""
+        return frozenset({e.structure for e in self.bridge_ends if e.kind != ROADWAY_END} - {
             s.structure for s in self.ground() if s.n not in self.added | self.landings})
 
     @_ft.cached_property

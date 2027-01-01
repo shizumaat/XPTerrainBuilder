@@ -146,7 +146,7 @@ def test_one_the_machine_ended_is_started_again(tmp_path, monkeypatch):
 
     def start(self):
         runs.append(self)
-        self.end = ""
+        self.end, self.began = "", QC.time.time()
         (tmp_path / "KAAA.log").write_text(f"[quick] KAAA begins\n{QC.WATCH} (SIGTERM)\n",
                                            encoding="utf-8", newline="\n")
         if len(runs) == 2:

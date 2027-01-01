@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport import authored_ground as AG
+from auto_patch_v2.airport import ramp_feet
 from auto_patch_v2.airport import underside_grid as UG
 from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
 from auto_patch_v2.law import Law
@@ -44,19 +45,19 @@ def _rise(off):
                                    [6.0 + off[0], 6.0 + off[1]], 0.0)
 
 
-@pytest.mark.parametrize("off", [(-0.7, -2.1), (0.7, 2.1)])
-def test_the_road_meets_the_deck_and_the_road_under_it_stays(tmp_path, monkeypatch, off):
-    """The whole build of a pack with a height file, to the solved heights."""
+def _built(tmp_path, monkeypatch, slabs, rise, ways, things=(), **placed):
+    """The whole build of a pack with a height file, to the solved heights: ``slabs`` are its
+    model at the spot (``placed``: of :class:`Placed`), ``rise`` the survey there in boxes off
+    the spot.  ``(the build, the heights by place off the spot, the model's zero)``."""
     root = AW.pack(tmp_path, AW.outlined())
     AW.models(root)
-    model(root / "objects" / "m5.obj", DECK)
+    model(root / "objects" / "m5.obj", *slabs)
     zero, dsf, at = AW.FIELD + 1.0, AW.DSF.as_posix(), {}
 
     def survey(to_xy):
         x, y = at["xy"] = to_xy(LON, LAT)
-        return AW.Dem((*AW.box(to_xy), (x - 300, y - 300, x + 300, y - 20, 7.0 + off[0]),
-                       (x - 300, y + 20, x + 300, y + 200, 7.0 + off[1]),
-                       (x - 300, y - 19.99, x + 300, y + 19.99, 1.0)))
+        return AW.Dem((*AW.box(to_xy), *((x + a, y + b, x + c, y + d, 1.0 + h)
+                                         for a, b, c, d, h in rise)))
     was = AW.load_with_report
 
     def loaded(*of, **how):
@@ -67,23 +68,32 @@ def test_the_road_meets_the_deck_and_the_road_under_it_stays(tmp_path, monkeypat
         text = (AW.FIX / "+10+020.dsf.fixture.text").read_text(encoding="utf-8")
         texts = {dsf: "\n".join(f"OBJECT 5 {LON} {LAT} 0.0" if ln.startswith("OBJECT_AGL 5")
                                 else ln for ln in text.splitlines())}
-        g = dc.replace(a.authored_ground, placed=(*a.authored_ground.placed, Placed(
-            dsf, (5,), "m5.obj", LAT, LON, xy, zero, 5.0, 62.0, xy, 0.0, False, 0.0,
-            "his ground", 9)))
+        g = a.authored_ground
+        here = Placed(dsf, (5,), "m5.obj", LAT, LON, xy, zero, 5.0, 62.0, xy, 0.0, False, 0.0,
+                      "his ground", 9)._replace(**placed)
+        g = dc.replace(g, placed=(*g.placed, here), outlines=(*g.outlines, *(
+            shapely.affinity.translate(q, *xy) for q in things)))
         g = UG.with_pads(g, UG.undersides_of(str(root), texts, g, to_xy, float(
             LAW.tables.structures.building_pad.author_object_pad_m), 3.0), dem, 3.0, 20.0)
-        ways, models = tuple(_ways(*xy)), AG.Models(g, str(root), texts, to_xy)
-        return dc.replace(a, authored_ground=AG.bridged(
-            g, models, lambda *_model: (), LAW, AG.landed(
-            AG.road_ends(models, ways, LAW), g, ways, dem, LAW))), rep
+        roads, models = tuple(ways(*xy)), AG.Models(g, str(root), texts, to_xy)
+        g = AG.bridged(g, models, lambda *_model: (), LAW, AG.landed(
+            AG.road_ends(models, roads, LAW), g, roads, dem, LAW))
+        return dc.replace(a, authored_ground=AG.roadways(g, models, roads, dem, LAW)[0]), rep
     monkeypatch.setattr(AW, "load_with_report", loaded)
-    monkeypatch.setattr(AW, "_roads", lambda to_xy, _south: _ways(*to_xy(LON, LAT)))
+    monkeypatch.setattr(AW, "_roads", lambda to_xy, _south: ways(*to_xy(LON, LAT)))
     w = AW.build(tmp_path, monkeypatch, doc=AW.outlined(), dem=survey)
-    assert len(w.airport.authored_ground.bridge_ends) == 2
+    return w, {(vx.xy[0] - at["xy"][0], vx.xy[1] - at["xy"][1]): float(w.z[v])
+               for v, vx in w.pm.vertices.items()}, zero
+
+
+@pytest.mark.parametrize("off", [(-0.7, -2.1), (0.7, 2.1)])
+def test_the_road_meets_the_deck_and_the_road_under_it_stays(tmp_path, monkeypatch, off):
+    w, z, zero = _built(tmp_path, monkeypatch, [DECK], (
+        (-300, -300, 300, -20, 6.0 + off[0]), (-300, 20, 300, 200, 6.0 + off[1]),
+        (-300, -19.99, 300, 19.99, 0.0)), _ways)
+    assert [e.kind for e in w.airport.authored_ground.bridge_ends] == ["bridge end"] * 2
     # (a bridge alone stands at the middle of what it meets, and its deck with it)
     top = zero + 6.0 + w.pm.authored_shift[9]
-    z = {(vx.xy[0] - at["xy"][0], vx.xy[1] - at["xy"][1]): float(w.z[v])
-         for v, vx in w.pm.vertices.items()}
     for y in (-30.0, 30.0):
         end = {x: h for (x, y_), h in z.items() if abs(x) < 5.2 and abs(y_ - y) < 0.3}
         assert len(end) > 2 and max(end) - min(end) > 9.5
@@ -93,6 +103,28 @@ def test_the_road_meets_the_deck_and_the_road_under_it_stays(tmp_path, monkeypat
     road = [h for q, h in z.items() if abs(q[0]) < 60.0 and abs(q[1]) < 18.0]
     # (none there: the ground is the survey itself)
     assert max((abs(h - zero) for h in road), default=0.0) <= 0.1
+
+
+def test_the_road_meets_the_roadway_of_a_building_that_stays(tmp_path, monkeypatch):
+    """A terminal of two floors with a roadway 60 m out of the upper one, over a survey
+    1.4 m under its end (KPHX Terminal 3, 33.434808,-112.007966)."""
+    def ways(x, y):
+        road = {"highway": "service"}
+        yield OsmWay(-10, "airport_small_roads", ((x, y + 50), (x, y - 30)), False,
+                     {**road, "bridge": "yes", "layer": "1"})
+        yield OsmWay(-11, "airport_small_roads", ((x, y - 30), (x, y - 130)), False, road)
+    w, z, zero = _built(
+        tmp_path, monkeypatch, [DECK, (-60, -60, 60, -30, 6.0, "walls"), (-60, -60, 60, -30, 9.0)],
+        ((-300, -300, 300, -20, 4.6), (-300, -19.99, 300, 200, 0.0)), ways,
+        things=(shapely.box(-60, 30, 60, 60),), foot=0.0, size=140.0)
+    assert [e.kind for e in w.airport.authored_ground.bridge_ends] == [AG.ROADWAY_END]
+    assert w.pm.authored_shift[9] == 0.0
+    way = {q: h - zero for q, h in z.items() if abs(q[0]) < 5.2 and -130.0 < q[1] < -29.0}
+    end = [h for q, h in way.items() if q[1] > -30.3]
+    assert len(end) > 2 and max(abs(h - 6.0) for h in end) <= 0.1
+    # (and from there down to the survey at a road's grade)
+    far = [h for q, h in way.items() if q[1] < -55.0]
+    assert far and max(far) < 4.9 and min(way.values()) > 4.5
 
 
 @OFF
@@ -141,6 +173,74 @@ def test_the_middle_of_its_ends_says_whether_a_bridge_comes_down(off, ends):
     dem = N(z_many=lambda _x, y: 106.0 + np.where(np.asarray(y) < 0.0, *off))
     assert len(AG._landed(got, 100.0, Ground("", "", "", (), {}), dem, LAW,
                           last=lambda *_end: True)) == ends
+
+
+#: a hall with its upper floor 6 m over the street behind, and the roadway
+#: 50 m out of it, level or falling 1 m
+HOUSE = [(x, y, 6.0) for x, y in ((-60, 50), (60, 50), (60, 80), (-60, 80))]
+HOUSE = [(HOUSE[0], HOUSE[1], HOUSE[2]), (HOUSE[0], HOUSE[2], HOUSE[3])]
+WAY_IN, FALLS = ([(a, b, c) for a, b, c in (((-5, 0, z), (5, 0, z), (5, 50, 6.0)),
+                                           ((-5, 0, z), (5, 50, 6.0), (-5, 50, 6.0)))]
+                 for z in (6.0, 5.0))
+
+
+@pytest.mark.parametrize("case, want", [
+    ({}, 6.0),                              # drawn as one with the hall, hard to drive on
+    ({"deck": FALLS}, 5.0),
+    ({"hard": False}, 6.0),
+    ({"roof": True, "hard": False}, 6.0),   # a roof over the hall, and the way on under it
+    ({"tip": 3}, 6.0),                      # the bridge mapped to short of the deck's end
+    ({"tip": -5, "hard": False}, 6.0),      # ... and past it
+    ({"apart": True}, 6.0),                 # a model of its own, against the hall
+    ({"apart": True, "hard": False}, 6.0),
+    ({"survey": 2.5}, None),                # a viaduct's end in the air
+    ({"road": False}, None),                # nobody drives on from it
+    ({"on": True}, None),                   # the next bridge does
+    ({"his": True}, None),                  # on ground he drew
+    ({"stand": True}, None),                # a building in front of it
+    ({"alone": True, "apart": True}, None),  # no building: its two ends seat it
+])
+def test_the_ground_comes_to_the_free_end_of_a_roadway_joined_to_a_building(case, want):
+    """KPHX Terminal 3, 33.434808,-112.007966: a roadway out of the terminal had no end, and
+    the road on from it dipped 1.4 m there.  Owner RULINGS 2027-01-01a: the building keeps
+    its height, the ground comes to the end."""
+    c = {"deck": WAY_IN, "hard": True, "tip": 0, "apart": False, "survey": 4.6, "road": True,
+         "on": False, "his": False, "stand": False, "alone": False, "roof": False, **case}
+    drawn = {0: np.array(c["deck"] + HOUSE * (not c["apart"]), float), 1: np.array(HOUSE, float)}
+    if c["roof"]:
+        drawn[0] = np.concatenate([drawn[0], np.array(HOUSE, float) + (0.0, 0.0, 3.0)])
+    models = N(driven=lambda _dsf, rows, drawn_=drawn, drawn=False: drawn_[rows[0]] if (
+        drawn or c["hard"]) else drawn_[0][:0])
+    tags = {"highway": "service"}
+    bridge = {**tags, "bridge": "yes", "layer": "1"}
+    ways = [OsmWay(-1, "airport_small_roads", ((0, 70), (0, c["tip"])), False, bridge)]
+    if c["road"]:
+        ways.append(OsmWay(-2, "airport_small_roads", ((0, c["tip"]), (0, -90)), False, tags))
+    if c["on"]:
+        ways.append(OsmWay(-3, "airport_small_roads", ((-60, -2), (60, -2)), False, bridge))
+    box = {"his": (-20, -20, 20, 8), "stand": (-9, -9, 9, -0.5)}
+    hall = shapely.box(-60, 50, 60, 80)
+    shapes = (Shape("pad", 3, 0, tuple(shapely.box(*box["his"]).exterior.coords)[:-1],
+                    (105.0,) * 4),) if c["his"] else ()
+    model_ = [Placed("a", (k,), "m.obj", 0.0, 0.0, (0.0, 40.0), 100.0, 0.0, 90.0, (0.0, 0.0), 0.0,
+                     True, 0.0, "fixed", 3) for k in range(1 if c["alone"] else 2)]
+    g = Ground("", "", "", shapes, {}, placed=tuple(model_), outlines=(
+        () if c["alone"] else (hall,)) + ((shapely.box(*box["stand"]),) if c["stand"] else ()))
+    dem = N(z_many=lambda _x, y: np.where(y < 20.0, 100.0 + c["survey"], 100.0))
+    # (neither end is a road bridge's: it seats nothing)
+    assert AG.bridged(g, N(driven=models.driven, faces=None), lambda *_m: (), LAW, AG.landed(
+        AG.road_ends(models, ways, LAW), g, ways, dem, LAW)).bridge_ends == () or c["alone"]
+    got, said = AG.roadways(g, models, ways, dem, LAW)
+    assert got.bridges == frozenset() and bool(said) == (want is not None)
+    assert [(e.kind, e.structure, e.meets, e.line.bounds[1], e.line.length, min(e.z), max(e.z))
+            for e in got.bridge_ends] == ([] if want is None else [(
+                AG.ROADWAY_END, 3, "road", pytest.approx(0.0, abs=0.1),
+                pytest.approx(10.0, abs=0.2),
+                pytest.approx(100.0 + want), pytest.approx(100.0 + want))])
+    # (the ground is laid outside it, and the road runs out from there)
+    for foot in ramp_feet.bridge_feet(got, 3.0):
+        assert foot.lip == pytest.approx((0.0, -3.0), abs=0.1)
+        assert foot.direction == pytest.approx((0.0, -1.0), abs=1e-6)
 
 
 @pytest.mark.parametrize("over, bridge", [

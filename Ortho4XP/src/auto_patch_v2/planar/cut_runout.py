@@ -232,13 +232,15 @@ def rail_runouts(g, airport, held, law, notes: list[str]):
     road that crosses at grade and at other ground of his: none of them is taken.  A cut
     that none of those grades brings up keeps its bank, and the notes name it.
     Where ground of his closes the cut, the track leaves that at or over the
-    survey, and nothing is dug.  Its sides take their banks as any open edge does
+    survey, and nothing is dug; nor where the track does not leave the cut on the
+    ground (:func:`_over_ground`).  Its sides take their banks as any open edge does
     (``planar/object_floor_cells``)."""
     from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
     from ..classify.rules import load_rules
     from ..geom.authored_ground import NEAR_M, Shape
     from ..geom.parts import line_parts, polygon_parts_with_area
     from ..geom.ramp_grade import WAY_STEP_M, built_grade, least_grade
+    from ..law.tables import storey_m
     from .object_floor_cells import lies_over
     rails = road_ways(airport.osm_ways, load_rules().osm_roads.railways)
     his = [s for s in g.ground() if s.z]
@@ -268,13 +270,16 @@ def rail_runouts(g, airport, held, law, notes: list[str]):
                 shapely.line_interpolate_point(axis, s)).T) - lift
         if z0 > survey(np.zeros(1))[0] - float(ob.shell_rim_ground_m):
             continue
+        lat, lon = airport.frame.transformers()[1](*lip)
+        if why := _over_ground(g, airport.dem, axis, d, storey_m(law)):
+            notes.append(f"rail_runout_none: {lat:.6f},{lon:.6f}: {why}")
+            continue
         stops = unary_union([shut, own.difference(Point(lip).buffer(CLEAR_M))])
         room = min([axis.length, *(q.project(c) for q in tracks
                                    for c in _parts_points(q.intersection(stops)))])
         at = np.arange(WAY_STEP_M, room, WAY_STEP_M)
         rise = survey(at) - z0
         grade = built_grade(least_grade(zip(at, rise, strict=True)), design, cap)
-        lat, lon = airport.frame.transformers()[1](*lip)
         if grade is None:
             notes.append(f"rail_runout_none: {lat:.6f},{lon:.6f}: the track leaves {of.kind} "
                          f"{of.n} {survey(np.zeros(1))[0] - z0:.2f} m under the survey, and "
@@ -300,6 +305,22 @@ def rail_runouts(g, airport, held, law, notes: list[str]):
                          f"{100.0 * grade:.2f} % from {z0 + lift:.2f} to the survey")
     return _dc.replace(g, shapes=(*new, *g.shapes),
                        landings=g.landings | {s.n for s in new}) if new else g
+
+
+def _over_ground(g, dem, axis, d, storey: float) -> str:
+    """Why the railway that leaves his ground along ``axis``, going ``d``, is not on the
+    ground there, or "".  A track of his own runs on past his ground (MEASURED KPHX
+    33.431427,-112.037985: his Sky Train climbs off on its piers), or the survey shows it
+    on a bank or a viaduct, a ``storey`` over the ground :data:`CLEAR_M` to a side
+    (MEASURED KDFW 32.915883,-97.041586: 4 m, over a road his ground is the level of)."""
+    past = shapely.get_coordinates(axis.interpolate(CLEAR_M))
+    if any(np.isin(b.cell_of(past), b.cell_of()[slice(None) if b.on is None else b.on >= 0]).any()
+           for b in g.tracks if b.ends or b.spans):
+        return "a track of his own runs on there"
+    at = np.array(axis.coords[0]) + CLEAR_M * np.outer((0.0, -1.0, 1.0), (-d[1], d[0]))
+    z = dem.z_many(*at.T)
+    return f"on a bank, {z[0] - z.min():.2f} m over the ground beside it" \
+        if z[0] - z.min() >= storey else ""
 
 
 def _outward(lines, p, d) -> LineString:

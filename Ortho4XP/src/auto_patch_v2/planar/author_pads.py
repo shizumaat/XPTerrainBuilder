@@ -542,7 +542,6 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     drive, g = family(law, "road_cross_section").roles, _own_walls(g, level, storey_m(law))
     g = _to_walls(g, airport, unary_union([p for r, p in polys if r in drive]),
                   unary_union([p for _r, p in polys]), law, level, notes)
-    g = rail_runouts(g, airport, unary_union([p for _r, p in polys]), law, notes)
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     # his ramps and roads run on over the apron: there the pavement is ours,
     # but at his standing objects (owner RULINGS 2026-12-21d) and in a cut of his,
@@ -634,6 +633,9 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
         g = _dc.replace(g, bridge_ends=ends, added=was | g.added, ours=g.ours.difference(
             unary_union([s.polygon for s in g.ground() if s.n in g.added])))
         n = max(s.n for s in (*g.shapes, *ends))
+    # (the contacts say how high a complex stands: MEASURED LFLL 45.692933,5.070922, a run-out
+    # laid before them ended 2 m under the survey)
+    g = rail_runouts(g, airport, unary_union([p for _r, p in polys]), law, notes)
     g = _landings_last(g, n)
     if (street := _street_margins(g, airport, law, notes)).is_empty:
         return g

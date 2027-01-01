@@ -42,7 +42,7 @@ import json
 
 import numpy
 
-__all__ = ["COAST_RING_PIXELS", "refuse_partial_coast"]
+__all__ = ["COAST_RING_PIXELS", "is_partial", "refuse_partial_coast"]
 
 #: How many native pixels beside a refused sub-sea pixel are judged.
 COAST_RING_PIXELS = 1
@@ -110,6 +110,12 @@ def _sidecar_meta(inset_path):
     except (OSError, ValueError):
         return {}
     return meta if isinstance(meta, dict) else {}
+
+
+def is_partial(inset_path, cover_threshold):
+    """Is ``inset_path`` a PARTIAL inset (module doc)?"""
+    return _partial_fill_cover(_sidecar_meta(inset_path),
+                               cover_threshold) is not None
 
 
 def _base_at_posts(inset, base_dem):

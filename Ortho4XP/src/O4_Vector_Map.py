@@ -1734,7 +1734,8 @@ def _fetch_tile_frame(tile, dico_airports):
     # approach-visibility ladder). No-op -- and a byte-identical build --
     # on the default "auto".
     ELEVATION_LEVEL.ensure_tile_overlay(tile, dico_airports)
-    # #2328: the band's own shoreline, derived once, read by both
+    # #2328: the lidar's shoreline (the band's, and where it has none the
+    # airport insets' fetched above), derived once, read by both
     # coastline readers (docs/specs/lidar-shoreline-spec.md) -- airports
     # included.  Every coastline consumer runs after this line (the
     # patch selection above reads no coast; the patches, mesh and masks

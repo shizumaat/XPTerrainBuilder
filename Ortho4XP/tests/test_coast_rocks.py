@@ -162,8 +162,8 @@ def test_a_coast_without_a_rock_is_untouched(tmp_path, monkeypatch):
 
 
 def _ensured(tmp_path, monkeypatch, product):
-    monkeypatch.setattr(LS, "_band_key", lambda tile: ("band.vrt", "k"))
-    monkeypatch.setattr(LS, "_derive", lambda tile, vrt: product)
+    monkeypatch.setattr(LS, "_sources", lambda tile: ("band.vrt", [], "k"))
+    monkeypatch.setattr(LS, "_derive", lambda tile, vrt, insets: product)
     tile = types.SimpleNamespace(lat=10, lon=20, build_dir=str(tmp_path),
                                  custom_dem="")
     LS.ensure_lidar_shoreline(tile)

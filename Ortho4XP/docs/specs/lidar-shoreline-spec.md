@@ -44,8 +44,9 @@ right after the coastline band is ensured
 written to `<build_dir>/lidar_shoreline.json`; R1 and R2 apply it to the
 vetted OSM line (`apply_lidar_shoreline`), so rows 1-13 read it and
 nothing is trimmed per consumer.  A user custom coastline is never
-touched, and a tile not in coastline mode (or whose band VRT changed
-since the product was written) reads OSM.
+touched, and a tile with neither a band nor an airport inset that sets
+the shore (or whose band VRT or inset files changed since the product was
+written) reads OSM.
 
 The product is two tile-relative polygons, `to_sea` and `to_land`: the
 ground where the lidar contradicts OSM.  The derived sea is
@@ -94,6 +95,18 @@ Each cell raster is read decimated (nearest) to a posting P = 2 m.
 6. **Seam.** Ground outside the answered <= 2 m cells and beyond the
    reach keeps OSM; the union jogs along the reach edge by the local
    offset (p50 4 m).
+7. **Airport insets** (v4, 2027-01-01).  An airport's own lidar inset
+   (ground survey, <= 5 m, not a partial one of #2271) is read by the same
+   rule where no band cell answers, so the coastline setting need not be on.
+   Rock mesh points and survey heights stay the band's.
+8. **Steep voids stay OSM's land** (v4).  A void on OSM's land is no water
+   where the ground would fall from some lidar at the void's own edge to
+   OSM's sea by more than `O4_Sharp_Ground.GENTLE_DEG`: a cliff face the
+   lidar missed, with or without a beach at its foot.
+9. **What runs on past the reach is no shore** (v4).  A body of lidar land
+   in OSM's sea, or of lidar sea on OSM's land, that continues beyond the
+   reach shows no water edge: a survey's flat water surface above 0 (San
+   Diego Bay 0.83 m), or ground it left out.  OSM stands.
 
 Datum: the band's providers serve orthometric heights (NAVD88 / local
 MSL); 0 m is mean sea level, 0.3-1 m below mean high water (OSM's
@@ -143,6 +156,15 @@ to_land 17,710,015 -> 0 m² (no product; OSM stands).  Of the 285 mesh
 vertices over 12 m above every neighbour (#2338's window), on land: 284
 before, 27 after (257 stood in `to_land`).  No mesh was rebuilt: whether
 the 27 stay spikes, and what the 258 become, is not measured.
+
+### 5.2 Airport insets and the two guards (v4), offline `_derive`, band off
+
+PHPA (+21-160): to_sea 11,084 m², to_land 21,341 m²; of the 96 mesh points
+1.5-5 m above the lidar beside them on the coast, 0 stay on land above it.
+No apt.dat runway or pavement of PHNL, KLGA, KJFK, KSAN, KNZY, KLAX, PHLI,
+PHBK, PHNG lies in `to_sea`.  Na Pali (+22-160): band off 25 m² to_sea, none
+at a cliff; band on 71,438 -> 15,054 m², the sea voids with lidar over 10 m
+within 10 m of them 47 % -> 3.5 %.  No mesh was built.
 
 ## 6. Rocks (#2351 causes C, D, E; RULINGS 2026-12-01a)
 

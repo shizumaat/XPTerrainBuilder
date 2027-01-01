@@ -175,7 +175,8 @@ def test_the_middle_of_its_ends_says_whether_a_bridge_comes_down(off, ends):
                           last=lambda *_end: True)) == ends
 
 
-#: a hall with its upper floor 6 m over the street behind, and the roadway 50 m out of it, level or falling 1 m
+#: a hall with its upper floor 6 m over the street behind, and the roadway
+#: 50 m out of it, level or falling 1 m
 HOUSE = [(x, y, 6.0) for x, y in ((-60, 50), (60, 50), (60, 80), (-60, 80))]
 HOUSE = [(HOUSE[0], HOUSE[1], HOUSE[2]), (HOUSE[0], HOUSE[2], HOUSE[3])]
 WAY_IN, FALLS = ([(a, b, c) for a, b, c in (((-5, 0, z), (5, 0, z), (5, 50, 6.0)),
@@ -233,7 +234,8 @@ def test_the_ground_comes_to_the_free_end_of_a_roadway_joined_to_a_building(case
     assert got.bridges == frozenset() and bool(said) == (want is not None)
     assert [(e.kind, e.structure, e.meets, e.line.bounds[1], e.line.length, min(e.z), max(e.z))
             for e in got.bridge_ends] == ([] if want is None else [(
-                AG.ROADWAY_END, 3, "road", pytest.approx(0.0, abs=0.1), pytest.approx(10.0, abs=0.2),
+                AG.ROADWAY_END, 3, "road", pytest.approx(0.0, abs=0.1),
+                pytest.approx(10.0, abs=0.2),
                 pytest.approx(100.0 + want), pytest.approx(100.0 + want))])
     # (the ground is laid outside it, and the road runs out from there)
     for foot in ramp_feet.bridge_feet(got, 3.0):

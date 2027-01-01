@@ -4000,7 +4000,8 @@ def test_a_wall_stands_on_the_low_ground_and_a_row_keeps_its_joints(
 def test_a_native_building_meets_the_airside_as_solved():
     """KBIL 45.8034,-108.5323: the airside stood 1.2 m under a building's survey height
     (its grades outrank it): the building goes down to it with every level it states,
-    another one on its own contacts stays, and so does a structure of a stated file."""
+    another one on its own contacts stays, and so does a structure of a stated file.  A
+    bridge goes by the contacts at its ends, not by the road it stands in below."""
     from auto_patch_v2.constraints.agp_level import restand
     from auto_patch_v2.constraints.authored_ground import restood
     from auto_patch_v2.model.constraints import Band, ConstraintSet, Pin, Source
@@ -4012,10 +4013,15 @@ def test_a_native_building_meets_the_airside_as_solved():
         pins=(Pin(9, 50.0, said(4)), Pin(8, 50.0, said(5))),
         bands=tuple(Band(v, 50.0, 50.0, said(k, MODELS_CONTACT))
                     for v, k in ((1, 4), (2, 4), (3, 4), (6, 5))))
-    pm = SimpleNamespace(authored_ground=SimpleNamespace(stated=False, led=()))
+    pm = SimpleNamespace(authored_ground=SimpleNamespace(
+        stated=False, led=(), bridges=frozenset(), bridge_ends=()), vertices={
+            v: SimpleNamespace(xy=(9.0 * (v > 1), 0.0)) for v in (1, 2, 3, 6)})
     got, by = restand(pm, cs, {1: 48.8, 2: 48.7, 3: 49.9, 6: 50.03})
     assert by == {4: pytest.approx(-1.2)} and [p.z for p in got.pins] == [48.8, 50.0]
     assert [b.lo for b in got.bands] == [48.8, 48.8, 48.8, 50.0]
+    vars(pm.authored_ground).update(bridges=frozenset({4}), bridge_ends=(SimpleNamespace(
+        structure=4, line=shapely.LineString([(0.0, -4.0), (0.0, 4.0)])),))
+    assert restand(pm, cs, {1: 50.4, 2: 45.0, 3: 45.0})[1] == {4: pytest.approx(0.4)}
     pm.authored_ground.stated = True
     assert restand(pm, cs, {1: 48.8}) == (cs, {}) and restood(pm, {}) is pm
 
@@ -4040,7 +4046,7 @@ def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():
     """KRDM 44.2595,-121.1466: a taxiway's strip ran 1.4 m under a building's side wall,
     its pad at its own level and a wall band between.  It comes down until 0.3 m hangs, and
     no lower than half its edge 0.3 m in the ground; one of two floors, one whose ground runs
-    to its own edge and one of a stated file stay.  Its level and the higher ground beside
+    to its own edge, a bridge (KLAX) and one of a stated file stay.  Its level and the higher ground beside
     it follow, the low ground stays (``pipeline/lot_follow``)."""
     from auto_patch_v2.constraints.agp_level import hung
     from auto_patch_v2.geom.authored_ground import Shape
@@ -4052,7 +4058,7 @@ def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():
     at = [*ring, (-9.0, -9.0), (49.0, -9.0), (49.0, -0.7), (-9.0, -0.7), (20.0, 60.0)]
     pad = Shape("pad", 7, 1, ring, (10.0,) * 4)
 
-    def world(shapes=(pad,), stated=False, strip=(4, 5, 6, 7)):
+    def world(shapes=(pad,), stated=False, strip=(4, 5, 6, 7), bridges=()):
         faces = {0: SimpleNamespace(id=0, role="object_pad", ref="p", ring=(0, 1, 2, 3), holes=()),
                  1: SimpleNamespace(id=1, role="graded_strip", ref="s", ring=strip, holes=()),
                  2: SimpleNamespace(id=2, role="graded_strip", ref="n", ring=(3, 2, 8), holes=())}
@@ -4062,7 +4068,7 @@ def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():
             vertices={v: SimpleNamespace(xy=p, dem_z=10.0, incident_faces=tuple(
                 k for k, f in faces.items() if v in f.ring)) for v, p in enumerate(at)},
             authored_ground=SimpleNamespace(
-                stated=stated, led=(), ground=lambda: shapes, added=frozenset(s.n for s in shapes)))
+                stated=stated, led=(), ground=lambda: shapes, bridges=bridges, added=frozenset(s.n for s in shapes)))
     cs = ConstraintSet(pins=tuple(Pin(v, 10.0, Source("object_floor", "p", (
         "object_floor:ag7.1", "structure 7"))) for v in range(4)))
     z = [10.0] * 4 + [8.6] * 4 + [11.5]
@@ -4073,6 +4079,7 @@ def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():
     assert hung(pm, cs, z, {}, law, low(8.6)) == {7: pytest.approx(-1.1)}
     assert hung(pm, cs, z, {}, law, low(10.0)) == {7: pytest.approx(-0.3)}
     assert hung(pm, cs, z, {7: -1.1}, law, low(8.6)) == {}
+    assert hung(world(bridges={7}), cs, z, {}, law, low(8.6)) == {}
     assert hung(world(stated=True), cs, z, {}, law, low(8.6)) == {}
     assert hung(world(strip=(4, 5, 1, 0)), cs, z, {}, law, low(10.0)) == {}
     two = dataclasses.replace(pad, n=2, z=(8.7,) * 4)

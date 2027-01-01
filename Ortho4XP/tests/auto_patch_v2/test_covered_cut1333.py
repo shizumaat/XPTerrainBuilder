@@ -9,9 +9,12 @@ walled feet, trims what no level takes, and the pad fills never take a
 cutting.  Hermetic: a metre frame (lon = x, lat = y)."""
 from __future__ import annotations
 
+import dataclasses
 import types
 
+import numpy as np
 import pytest
+import shapely
 from auto_patch_v2.classify.pad_cut_corridor import (
     cutting_corridors,
     is_covered,
@@ -358,3 +361,107 @@ def test_the_level_is_the_floor_the_cuts_own_objects_state(monkeypatch):
                           CC.covered_corridors(ap, LAW, widen=1.0))[3]
     assert rec["floor"] == "walled feet"
     assert rec["y_lo"] == pytest.approx(-9.1, abs=0.15)
+
+
+@pytest.mark.parametrize("survey, road, closed, run, grade", [
+    (94.0, None, False, 320.0, 0.0125),      # the design grade reaches the survey
+    (100.0, None, False, 399.0, 10 / 399),   # steeper, for the run has an end
+    (100.0, 330.0, False, 326.0, None),      # ... which a road that crosses brings nearer
+    (100.0, 150.0, False, None, None),       # no grade of a railway fits: the cut keeps its bank
+    (88.0, None, False, None, None),         # a floor over the survey is no cut
+    (100.0, None, True, None, None),         # ground of his closes the cut
+    (94.0, "bank", False, None, None),       # the survey shows the railway on a bank
+    (94.0, "track", False, None, None)])     # a track of his own runs on over the ground
+def test_a_railway_runs_out_of_a_cut_read_off_his_models(survey, road, closed, run, grade):
+    """LFLL 45.69644,5.07201: the floor of the cut took a bank of 9.8 m across the track.
+    None for KDFW 32.915883,-97.041586 and KPHX 33.431427,-112.037985."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.airport.object_floor import ObjectFloor
+    from auto_patch_v2.geom.authored_ground import Bend, Ground, Shape
+    from auto_patch_v2.model.airport import OsmWay
+    from auto_patch_v2.model.structures import AUTHORED
+    from auto_patch_v2.planar.cut_runout import rail_runouts
+    from auto_patch_v2.planar.object_floor_cells import _open_edges
+    law = Law.for_airport("TEST")
+
+    def shape(n, plan, z):
+        xy = tuple(plan.exterior.coords)[:-1]
+        return Shape("pad", 3, n, xy, z if isinstance(z, tuple) else (z,) * len(xy))
+    # (the rest of the complex stands on the survey: it says how high the floor is)
+    his = [shape(0, shapely.box(-20, -100, 20, 0), 90.0),
+           shape(2, shapely.box(200, -600, 800, -100), survey)]
+    if closed:      # (up to his own ground over the survey)
+        his.append(shape(1, shapely.box(-20, 0, 20, 60), (90.0, 102.0, 102.0, 90.0)))
+    ways = [OsmWay(-k, "rail", ((x, -5.0), (x, 900.0)), False, {"railway": "rail"})
+            for k, x in ((1, -2.25), (2, 2.25))]
+    if isinstance(road, float):
+        ways.append(OsmWay(-3, "road", ((-90.0, road), (90.0, road)), False,
+                           {"highway": "residential"}))
+    dem = N(z_many=lambda x, _y: np.where((np.abs(x) > 10.0) & (road == "bank") & (
+        np.abs(x) < 30.0), survey - 3.5, survey), z=lambda *_q: survey)
+    notes: list[str] = []
+    tracks = (Bend(3, (0.0, 0.0), 10.0, np.array([(x, y) for x in (-1, 0) for y in range(90)]),
+                   ends=((0.0, 0.0, 3), (0.0, 900.0, 3))),) if road == "track" else ()
+    was = Ground("", "", "", tuple(his), {}, added=frozenset({0, 1, 2}), tracks=tracks)
+    g = rail_runouts(was, N(osm_ways=ways, dem=dem, frame=N(
+        transformers=lambda: (None, lambda *q: q))), shapely.Polygon(), law, notes)
+    if run is None:
+        assert g is was
+        assert [n.split(":")[0] for n in notes] == ["rail_runout_none"] * (
+            road in (150.0, "bank", "track"))
+        return
+    out, = (s for s in g.ground() if s.n in g.landings)
+    assert out.polygon.bounds[0] == -out.polygon.bounds[2] and out.polygon.bounds[2] < 8.0
+    assert out.polygon.bounds[1] == 0.0
+    assert out.polygon.bounds[3] == pytest.approx(run, abs=4.0 if road else 1.5)
+    top = out.at([(0.0, out.polygon.bounds[3])])[0]
+    assert out.at([(0.0, 0.0)])[0] == 90.0 and top == pytest.approx(survey, abs=0.05)
+    got = (top - 90.0) / out.polygon.bounds[3]
+    assert got == pytest.approx(grade, abs=1e-4) if grade else 0.0125 < got <= 0.035
+    # no bank across the track, and one on either side of it
+    tn = law.tables.structures.tunnel.object
+    floors = [ObjectFloor(f"object_floor:ag3.{s.n}", "", "f", (), 0.0, min(s.z), s.polygon,
+                          s.triangles(), kind=AUTHORED, clearance_m=0.0) for s in g.ground()]
+    banks = np.array([t[:2] for f in _open_edges(
+        floors, shapely.union_all([f.footprint for f in floors]), shapely.Polygon(), dem, law, [])
+        for t in f.rim_tops])
+    half = out.polygon.bounds[2]
+    on = np.abs(banks[:, 0]) < half - 0.1
+    assert not on[np.abs(banks[:, 1]) < 1.0].any() and not on[banks[:, 1] > 1.0].any()
+    for side in (-half, half):
+        y = banks[np.abs(banks[:, 0] - side) < 0.01, 1]
+        assert y.max() > 0.8 * run and np.diff(np.sort(y)).max() <= 2.0 * tn.wall_sample_m
+
+
+def test_the_run_out_ends_at_the_survey_as_the_complex_meets_the_apron():
+    """LFLL 45.692933,5.070922: the contacts with the pavement say how high a complex
+    stands.  A run-out laid before they were found ended 2 m under the survey."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.model.airport import OsmWay
+    from auto_patch_v2.planar.author_pads import at_objects
+    from auto_patch_v2.planar.object_floor_cells import lies_over
+    law = Law.for_airport("TEST")
+
+    def shape(n, box, z):
+        return Shape("pad", 3, n, tuple(shapely.box(*box).exterior.coords)[:-1], z)
+    # (2 m under the survey on three sides, on it where the apron meets it)
+    his = (shape(0, (-20, -100, 20, 0), (90.0,) * 4),
+           shape(1, (200, -400, 600, -100), (100.0, 100.0, 98.0, 98.0)))
+    apron = N(id=1, role="apron", ref="a", holes=(),
+              ring=((600, -400), (900, -400), (900, -100), (600, -100)))
+    field = N(authored_ground=Ground(
+                  "", "", "", his, {}, outlines=(his[1].polygon,)), pavements=(), runways=(),
+              osm_ways=[OsmWay(-1, "rail", ((0.0, -5.0), (0.0, 900.0)), False,
+                               {"railway": "rail"})],
+              taxi_nodes={}, taxi_edges=(), startups=(N(xy=(700.0, -200.0)),),
+              dem=N(z_many=lambda x, _y: np.full(np.shape(x), 100.0), z=lambda *_q: 100.0),
+              frame=N(transformers=lambda: (None, lambda *q: q)))
+    g = at_objects(field, [apron], law, [])
+    bare = lies_over(field, dataclasses.replace(g, shapes=g.ground()), law)[3]
+    lift = lies_over(field, g, law)[3]
+    out, = (s for s in g.ground() if s.n in g.landings)
+    assert bare - lift > 1.0
+    assert max(out.z) + lift == pytest.approx(100.0, abs=0.05)

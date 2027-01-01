@@ -25,7 +25,7 @@ import typing as _t
 import numpy as np
 
 from ..geom.trend import dem_many as dem_z_many
-from ..geom.trend import on_survey
+from ..geom.trend import on_survey, one_z
 from ..model.frame import Frame
 
 __all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "InsetSurvey",
@@ -219,8 +219,7 @@ class DemSampler:
                                          always_xy=True)
 
     # ── DemSample protocol ──────────────────────────────────────────
-    def z(self, x: float, y: float) -> float:
-        return float(self.z_many(np.array([x]), np.array([y]))[0])
+    z = one_z
 
     def bounds(self) -> tuple[float, float, float, float]:
         """The frame box of the tile that holds the origin."""

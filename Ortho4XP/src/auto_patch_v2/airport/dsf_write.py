@@ -1073,6 +1073,10 @@ def _ang(a: float, b: float) -> float:
 #: The dump keyword of the point pools' subdivision (``DIVISIONS n``).
 DIVISIONS_KEYWORD = "DIVISIONS"
 
+#: The finest cut a rewrite asks for: points land on steps of 1.3 cm.  The
+#: encoder's time and memory rise with the square of it, whatever the pack holds.
+MAX_POOL_CUT = 128
+
 
 def _divisions(rows: list[list[str]]) -> int | None:
     for r in rows:
@@ -1086,17 +1090,20 @@ def _divisions(rows: list[list[str]]) -> int | None:
 
 def with_pool_cut(text: str, dsf_path: str) -> str:
     """``text``, a dump of ``dsf_path``, with its ``DIVISIONS`` row raised
-    to the cut the FILE's pools carry (#2357).
+    to the cut the FILE's pools carry (#2357), at most :data:`MAX_POOL_CUT`.
 
     DSFTool never prints more than ``DIVISIONS 32`` (measured, 2.4.0-b1: a
     file of 1/1024 degree pools dumps 32), so a pack exported with finer
-    pools was encoded on 5 cm steps and every point of it moved."""
+    pools was encoded on 5 cm steps and every point of it moved.  A pack made
+    without DSFTool may hold a pool as small as its few points (MEASURED ENTC
+    +69+018, msfs2xp, 2027-01-01: 1/1040809 degree, the encoder at over 200 GB;
+    1.4 MB of text takes 0.05 GB and 5 s at 128, over 2.8 GB and 40 s at 1024)."""
     from O4_DSF_Header import dsf_bytes
     cut = _cmds.finest_cut(dsf_bytes(dsf_path) or b"")
     row = re.search(rf"^{DIVISIONS_KEYWORD} (\d+)", text, re.MULTILINE)
     if cut is None or row is None or cut <= int(row[1]):
         return text
-    return text[:row.start(1)] + str(cut) + text[row.end(1):]
+    return text[:row.start(1)] + str(max(int(row[1]), min(cut, MAX_POOL_CUT))) + text[row.end(1):]
 
 
 def _divisions_reconciled(sa: list[list[str]], sb: list[list[str]]

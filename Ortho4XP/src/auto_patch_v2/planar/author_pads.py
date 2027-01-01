@@ -45,6 +45,7 @@ from ..law.tables import (family, groundside_ramp_max, is_rigid_role, role_cap, 
                           storey_m)
 from ..model.planar import ROAD_ROLES
 from ..model.wall_reach import wall_reach_m
+from .cut_runout import rail_runouts
 from .object_floor_cells import _lines, aircraft_pavement, lies_over
 from .reach_after_pads import cut_off_at_decks
 
@@ -541,6 +542,7 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
     drive, g = family(law, "road_cross_section").roles, _own_walls(g, level, storey_m(law))
     g = _to_walls(g, airport, unary_union([p for r, p in polys if r in drive]),
                   unary_union([p for _r, p in polys]), law, level, notes)
+    g = rail_runouts(g, airport, unary_union([p for _r, p in polys]), law, notes)
     runway = unary_union([p for r, p in polys if r in ("runway", "runway_crossing")])
     # his ramps and roads run on over the apron: there the pavement is ours,
     # but at his standing objects (owner RULINGS 2026-12-21d) and in a cut of his,

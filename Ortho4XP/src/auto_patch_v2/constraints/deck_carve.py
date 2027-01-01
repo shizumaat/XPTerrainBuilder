@@ -763,6 +763,13 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     dug, drawn = np.zeros((2, len(vids)), dtype=bool)
     along = np.zeros((len(vids), 2))
     bank_of: dict[int, tuple] = {}
+    landing = float(law.tables.structures.deck_gen.end_landing_m)
+    # (the floor of a deck on supports ends at its end lines, also where the road runs
+    # askew to them: on them and past them, across its width, its ends land.  MEASURED CYYZ
+    # 43.669774,-79.625509: the ground beside the taxiway's end 3.5 m down)
+    past_end = np.zeros(len(vids), dtype=bool)
+    own_top = {id(p): tops.get(d.object_id) for d in decks if d.stated
+               for p in getattr(d.carve, "paths", ()) or ()}
     for p_, frame, s, z, (lo, hi) in profs:
         # every point of the path, both ends (a path may run either way:
         # KPHX 1.0.565 ``-4247`` ran west, and the bounds of its segment
@@ -780,8 +787,15 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         fz = np.interp(sv, s, z)
         lo_, hi_ = lo - _SNAP_M, hi + _SNAP_M
         band = (nv >= lo_) & (nv <= hi_) & (past <= _SNAP_M)
-        strict[m] |= band
-        on = band | (road_v[m] & (nv >= lo_ - flare) & (nv <= hi_ + flare) & (past <= flare))
+        ended = np.zeros(len(sv), dtype=bool)
+        if (top := own_top.get(id(p_))) is not None:
+            s_, t_ = np.array([top.st(*q) for q in zip(xs[m], ys[m], strict=True)]).T
+            off = -np.minimum(s_, 1.0 - s_) * _hyp(top.u)
+            ended = (off >= -_SNAP_M) & (off <= landing + _SNAP_M) & (t_ >= 0.0) & (t_ <= 1.0)
+        past_end[m] |= band & ended
+        strict[m] |= band & ~ended
+        on = ~ended & (band | (road_v[m] & (nv >= lo_ - flare) & (nv <= hi_ + flare)
+                               & (past <= flare)))
         on_floor[m] = np.where(on, np.minimum(on_floor[m], fz), on_floor[m])
         side = lateral(fz, nv, lo_, hi_, bank) + bank * past
         # (past a bridge he draws the ground under, his ground runs on or the survey
@@ -808,7 +822,6 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
              if d.object_id in floors and tops.get(d.object_id) is not None]
     out: dict[int, float] = {}
     n_fill = n_land = 0
-    landing = float(law.tables.structures.deck_gen.end_landing_m)
     margin = float(law.tables.structures.deck_gen.edge_margin_m)
     fall = float(law.tables.zones.adjacent_ground.fall_skirt_slope)
     road_ends = _road_ends(decks, tops, roads, law) if roads else []
@@ -874,8 +887,9 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
         # the trench's floor never lands; its banks past an end line do (they
         # ran out to the daylight line beyond it: KPHX o4gen_566de1cd, 1.9 m
         # under its end 0.6 m past it)
-        trench = any(r.startswith(CARVE_REF + ":") and r.split(":")[2].split("#")[0] == "floor"
-                     for r in refs)
+        trench = not past_end[i] and any(
+            r.startswith(CARVE_REF + ":") and r.split(":")[2].split("#")[0] == "floor"
+            for r in refs)
         flats = [] if strict[i] or trench else [
             q for q in (_flat_landing(rings, vx.xy, landing, margin),
                         _road_flat(road_ends, vx.xy, landing, margin) if road_ends else None)

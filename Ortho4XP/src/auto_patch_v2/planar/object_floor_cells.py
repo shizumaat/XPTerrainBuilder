@@ -160,7 +160,9 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
     his ``bridges`` (``planar/deck_generated.author_decks``).  The ground there is his
     on the full map where he drew it a storey under the deck, off the walls at its two
     ends (owner RULINGS 2026-12-25a), and the carve's (``planar/deck_carve``)
-    everywhere else (MEASURED KDFW 32.89389,-97.01576: his pad 4.9 m over the road).
+    everywhere else (MEASURED KDFW 32.89389,-97.01576: his pad 4.9 m over the road);
+    never a pad of ours, whose level is under other models (MEASURED LFPG
+    49.005191,2.595768: 4.2 m over the road, a storey under the deck).
 
     An edge is SHARED where a contact runs, where the next authored face
     stands level with it, and where our pavement, road or ground lies beyond:
@@ -217,7 +219,7 @@ def authored_ground_cells(airport, classification, law, notes: list[str], bridge
             p = p.difference(off_runway)
         others = unary_union([runway, *(q for j in sorted(before) for q in of.get(j, ()))])
         parts = _parts(p.difference(unary_union([others, decks])))
-        for plan, walls, low in under:
+        for plan, walls, low in (() if s.n in g.added else under):
             here = areal_part(p.intersection(plan))
             if not here.is_empty and s.at(shapely.get_coordinates(here)).max() < low:
                 parts += _parts(here.difference(unary_union([others, walls])))

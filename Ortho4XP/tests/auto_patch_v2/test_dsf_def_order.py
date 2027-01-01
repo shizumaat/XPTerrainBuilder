@@ -147,8 +147,8 @@ def test_a_pack_of_fine_pools_keeps_every_coordinate(tmp_path):
     pack, dump = written("pack", HEAD.replace("DIVISIONS 16", "DIVISIONS 1024") + body)
     assert "DIVISIONS 32\n" in dump, "DSFTool prints the cut now: the repair can go"
     _dsf, coarse = written("coarse", dump)
-    step = 1 / 1024 / 65535                      # 1.7 mm
-    assert drift(coarse, dump) > 20 * step
+    step = 1 / W.MAX_POOL_CUT / 65535            # 1.3 cm
+    assert drift(coarse, dump) > 1.5 * step
     edited = W.with_pool_cut(dump, pack)
     dsf, same = written("fine", edited)
     assert drift(same, dump) < 1.5 * step
@@ -168,3 +168,11 @@ def test_a_pack_of_fine_pools_keeps_every_coordinate(tmp_path):
     back = W.dump(str(live), str(tmp_path / "live.back"), tool)
     with open(back, encoding="utf-8") as fh:
         assert drift(fh.read(), dump) < 1.5 * step
+
+
+@pytest.mark.parametrize("finest, printed, asked", [
+    (1040809, 32, W.MAX_POOL_CUT), (64, 32, 64), (16, 32, 32), (None, 32, 32)])
+def test_a_tiny_pool_does_not_set_the_encoders_cut(monkeypatch, finest, printed, asked):
+    """ENTC +69+018: one pool of 1/1040809 degree took the encoder past 200 GB."""
+    monkeypatch.setattr(W._cmds, "finest_cut", lambda _buf: finest)
+    assert f"DIVISIONS {asked}\n" in W.with_pool_cut(f"A\nDIVISIONS {printed}\n", "none.dsf")

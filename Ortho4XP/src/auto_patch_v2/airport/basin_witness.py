@@ -40,6 +40,7 @@ classify time costs the planar pass nothing.
 """
 from __future__ import annotations
 
+import functools
 import math
 import typing as _t
 
@@ -48,16 +49,92 @@ import shapely
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
+from ..geom.place_matrix import place
+from ..model.airport import DsfObject
 from . import deck_signature, obj8
 from . import frame_entry as _fe
 from . import pack_work as _work
+from .dsf import on_tile
 from .obj8 import is_stock_library_resource, placement_affine
-from .obj8_clip import _plan_admitted
+from .obj8_clip import _plan_admitted, _union_rings
+from .pack import authored_source
 
 if _t.TYPE_CHECKING:                                   # pragma: no cover
     from ..law import Law
 
-__all__ = ["read_objects", "basin_member_ids", "ramp_decks"]
+__all__ = ["placed_row", "read_objects", "rows_at_tunnels", "basin_member_ids", "ramp_decks"]
+
+
+def placed_row(i: int, pl, mark, place_at, resolved: "str | None") -> DsfObject:
+    """Row ``i`` of a dump as the placement the readers take.  ``y_offset_m`` is the
+    AGL offset, or the MSL elevation (``kind`` says which; the tunnel-object floor law
+    reads an MSL seat as absolute); hardness, deck top and below-grade solids are read
+    from ``resolved_path`` (``airport/obj8.py``)."""
+    agl = float(pl.elevation) if pl.kind in ("OBJECT_AGL", "OBJECT_MSL") \
+        and pl.elevation is not None else 0.0
+    return DsfObject(on_tile(f"dsf:obj{i}", mark), pl.def_path, place_at(pl.lon, pl.lat),
+                     pl.heading_deg, None, False, None, agl, resolved, pl.kind)
+
+
+def _flags_deck(path: str) -> bool:
+    with open(path, "rb") as fh:
+        return b"ATTR_hard_deck" in fh.read()
+
+
+def rows_at_tunnels(dumps: _t.Iterable, root: str, place_at: _t.Callable, ours: _t.Callable,
+                    osm_ways, law: "Law") -> tuple[DsfObject, ...]:
+    """THE ROWS THE TRENCH READER IS GIVEN (owner RULINGS 2026-12-08v) of a pack whose
+    ground is read off its models, whose objects no other reader of this kind is given:
+    every frame (the rows on one anchor) two or more of whose hard-deck plates a mapped
+    bore runs through (``deck_signature.run_through``), and the rows that stand on those
+    plates.  The reader settles which of them is a trench.
+    ``dumps``: ``(tile mark, dump)``; ``ours``: which ``(lon, lat)`` are this
+    airport's."""
+    lines = [ln for _w, ln in deck_signature.tunnel_lines(osm_ways, law)]
+    if not lines:
+        return ()
+    tol = float(law.tables.structures.tunnel.object.cover_placement_tol_m)
+    cache = obj8.ResourceCache(law.tables.structures.basin.min_solid_thickness_m,
+                               _fe.quantum(law))
+    bores = unary_union(lines)
+
+    @functools.cache
+    def file_of(name: str) -> "str | None":
+        return authored_source(obj8.resolve_resource(name, root, None), root)[0]
+
+    @functools.cache
+    def deck_of(name: str) -> "np.ndarray | None":
+        path = file_of(name)
+        g = cache.geometry(path) if path and _flags_deck(path) else None
+        return None if g is None or not len(g.hard_deck) else g.vertices[g.hard_deck][:, :, [0, 2]]
+
+    def plan(pl, xy):
+        tri = deck_of(pl.def_path)
+        if tri is None:
+            return None
+        rings = np.stack(place(xy, pl.heading_deg, tri[..., 0], tri[..., 1]), axis=-1)
+        (x0, y0), (x1, y1) = rings.min((0, 1)), rings.max((0, 1))
+        return _union_rings(rings) if bores.intersects(shapely.box(x0, y0, x1, y1)) else None
+    out = []
+    for mark, dump in dumps:
+        rows = [(i, pl, place_at(pl.lon, pl.lat)) for i, pl in enumerate(dump.placements)
+                if pl.def_path.lower().endswith(".obj")]
+        decks = {k: p for k, (_i, pl, xy) in enumerate(rows) if (p := plan(pl, xy)) is not None}
+        if not decks:
+            continue
+        at = np.array([xy for _i, _pl, xy in rows])
+        keep: set[int] = set()
+        for k in decks:
+            frame = np.hypot(*(at - at[k]).T) <= tol
+            plates = deck_signature.hard_plates(decks[j] for j in np.flatnonzero(frame)
+                                                if j in decks)
+            if any(len(deck_signature.run_through(plates, ln)) > 1 for ln in lines):
+                on = unary_union(plates).buffer(tol)
+                keep.update(np.flatnonzero(frame | shapely.contains_xy(on, at)).tolist())
+        kept = [rows[k] for k in sorted(keep)]
+        out += [placed_row(i, pl, mark, place_at, file_of(pl.def_path)) for (i, pl, _xy), ok in zip(
+            kept, ours([(pl.lon, pl.lat) for _i, pl, _xy in kept]), strict=True) if ok]
+    return tuple(out)
 
 
 def read_objects(airport, law: "Law", cache: obj8.ResourceCache | None = None,

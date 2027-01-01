@@ -50,6 +50,7 @@ from .shapes import ShapeStats, build_shapes
 from .weld import WeldStats
 from .basins import RUNWAY_FAMILY, BasinStats, build_basins, read_objects
 from .object_floor_cells import (
+    author_deck_trenches,
     authored_ground_cells,
     decks_frame_off,
     floor_mouths,
@@ -445,7 +446,12 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
         his_decks, his_notes = author_decks(airport, law)
         airport, cl_ag, floors, his_walled, _notes = _author_floors(airport, cl_ag, law,
                                                                     his_decks)
-        his_notes += _notes
+        # ... and the tunnel his models roof with decks, one trench as on any pack
+        _trenches, _t_notes = author_deck_trenches(airport, cl_ag, law)
+        floors = [*floors, *_trenches]
+        for _n in _t_notes:
+            print(f"[{airport.icao}] {_n}")
+        his_notes += [*_notes, *_t_notes]
     # #2156 / #2363: no ground under a pack's deck over water
     classification, _wd_notes = cut_water_decks(cl_ag, airport, law)
     for _n in _wd_notes:

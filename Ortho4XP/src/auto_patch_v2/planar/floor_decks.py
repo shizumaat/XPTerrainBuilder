@@ -249,6 +249,7 @@ def _trench_decks(f: ObjectFloor, by_id, cache, surface, airport, law, objects,
     frame = {pid for pid, _r, _z in f.seats}
     got: list[FloorDeck] = []
     notes: list[str] = []
+    row_riders: dict[str, float] = {}
     for pid, _res, zero in f.seats:
         d = by_id.get(pid)
         if (d is None or str(getattr(d, "deck_kind", "") or "") not in ("flag", "signature")
@@ -276,8 +277,9 @@ def _trench_decks(f: ObjectFloor, by_id, cache, surface, airport, law, objects,
             run = math.hypot(mb[0] - ma[0], mb[1] - ma[1])
             graded = cap        # every plate rests on its end-line ground (12-09f)
             riders = _row_riders(piece, d, zero, objects, msl, frame, cache, law)
+            row_riders.update(riders)
             got.append(FloorDeck(f"{pid}#{k}", pid, d.path, tuple(piece.exterior.coords[:-1]),
-                                 sa, sb, ta, tb, graded, riders, thick))
+                                 sa, sb, ta, tb, graded, tuple(riders), thick))
             notes.append(f"{f.id}: deck plate {pid}#{k} {d.path.rsplit('/', 1)[-1]} "
                          f"{piece.area:.0f} m2, its end lines its sides along the bores, "
                          f"carrying a {fam} ({len(routes)} route(s) across): authored tops "
@@ -287,11 +289,9 @@ def _trench_decks(f: ObjectFloor, by_id, cache, surface, airport, law, objects,
     if not got:
         return f, notes
     decked = {g.object_id for g in got}
-    row_riders = [r for g in got for r in g.riders]
-    by_seat = {o.id: o for o in objects or () if o.id in set(row_riders)}
-    from ..airport.below_grade_witness import zero_of
+    path_of = {o.id: o.path for o in objects or () if o.id in row_riders}
     seats = tuple(s for s in f.seats if s[0] not in decked) + tuple(
-        (rid, by_seat[rid].path, zero_of(by_seat[rid], msl)) for rid in row_riders)
+        (rid, path_of[rid], z) for rid, z in row_riders.items())
     riders = tuple(s[0] for s in seats)
     return _dc.replace(f, decks=tuple(got), riders=riders, seats=seats), notes
 
@@ -308,32 +308,40 @@ def _top_plate(plate) -> list[tuple[float, float, float]]:
     return list(cols.values())
 
 
-def _row_riders(piece, d, zero: float, objects, msl, frame, cache, law) -> tuple[str, ...]:
+def _row_riders(piece, d, zero: float, objects, msl, frame, cache, law) -> dict[str, float]:
     """#2396 E2 (RULINGS 2026-12-08n, "supported pieces move with their
-    support"): the separate ``OBJECT_MSL`` placements whose anchor stands
-    over ``piece`` (within :data:`RIDER_REACH_M`) and whose authored zero is
-    the piece's authored top there within ``[rebake] elevated_base_m``
-    (the deck-rider contact ``frame_riders`` reads), whose geometry the
+    support"), each with its zero in the frame: the separate ``OBJECT_MSL``
+    placements whose anchor stands over ``piece`` (within
+    :data:`RIDER_REACH_M`) and whose authored zero is the piece's authored
+    top there within ``[rebake] elevated_base_m`` (the deck-rider contact ``frame_riders`` reads), whose geometry the
     pack carries (a stock row is ``placement_write.deck_riders_of_pack``'s).
     MEASURED YBBN: eight crash barriers along the plates' gap-facing
-    edges, authored 4.50 against the plate top 4.59 under their anchors."""
+    edges, authored 4.50 against the plate top 4.59 under their anchors.
+    And every row laid on the ground ON the piece: our ground there is the
+    trench's floor, its author's the deck (YBBN: six lamps, each 8 m over
+    its own origin, between the barriers)."""
     from ..airport.below_grade_witness import zero_of
     reach = piece.buffer(RIDER_REACH_M)
     contact = float(law.tables.structures.rebake.elevated_base_m)
     x0, y0, x1, y1 = reach.bounds
     faces = None
-    out = []
+    out = {}
     for o in objects or ():
-        if (o.id in frame or getattr(o, "kind", "") != "OBJECT_MSL" or o.id not in msl
-                or not (x0 <= o.xy[0] <= x1 and y0 <= o.xy[1] <= y1)
-                or not reach.contains(shapely.Point(o.xy))
-                or not o.resolved or cache.geometry(o.resolved) is None):
+        if (o.id in frame or not (x0 <= o.xy[0] <= x1 and y0 <= o.xy[1] <= y1)
+                or not reach.contains(shapely.Point(o.xy))):
+            continue
+        laid = getattr(o, "kind", "") in ("OBJECT", "OBJECT_AGL")
+        if (not piece.contains(shapely.Point(o.xy)) if laid else
+                o.id not in msl or not o.resolved or cache.geometry(o.resolved) is None):
             continue
         faces = _deck_faces(cache, d) if faces is None else faces
         top = _deck_top_at(faces, *o.xy)
-        if top is not None and abs(zero_of(o, msl) - (zero + top)) <= contact:
-            out.append(o.id)
-    return tuple(sorted(out))
+        if top is None:
+            continue
+        z = zero + top + float(o.agl_m) if laid else zero_of(o, msl)
+        if abs(z - (zero + top)) <= contact:
+            out[o.id] = z
+    return dict(sorted(out.items()))
 
 
 def _deck_faces(cache, d):

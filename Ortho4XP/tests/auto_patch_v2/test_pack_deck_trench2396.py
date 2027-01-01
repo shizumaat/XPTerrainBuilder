@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import types
 
+import pytest
 from auto_patch_v2.airport import obj8 as O
 from auto_patch_v2.planar import pack_deck_trench as PDT
 from shapely.geometry import box as _sbox
@@ -177,3 +178,101 @@ def test_a_ramp_follows_its_curving_road(tmp_path):
     minx, _miny, _maxx, maxy = floors[0].footprint.bounds
     # the strip turns west with the road at y 70, past the trench's side
     assert maxy < 80.0 and minx < -30.0
+
+
+#: where the tunnel of the made-up airport stands, clear of its pavement, and the
+#: height its author gives the rows
+_AT, _Z = (20.0060, 9.9975), 97.0
+
+
+def _tunnel_world(tmp_path, monkeypatch, bands):
+    """The made-up airport, its pack with no ground of its own: a frame whose plates lie
+    on ``bands`` over a mapped bore (its barrier on the second, all at a fixed height)."""
+    import authored_world as AW
+    from auto_patch_v2.airport import basin_witness as W
+    (_lon, lat), m = _AT, 1.0 / 110612.0
+    way = types.SimpleNamespace
+
+    def roads(to_xy):
+        x, y = map(float, to_xy(*_AT))
+        for i, (a, b), tags in ((-1, (0.0, -237.0), {"tunnel": "yes"}), (-2, (150.0, 0.0), {}),
+                                (-3, (-237.0, -390.0), {})):
+            yield AW.OsmWay(i, "roads", ((x, y + a), (x, y + b)), False,
+                            {"highway": "unclassified", **tags})
+    p = AW.pack(tmp_path, None)
+    AW.models(p)
+    _deck(p / "objects", bands)
+    _write(p / "objects" / "bar.obj", [_box(-9.0, 0.0, 18.0, 0.5, 1.0)])
+    (p / "objects" / "lamp.obj").write_text(
+        "I\n800\nOBJ\n\nLIGHT_PARAM full_custom_halo_night 0 8 0 1 1 1 1 60 0 -1 0 1\n",
+        encoding="utf-8", newline="\n")
+    real = W.rows_at_tunnels
+    monkeypatch.setattr(W, "rows_at_tunnels", lambda dumps, root, place_at, ours, _ways, law: real(
+        dumps, root, place_at, ours, [way(id=w.id, points=w.points, tags=w.tags)
+                                      for w in roads(place_at)], law))
+    return AW.build(tmp_path, monkeypatch, doc=None, roads=roads, placed=(
+        ("objects/bar.obj", "OBJECT_MSL", _AT[0], lat - 45.0 * m, _Z + 2.1, 0.0),
+        ("objects/deck.obj", "OBJECT_MSL", *_AT, _Z, 0.0),
+        # a lamp laid on the second plate, one in the open part
+        ("objects/lamp.obj", "OBJECT", _AT[0], lat - 50.0 * m, 0.0, ""),
+        ("objects/lamp.obj", "OBJECT", _AT[0], lat - 25.0 * m, 0.0, "")))
+
+
+def test_a_pack_read_off_its_models_gets_its_tunnel_cut_and_its_decks_seated(tmp_path, monkeypatch):
+    """MEASURED YBBN: no object of such a pack reached the trench reader, the tunnel was
+    filled and the plates stood 3-4 m over the taxiway at their author's height."""
+    import json
+
+    from auto_patch_v2.airport.object_floor import BANDS_KEY, FRAME_SEAT
+    w = _tunnel_world(tmp_path, monkeypatch, _BANDS)
+    assert [o.path for o in w.airport.authored_ground.tunnel_rows] == [
+        "objects/bar.obj", "objects/deck.obj", "objects/lamp.obj"]
+    assert w.airport.dsf_objects == ()
+    (f,) = [f for f in w.pm.object_floors if f.kind == PDT.DECK_TRENCH]
+    assert len(f.decks) == 4
+    cut = {v for q in w.pm.faces.values() if q.ref.split("#")[0] == f.id
+           for v in w.pm.ring_vertices(q.ring)}
+    assert cut and max(float(w.z[v]) for v in cut) < 100.584 - 5.0
+    plan = json.loads((w.out / "TEST.rebake.json").read_text(encoding="utf-8"))
+    assert {r["id"]: (r["seat"], len(r[BANDS_KEY]["pieces"])) for r in plan["authored_seats"]} == {
+        f"dsf:obj{i}": (FRAME_SEAT, 4) for i in (6, 7, 8)}
+
+
+def test_one_deck_over_a_bore_is_given_to_no_trench_reader(tmp_path, monkeypatch):
+    """A bridge: one plate over the bore (LGAV's trench) selects no row."""
+    w = _tunnel_world(tmp_path, monkeypatch, ((100.0, 130.0),))
+    assert w.airport.authored_ground.tunnel_rows == ()
+    assert not [f for f in w.pm.object_floors if f.kind == PDT.DECK_TRENCH]
+
+
+def test_the_object_stage_seats_the_tunnels_rows_on_the_built_ground(tmp_path, monkeypatch):
+    """Each row of the plan's tunnel written by ``trench_rows``: the deck cut to its plates,
+    the barrier and the lamp on theirs; the lamp of the open part keeps to the ground."""
+    import O4_File_Names as FNAMES
+    from auto_patch import dsf_reader
+    from auto_patch import object_stage as stage
+    from auto_patch_v2.model.rebake import RebakePlan
+    from test_hanging_objects1298 import LAW as law
+    w = _tunnel_world(tmp_path, monkeypatch, _BANDS)
+    monkeypatch.setattr(FNAMES, "airport_mod_cache_root", lambda: str(tmp_path / "mod2"))
+    flat, boxes = 100.584, []
+
+    def mesh(path, bounds):
+        boxes.append(bounds)
+        return lambda la, lo: (flat, False)
+    monkeypatch.setattr(stage, "mesh_placement_sampler", mesh)
+    # (the pack's file has the sample's rows alone: the build read them off this dump)
+    monkeypatch.setattr(dsf_reader, "ensure_dsf_text_path",
+                        lambda *_a, **_k: str(tmp_path / "+10+020.dsf.text"))
+    plan = RebakePlan.from_json((w.out / "TEST.rebake.json").read_text(encoding="utf-8"))
+    half = stage._authored_half(plan, types.SimpleNamespace(lat=10, lon=20), law, "tile.mesh")
+    assert len(boxes) == 1 and boxes[0][0] < _AT[0] < boxes[0][2]
+    seat = {m.index: m.elevation for m in half.plan.msl_seats}
+    split = {s.placement.index: s for s in half.plan.splits}
+    assert set(seat) | set(split) >= {6, 7, 8} and 9 not in seat and 9 not in split
+    # the plates' tops are flat and level with the ground at their end lines
+    top = next(d.top_a for f in w.pm.object_floors for d in f.decks)
+    decks = [b.msl_z for b in split[7].bodies] if 7 in split else [seat[7]]
+    assert decks == pytest.approx([flat - top] * len(decks), abs=0.02)
+    assert seat[6] == pytest.approx(flat + _Z + 2.1 - (_Z + top), abs=0.02)
+    assert seat[8] == pytest.approx(flat, abs=0.02)

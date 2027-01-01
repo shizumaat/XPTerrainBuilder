@@ -124,16 +124,22 @@ def pack(root: Path, doc: "dict | None", apt: "str | None" = None) -> Path:
 
 def build(tmp: Path, monkeypatch, *, doc="sample", dem=None, roads=True, apt=None,
           buildings=(), south=9.9989603, cache: "Path | None" = None, verify=True,
-          drawn=None, records=False) -> World:
+          drawn=None, records=False, placed=()) -> World:
     """Build the airport in ``tmp`` (module doc).  ``dem``: ``to_xy -> Dem``;
     ``buildings``: ``to_xy -> the extra footprints``; ``roads``: ``to_xy ->
     the ways`` in place of :func:`_roads`, ``south``: that one's;
     ``drawn``: ``to_xy -> the undersides our ground stays under``; ``records``: the
-    build keeps its stages' records in ``cache`` as the app does."""
+    build keeps its stages' records in ``cache`` as the app does; ``placed``: more rows
+    of the pack's DSF, ``(file, kind, lon, lat, metres, heading)``."""
     doc = document() if doc == "sample" else doc
     p = pack(tmp, doc, apt)
     dump = tmp / "+10+020.dsf.text"
-    shutil.copyfile(FIX / "+10+020.dsf.fixture.text", dump)
+    text = (FIX / "+10+020.dsf.fixture.text").read_text(encoding="utf-8")
+    defs = sorted({q[0] for q in placed})
+    text = text.replace("OBJECT 0 ", "".join(f"OBJECT_DEF {d}\n" for d in defs) + "OBJECT 0 ")
+    dump.write_text(text.replace("# Result", "".join(
+        f"{kind} {6 + defs.index(d)} {lon} {lat} {z} {hdg}".rstrip() + "\n"
+        for d, kind, lon, lat, z, hdg in placed) + "# Result"), encoding="utf-8", newline="\n")
     got: dict = {}
 
     def loaded(icao, inputs, law=None, **how):

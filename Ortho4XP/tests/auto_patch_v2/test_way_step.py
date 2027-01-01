@@ -343,3 +343,14 @@ def test_a_way_is_on_the_model_of_its_bridge_out_to_the_abutment():
         (_k, _w, xy, on, _may), = graded_ways(NS(osm_ways=ways), law, NS(
             outlines=(plan,), limits=list, ground=list, added=frozenset()))
         assert abs(xy[~on][:, 0].min() - first) <= 1.0
+
+
+def test_a_way_over_a_tunnels_plates_is_on_them():
+    """YBBN: two service roads cross a tunnel on its end plates, 5.6 m over the trench."""
+    way = NS(id=1, tags={"highway": "service"}, points=((0.0, 0.0), (100.0, 0.0)))
+    deck = NS(ring=((40, -8), (60, -8), (60, 8), (40, 8)))
+    law = Law.for_airport("ZZZZ")
+    for kind, off in (("deck_trench", True), ("authored", False)):
+        (_k, _w, xy, on, _may), = graded_ways(NS(osm_ways=(way,)), law, None, (
+            NS(kind=kind, decks=(deck,)),))
+        assert np.array_equal(~on, off & (xy[:, 0] > 40) & (xy[:, 0] < 60))

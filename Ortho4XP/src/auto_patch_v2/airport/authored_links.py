@@ -2294,6 +2294,9 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     ground, line_ = _undersides.among(
         _undersides.on_roads(ground, osm_ways, dem, law), models, dem, law)
     said.append(line_)
+    if ground.outlines is not None:
+        ground, line_ = _authored.roadways(ground, models, osm_ways, dem, law)
+        said.append(line_)
     laps.section("ramps")
     ground, line_ = _authored.on_ramps(ground, models, osm_ways, law)
     said.append(line_)

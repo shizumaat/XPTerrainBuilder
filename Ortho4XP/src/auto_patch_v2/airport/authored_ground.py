@@ -886,7 +886,7 @@ def deck_ends(models: "Models", routes: _t.Iterable, law) -> _t.Callable:
     return ends
 
 
-def _road_bridges(osm_ways) -> list:
+def road_bridges(osm_ways) -> list:
     """The lines of the mapped road bridges."""
     return [ln for _w, ln in bridge_lines(
         osm_ways, lambda tags: "highway" in tags and is_bridge_way(tags))]
@@ -902,7 +902,7 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
     each side a road goes on from (33.436079,-112.008003: a deck out of a terminal, mapped
     to the middle of the road it ends on, 6.6 m further; never where another bridge does:
     33.435878,-111.993806, a viaduct 4 m over his roads)."""
-    spans = _road_bridges(osm_ways)
+    spans = road_bridges(osm_ways)
     on = [ln for _w, ln in road_ways(osm_ways)]
     at, tree = shapely.STRtree(spans), shapely.STRtree([ln.boundary for ln in on])
     roads = shapely.STRtree(on)
@@ -1044,7 +1044,7 @@ def road_onward(drawn: Ground, osm_ways, dem, law) -> _t.Callable:
     ``planar/author_pads._landings``).  MEASURED KPHX 33.436079,-112.008003: his road
     27 m on, 0.13 m over the deck, and between them ours 1.1 to 1.5 m under it."""
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
-    spans = _road_bridges(osm_ways)
+    spans = road_bridges(osm_ways)
     roads = shapely.STRtree([ln for _w, ln in road_ways(osm_ways)])
     his = [s for s in drawn.ground() if s.n not in drawn.added]
     on = shapely.STRtree([s.polygon.buffer(NEAR_M) for s in his])
@@ -1080,7 +1080,7 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
     of its decks that come down to the ground (:func:`_landed`): the bridge ends there
     where none is mapped across the far side of the landing laid at such an end."""
     onward = road_onward(drawn, osm_ways, dem, law)
-    spans = shapely.STRtree(_road_bridges(osm_ways))
+    spans = shapely.STRtree(road_bridges(osm_ways))
     landing = float(law.tables.structures.deck_gen.end_landing_m)
 
     def last(low: str, xy) -> bool:
@@ -1141,7 +1141,7 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
     ground = _dc.replace(ground, bridge_ends=tuple(new), decks=tuple(decks))
     his = [s.polygon for s in ground.ground() if s.n not in ground.added]
     tree = shapely.STRtree(his)
-    spans = shapely.STRtree(_road_bridges(osm_ways))
+    spans = shapely.STRtree(road_bridges(osm_ways))
     limits = []
     for p, at, rings in driven:
         if not (p.fixed or p.group in ground.bridges):

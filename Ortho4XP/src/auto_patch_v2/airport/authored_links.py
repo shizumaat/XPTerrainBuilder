@@ -1114,7 +1114,8 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     authored_ground.deck_ends``); ``roads``: that a road does (``road_ends``), a
     witness of its height alone; ``spans``: the mapped road and rail bridges
     (:func:`_complexes`); ``rails``: the mapped railways (:func:`_tracks`);
-    ``road_spans``: the mapped road bridges (:func:`_road_banks`); ``driven``: the faces of a model one drives on (``Models.driven``);
+    ``road_spans``: the mapped road bridges (:func:`_road_banks`);
+    ``driven``: the faces of a model one drives on (``Models.driven``);
     ``stood_on``: the ground with its outlines cut to where a deck on columns stands
     on it, for what is nobody's."""
     t1 = time.perf_counter()

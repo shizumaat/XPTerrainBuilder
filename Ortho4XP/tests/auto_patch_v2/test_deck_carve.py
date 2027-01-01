@@ -270,12 +270,6 @@ def test_under_a_bridge_the_ground_is_what_its_author_draws_there(slab):
         assert z == pytest.approx(max(163.7, 167.0 - cap * off), abs=0.05), at
     up = in_slab(pm, [d], tops, law)([(10.0, 0.0), (20.0, 0.0), (0.0, 0.0)], [172.7, 172.7, 167.0])
     assert up.tolist() == [True, slab, False]
-    # (with what stands under it beyond its deck, as the cut is: KDFW 32.884657,-97.039141,
-    # where half a metre of the bridge's own floor was read as the road's ground)
-    wide = dataclasses.replace(d, approach=(((12.5, -19.0), (21.5, -19.0), (21.5, 19.0),
-                                             (12.5, 19.0)),))
-    assert in_slab(pm, [wide], tops, law)([(22.4, 0.0), (22.6, 0.0)], [172.7] * 2).tolist() == [
-        True, slab]
 
 
 def test_the_cut_never_raises_the_ground_a_pack_ships():

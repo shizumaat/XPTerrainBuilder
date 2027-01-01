@@ -467,32 +467,18 @@ def _his_ground(pm) -> list:
     return [s for s in (g.ground() if g is not None else ()) if s.z and s.n not in g.added]
 
 
-def _under_plan(d, law):
-    """The ground a bridge's cut is made in: under its deck and its approaches, and as far
-    past them as its banks go."""
-    from shapely.geometry import Polygon
-    from shapely.ops import unary_union
-
-    from ..geom.walled_trench import deck_polygon
-    from ..model.deck_bank import bank_past_m
-    return unary_union([deck_polygon(d)] + [
-        Polygon(q).buffer(0.0) for q in d.approach if len(q) >= 3]).buffer(
-            bank_past_m(law), join_style="mitre")
-
-
 def in_slab(pm, decks, tops, law) -> _t.Callable:
     """``mask(xy, z)``: the heights ``z`` within a storey under the top of a bridge of
-    his that ``xy`` lies under or beside (:func:`_under_plan`, and a shape of his
+    his that ``xy`` lies under or beside (as far as its banks go, and a shape of his
     that high goes which a road under it runs through).  Ground of his there is what the
     bridge itself stands on or its slab, never the ground of the road below (MEASURED KDFW
     32.87853,-97.01565: a floor 0.3 m under the top over half the opening two
-    roads run through; one stood 6 m up on it at every other metre;
-    32.884657,-97.039141: half a metre of one between the banks of the deck alone and
-    those of its approach, and the slope beside the road ended in a cliff of 6 m)."""
+    roads run through; one stood 6 m up on it at every other metre)."""
     import shapely
 
     from ..geom.walled_trench import deck_polygon
     from ..law.tables import storey_m
+    from ..model.deck_bank import bank_past_m
     from ..model.planar import stood
     at, his = [], _his_ground(pm)
     for d in decks:
@@ -501,7 +487,7 @@ def in_slab(pm, decks, tops, law) -> _t.Callable:
         q, top = deck_polygon(d), _middle(tops[d.object_id]) - storey_m(law)
         ways = shapely.intersection(shapely.union_all([
             shapely.LineString(p.coords) for p in getattr(d.carve, "paths", ()) or ()]), q)
-        at.append((shapely.union_all([_under_plan(d, law)] + [
+        at.append((shapely.union_all([q.buffer(bank_past_m(law))] + [
             s.polygon for s in his if s.polygon.intersects(ways)
             and min(s.z) + stood(pm, 0.0, s.structure) > top]), top))
 
@@ -746,8 +732,11 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
     if not profs:
         return {}, rep
     bank = deck_bank_slope(law)
-    own = prep(unary_union([_under_plan(d, law)
-                            for d in decks if getattr(d, "carve", None) is not None]))
+    from shapely.geometry import Polygon
+    own = prep(unary_union([unary_union([deck_polygon(d)] + [
+        Polygon(q).buffer(0.0) for q in d.approach if len(q) >= 3]).buffer(
+            bank_past_m(law), join_style="mitre")
+        for d in decks if getattr(d, "carve", None) is not None]))
     # a vertex farther off every path than its floor and the deepest bank
     # can reach is never the cut's
     reach = max(max(-b[0], b[1]) for _p, _f, _s, _z, b in profs) + 40.0

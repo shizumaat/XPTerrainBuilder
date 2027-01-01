@@ -214,7 +214,7 @@ def test_a_road_bridge_placed_on_the_road_under_it_is_seated_by_its_two_ends(tmp
     a, b, c, d = (-1.0, 5.0, 8.0), (61.0, 5.0, 8.0), (61.0, 10.0, 8.0), (-1.0, 10.0, 8.0)
     top = np.array([(a, b, c), (a, c, d)]) + (100.0, 200.0, 0.0)
     got = bridged(got, SimpleNamespace(
-        driven=lambda _dsf, rows: top if rows == deck.rows else top[:0]),
+        driven=lambda _dsf, rows, **_all: top if rows == deck.rows else top[:0]),
         lambda *_model: (), LAW, landed(lambda *m: roads(*m), got, (), dem, LAW))
     fit = ground_fit(got, dem, **ground_fit_figures(LAW))
     under, = got.limits()
@@ -246,6 +246,40 @@ def test_our_ground_stays_under_the_drivable_deck_of_a_viaduct_at_a_height_of_th
         (108.0, 109.0), abs=0.1)
     assert [q[1] for q in limits(3, his=(pad(1, 0.0, 100.0),))] == [136, 165]
     assert limits(0) == limits(2, [shapely.LineString([(-9, 4), (69, 4)])]) == []
+
+
+@pytest.mark.parametrize("name, made_hard, lift, reach", [
+    ("the rest of a bridge that is hard in one part", 1, 0.0, 60.0),
+    ("a floor a mapped bridge crosses: hard in no part", 0, 0.0, None),
+    ("a roof over the end of the hard part", 1, 5.0, 30.0),
+])
+def test_our_ground_stays_under_the_rest_of_a_mapped_bridge(name, made_hard, lift, reach):
+    """KDFW 32.896177,-97.039380: a model of many bridges, hard on most; of this one it only
+    draws the last 24 m, and the survey ran on up to 2 m through them."""
+    def slab(x, y, z, size=30.0):
+        a, b, c, d = (x, y, z), (x + size, y, z), (x + size, y + 8, z), (x, y + 8, z)
+        return [(a, b, c), (a, c, d)]
+    # (its first half, the second with its soffit, a bridge beside it that is not mapped)
+    every = np.array([*slab(0, 0, 8), *slab(30, 0, 8 + lift), *slab(30, 0, 7), *slab(0, 30, 8)],
+                     float)
+    placed = Placed("a", (0,), "decks.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 0.0, 60.0, (0.0, 0.0),
+                    0.0, True, 0.0, "fixed", 0)
+    models = SimpleNamespace(faces=lambda *_row: (np.zeros((0, 3)), np.zeros((0, 3), int)),
+                             driven=lambda *_rows, drawn=False: every[:len(every) if drawn
+                                                                       else 2 * made_hard])
+    way = SimpleNamespace(id=1, tags={"highway": "primary", "bridge": "yes"},
+                          points=((1.0, 3.0), (59.0, 3.0)))
+
+    def limits(*ways):
+        return bridged(Ground("", "", "", (), {}, outlines=(), placed=(placed,)), models,
+                       lambda *_model: (), LAW, osm_ways=ways).limits()
+    got = limits(way)
+    assert max((s.polygon.bounds[2] for s in got), default=None) == (
+        reach and pytest.approx(reach, abs=0.7)), name
+    assert all(s.polygon.bounds[3] < 9.0 and min(s.z2) == pytest.approx(108.0, abs=0.1)
+               for s in got)
+    # (no road mapped over it: what is hard alone)
+    assert len(limits()) == made_hard and all(s.polygon.bounds[2] < 30.5 for s in limits())
 
 
 @pytest.mark.parametrize("far, seated", [

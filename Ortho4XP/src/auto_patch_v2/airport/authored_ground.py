@@ -1089,7 +1089,7 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
 
 
 def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
-            roads: _t.Callable = lambda *_model: ()) -> Ground:
+            roads: _t.Callable = lambda *_model: (), osm_ways=()) -> Ground:
     """``ground`` with the ends of the bridges he drew as MODELS (contract C4;
     :attr:`Ground.bridge_ends`): the surface of a model that moves with a
     structure, made hard to drive on, that a taxi route runs over
@@ -1105,7 +1105,8 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
     :func:`landed`; ``meets`` ``road``), with no cut: they hold
     the ground there, and the road meets them; the ground between them stays under the
     deck of one alone, as under the drivable ones of a model at a height of the file, which
-    ``airport/underside_grid`` leaves out (:func:`_under_deck`)."""
+    ``airport/underside_grid`` leaves out (:func:`_under_deck`; ``osm_ways``: and under
+    the rest of a mapped bridge that is drivable in one part, :func:`_drawn_on`)."""
     n, new, decks, driven = max((s.n for s in ground.shapes), default=-1), [], [], []
     for p in ground.placed:
         met: dict[tuple, list[Shape]] = {}
@@ -1132,10 +1133,19 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
     ground = _dc.replace(ground, bridge_ends=tuple(new), decks=tuple(decks))
     his = [s.polygon for s in ground.ground() if s.n not in ground.added]
     tree = shapely.STRtree(his)
-    limits = [s for p, at, rings in driven if p.fixed or p.group in ground.bridges
-              for s in _under_deck(ground, p, _deck_faces(models, p, rings), at,
-                                   lambda q: shapely.union_all([his[i] for i in tree.query(
-                                       q, predicate="intersects")]), law)]
+    spans = shapely.STRtree(_road_bridges(osm_ways))
+    limits = []
+    for p, at, rings in driven:
+        if not (p.fixed or p.group in ground.bridges):
+            continue
+        places = [*map(shapely.Polygon, rings), *_drawn_on(models, p, spans.geometries[spans.query(
+            shapely.Point(p.xy), "dwithin", distance=p.size)], law)]
+        t = np.concatenate([models.driven(p.dsf, p.rows), *(
+            _deck_in(models, p.dsf, p.rows, q) for q in places)])
+        limits += _under_deck(
+            ground, p, t[np.sort(np.unique(t, axis=0, return_index=True)[1])], at,
+            lambda q: shapely.union_all([his[i] for i in tree.query(
+                q, predicate="intersects")]), law)
     return _dc.replace(ground, shapes=(*ground.shapes, *(
         _dc.replace(s, n=n + k) for k, s in enumerate(limits, 1))))
 
@@ -1145,29 +1155,47 @@ def deck_faces(models: "Models", ends: _t.Callable) -> _t.Callable:
     its outline and what is driven on there.  A road mapped as a bridge takes none out of the
     pads (MEASURED LFLL: 243,450 m2 of them, its terminals')."""
     def faces(dsf: str, rows: _t.Sequence[int], xy, size: float) -> list:
-        out = []
-        for ring in dict.fromkeys(e[3] for e in ends(dsf, rows, xy, size)):
-            for drawn in (False, True):
-                t = models.driven(dsf, rows, drawn=drawn)
-                t = t[shapely.contains_xy(shapely.Polygon(ring), t.mean(axis=1)[:, :2])]
-                if len(t):
-                    out.append((shapely.Polygon(ring), t))
-                    break
-        return out
+        decks = [shapely.Polygon(r) for r in dict.fromkeys(e[3] for e in ends(dsf, rows, xy, size))]
+        return [(q, t) for q in decks for t in [_deck_in(models, dsf, rows, q)] if len(t)]
     return faces
 
 
-def _deck_faces(models: "Models", p, rings: _t.Iterable) -> np.ndarray:
-    """What of the model ``p`` is driven on, over its zero: what its author made hard, and
-    where he made nothing so, the highest of the surfaces he drew over ``rings``, its
-    decks (:func:`road_ends`)."""
-    t = models.driven(p.dsf, p.rows)
-    if len(t) or not rings:
-        return t
-    t = models.driven(p.dsf, p.rows, drawn=True)
-    t = t[shapely.covered_by(shapely.polygons(t[:, :, :2]), shapely.union_all(
-        shapely.polygons([shapely.linearrings(q) for q in rings])).buffer(NEAR_M))]
-    return t[t[:, :, 2].mean(1) >= _tops(t, t[:, :, :2].mean(1)) - STEP_M]
+def _deck_in(models: "Models", dsf: str, rows: _t.Sequence[int], place) -> np.ndarray:
+    """What of a model is driven on in one ``place``, over its zero: what its author made
+    hard there, and where nothing of it is, the highest of the surfaces he drew.  Face by
+    face: a model of many bridges is hard on some of them, and on a part of one."""
+    hard, t = (models.driven(dsf, rows, drawn=d) for d in (False, True))
+    t = t[shapely.covered_by(shapely.polygons(t[:, :, :2]), place.buffer(NEAR_M))]
+    at = t[:, :, :2].mean(axis=1)
+    t = t[(t[:, :, 2].mean(1) >= _tops(t, at) - STEP_M) & np.isnan(_tops(hard, at))]
+    return np.concatenate([hard[shapely.contains_xy(place, hard.mean(axis=1)[:, :2])], t])
+
+
+def _drawn_on(models: "Models", p, spans: _t.Iterable, law) -> list:
+    """Where the model ``p`` only draws the deck of a mapped road bridge (``spans``) that it
+    makes hard in another part, the two level where they meet.  MEASURED KDFW
+    32.896177,-97.039380: 24 m of 76, with the survey up to 2 m through them.  A floor or a
+    track that a mapped bridge crosses is hard in no part of it."""
+    hard, out, cap = models.driven(p.dsf, p.rows), [], groundside_ramp_max(law)
+    for ln in spans if len(hard) else ():
+        xy = shapely.get_coordinates(ln.segmentize(
+            float(law.tables.structures.tunnel.object.wall_sample_m)))
+        z = _tops(hard, xy)
+        on = np.isfinite(z)
+        if on.all() or not on.any():
+            continue
+        t = models.driven(p.dsf, p.rows, drawn=True)
+        z = np.where(on, z, _tops(t, xy))
+        run = np.cumsum(np.r_[False, ~(np.abs(np.diff(z)) <= STEP_M + cap * np.hypot(
+            *np.diff(xy, axis=0).T))])
+        far = ~on & np.isfinite(z) & np.isin(run, run[on])
+        xy, z = xy[far], z[far]
+        tree = shapely.STRtree(shapely.polygons(t[:, :, :2]))
+        at, of = tree.query(shapely.points(xy), "intersects")
+        # (the deck itself, never its soffit)
+        out.append(shapely.union_all([tree.geometries[k] for k in np.unique(of) if (on_triangles(
+            t[[k]], xy[at[of == k]]) >= z[at[of == k]] - STEP_M).any()]))
+    return [q for q in out if not q.is_empty]
 
 
 def _under_deck(ground: Ground, p, faces: np.ndarray, ends: _t.Sequence[Shape],

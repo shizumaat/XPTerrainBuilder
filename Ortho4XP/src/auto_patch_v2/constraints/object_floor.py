@@ -125,7 +125,6 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
     # ground there, as it is in plan)
     order = [fid for fid in floors if fid in by_floor and floors[fid].kind != UNDER_ROAD]
     under, held = _kept_airside(planar, law, airport, floors, order, law_clearance)
-    over = _over_a_road(planar, law)
     rows += held
     STATS["object_floor_pins"]["author_pad_apron_pins"] = len(held)
     met: dict[str, dict[int, float]] = {}
@@ -151,10 +150,6 @@ def object_floor_pins(planar: PlanarMap, law: Law, airport: Airport) -> list[Row
             # own height, the one number both are pinned at)
             his = met.get(fid[len(FLOOR_REF + AUTHORED_MARK):].split(".")[0], {})
             zs = np.array([his.get(v, z) for v, z in zip(ids, zs.tolist(), strict=True)])
-            if _shape_n(fid) in over:
-                survey = np.array([planar.vertices[v].dem_z for v in ids], float)
-                zs = np.fmin(zs, np.fmin(survey, undersides(
-                    planar.authored_ground.limits(), xy, NEAR_M) - STEP_M))
             src = _dc.replace(src, ruling=PAD_RULING if _shape_n(fid) in
                               planar.authored_ground.added else AUTHORED_LEVEL)
             rows += _authored_pins(planar, ids, zs - clearance, done, src, under)
@@ -310,22 +305,6 @@ def _shape_n(fid: str) -> int:
 def _snap_m(law: Law) -> float:
     """How far the map may place a vertex from where the file has it."""
     return float(law.tables.emit.identity.min_distinct_spacing_m) * math.sqrt(0.5)
-
-
-def _over_a_road(planar: PlanarMap, law: Law) -> set[int]:
-    """HIS LEVEL GROUND THAT ITS COMPLEX LIFTS OVER A BRIDGE (:attr:`Shape.n`): a road
-    he drew on a bridge that moves with no complex runs into it, lower than it is
-    moved to.  It lies on our ground as the bridge does (MEASURED KPHX
-    33.436612,-111.983548: 1.4 m up with the terminals, 3.5 m over the end of the
-    deck and ragged down onto it; owner 2026-12-24, only what is clearly apart from a
-    complex follows its ground)."""
-    g, of = (getattr(planar, a, None) for a in ("authored_ground", "authored_shift"))
-    level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
-    alone = [s for s in g.limits() if s.structure not in g.moving()] if g is not None else []
-    return {s.n for s in (g.of("pad") if alone else ()) if s.z and s.n not in g.added
-            and (of or {}).get(s.structure, 0.0) > level and any(
-                min(d.z2) < min(s.z) + of[s.structure] - level
-                and d.polygon.intersection(s.polygon).area > NEAR_M * NEAR_M for d in alone)}
 
 
 def _authored_pins(planar: PlanarMap, ids: list[int], zs, done: set[int],

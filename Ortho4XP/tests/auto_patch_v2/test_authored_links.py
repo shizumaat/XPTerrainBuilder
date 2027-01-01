@@ -9,10 +9,19 @@ import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport import authored_links as AL
-from auto_patch_v2.airport.authored_ground import bent_splits, row_seats, seat_rows, standing
+from auto_patch_v2.airport.authored_ground import (
+    bent_splits,
+    bridged,
+    deck_ends,
+    landed,
+    row_seats,
+    seat_rows,
+    standing,
+)
 from auto_patch_v2.constraints.authored_ground import _tracks, _within_grade
-from auto_patch_v2.geom.authored_ground import DsfRows, Ground, Shape
+from auto_patch_v2.geom.authored_ground import DsfRows, Ground, Placed, Shape, ground_fit
 from auto_patch_v2.law import Law
+from auto_patch_v2.law.tables import ground_fit_figures
 from test_underside_grid import model
 
 LAW = Law.for_airport("TEST")
@@ -153,9 +162,9 @@ def test_a_taxiway_bridge_worked_out_under_his_ground_comes_up_to_it(tmp_path, z
 
 @pytest.mark.parametrize("over, ends_at, z", [
     (-9.0, (150.0,), 93.0),             # 5 m under his ground, 2 m under ours: on his
-    (-7.0, (150.0,), None),             # it lies on ours
+    (-7.0, (150.0,), 93.0),             # 3 m under his, on ours: on his
     (2.0, (150.0,), None),              # a viaduct's end in the air
-    (-9.0, (150.0, 300.0), None),       # two ends of his that disagree say nothing
+    (-9.0, (150.0, 300.0), 93.0),       # two ends of his that disagree: on the lower
 ])
 def test_a_road_bridge_that_meets_no_model_is_of_the_ground_it_ends_on(
         tmp_path, over, ends_at, z):
@@ -175,6 +184,114 @@ def test_a_road_bridge_that_meets_no_model_is_of_the_ground_it_ends_on(
         hall, = (p for p in got.placed if p.name.startswith("hall"))
         assert [(p.z, p.how, p.group) for p in deck] == [(z, "its ends", hall.group)]
         assert got.objects[NAME].joined == {hall.group: ((0, z),)}
+
+
+@pytest.mark.parametrize("below", [0.0, 2.0])
+def test_a_road_bridge_placed_on_the_road_under_it_is_seated_by_its_two_ends(tmp_path, below):
+    """KDFW's parkway bridges, 32.873452,-97.041172 and six more: each stood on the street
+    under its middle, its deck up to 3 m off the roads on the two embankments it joins.  A
+    hall 30 m off keeps its own height, and the embankment he drew that holds nothing
+    but the bridge stays the survey's."""
+    class Valley(Dem):
+        def z_many(self, x, _y):
+            x = np.asarray(x)
+            return np.where((x < 99.5) | (x > 160.5), 97.0 + 8.0 + below, 97.0)
+
+    def roads(_dsf, _rows, _xy, size):
+        return [(low, np.array([(x, 205.0), (x, 210.0)]), np.full(2, 8.0), (
+            (99.0, 205.0), (161.0, 205.0), (161.0, 210.0), (99.0, 210.0)))
+            for low, x in (("left", 99.0), ("right", 161.0))] if 40.0 < size < 70.0 else []
+    bank = Shape("pad", 0, 2, ((162, 200), (180, 200), (180, 215), (162, 215)), (106.0,) * 4,
+                 author_shape=2, cls="pad")
+    dem = Valley()
+    got, _l, _t = world(
+        tmp_path, [("deck", 100, 200, 0.0, False), ("hall", 210, 200, 100.0, True)],
+        whole=(bank, pad(3, 195.0, 100.0)), isles=(), roads=roads, dem=dem, deck=SPAN, hall=HALL)
+    deck, = (p for p in got.placed if p.name.startswith("deck"))
+    hall, = (p for p in got.placed if p.name.startswith("hall"))
+    assert (deck.z, deck.how) == (97.0, "its ends") and deck.group != hall.group
+    assert all(s.pts[0][0] > 185.0 for s in got.ground())
+    a, b, c, d = (-1.0, 5.0, 8.0), (61.0, 5.0, 8.0), (61.0, 10.0, 8.0), (-1.0, 10.0, 8.0)
+    top = np.array([(a, b, c), (a, c, d)]) + (100.0, 200.0, 0.0)
+    got = bridged(got, SimpleNamespace(
+        driven=lambda _dsf, rows: top if rows == deck.rows else top[:0]),
+        lambda *_model: (), LAW, landed(lambda *m: roads(*m), got, (), dem, LAW))
+    fit = ground_fit(got, dem, **ground_fit_figures(LAW))
+    under, = got.limits()
+    assert min(under.z2) == max(under.z2) == pytest.approx(105.0 - 0.05, abs=0.03)
+    assert under.polygon.bounds[0] > 99.5 and under.polygon.bounds[2] < 160.5
+    assert len(got.bridge_ends) == 2 and got.bridges == {deck.group}
+    assert deck.z + 8.0 + fit[deck.group][0] == pytest.approx(105.0 + below, abs=0.05)
+
+
+def test_our_ground_stays_under_the_drivable_deck_of_a_viaduct_at_a_height_of_the_file():
+    """KDFW 32.904373,-97.041383: a viaduct of 2.6 km at a height of the file, one with the
+    terminals: the survey ran on through 23,000 m2 of its deck.  Each surface at its own
+    heights; none on his own ground, where a taxi route runs over it, nor under what nobody
+    drives on."""
+    deck = np.array([((0, 0, 8), (60, 0, 8), (60, 8, 9)), ((0, 0, 8), (60, 8, 9), (0, 8, 9)),
+                     ((0, 30, 2), (60, 30, 2), (60, 38, 2))], float)
+    placed = Placed("a", (0,), "deck.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 0.0, 60.0, (0.0, 0.0),
+                    0.0, True, 0.0, "fixed", 0)
+
+    def limits(hard, routes=(), his=()):
+        g = Ground("", "", "", his, {}, outlines=(), placed=(placed,))
+        models = SimpleNamespace(driven=lambda *_rows, **_all: deck[:hard], faces=lambda *_row: (
+            np.zeros((0, 3)), np.zeros((0, 3), int)))
+        return [(s.structure, round(s.polygon.area), min(s.z2), max(s.z2)) for s in bridged(
+            g, models, deck_ends(models, routes, LAW), LAW).limits()]
+    got = limits(3)
+    assert [q[:2] for q in got] == [(0, 246), (0, 487)]       # (5 cm over the edges)
+    assert got[0][2] == pytest.approx(102.0, abs=0.1) and got[1][2:] == pytest.approx(
+        (108.0, 109.0), abs=0.1)
+    assert [q[1] for q in limits(3, his=(pad(1, 0.0, 100.0),))] == [136, 165]
+    assert limits(0) == limits(2, [shapely.LineString([(-9, 4), (69, 4)])]) == []
+
+
+@pytest.mark.parametrize("far, seated", [
+    (99.0, False),      # 4 m in the air at the far end, 3.5 m at worst before: as it was
+    (101.5, True),      # 1.5 m
+    (102.5, True),      # both ends within a metre of the ground
+])
+def test_a_bridge_whose_ends_do_not_fit_keeps_the_height_it_had(tmp_path, far, seated):
+    """KPHX 33.436372,-111.983319: seated on his ground at one end, the other stood 4.4 m in
+    the air, 2.4 m before."""
+    def roads(_dsf, _rows, _xy, size):
+        return [(low, np.array([(x, 5.0), (x, 10.0)]), np.full(2, 7.0), ())
+                for low, x in (("left", 89.0), ("right", 151.0))] if size > 40.0 else []
+    dem = Dem()
+    dem.z_many = lambda x, _y: np.where(np.asarray(x) < 89.5, far, 103.0)
+    got, _l, _t = world(tmp_path, [("deck", 90, 0, -10.5, False), ("hall", 160, 0, 100.0, True)],
+                        [(0, 150.0, 100.0)], roads=roads, dem=dem, deck=SPAN, hall=HALL)
+    assert [p.z for p in got.placed if p.name.startswith("deck")] == ([93.0] if seated else [])
+
+
+@pytest.mark.parametrize("far, z", [(105.0, 100.0), (97.0, 97.5)])
+def test_a_bridge_at_a_level_of_his_goes_back_to_it_where_its_ends_do_not_fit(tmp_path, far, z):
+    """KDFW 32.878862,-97.039866: brought down to his ground at one end, the other went from
+    0.4 to 2.1 m under the road."""
+    def roads(_dsf, _rows, _xy, size):
+        return [(low, np.array([(x, 5.0), (x, 10.0)]), np.full(2, 7.0), ())
+                for low, x in (("left", 42.0), ("right", 170.0))] if size > 40.0 else []
+    dem = Dem()
+    dem.z_many = lambda x, _y: np.where(np.abs(np.asarray(x) - 42.0) < 0.5, far, 97.0)
+    got, _l, _t = world(tmp_path, [("deck", 45, 0, 0.0, False), ("hall", 105, 0, 100.0, True)],
+                        [(0, 105.0, 100.0), (1, 150.0, 104.5)], roads=roads, dem=dem,
+                        deck=SPAN + HALL, hall=HALL)
+    assert next(p.z for p in got.placed if p.name.startswith("deck")) == z
+
+
+def test_a_bridge_at_a_level_of_his_still_ends_on_the_ground_he_drew(monkeypatch):
+    """KDFW 32.883458,-97.039820: of the levels voted for none was within a metre of its
+    ends, so it stood 2 m over the ground he drew under them."""
+    def at(ends, levels):
+        monkeypatch.setattr(AL, "_met_ends", lambda *_a: ends)
+        me = SimpleNamespace(pack=None, his=None, roads=None, storey=3.0, before={})
+        return AL._Heights._on_his_road(me, [0], levels)
+    votes = [(0.5, 104.0), (0.9, 102.0)]
+    assert at(100.0, votes) == [(0.9, 100.0)]
+    assert at(103.5, votes) == [(0.5, 104.0)]
+    assert at(98.0, votes) == at(None, votes) == votes      # a storey off, or no end: as voted
 
 
 def groups(g):

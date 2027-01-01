@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import itertools
 import typing as _t
+from types import SimpleNamespace
 
 import numpy as np
 import shapely
@@ -192,8 +193,8 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
             out.append(s)
             continue
         z, here = np.mean(s.z), s.polygon.buffer(_SAME_M)
-        off = [limits[i].polygon for i in over.query(s.polygon, predicate="intersects").tolist()
-               if min(limits[i].z2) < z]
+        off = [_lower_part(limits[i], z) for i in over.query(
+            s.polygon, predicate="intersects").tolist() if min(limits[i].z2) < z]
         buried += unary_union(off).intersection(s.polygon).area
         low = [w for w in walls if _low_at(w, z)]
         off += [shapely.union(w.poly, w.lower) for w in walls if not _low_at(w, z)]
@@ -235,6 +236,14 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
                      f"road the pack draws under the model")
     return _dc.replace(g, shapes=tuple(out), added=frozenset(added), roads=frozenset(roads),
                        levels=frozenset(levels))
+
+
+def _lower_part(deck: Shape, z: float):
+    """The plan of ``deck`` where it is lower than ``z``: a viaduct comes down to the
+    ground somewhere (MEASURED KPHX 33.436150,-111.986553: 745 m2 of the pad under a deck 1 m
+    over it)."""
+    return deck.polygon if max(deck.z2) < z else areal_part(deck.into_ground(
+        SimpleNamespace(z_many=lambda x, _y: np.full(len(x), z)), 0.0))
 
 
 def _under_his(shapes: list, added: _t.Collection[int], walls, step: float) -> list[tuple]:
@@ -712,11 +721,12 @@ def _abutments(g, airport, aircraft, roads, law: Law, notes: list[str]):
     contract C4): along each end a face at the deck's height that falls away
     under the deck, so our pavement meets the deck there as it meets any ground
     of his: the ``aircraft`` pavement, or the ``roads`` where a road alone runs over.
-    It takes what of it runs on under the deck over no pad of ours (the face at the
-    end keeps that one's level behind it), and outside it a gap to the pavement no
-    wider than the object pad.  His own ground there stays (its height against the
-    deck's is noted).  Where the road goes on to his ground at the deck's height, the
-    ground between is laid with it (:func:`_onward`)."""
+    It takes what of the aircraft's runs on under the deck over no pad of ours (the face at
+    the end keeps that one's level behind it), of a road nothing, as that is the way the
+    bridge passes over (MEASURED KDFW 32.883217,-97.015894: the street under it stood
+    5.4 m up), and outside it a gap to the pavement no wider than the object pad.  His own
+    ground there stays (its height against the deck's is noted).  Where the road goes on to
+    his ground at the deck's height, the ground between is laid with it (:func:`_onward`)."""
     onward = road_onward(g, airport.osm_ways, airport.dem, law)
     deep = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
     fall = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
@@ -730,7 +740,8 @@ def _abutments(g, airport, aircraft, roads, law: Law, notes: list[str]):
     n, new, flat = max([s.n for s in (*g.shapes, *g.bridge_ends)], default=-1), [], set()
     for e in g.bridge_ends:
         face, out, paving = _below(e, deep), _below(e, -reach), kinds[e.meets]
-        over = paving.intersection(_below(e, _LAP_M)).difference(ours)
+        over = areal_part(None if e.meets == "road" else paving).intersection(
+            _below(e, _LAP_M)).difference(ours)
         inside = unary_union([face, *(
             q for q in polygon_parts_with_area(over) if q.dwithin(face, _SAME_M))])
         gap = unary_union([face, paving.intersection(e.line.buffer(2.0 * reach))])

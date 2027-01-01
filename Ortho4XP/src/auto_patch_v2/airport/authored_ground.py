@@ -963,8 +963,10 @@ def _deck_ends(t: np.ndarray, routes, law, least: int = 2
     way, z = way[np.isfinite(z)], z[np.isfinite(z)]
     if not len(way):
         return out
-    near = cKDTree(way).query(t.mean(axis=1)[:, :2])[1]
-    t = t[(np.abs(t[:, :, 2] - z[near][:, None]) <= level).all(axis=1)]
+    # (corner by corner: a deck's long faces slope.  MEASURED KDFW 32.873452,-97.041172:
+    # of 110 m of deck only the 3 m slabs at its two ends were found)
+    near = cKDTree(way).query(t[:, :, :2].reshape(-1, 2))[1].reshape(-1, 3)
+    t = t[(np.abs(t[:, :, 2] - z[near]) <= level).all(axis=1)]
     # (its outline alone, less the rails and walls that run on past it)
     plan = shapely.union_all(shapely.buffer(shapely.polygons(t[:, :, :2]), STEP_M,
                                             join_style="mitre"))
@@ -1003,8 +1005,8 @@ def _landed(got: list, zero: float, drawn: Ground, dem, law,
     on = [z for h, z in zip(his, ours, strict=True) if abs(h) <= level]
     storey = storey_m(law)
     # (his ground a storey under a deck is what the bridge passes over)
-    if all(math.isnan(h) or h < -storey for h in his) and max(
-            (abs(z - zero) for z in ours), default=math.inf) < storey:
+    if ours and all(math.isnan(h) or h < -storey for h in his) and abs(
+            np.median(ours) - zero) < storey:
         his, on = [math.nan] * len(his), [float(np.median(ours))]
     out = [e for e, h, z in zip(got, his, ours, strict=True) if abs(h) <= level or (
         math.isnan(h) and min((abs(z - q) for q in on), default=math.inf) <= (
@@ -1101,9 +1103,10 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
     (:attr:`Ground.decks`): the ground under a bridge is cut to its supports.
     Of a model no taxi route runs over the ends its road comes to (``roads``:
     :func:`landed`; ``meets`` ``road``), with no cut: they hold
-    the ground there, and the road meets them; the ground between them stays under a
-    deck that is a structure alone (:func:`_under_deck`)."""
-    n, new, decks, spans = max((s.n for s in ground.shapes), default=-1), [], [], []
+    the ground there, and the road meets them; the ground between them stays under the
+    deck of one alone, as under the drivable ones of a model at a height of the file, which
+    ``airport/underside_grid`` leaves out (:func:`_under_deck`)."""
+    n, new, decks, driven = max((s.n for s in ground.shapes), default=-1), [], [], []
     for p in ground.placed:
         met: dict[tuple, list[Shape]] = {}
         for low, xy, z, ring in ends(p.dsf, p.rows, p.xy, p.size) if p.group >= 0 else ():
@@ -1112,13 +1115,14 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
                 map(tuple, xy.tolist())), tuple((p.z + z).tolist()), low=low,
                 cls=RAISED if p.fixed and p.how == "its ends" else ""))
             met.setdefault(ring, []).append(new[-1])
-        over: dict[tuple, list[Shape]] = {}
+        first, rings = len(new), set()
         for low, xy, z, ring in roads(p) if p.group >= 0 and not met else ():
             n += 1
             new.append(Shape("bridge end", int(ground.parts_of(p.group, xy[:1])[0]), n, tuple(
                 map(tuple, xy.tolist())), tuple((p.z + z).tolist()), low=low, meets="road"))
-            over.setdefault(ring, []).append(new[-1])
-        spans += over.items()
+            rings.add(ring)
+        if p.group >= 0 and not met and (p.fixed or len(new) > first):
+            driven.append((p, new[first:], rings))
         for ring, at in met.items():
             a, b = max(itertools.combinations(at, 2),
                        key=lambda q: q[0].line.centroid.distance(q[1].line.centroid))
@@ -1126,9 +1130,12 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
                 [models.faces(p.dsf, r, p.z) for r in p.rows], ring,
                 float(law.tables.structures.tunnel.object.wall_sample_m))))
     ground = _dc.replace(ground, bridge_ends=tuple(new), decks=tuple(decks))
-    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
-    limits = [s for ring, at in spans if len(at) > 1 and at[0].structure in ground.bridges
-              for s in _under_deck(ring, at, thick)]
+    his = [s.polygon for s in ground.ground() if s.n not in ground.added]
+    tree = shapely.STRtree(his)
+    limits = [s for p, at, rings in driven if p.fixed or p.group in ground.bridges
+              for s in _under_deck(ground, p, _deck_faces(models, p, rings), at,
+                                   lambda q: shapely.union_all([his[i] for i in tree.query(
+                                       q, predicate="intersects")]), law)]
     return _dc.replace(ground, shapes=(*ground.shapes, *(
         _dc.replace(s, n=n + k) for k, s in enumerate(limits, 1))))
 
@@ -1150,22 +1157,36 @@ def deck_faces(models: "Models", ends: _t.Callable) -> _t.Callable:
     return faces
 
 
-def _under_deck(ring, ends: _t.Sequence[Shape], thick: float) -> list[Shape]:
-    """What our ground stays under (:meth:`Ground.limits`) between the ``ends`` of a road's
-    deck, past the face ``thick`` wide that falls away under each: its surface from end to
-    end.  It moves with the bridge, which alone stands at the middle of the survey at its
-    ends (``geom/authored_ground._ends_terrain``): the survey at the higher one ran on
-    through the deck, that much lower there."""
-    inside = shapely.Polygon(ring).difference(shapely.union_all(
-        [e.line.buffer(thick) for e in ends]))
+def _deck_faces(models: "Models", p, rings: _t.Iterable) -> np.ndarray:
+    """What of the model ``p`` is driven on, over its zero: what its author made hard, and
+    where he made nothing so, the highest of the surfaces he drew over ``rings``, its
+    decks (:func:`road_ends`)."""
+    t = models.driven(p.dsf, p.rows)
+    if len(t) or not rings:
+        return t
+    t = models.driven(p.dsf, p.rows, drawn=True)
+    t = t[shapely.covered_by(shapely.polygons(t[:, :, :2]), shapely.union_all(
+        shapely.polygons([shapely.linearrings(q) for q in rings])).buffer(NEAR_M))]
+    return t[t[:, :, 2].mean(1) >= _tops(t, t[:, :, :2].mean(1)) - STEP_M]
+
+
+def _under_deck(ground: Ground, p, faces: np.ndarray, ends: _t.Sequence[Shape],
+                his: _t.Callable, law) -> list[Shape]:
+    """What our ground stays under (:meth:`Ground.limits`) where the model ``p`` is driven
+    on (its ``faces`` over its zero), past the face that falls away under each of its
+    ``ends`` and off ``his`` ground: each surface that hangs together, at its own heights.
+    It moves with the model, and the survey ran on through the deck where it lies over it: at
+    the higher end of a bridge that stands at the middle of its two, and MEASURED KDFW along
+    2.6 km of viaduct, 32.904373,-97.041383, through 23,000 m2 of it, up to 3 m."""
+    thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    off = shapely.union_all([e.line.buffer(thick) for e in ends])
     out = []
-    for q in polygon_parts_with_area(inside):
-        xy = shapely.get_coordinates(q.exterior)[:-1]
-        near = 1.0 / np.maximum(
-            [shapely.distance(e.line, shapely.points(xy)) for e in ends], NEAR_M)
-        z = tuple((near.T @ [np.median(e.z) for e in ends] / near.sum(axis=0)).tolist())
-        out.append(Shape("deck", ends[0].structure, -1, tuple(map(tuple, xy.tolist())), z, z,
-                         derived=True))
+    for t in _joined(faces + (0.0, 0.0, p.z)):
+        plan = plan_of(t)
+        for q in hole_free_parts(plan.difference(off).difference(his(plan)), _SPECK_M2):
+            s = _on_faces(Shape("deck", int(ground.parts_of(p.group, q.exterior.coords[:1])[0]),
+                                -1, (), (), derived=True), q, t, law)
+            out.append(_dc.replace(s, z2=s.z))
     return out
 
 

@@ -1116,18 +1116,27 @@ def main(argv=None) -> int:
     new = {n: Job(n, ct, a.keep / (ck if ck != bk else ck + AGAIN), ck, a.fast,
                   base[n].inputs if a.fast else None) for n in names}
     limit = a.limit * 60.0
-    bare = [base[n] for n in names if load_side(base[n].out) is None or (
-        (a.fast or not a.candidate) and load_side(dc.replace(base[n], fast=True).out) is None)]
+    def lacks(j: Job) -> bool:
+        """Whether the base is to be computed (a fast comparison reads its fast side alone)."""
+        whole = not a.fast and load_side(j.out) is None
+        return whole or ((a.fast or not a.candidate)
+                         and load_side(dc.replace(j, fast=True).out) is None)
+    bare = [base[n] for n in names if lacks(base[n])]
     if not a.candidate:
         run_jobs(bare, a.jobs, limit)
         for j in bare:
             print(f"{j.icao}  {j.end or 'kept'}")
+        took.update({n: side["seconds"] for n in names if (side := load_side(base[n].out))})
+        times.write_text(json.dumps(took, indent=1, sort_keys=True), encoding="utf-8")
         print(f"{len(names) - sum(bool(j.end) for j in bare)} of {len(names)} kept; "
               f"{(time.time() - began) / 60:.1f} minutes, {len(bare)} side(s) computed")
         return int(any(j.end for j in bare))
     if a.fast:                              # (the base's inputs come first)
         run_jobs(bare, a.jobs, limit)
         base = {n: dc.replace(j, fast=True) for n, j in base.items()}
+        for j in base.values():             # (a base that fell later gave its ground already)
+            if load_side(j.out) is not None:
+                j.end = ""
     todo = [j for n in names for j in (base[n], new[n]) if not base[n].end and (
         j is new[n] and (a.fresh or stale(j, base[n] if a.fast else None))
         or j in bare)]

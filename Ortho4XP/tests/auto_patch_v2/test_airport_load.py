@@ -683,6 +683,17 @@ def test_transparent_pavement_covers_nothing(tmp_path):
     assert B.counts_as_pavement(1) and not B.counts_as_pavement(15)
 
 
+def test_pages_of_one_area_in_two_textures_are_loaded_as_one(tmp_path):
+    """Asphalt 31 beside asphalt 35 is one page; concrete beside them is its own."""
+    row = "".join(_sq(_LA, _LO + 0.004 * k, 0.004).replace("110 1 ", f"110 {code} ")
+                  for k, code in enumerate((31, 35, 52)))
+    a, _rep = load_with_report(_BORROW_ICAO, _borrow_inputs(_borrow_root(
+        tmp_path, row, None)), _borrow_law())
+    pav = [p for p in a.pavements if p.id.startswith("pav")]
+    assert [(p.surface, len(p.outer)) for p in pav] == [
+        (Surface.ASPHALT, 6), (Surface.CONCRETE, 4)]
+
+
 def test_borrow_sha_is_in_the_partition_key(tmp_path):
     """§44 (4) C5: a Global Airports update invalidates the cache."""
     from auto_patch_v2.airport import partition_cache as PC

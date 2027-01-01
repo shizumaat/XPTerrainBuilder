@@ -438,7 +438,13 @@ final class BuildModel: ObservableObject {
 
     // MARK: Run state
 
-    @Published private(set) var isBuilding = false
+    @Published private(set) var isBuilding = false {
+        // No run, no update under way (#2512), however the run ended.
+        didSet { if !isBuilding, !updatingImagery.isEmpty { updatingImagery = [] } }
+    }
+    /// The tiles whose "Update Imagery" was accepted and whose build has
+    /// not ended: their imagery check says "Updating imagery…" (#2512).
+    @Published var updatingImagery: Set<TileCoord> = []
     @Published private(set) var isStopping = false
     /// The Build pane's per-build switches (#818): nil follows Settings;
     /// a value changes the NEXT press only, sent as its batch's
@@ -665,6 +671,7 @@ final class BuildModel: ObservableObject {
     /// #1666). nil when the engine predates the command or the tile is not
     /// built — the pane then shows nothing.
     func imageryFreshness(for coord: TileCoord) async -> O4ImageryFreshness? {
+        if updatingImagery.contains(coord) { return .updating }
         connectIfNeeded()
         guard let client, let base = tileBaseFolder, built[coord] != nil else { return nil }
         return try? await client.imageryFreshness(
@@ -1240,6 +1247,7 @@ final class BuildModel: ObservableObject {
         case .buildDone(let lat, let lon, let ok, let error, let failures, let warnings,
                         let unpatched, let notes):
             let coord = TileCoord(lat: lat, lon: lon)
+            updatingImagery.remove(coord)
             // #562 / #564: the engine's own words — what, why, what to do —
             // on the console now and in the run's one report at the end.
             for failure in failures {
@@ -2145,6 +2153,7 @@ final class BuildModel: ObservableObject {
         // a second copy of a tile it is still stopping.
         let split = Self.splitHeld(tiles, stopPending: isBuilding ? stopPending : [])
         let todo = split.send
+        updatingImagery.formUnion(freshImagery)
         let settings = TileRunSettings(provider: provider, zl: zl, overrides: overrides)
         for coord in split.hold {
             heldForStop[coord] = HeldRequeue(settings: settings, boundaryPolicy: boundaryPolicy,
@@ -2184,6 +2193,7 @@ final class BuildModel: ObservableObject {
                     self.activity.endRun()
                 } else if reply.result?.boolValue == false {
                     // The live run already holds every one of these tiles.
+                    self.updatingImagery.subtract(freshImagery)
                     self.console.append("Already in this run: \(todo.map(\.key).joined(separator: " ")).")
                 }
             }
@@ -2845,6 +2855,7 @@ final class BuildModel: ObservableObject {
         guard !batches.isEmpty else { return }
         connectIfNeeded()
         guard client != nil else { return }
+        for batch in batches { updatingImagery.formUnion(batch.freshImagery) }
         // One preflight at a time: a press (or a resume) made while one is
         // in flight waits its turn and then asks its own question.
         guard let press = boundaryPresses.submit(batches) else {
@@ -2947,6 +2958,9 @@ final class BuildModel: ObservableObject {
             // Cancel build: the press is abandoned, nothing enqueued.
             boundaryTimeoutTask?.cancel()
             boundaryTimeoutTask = nil
+            for batch in pendingBoundary?.batches ?? [] {
+                updatingImagery.subtract(batch.freshImagery)
+            }
             pendingBoundary = nil
             nextBoundaryPress()
             return
@@ -3110,6 +3124,7 @@ final class BuildModel: ObservableObject {
     /// the stop, the tile is `stopPending` (#1326).
     func cancelTile(_ coord: TileCoord) {
         guard usesProtocol else { return }
+        updatingImagery.remove(coord)
         let state = activity.tiles[coord]?.state
         // Stop is the inverse of resume: a row held for its earlier stop is
         // only on this side — it goes back to stopped, nothing is sent.

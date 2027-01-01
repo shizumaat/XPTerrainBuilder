@@ -7,6 +7,7 @@ import copy
 import dataclasses
 import importlib
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -3595,7 +3596,7 @@ def test_the_slopes_of_a_trench_in_one_file_with_a_bridge_are_left_out(tmp_path)
     whole = solid_components(parse_obj8(f"{root}/both.obj"))
     read = solid_components(UG.ground_model(got.file(root, "both.obj")))
     assert [(c.min_y, c.cx) for c in read] == [(c.min_y, c.cx) for c in whole[:2]]
-    assert got.file(root, "deck.obj") == f"{root}/deck.obj"
+    assert Path(got.file(root, "deck.obj")) == Path(root, "deck.obj")
     # the file drawn is what was read, bent with its plan or not
     entry = AG.seat_rows(got, dict.fromkeys(range(1, 9), 0.0))["dsfs"][NATIVE]
     seat = MslSeat(1, "both.obj", 0.0, 0.0, 0.0, 100.0, "authored ground")

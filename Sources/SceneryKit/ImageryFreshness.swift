@@ -20,6 +20,12 @@ public struct O4ImageryFreshness: Decodable, Equatable, Sendable {
     }
 
     public var isNewer: Bool { status == "newer" }
+
+    /// What the row says from the moment "Update Imagery" is accepted until
+    /// the tile's build ends (#2512): no check, no button.
+    public static let updating = O4ImageryFreshness(
+        status: "updating", label: O4ImageryFreshnessText.updatingLabel,
+        detail: O4ImageryFreshnessText.updatingDetail)
 }
 
 /// The "Update Imagery" words (`O4_Imagery_Freshness.UPDATE_CONFIRM_*`
@@ -29,6 +35,8 @@ public enum O4ImageryFreshnessText {
     public static let updateHelp = "Download this tile's imagery again from its source and rebuild the tile with it."
     public static let confirmTitle = "Update this tile's imagery?"
     public static let confirmText = "This tile is rebuilt with what its source serves now. Its old imagery is removed when the build starts on the tile's imagery; from then until the build finishes, X-Plane shows this tile without its imagery."
+    public static let updatingLabel = "Updating imagery…"
+    public static let updatingDetail = "This tile's imagery is being downloaded again. Its old imagery is removed when the build starts on the tile's imagery."
     public static let updateLater = "This tile's imagery can't be updated now. Try again when its build is done."
 }
 

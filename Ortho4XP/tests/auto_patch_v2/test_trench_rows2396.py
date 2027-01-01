@@ -228,7 +228,7 @@ def _curved_ground(la, lo):
 
 def _faces(path):
     """A written file's triangles ``(n, 3, 5)``: x, y, z, u, v of each corner."""
-    t = [q.split() for q in path.read_text().splitlines()]
+    t = [q.split() for q in path.read_text(encoding="utf-8").splitlines()]
     v = np.array([[float(q[k]) for k in (1, 2, 3, 7, 8)] for q in t if q[:1] == ["VT"]])
     idx = [int(k) for q in t if q[:1] in (["IDX"], ["IDX10"]) for k in q[1:]]
     return v[idx].reshape(-1, 3, 5)
@@ -246,11 +246,12 @@ def test_a_plate_along_curved_pavement_is_cut_and_meets_it_at_every_station(tmp_
     deck.write_text("\n".join(
         " ".join([*q.split()[:7], f"{float(q.split()[1]) / 100:.6f}",
                   f"{float(q.split()[3]) / 300:.6f}"]) if q.startswith("VT ") else q
-        for q in deck.read_text().splitlines()) + "\n")
+        for q in deck.read_text(encoding="utf-8").splitlines()) + "\n",
+        encoding="utf-8", newline="\n")
     tr = TR.trench_rows(dump, recs, _curved_ground, str(tmp_path),
                         float(LAW.tables.structures.placement.rigid_reach_m))
     for sf in tr.files:
-        (tmp_path / sf.resource).write_text(sf.text)
+        (tmp_path / sf.resource).write_text(sf.text, encoding="utf-8", newline="\n")
     by_k = {_band_of_body(tmp_path, b): b for b in _row_bodies(tr, 0)}
     q = _faces(tmp_path / by_k[1].new_resource)
     d = next(d for d in f.decks if _plate_of(-float(np.mean([p[1] for p in d.ring]))) == 1)

@@ -571,6 +571,26 @@ def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
     assert sum(s.polygon.area for s in g.ground()) == pytest.approx(floor.area, rel=1e-3)
 
 
+def test_a_wall_seen_on_its_end_draws_no_ditch_from_a_platform(tmp_path):
+    """LGAV 37.934747,23.942090: past the mouth of a trench the walls of a bridge run on in line
+    with its platform, and two ditches were dug from the platform's end to theirs, 40 m of
+    level ground each.  A wall across the way still ends the floor, and a gap between two
+    platforms of one level is floor, however narrow they are."""
+    def floor(*shapes, **more):
+        return shapely.union_all([s.polygon for s in _trench(
+            tmp_path, *shapes, ways=[ALONG], **more)[0].ground()])
+    plain, past = floor(), shapely.box(105.0, -40.0, 124.0, 40.0)
+    bridge = floor(more=[("wall", 230.0, 4.0), ("wall", 230.0, -4.0)])
+    assert bridge.intersection(past).area == plain.intersection(past).area == 0.0
+    assert bridge.symmetric_difference(plain).area < 20.0       # (the rest of the trench stays)
+    across = floor(more=[("spur", 125.0, 60.0), ("spur", 125.0, 0.0)])
+    assert across.covers(shapely.box(105.0, -4.0, 123.0, 4.0))
+    ends = np.zeros((60, 20), bool)
+    ends[5:20, 8:12] = ends[40:55, 8:12] = True
+    none = np.zeros_like(ends)
+    assert UG._sight(ends, none, none, 48.0)[20:40, 8:12].all()
+
+
 def test_a_face_of_no_width_in_plan_is_no_wall(tmp_path):
     """LSGL 1.0.651: a needle of a model came to two equal ends once placed, and GEOS
     refused it as a line: the airport had no patch."""

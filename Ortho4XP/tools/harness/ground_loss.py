@@ -6,7 +6,7 @@ handed-over app's, one airport, 1-2 minutes, before every app (owner 2026-12-30,
         [--pack PACK_DIR] [--json OUT] [--top 8]
 
 Each DIR holds a build's or a replay's (``v2_solve_replay.py --emit``)
-``ICAO.graded.json`` and the patch's ``.axes.json``.  Seven checks, PASS or FAIL each:
+``ICAO.graded.json`` and the patch's ``.axes.json``.  Eight checks, PASS or FAIL each:
 
 1. ``places`` -- step / part / gap / bank / flat / no ground at every metre of the
    owner's walls (``owner_walls.json``), of every step the author's height file states,
@@ -20,6 +20,9 @@ Each DIR holds a build's or a replay's (``v2_solve_replay.py --emit``)
 7. ``edges`` -- at every metre with a step of the walls that hold ground, how far the ground
    on either side ends from the wall's own lines (owner 2026-12-30: exact, no point shared
    across a wall); what is off them is listed with what holds it there.
+8. ``survey`` -- ground both grade, off building pads, that came over 0.5 m further from the
+   survey it was graded on: a road lifted 8 m on a ramp is not
+   steep (MEASURED HECA 30.111687,31.392762, 2026-12-31: only this check sees it).
 
 A FAIL is a PLACE that passed in the base and fails now (6 is absolute); an average is
 printed and never judged, and what is only different is listed as such.
@@ -35,6 +38,7 @@ import math
 import os
 import sys
 import time
+import typing as _t
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -72,6 +76,9 @@ LEAST_M, LEAST_M2 = 2.0, 20.0
 RISE_M, RUN_M, CLEAR_M = 1.0, 2.0, 3.0
 #: the grid the author's ground is read on
 CELL_M = 2.0
+#: the grid all ground is read against the survey on, and the faces a building stands on
+SURVEY_CELL_M = 4.0
+BUILDING = ("object_pad", "building")
 #: airside faces that are no aircraft pavement
 NO_PAVEMENT = frozenset({"graded_strip", "object_pad", "building", "tunnel_trench",
                          "tunnel_ramp", "service_road", "groundside_pavement", "parking_lot"})
@@ -793,8 +800,70 @@ def wall_edges(base: Product, new: Product) -> Check:
 
 # -- one airport ---------------------------------------------------------------
 
-def compare(base: Product, new: Product, walls=(), rows=(), pack: str = "") -> list[Check]:
-    """The seven checks, in their order."""
+def off_survey(base: Product, new: Product, survey) -> Check:
+    """Check 8: where the candidate's ground is further from the ``survey`` (``(x, y)`` in
+    metres of the frame -> heights) than the base's; a building's pad stands off it on
+    purpose, and is counted alone."""
+    out = Check("ground off the survey", [])
+    if not callable(survey):        # (why there is none: what could not be read is no pass)
+        out.said.append(survey or "no survey given")
+        out.lost = [_place(base.fr, _middle(base.xy), survey, 1.0)] if survey else []
+        return out
+    x, y = (np.arange(a, b, SURVEY_CELL_M) for a, b in zip(
+        base.xy.min(axis=0), base.xy.max(axis=0), strict=True))
+    q = np.stack(np.meshgrid(x, y), axis=-1).reshape(-1, 2)
+    got = [p.at(q) for p in (base, new)]
+    both = np.isfinite(got[0][0]) & np.isfinite(got[1][0])
+    q = q[both]
+    s = np.asarray(survey(q[:, 0], q[:, 1]), float)
+    pad = np.zeros(len(q), bool)
+    off = []
+    for p, (z, k) in zip((base, new), got, strict=True):
+        pad |= np.isin(np.array(p.role, object)[k[both]], BUILDING)
+        off.append(np.abs(z[both] - s))
+    ha = SURVEY_CELL_M ** 2 / 1e4
+    for word, which in (("open ground", ~pad), ("under buildings", pad)):
+        b, c = (d[which & np.isfinite(s)] for d in off)
+        out.said.append(f"{word} {len(b) * ha:.1f} ha: mean {b.mean():.2f} -> {c.mean():.2f} m, "
+                        f"over 3 m {(b > 3.0).sum() * ha:.1f} -> {(c > 3.0).sum() * ha:.1f} ha"
+                        if len(b) else f"{word}: none in both")
+    worse = off[1] - off[0]
+    at = np.flatnonzero(~pad & (worse > STEP_M))
+    for g in _groups(q[at], 2.0 * SURVEY_CELL_M):
+        w = at[g[worse[at[g]].argmax()]]
+        if len(g) * SURVEY_CELL_M ** 2 >= LEAST_M2:
+            out.lost.append(_place(
+                base.fr, q[w], f"{off[0][w]:.1f} -> {off[1][w]:.1f} m off the survey, "
+                f"{len(g) * SURVEY_CELL_M ** 2:,.0f} m2", worse[w] * len(g)))
+    return out
+
+
+def survey_of(base: Product):
+    """The survey the engine itself graded the product's airport on, in metres of its frame;
+    the reason where it cannot be read."""
+    from auto_patch_v2.airport.dem_production import ColdDemFrame, load_production_dem
+    from auto_patch_v2.model.frame import Frame
+    from auto_patch_v2.planar.__main__ import default_inputs
+    from pyproj import Transformer
+    made, at = base.doc["frame"], default_inputs()
+    frame = Frame(base.icao, tuple(made["origin"]), made["identity_dp"])
+    try:
+        dem = load_production_dem(frame, base.icao, at.elevation_root, at.osm_root,
+                                  at.xplane_root, out=lambda _m: None)
+    except (ColdDemFrame, OSError, ValueError) as e:
+        return f"no survey: {type(e).__name__}: {e}"
+    # (the frame's own ``transformers`` take a point at a time)
+    to_xy = Transformer.from_crs("EPSG:4326", frame.crs, always_xy=True).transform
+
+    def read(x, y) -> np.ndarray:
+        la, lo = base.fr.leave(x, y)
+        return np.asarray(dem.z_many(*to_xy(lo, la)), float)
+    return read
+
+
+def compare(base: Product, new: Product, walls=(), rows=(), pack: str = "",
+            survey: "_t.Callable | str | None" = None) -> list[Check]:
+    """The eight checks, in their order."""
     out = [at_walls(base, new, list(walls))]
     his, his_new, why = author_ground(pack, base, new) if pack else (None, None, "no pack folder")
     known = [np.c_[base.fr.enter(*np.array(w["at"], float)[:, :2].T)] for w in walls]
@@ -806,7 +875,7 @@ def compare(base: Product, new: Product, walls=(), rows=(), pack: str = "") -> l
                Check("author's ground", [why], [] if "no " in why else
                      [_place(base.fr, base.xy.mean(axis=0), why, 1.0)]))
     return [*out, pavement(base, new), steep(base, new, known), defects(base, new),
-            wall_edges(base, new)]
+            wall_edges(base, new), off_survey(base, new, survey)]
 
 
 def report(icao: str, checks: list[Check], top: int) -> list[str]:
@@ -853,7 +922,8 @@ def main(argv=None) -> int:
     (la0, lo0), (la1, lo1) = base.ll.min(axis=0), base.ll.max(axis=0)
     with open(a.walls, encoding="utf-8") as fh:
         walls = [w for w in json.load(fh)["walls"] if w["icao"] == a.icao]
-    got = compare(base, new, walls, read_rows(a.rows, a.icao, (lo0, la0, lo1, la1)), a.pack)
+    got = compare(base, new, walls, read_rows(a.rows, a.icao, (lo0, la0, lo1, la1)), a.pack,
+                  survey_of(base))
     print("\n".join(report(a.icao, got, a.top)))
     print(f"  {time.time() - began:.0f} s; candidate {a.candidate}; base {a.base}")
     if a.json:

@@ -1018,6 +1018,52 @@ def test_a_railway_that_climbs_gently_is_no_level_floor():
         np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)[0])
 
 
+def test_a_floor_that_climbs_off_the_ground_under_its_deck_is_a_bridge():
+    """CYYZ 43.686323,-79.613164 (a garage's footbridge) and KMCI 39.310552,-94.703344 (a road
+    up to a bridge): they climb gently from a floor on the ground, and our ground went up under
+    them, mounds up to 6 m high."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+
+    def ours(roof: float, y: float) -> list[float]:
+        """The levels at the climb's ``y``, something drawn ``roof`` over it."""
+        t = [q for up in (0.0, roof) for q in _slab(0, 0, 12, 300, up, up)
+             + _slab(0, 300, 12, 800, up, up + 5.0)]
+        floors, _feet, _seen = floors_of(
+            np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)
+        return [float(np.min(h)) for q, h in floors if q.covers(shapely.Point(6.0, y))]
+    assert ours(4.0, 100.0) == [0.0] and not ours(4.0, 600.0)
+    # (open to the sky, what one sees stands on ground: LFLL 45.736718,5.078120)
+    assert ours(0.0, 600.0)
+
+
+def test_the_foundation_of_a_ramp_hung_over_the_ground_is_no_pit():
+    """KMCI 39.299808,-94.718064: the pack hangs a terminal's ramp 8.5 m up, its side walls
+    drawn 4 m into the ground.  All of its deck lies a storey under its zero, and is seen:
+    the walls' feet were dug out with it."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+    t = _slab(0, 0, 15, 60, -3.6, -3.6) + _walls(0, 0, 15, 60, -12.4, -3.6)
+    t += _slab(15, 0, 60, 60, -8.5, -8.5)          # (the floor beside it, on the ground)
+    floors, _feet, _seen = floors_of(np.array(t, float), lambda q: np.full(len(q), -8.0), 3.0,
+                                     0.05, stands=-8.5)
+    assert min(float(np.min(h)) for _q, h in floors) == pytest.approx(-8.5)
+
+
+def test_a_bank_with_no_floor_at_its_foot_is_a_skirt_in_the_ground():
+    """KMCI 39.293682,-94.692479: a yard is drawn with skirts that slope 4 m down into level
+    ground, and a ditch was dug round it.  One down to a railway is a bank (LFLL
+    45.721434,5.075121)."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+
+    def laid(*more) -> bool:
+        """Whether our ground goes down with the slope."""
+        t = _slab(0, 0, 40, 40, 0.0, 0.0) + _slab(0, 40, 40, 52, 0.0, -4.3) + list(*more)
+        return any(np.ndim(h) for _q, h in floors_of(np.array(t, float), lambda q: np.full(
+            len(q), -0.5), 3.0, 0.05, bank=0.5)[0])
+    assert not laid() and laid(_slab(0, 52, 40, 80, -4.3, -4.3))
+    assert laid(_slab(0, 52, 12, 80, -9.0, -9.0))       # (the end of a slope, higher than its foot)
+    assert not laid(_walls(41, 0, 45, 52, -9.0, 9.0))   # (a foundation beside it is no floor)
+
+
 def test_a_ramp_is_the_lowest_of_the_decks_over_it():
     """KATL 33.641512,-84.415051: a garage's sloping decks lie one over the other, and the
     ground under the lowest went up to any of them.  The deck over it may reach past it."""

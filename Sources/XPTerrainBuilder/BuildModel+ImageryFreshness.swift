@@ -3,10 +3,11 @@ import SceneryKit
 
 extension BuildModel {
     /// Re-check the tile's imagery (#1666) when the tile, its folder, a
-    /// scan or a build changes.
+    /// scan or a build changes, and when its update starts or ends (#2512).
     func imageryFreshnessKey(for coord: TileCoord?) -> String {
         guard let coord else { return "freshness|" }
         return "freshness|\(coord.key)|\(built[coord]?.buildDir ?? "")|\(built.count)|\(isBuilding)"
+            + "|\(updatingImagery.contains(coord))"
     }
 
     /// "Update Imagery" (#2511): rebuild the tile with its imagery
@@ -19,7 +20,9 @@ extension BuildModel {
             return "This engine cannot update a tile's imagery."
         }
         if rebuildDecision(for: coord) == .alreadyInRun {
-            return await updateImageryInRun(coord) ? nil : O4ImageryFreshnessText.updateLater
+            guard await updateImageryInRun(coord) else { return O4ImageryFreshnessText.updateLater }
+            updatingImagery.insert(coord)
+            return nil
         }
         if let refusal = rebuildRefusal(coord) { return refusal }
         startRebuild(coord, freshImagery: true)

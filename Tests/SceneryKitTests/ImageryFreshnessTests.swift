@@ -22,4 +22,10 @@ struct ImageryFreshnessTests {
         #expect(throws: O4CommandError.self) { try OrthoEngineClient.decodeImageryFreshnessReady(failed).get() }
         #expect(throws: O4CommandError.self) { try OrthoEngineClient.decodeImageryFreshnessReady(nil).get() }
     }
+
+    /// #2512: an accepted update shows neither the notice nor the button.
+    @Test func anUpdateUnderWayIsNotNewer() {
+        #expect(!O4ImageryFreshness.updating.isNewer)
+        #expect(O4ImageryFreshness.updating.label == O4ImageryFreshnessText.updatingLabel)
+    }
 }

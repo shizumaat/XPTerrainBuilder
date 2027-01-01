@@ -286,6 +286,7 @@ def test_the_mac_app_shows_the_same_update_words():
     kit = Path(__file__).resolve().parents[2] / "Sources" / "SceneryKit"
     swift = (kit / "ImageryFreshness.swift").read_text(encoding="utf-8")
     for text in (QTFRESH.UPDATE_TITLE, QTFRESH.UPDATE_HELP, QTFRESH.UPDATE_LATER,
+                 QTFRESH.UPDATING_LABEL, QTFRESH.UPDATING_DETAIL,
                  FRESH.UPDATE_CONFIRM_TITLE, FRESH.UPDATE_CONFIRM_TEXT):
         assert '"%s"' % text in swift
     client = (kit / "OrthoEngineClient.swift").read_text(encoding="utf-8")

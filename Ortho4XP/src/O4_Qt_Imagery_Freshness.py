@@ -20,7 +20,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
 __all__ = ["ImageryFreshnessRow", "UPDATE_TITLE", "UPDATE_HELP",
-           "UPDATE_LATER"]
+           "UPDATE_LATER", "UPDATING_LABEL", "UPDATING_DETAIL"]
 
 UPDATE_TITLE = "Update Imagery"
 UPDATE_HELP = ("Download this tile's imagery again from its source and "
@@ -28,6 +28,13 @@ UPDATE_HELP = ("Download this tile's imagery again from its source and "
 #: The run holds the tile but cannot take the request now (it is being
 #: stopped, or builds without imagery).
 UPDATE_LATER = "This tile's imagery can't be updated now. Try again when its build is done."
+#: The row from the moment the update is accepted until the tile's build
+#: ends (#2512): no check, no button.
+UPDATING_LABEL = "Updating imagery…"
+UPDATING_DETAIL = (
+    "This tile's imagery is being downloaded again. Its old imagery is "
+    "removed when the build starts on the tile's imagery.")
+
 
 def _check(tile, info, should_stop):
     return tile, CMDS.freshness_for_info(info, should_stop=should_stop)
@@ -60,15 +67,21 @@ class ImageryFreshnessRow(QWidget):
                                           name="o4-imagery-freshness")
         self.destroyed.connect(self._probe.close)
 
-    def check(self, tile, info) -> None:
+    def check(self, tile, info, updating=False) -> None:
         """Check ``tile`` (its :class:`O4_Tile_Info.TileInfo`, None when
-        not built); the row updates when the answer lands."""
+        not built); the row updates when the answer lands.  ``updating``:
+        its imagery is being updated, which the row says instead."""
         self._tile = tuple(tile) if tile and info is not None else None
         self.update_button.setVisible(False)
         THEME.tint(self.label, None)
         self.label.setToolTip("")
         if self._tile is None:
             self.label.setText("—")
+            return
+        if updating:
+            self._tile = None           # an answer still on its way is old
+            self.label.setText(UPDATING_LABEL)
+            self.label.setToolTip(UPDATING_DETAIL)
             return
         self.label.setText("Checking…")
         self._probe.submit(self._tile, info)

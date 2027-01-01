@@ -1232,6 +1232,48 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
         assert void.distance(shapely.LineString(way.points)) == pytest.approx(4.0)
 
 
+@pytest.mark.parametrize("why, south, pad, named", [
+    ("a road 6 m under the apron behind it", -6.0, -6.0, True),
+    ("a pier, the apron all round", 0.0, -6.0, False),
+    ("less than a storey across it", -2.5, -6.0, False),
+    ("its floor is the apron's", -6.0, 0.0, False),
+    ("a concourse along a hillside", -6.0, -6.0, False),
+    ("a storey over the road, two under the apron", -9.0, -6.0, True)])
+def test_a_building_between_a_low_road_and_a_high_apron_is_a_wall(why, south, pad, named):
+    """KLAX's Tom Bradley terminal (33.942477,-118.409113): no mapped road runs on its
+    floor, and the apron came 5.1 m down to it.  Owner RULINGS 2026-12-29a/30a (9): the
+    apron stays at its level up to the face, the floor at the road's."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import at_steps
+    from auto_patch_v2.planar.object_floor_cells import _storey_edges
+    law, z, hill = Law.for_airport(ICAO), FIELD + pad, "hillside" in why
+    # (two pages of one floor, the apron north of them, the front full of corners)
+    floor = [_box_shape(k, x, -400.0 * hill, x + 40.0, 60.0, (z,) * 4)
+             for k, x in ((3, 0.0), (4, 40.0))]
+    met = Shape("contact", 1, 9, tuple((0.5 * x, 60.0) for x in range(161)), (z,) * 161,
+                meets="pad")
+    g = Ground("", "", "", (*floor, met), {}, outlines=(), added=frozenset({3, 4}), stated=False)
+    ap = N(osm_ways=(), frame=N(transformers=lambda: (None, lambda x, y: (x, y))), dem=N(
+        z_many=lambda _x, y: FIELD + (south * (60.0 - np.asarray(y)) / 460.0 if hill else
+                                      np.where(np.asarray(y) > 55.0, 0.0, south))))
+    with pytest.MonkeyPatch.context() as mp:
+        from auto_patch_v2.planar import author_pads, object_floor_cells
+        for m in (author_pads, object_floor_cells):         # (it stands where it is read)
+            mp.setattr(m, "lies_over", lambda *_a: {1: 0.0})
+        notes: list = []
+        got = at_steps(g, ap, law, notes)
+        assert got.roads == (frozenset({3, 4}) if named else frozenset())
+        assert len(notes) == named and not g.roads
+        walls = _storey_edges(ap, got, [(s, 0, s.polygon) for s in floor], (
+            shapely.box(0.0, 60.0, 80.0, 200.0), shapely.Polygon()), law, 1.0, [], lambda *p: p)
+    face = shapely.LineString([(0.0, 60.0), (80.0, 60.0)])
+    assert shapely.union_all([q for w in walls for q in w]).intersection(
+        face).length == pytest.approx(80.0 * named, abs=0.1)
+
+
 @pytest.mark.parametrize("stands", [True, False])
 def test_a_street_s_wall_goes_on_through_a_gap_his_wall_model_stands_along(stands):
     """KPHX 33.434682,-112.002761: the survey lies under the apron there, level with the

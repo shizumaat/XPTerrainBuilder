@@ -697,6 +697,7 @@ class Models:
     def __init__(self, ground: Ground, pack_root: str, texts: _t.Mapping[str, str], to_xy):
         self._root, self._texts, self._to_xy = pack_root, texts, to_xy
         self._set(ground)
+        self._file = ground.file
         self._dumps: dict[str, tuple] = {}
         self._files: dict[str, "tuple | None"] = {}
         self._upright: dict[str, np.ndarray] = {}
@@ -736,8 +737,7 @@ class Models:
         fn, into = fn or _solid, self._files if into is None else into
         files = sorted({self._dump(dsf)[0][int(t[1])] for dsf, rows in of for r in rows
                         for t in [self.rows(dsf).get(r)] if t is not None} - into.keys())
-        into.update(zip(files, map_files(fn, [
-            os.path.join(self._root, *f.split("/")) for f in files],
+        into.update(zip(files, map_files(fn, [self._file(self._root, f) for f in files],
             what="authored ground: what his shapes are"), strict=True))
 
     def rows(self, dsf: str) -> dict[int, list]:
@@ -761,7 +761,7 @@ class Models:
             return None
         obj = defs[int(t[1])]
         if obj not in self._files:
-            self._files[obj] = _solid(None, os.path.join(self._root, *obj.split("/")))
+            self._files[obj] = _solid(None, self._file(self._root, obj))
         if self._files[obj] is None:
             return None
         return obj, anchor_at(self._to_xy, float(t[3]), float(t[2])), float(
@@ -1760,6 +1760,7 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
                               for q in runs(name, k, a, b)),
                "joined": [[r, h] for r, h, _move in joined(name, d)],
                **({"hidden": list(d.shells)} if d.shells else {}),
+               **({"sheets": [[r, list(q)] for r, _f, q in d.sheets]} if d.sheets else {}),
                **({"moves": [[r, move] for r, _h, move in joined(name, d)]} if tracks else {}),
                **({"bends": bends[name]} if name in bends else {})}
         for name, d in sorted(ground.objects.items())}}
@@ -1777,33 +1778,46 @@ def bent_splits(dsf: _t.Mapping[str, _t.Any], seats: _t.Sequence[MslSeat], pack_
     """``(the seats left, the rows of tracks that tilt, their files, the files that
     cannot be bent)``: each such row (``dsf``: :func:`seat_rows`' ``bends``) draws a
     copy of its file bent with its plan (``airport/obj8_warp``), at its seat.  A track
-    with a file that does not parse keeps its seats, whole."""
+    with a file that does not parse keeps its seats, whole.  And each row with parts that
+    only stand in for a trench (``sheets``, :attr:`DsfRows.sheets`), bent or not, draws one
+    without them."""
     from . import obj8_memo
     from .obj8_split import BodyCut, split_obj8
     from .pack import authored_source
     at = {m.index: m for m in seats}
     splits, files, stiff = [], {}, []
-    for g in dsf.get("bends", ()):
-        warp = (("parts" if g.get("parted") else "grid", (*g["corner"], g["cell_m"]),
-                 tuple(map(tuple, g["cells"])), tuple(g["axes"]), g["own"]),)
+    less = {int(r): tuple(q) for r, q in dsf.get("sheets", ())}
+    bends = dsf.get("bends", ())
+    bent = {int(r) for g in bends for r in g["rows"]}
+    for g in (*bends, *({"rows": [r], "whole": True} for r in sorted(
+            less.keys() & at.keys() - bent))):
+        warp = () if g.get("whole") else ((
+            "parts" if g.get("parted") else "grid", (*g["corner"], g["cell_m"]),
+            tuple(map(tuple, g["cells"])), tuple(g["axes"]), g["own"]),)
         drawn = []
         for m in (at[int(r)] for r in g["rows"]):
             path = authored_source(os.path.join(pack_root, *m.resource.split("/")))[0]
             geom = obj8_memo.parse(path) if path and os.path.isfile(path) else None
-            comps = tuple(range(len(obj8_memo.components(geom)))) if geom is not None else ()
-            got = split_obj8(path, [BodyCut(0, comps, warp=warp)], m.resource,
+            off = less.get(m.index, ())
+            comps = tuple(k for k in range(len(obj8_memo.components(geom))) if k not in off
+                          ) if geom is not None else ()
+            # (what is left out is a body too, and its file is not written)
+            got = split_obj8(path, [BodyCut(0, comps, warp=warp), *(
+                [BodyCut(1, off)] if off else [])], m.resource,
                              allow_single=True) if geom is not None else None
-            if got is None or len(got.files) != 1 or not got.counts.get("warped"):
+            if got is None or len(got.files) != 1 + bool(off) or (
+                    warp and not got.counts.get("warped")):
                 stiff.append(m.resource)
                 break
-            drawn.append((m, comps, got.files[0]))
+            drawn.append((m, comps, next(f for f in got.files if f.body_id == 0)))
         for m, comps, f in drawn if len(drawn) == len(g["rows"]) else ():
             files.setdefault(f.resource, f)
             splits.append(Split(PlacementRef(
                 m.index, m.resource, m.lon, m.lat, m.heading_deg), (Body(
-                    "b0", "other", comps, Anchor(m.lon, m.lat, m.heading_deg), "a rail track "
-                    "that tilts between two complexes (RULINGS 2026-12-25b)" if not g.get(
-                        "parted") else "several complexes, each on its own ground (RULINGS "
+                    "b0", "other", comps, Anchor(m.lon, m.lat, m.heading_deg), "without the parts "
+                    "that stand in for a trench (RULINGS 2026-12-12m)" if not warp else
+                    "a rail track that tilts between two complexes (RULINGS 2026-12-25b)" if not
+                    g.get("parted") else "several complexes, each on its own ground (RULINGS "
                     "2026-12-24a)", f.resource,
                     surface_z=m.elevation, msl_z=m.elevation),)))
             del at[m.index]

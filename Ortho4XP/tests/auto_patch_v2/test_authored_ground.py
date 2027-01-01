@@ -2811,7 +2811,7 @@ def _box(x0, y0, x1, y1):
     return ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
 
 
-def _under_a_bridge(world, *shapes):
+def _under_a_bridge(world, *shapes, ours=()):
     """``world``'s airport with ``shapes`` for its ground, 50 m in level ground, and a
     taxiway's bridge its author drew over it, 40 m by 60 m, its deck at 56."""
     from types import SimpleNamespace as N
@@ -2828,7 +2828,8 @@ def _under_a_bridge(world, *shapes):
         authored_ground=Ground(
             "", "g", "", shapes, {}, outlines=(shapely.box(0, 0, 40, 60),),
             outline_rows=(("a.dsf", (0,)),), bridge_ends=ends,
-            decks=(Deck((90, 91), _box(0, 0, 40, 60), np.zeros((0, 3))),)))
+            decks=(Deck((90, 91), _box(0, 0, 40, 60), np.zeros((0, 3))),),
+            added=frozenset(ours)))
 
 
 def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
@@ -2986,7 +2987,7 @@ def test_a_runway_over_a_bridge_he_drew_is_one_runway(world):
     assert not any(1 < y < 59 for ys in chains for y in ys)
 
 
-def _cut_under_a_bridge(world, *shapes, bridges=None):
+def _cut_under_a_bridge(world, *shapes, bridges=None, ours=()):
     """His cells and floors on the full map of :func:`_under_a_bridge` in one lot:
     ``(the bridges, [(ref, role, plan)], {ref: his floor})``."""
     from auto_patch_v2.classify import Classification
@@ -2994,7 +2995,7 @@ def _cut_under_a_bridge(world, *shapes, bridges=None):
     from auto_patch_v2.law import Law
     from auto_patch_v2.planar.deck_generated import author_decks
     from auto_patch_v2.planar.object_floor_cells import authored_ground_cells
-    law, ap = Law.for_airport(ICAO), _under_a_bridge(world, *shapes)
+    law, ap = Law.for_airport(ICAO), _under_a_bridge(world, *shapes, ours=ours)
     bridges = author_decks(ap, law)[0] if bridges is None else bridges
     lot = Cell(0, "groundside_pavement", "lot", _box(-60, -60, 100, 120), (), None, None,
                "groundside", "pavement", {})
@@ -3027,6 +3028,18 @@ def test_under_a_bridge_he_drew_his_floor_is_the_ground(world):
     assert not under(1)
     out = [p for r, _role, p in cells if r.startswith("object_floor:ag7.1")]
     assert sum(p.area for p in out) == pytest.approx(18 * 18, abs=2.0)    # (less the walls)
+
+
+def test_under_a_bridge_he_drew_no_pad_of_ours_stands(world):
+    """LFPG 49.005191,2.595768: a pad 1 km long at the level of a barrier of the terminal,
+    another structure, which reads a storey under his deck and stood 4.2 m over the road."""
+    from auto_patch_v2.geom.authored_ground import Shape
+    pad = Shape("pad", 8, 0, _box(-30, 20, 70, 40), (50.0,) * 4, cls="level pad")
+    (deck,), cells, _floors = _cut_under_a_bridge(world, pad, ours=(0,))
+    ring, mine = shapely.Polygon(deck.ring), [p for r, _role, p in cells if r.startswith(
+        "object_floor:ag8.0")]
+    assert sum(p.intersection(ring).area for p in mine) == pytest.approx(0.0, abs=1e-6)
+    assert sum(p.area for p in mine) == pytest.approx(60 * 20, abs=1.0)      # and beside it all
 
 
 def test_two_floors_of_his_that_meet_in_a_line_and_an_area(world):

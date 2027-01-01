@@ -2319,7 +2319,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
             # (what may be a bridge is asked for its deck: those files at once)
             models.read(pack.rows[k][:2] for k in stand.plans if not pack.fixed[k])
             ground, linked = _grouped(ground, pack, stand, dem, law,
-                                     ends=ends, roads=roads,
+                                     ends=ends, roads=_authored.of_bridges(models, roads, law),
                                      spans=[ln for _w, ln in bridge_lines(osm_ways)],
                                      rails=[ln for _w, ln in bridge_lines(
                                          osm_ways, lambda t: "railway" in t)],

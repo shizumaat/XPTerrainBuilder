@@ -118,3 +118,26 @@ def test_the_end_of_a_piece_of_a_longer_bridge_stays_in_the_air():
             _ways(beyond=beyond)), dem, LAW)(model_))
     assert (got(28), got(60)) == (2, 0)
     assert shapely.Polygon(ring).exterior.is_ccw
+
+
+def test_a_deck_of_long_sloping_faces_has_both_its_ends():
+    """KDFW 32.873452,-97.041172: two faces 110 m long that climb 4 m.  Each was held against
+    the height of the way at its middle, so neither counted and the bridge had no ends."""
+    a, b, c, d = (-5, -55, 0), (5, -55, 0), (5, 55, 4), (-5, 55, 4)
+    got = AG._deck_ends(np.array([(a, b, c), (a, c, d)], float),
+                        shapely.LineString([(0, -80), (0, 80)]), LAW, 1)
+    assert sorted((round(float(xy[:, 1].mean())), round(float(np.median(z))))
+                  for _low, xy, z, _ring in got) == [(-55, 0), (55, 4)]
+
+
+@pytest.mark.parametrize("off, ends", [
+    ((-2.3, -3.1), 2),          # KDFW 32.916237,-97.041374: less than a storey in the middle
+    ((-3.2, -4.6), 0),          # KPHX's employee garage, 33.437129,-112.013832
+])
+def test_the_middle_of_its_ends_says_whether_a_bridge_comes_down(off, ends):
+    ring = ((-5.0, -30.0), (5.0, -30.0), (5.0, 30.0), (-5.0, 30.0))
+    got = [(low, np.array([(-5.0, y), (5.0, y)]), np.full(2, 6.0), ring)
+           for low, y in (("left", -30.0), ("right", 30.0))]
+    dem = N(z_many=lambda _x, y: 106.0 + np.where(np.asarray(y) < 0.0, *off))
+    assert len(AG._landed(got, 100.0, Ground("", "", "", (), {}), dem, LAW,
+                          last=lambda *_end: True)) == ends

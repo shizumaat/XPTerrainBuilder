@@ -44,7 +44,7 @@ from ..geom.plane_groups import BEND_M, inside, plane_parts
 from ..law.tables import ground_fit_figures, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import ON_TERRAIN, placement_rows
-from .obj8 import ObjGeometry, parse_obj8, stand_in
+from .obj8 import ObjGeometry, parse_obj8, solid_components, stand_in
 from .pack_trees import flat_trees
 from .pool import map_files
 from .road_ways import low_roads, off_ground
@@ -157,12 +157,23 @@ def _at_rest(path: str) -> "ObjGeometry | None":
     return _dc.replace(g, vertices=np.ascontiguousarray(g.vertices))
 
 
-def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
+def ground_model(path: "str | tuple[str, tuple[int, ...]]", afar: bool = False
+                 ) -> "ObjGeometry | None":
     """THE ONE DOOR by which a model of the pack may say anything of the ground: its
     geometry at rest; ``None`` for one that does not parse, a plant (``pack_trees.
     flat_trees``: it follows our ground, docs/SEATING-CONTRACT.md) and, but with
-    ``afar``, a stand-in drawn from afar alone.  MEASURED 3S7 45.6982,-123.9296: 868
+    ``afar``, a stand-in drawn from afar alone.  With the numbers of parts beside its path
+    (``Ground.file``) it is the model without those.  MEASURED 3S7 45.6982,-123.9296: 868
     rows of bushes had 880 pads of the 883."""
+    if not isinstance(path, str):
+        if (g := ground_model(path[0], afar)) is None:
+            return None
+        parts = solid_components(g)
+        on = np.ones(len(g.solid), bool)
+        on[np.concatenate([parts[k].idx for k in path[1]])] = False
+        return _dc.replace(g, solid=g.solid[on], **{
+            k: v[on] if len(v) else v for k in ("hardness", "animated", "under_terrain")
+            for v in [getattr(g, k)]})
     try:
         return None if not afar and _once(stand_in, path) else _once(_at_rest, path)
     except (OSError, ValueError, IndexError):
@@ -361,7 +372,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     leaning = np.zeros(size, bool)
     for of_it in (True, False):         # (a level floor in the cell is the ground there)
         leaning[tuple(q[here & (leans == of_it)] for q in cell)] = of_it
-    ramps, k = ndimage.label(leaning)
+    ramps, steep = ndimage.label(leaning)
     for m, at_ in enumerate(ndimage.find_objects(ramps), 1):
         on_it = ramps[at_] == m
         if on_it.sum() * CELL_M ** 2 < _LANDING_M2 or np.ptp(z[at_][on_it]) <= ON_LEVEL_M:
@@ -445,6 +456,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     feet = rim & np.isfinite(foot)
     # (the ground is at the foot of the wall outside, not at the floor in it: MEASURED
     # KBIL 45.8039,-108.5427, a loading dock's floor 1 m up)
+    lowered: set[int] = set()
     order = np.argsort(of_[feet], kind="stable")
     beside, down = of_[feet][order], foot[feet][order]
     at_foot = [i[order] for i in np.nonzero(feet)]
@@ -453,6 +465,18 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
                 h := np.median(down[q])) < level[k] and there(
                     h, ground(*(i[q] for i in at_foot))):
             level[k] = h
+            lowered.add(k)
+    # (one that climbs a storey, however gently, has no one level: off its middle's it is a
+    # ramp too.  MEASURED LFLL 45.69644,5.07201: a railway at 0.8 %, 4.6 m over ours)
+    gentle = np.zeros(size, bool)
+    for k in on - ramp.keys() - lowered:
+        if np.ptp(high[q := cells[k]]) > storey:
+            q = q[np.abs(high[q] - level[k]) > ON_LEVEL_M]
+            gentle[tuple(i[q] for i in at_known)] = True
+    parts, _ = ndimage.label(gentle)
+    parts[np.bincount(parts.ravel())[parts] * CELL_M ** 2 < _LANDING_M2] = 0
+    ramps = np.where(parts > 0, parts + steep, ramps)
+    parts = np.where(whole, parts[tuple(near)], 0)
     # (one floor however many rooms it is drawn as: the largest first)
     levels: list[float] = []
     size_of = np.bincount(of_[whole], minlength=_n)
@@ -494,7 +518,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         more = ndimage.binary_fill_holes(flat_on | inside) & ~whole & (inside | ~roofed)
         # (on from a floor, never one of its own: MEASURED HECA 30.129184,31.400886, between
         # the two walls of a ramp's foot, the road at it 11 m up)
-        on_from, _n = ndimage.label(flat_on | more)
+        on_from, _ = ndimage.label(flat_on | more)
         more &= np.isin(on_from, on_from[flat_on])
         # (a wall before a building, on from its corner, is no floor of it)
         built = np.bincount(piece[whole | more], minlength=n_ + 1) * 2 >= np.bincount(piece.ravel())
@@ -510,6 +534,12 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     if bare and wide(whole) < SMALL_M:
         return [], np.zeros((0, 3)), []
 
+    if parts.any():                     # (each part as wide as it is, at its own heights)
+        ramp |= {_n + m: m + steep for m in np.unique(parts[parts > 0]).tolist()}
+        own, read = (np.where((parts > 0) & np.isfinite(q), _RAMP + _n + parts, q)
+                     for q in (own, read))
+        levels = np.unique(own[np.isfinite(own)]).tolist()
+
     def laid(own: np.ndarray) -> np.ndarray:
         named = np.zeros(size, int)
         on = np.isfinite(own)
@@ -522,7 +552,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     drawn = plans if read is own else laid(read)
     i, j = np.nonzero(feet & (foot <= own + _TERRACE_M) & (own < _RAMP))
     lean = flat[:, :, [0, 2, 1]]
-    slopes &= shapely.area(shapely.polygons(lean[:, :, :2])) > _GRAIN_M2
+    grain = shapely.area(shapely.polygons(lean[:, :, :2])) <= _GRAIN_M2
     low_there = np.abs(p[:, 1] - floor[cell]) <= _TERRACE_M
 
     def surface(m: int) -> np.ndarray:
@@ -530,7 +560,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         on_it = ramps[cell] == m
         all_, low = (np.bincount(of_face[q], minlength=len(flat))
                      for q in (on_it, on_it & low_there))
-        return lean[slopes & (2 * low > all_)]
+        return lean[(slopes | (m > steep)) & ~grain & (2 * low > all_)]
     out = [(shapely.make_valid(q), round(v, 3) if v < _RAMP else surface(ramp[int(v - _RAMP)]),
             shapely.make_valid(was)) for q, v, was in zip(plans, levels, drawn, strict=True)]
     return [f[:2] for f in out if np.size(f[1])], np.c_[
@@ -686,7 +716,7 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     # (of a pack that ships no ground what stands on floors of its own, for what of it
     # hangs over ours: a wall has its two sides, and the rest lies on the ground)
     his = own if ground.stated else None
-    pts, origins, of, held, line, row_of = _placed(pack_root, texts, his, to_xy, {
+    pts, origins, of, held, line, row_of = _placed(ground, pack_root, texts, his, to_xy, {
         (p.dsf, r): (p.z, p.group) for p in ground.placed if (
             ground.stated or p.over < np.inf) and (
             not p.fixed or p.group in alone) for r in p.rows}, thin)
@@ -1386,7 +1416,8 @@ def _clashes(new: list[Shape], pads: list[dict]) -> None:
             p["clash"] = max(p["clash"], round(abs(a.z[0] - b.z[0]), 3))
 
 
-def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping, thin: _t.Collection
+def _placed(ground: Ground, pack_root: str, texts, own, to_xy, group: _t.Mapping,
+            thin: _t.Collection
             ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, list]:
     """``(points, origins, of, held, line, rows)``: the points of the large models over
     ground of ours, east, north, over their origin's ground, their kind and how
@@ -1427,7 +1458,7 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping, thin: _t.Colle
         rows = [row for row, his in zip(rows, on_his, strict=True) if not his]
     files = sorted({name for name, *_row in rows})
     models = dict(zip(files, map_files(_points, [
-        os.path.join(pack_root, *f.split("/")) for f in files],
+        ground.file(pack_root, f) for f in files],
         what="authored ground: undersides"), strict=True))
     pts, origins, held, line, row_of = [], [], [], [], []
     drawn: dict = {}
@@ -1899,8 +1930,10 @@ def ways_off(ground: Ground, osm_ways) -> tuple:
     """INSIDE A COMPLEX THE OBJECTS ALONE GIVE THE LEVELS (owner RULINGS 2026-12-24b): the
     ``osm_ways`` ended (``road_ways.off_ground``) at the levels a complex gives
     (``Ground.levels``), his ramps, roads and cuts that touch one, and his ramps
-    between walls (``Ground.between``).  Away from those the street beside, and the
-    one over his ground at the survey, keeps the ground (``planar/author_pads``).
+    between walls (``Ground.between``); a sloped floor of ours as well (MEASURED LFLL
+    45.70053,5.07270: a farm track cut 200 m of a railway's floor away).  Away from those
+    the street beside, and the one over his ground at the survey, keeps the ground
+    (``planar/author_pads``).
     MEASURED KPHX: a kilometre of flat floor between the terminals' walls, seven
     mapped roads in it from 1.5 m under to 4.7 m over it; 33.434605,-112.006138, the
     street up to a bridge over his ramp opened his wall beside it, a step of 1 m."""
@@ -1908,8 +1941,9 @@ def ways_off(ground: Ground, osm_ways) -> tuple:
     floors = shapely.union_all([s.polygon for s in here if s.n in ground.levels])
     shapely.prepare(floors)
     return off_ground(osm_ways, shapely.union_all([floors, *(
-        s.polygon for s in here if s.key in ground.between or s.n not in ground.added
-        and ground.on_road(s) and floors.dwithin(s.polygon, 0.5 * CELL_M))]),
+        s.polygon for s in here if s.key in ground.between
+        or (s.kind == "floor" or s.n not in ground.added) and ground.on_road(s)
+        and floors.dwithin(s.polygon, 0.5 * CELL_M))]),
         shapely.union_all([ground.shut, *(s.line for s in ground.of("wall"))]))
 
 

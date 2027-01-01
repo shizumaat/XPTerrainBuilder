@@ -16,6 +16,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import functools as _ft
 import math
+import os
 import typing as _t
 from collections import Counter
 
@@ -332,7 +333,9 @@ class DsfRows:
     placed over his ground, and how far: the file worked their heights out; ``others`` the
     rows of another airport the pack serves (``airport/object_window``), which its build
     reads; ``shells`` those that only stand in for a trench (owner RULINGS 2026-12-12m):
-    they say nothing of the ground and are left out of the written DSF."""
+    they say nothing of the ground and are left out of the written DSF; ``sheets`` the PARTS
+    of a row's file that do, ``(row, file, their numbers)`` (``obj8.solid_components``): no
+    reader of the ground takes them in, and the row draws a copy without them."""
 
     sha256: str
     rows: int
@@ -342,6 +345,7 @@ class DsfRows:
     over: _t.Mapping[int, float] = _dc.field(default_factory=dict)
     others: tuple[int, ...] = ()
     shells: tuple[int, ...] = ()
+    sheets: tuple[tuple[int, str, tuple[int, ...]], ...] = ()
 
     @property
     def unread(self) -> frozenset[int]:
@@ -619,6 +623,14 @@ class Ground:
     one: tuple[tuple[int, int], ...] = ()
     #: ... and of them each that moves as another one does, and that one (:func:`leads`)
     led: tuple[tuple[int, int], ...] = ()
+
+    def file(self, root: str, name: str) -> "str | tuple[str, tuple[int, ...]]":
+        """What ``airport/underside_grid.ground_model`` takes for the file ``name`` of the
+        pack at ``root``: its path, and with it the parts that say nothing of the ground
+        (:attr:`DsfRows.sheets`)."""
+        path = os.path.join(root, *name.split("/"))
+        less = [q for d in self.objects.values() for _r, f, q in d.sheets if f == name]
+        return (path, less[0]) if less else path
 
     def own(self, s: Shape):
         """The plan of the shape ``s`` that is the author's (:attr:`ours`, read

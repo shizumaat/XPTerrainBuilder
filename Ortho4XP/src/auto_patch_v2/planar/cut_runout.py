@@ -219,7 +219,7 @@ def cut_runouts(levels: _t.Mapping[str, tuple], held: _t.Mapping[str, dict], air
     return out
 
 
-def rail_runouts(g, airport, held, law, notes: list[str]):
+def rail_runouts(g, airport, held, law, lies_over: _t.Callable, notes: list[str]):
     """``g`` with the ground past the ends of its cuts a mapped RAILWAY leaves by
     (owner RULINGS 2026-10-28r (3) and 2026-12-12m; docs/SEATING-CONTRACT.md, Roads
     and rails): a floor of the pack's ground read off its models is no covered cut's
@@ -231,18 +231,19 @@ def rail_runouts(g, airport, held, law, notes: list[str]):
     ends where the way does, at ``held`` (the cells of pavement and of our pads), at a mapped
     road that crosses at grade and at other ground of his: none of them is taken.  A cut
     that none of those grades brings up keeps its bank, and the notes name it.
+    ``lies_over``: how far each structure is lifted (``planar/object_floor_cells``).
     Where ground of his closes the cut, the track leaves that at or over the
-    survey, and nothing is dug; nor where the track does not leave the cut on the
-    ground (:func:`_over_ground`).  Its sides take their banks as any open edge does
+    survey, and nothing is dug; nor where the track comes out of no cut
+    (:func:`_no_cut`).  Its sides take their banks as any open edge does
     (``planar/object_floor_cells``)."""
+    from ..airport.deck_signature import is_bridge_way
     from ..airport.road_ways import low_roads, ribbon_half_width_m, road_ways
     from ..classify.rules import load_rules
     from ..geom.authored_ground import NEAR_M, Shape
     from ..geom.parts import line_parts, polygon_parts_with_area
     from ..geom.ramp_grade import WAY_STEP_M, built_grade, least_grade
-    from ..law.tables import storey_m
-    from .object_floor_cells import lies_over
-    rails = road_ways(airport.osm_ways, load_rules().osm_roads.railways)
+    kinds = load_rules().osm_roads.railways
+    rails = road_ways(airport.osm_ways, kinds)
     his = [s for s in g.ground() if s.z]
     if not rails or not his:
         return g
@@ -251,12 +252,15 @@ def rail_runouts(g, airport, held, law, notes: list[str]):
     found = exit_ends(exits(own, held, lines, MAX_RUN_M))
     if not found:
         return g
+    bridges = [LineString(w.points) for w in airport.osm_ways
+               if w.tags.get("railway") in kinds and is_bridge_way(w.tags) and len(w.points) > 1]
     ob, tn = law.tables.structures.tunnel.object, law.tables.structures.tunnel
     design, cap = float(tn.rail_ramp_grade), float(tn.rail_ramp_max_grade)
     thick, lies = float(ob.wall_face_max_thickness_m), lies_over(airport, g, law)
     shut = unary_union([held, *(ln.buffer(h, cap_style="flat")
                                 for ln, h in low_roads(airport.osm_ways, law))]).buffer(thick)
     tree, new = shapely.STRtree([s.polygon for s in his]), []
+    n = 1 + max(s.n for s in (*g.shapes, *g.banks, *g.bridge_ends))
     for lip, d, pts in found:
         of = his[int(tree.nearest(Point(lip)))]
         lift = lies.get(of.structure, 0.0)
@@ -271,7 +275,8 @@ def rail_runouts(g, airport, held, law, notes: list[str]):
         if z0 > survey(np.zeros(1))[0] - float(ob.shell_rim_ground_m):
             continue
         lat, lon = airport.frame.transformers()[1](*lip)
-        if why := _over_ground(g, airport.dem, axis, d, storey_m(law)):
+        if why := _no_cut(g, own, axis, substring(
+                _outward(lines, Point(axis.coords[0]), (-d[0], -d[1])), 0.0, END_M), bridges):
             notes.append(f"rail_runout_none: {lat:.6f},{lon:.6f}: {why}")
             continue
         stops = unary_union([shut, own.difference(Point(lip).buffer(CLEAR_M))])
@@ -297,7 +302,7 @@ def rail_runouts(g, airport, held, law, notes: list[str]):
                 continue
             xy = shapely.get_coordinates(q.exterior.segmentize(float(ob.wall_sample_m)))[:-1]
             s = shapely.line_locate_point(axis, shapely.points(xy))
-            new.append(Shape("floor", of.structure, -1 - len(g.landings) - len(new),
+            new.append(Shape("floor", of.structure, n + len(new),
                              tuple(map(tuple, xy.tolist())),
                              tuple((z0 + grade * s).round(3).tolist()), cls="cut"))
             notes.append(f"rail_runout: {lat:.6f},{lon:.6f}: {q.area:.0f} m2 along the track "
@@ -307,20 +312,21 @@ def rail_runouts(g, airport, held, law, notes: list[str]):
                        landings=g.landings | {s.n for s in new}) if new else g
 
 
-def _over_ground(g, dem, axis, d, storey: float) -> str:
-    """Why the railway that leaves his ground along ``axis``, going ``d``, is not on the
-    ground there, or "".  A track of his own runs on past his ground (MEASURED KPHX
-    33.431427,-112.037985: his Sky Train climbs off on its piers), or the survey shows it
-    on a bank or a viaduct, a ``storey`` over the ground :data:`CLEAR_M` to a side
-    (MEASURED KDFW 32.915883,-97.041586: 4 m, over a road his ground is the level of)."""
+def _no_cut(g, own, axis, back, bridges) -> str:
+    """Why the railway that leaves his ground ``own`` along ``axis``, and runs ``back``
+    inside it, comes out of no cut there, or "".  It only passes what stands over or
+    beside it, off most of its last :data:`END_M` (MEASURED LGAV 37.940565,23.948238: a
+    road's bridge, 16 m of it), it comes off one of its own mapped ``bridges`` (KDFW
+    32.915883,-97.041586: 4 m over the road that is his ground), or a track of his own runs on
+    past his ground (KPHX 33.431427,-112.037985: his Sky Train climbs off on its piers)."""
+    if 2.0 * back.intersection(own).length < back.length:
+        return "the track only crosses the ground there"
+    if any(b.dwithin(Point(back.coords[-1]), 1.0) for b in bridges):
+        return "the track comes off its own bridge"
     past = shapely.get_coordinates(axis.interpolate(CLEAR_M))
-    if any(np.isin(b.cell_of(past), b.cell_of()[slice(None) if b.on is None else b.on >= 0]).any()
-           for b in g.tracks if b.ends or b.spans):
-        return "a track of his own runs on there"
-    at = np.array(axis.coords[0]) + CLEAR_M * np.outer((0.0, -1.0, 1.0), (-d[1], d[0]))
-    z = dem.z_many(*at.T)
-    return f"on a bank, {z[0] - z.min():.2f} m over the ground beside it" \
-        if z[0] - z.min() >= storey else ""
+    return "a track of his own runs on there" if any(np.isin(b.cell_of(past), b.cell_of()[
+        slice(None) if b.on is None else b.on >= 0]).any()
+        for b in g.tracks if b.ends or b.spans) else ""
 
 
 def _outward(lines, p, d) -> LineString:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import importlib
 import json
 from types import SimpleNamespace
 
@@ -1565,7 +1566,10 @@ def test_a_bank_up_the_foot_of_a_wall_is_flat_unless_a_road_runs_along_it(why, t
     assert any(n.startswith("authored_bank_flat") for n in notes) == (top == 10.0)
 
 
-@pytest.mark.parametrize("road, east", [(8.0, 20.0), (12.0, 40.0)])
+@pytest.mark.parametrize("road, east", [
+    ((8.0, 8.0), 20.0), ((12.0, 12.0), 40.0),
+    ((16.0, 8.0), 40.0),        # a viaduct that comes down past the pad (33.436150,-111.986553)
+    ((11.0, 7.0), 30.0)])       # ... and on it
 def test_a_pad_of_ours_ends_at_the_lower_road_its_model_stands_over(road, east):
     """KPHX's pier D2 stands over a drawn road 2 m lower than its base: the
     ground of its pad stood on the road (docs/SEATING-CONTRACT.md, roads)."""
@@ -1575,13 +1579,14 @@ def test_a_pad_of_ours_ends_at_the_lower_road_its_model_stands_over(road, east):
     def plan(x0, x1):
         return (x0, 0.0), (x1, 0.0), (x1, 30.0), (x0, 30.0)
     pads = [Shape("pad", 1, n, plan(0.0, 40.0), (10.0,) * 4) for n in (3, 4)]
-    deck = Shape("deck", 1, 5, plan(20.0, 60.0), (road,) * 4, z2=(road,) * 4, derived=True)
+    z = (road[0], road[1], road[1], road[0])
+    deck = Shape("deck", 1, 5, plan(20.0, 60.0), z, z2=z, derived=True)
     notes = []
     got = _pads_ended(Ground("", "", "", (*pads, deck), {}, added=frozenset({3})), notes,
                       0.5, 2.0)
     ends = {s.n: s.polygon.bounds[2] for s in got.of("pad")}
     assert ends == {3: pytest.approx(east), 4: 40.0}         # (4 is his own)
-    assert bool(notes) == (road < 10.0)
+    assert bool(notes) == (east < 40.0)
 
 
 @pytest.mark.parametrize("out, up, moves, walled, slopes", [
@@ -2491,7 +2496,7 @@ def test_his_ramp_between_the_walls_of_a_riding_model_is_kept(tmp_path, walls, k
     law = Law.for_airport(ICAO)
     ramp = Shape("floor", 0, 1, ((-40.0, -5.0), (40.0, -5.0), (40.0, 5.0), (-40.0, 5.0)),
                  (3.0, 8.0, 8.0, 3.0), cls="ramp", author_shape=1)
-    ground = Ground("", "", "", (ramp,), {"a": N(msl_rows=0)}, outlines=())
+    ground = Ground("", "", "", (ramp,), {"a": N(msl_rows=0, sheets=())}, outlines=())
     # each wall a slab half a metre wide, 5 m tall
     model(tmp_path / "wall.obj", (-40, -0.25, 40, 0.25, 5.0, "walls"))
     dump = "\n".join(["OBJECT_DEF wall.obj", *(
@@ -2602,7 +2607,7 @@ def test_a_deck_on_columns_down_to_the_survey_keeps_none_of_his_ground(
         def z_many(self, x, _y):
             return np.full(len(x), 100.0)
     plan = shapely.box(0, -8, 90, 0)
-    g = Ground("", "", "", (sheet, apron), {"a.dsf": None}, outlines=(plan,),
+    g = Ground("", "", "", (sheet, apron), {"a.dsf": SimpleNamespace(sheets=())}, outlines=(plan,),
                outline_rows=(("a.dsf", (0,)),))
     dump = "OBJECT_DEF train.obj\nOBJECT_MSL 0 0 0 108 0\n"
     models = AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
@@ -2991,11 +2996,11 @@ def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it()
     paving = shapely.box(-10, -80, 50, -0.15).difference(pad.polygon)
     got = _abutments(g, NO_WAYS, paving, shapely.Polygon(), Law.for_airport(ICAO), [])
     assert [round(s.polygon.area) for s in got.shapes] == [80, 30]
-    # (the end of a road's bridge takes the road alone)
+    # (... and at a road bridge's end nothing of the road, which runs on under the deck)
     road = dataclasses.replace(g, bridge_ends=(dataclasses.replace(end, meets="road"),))
     got = _abutments(road, NO_WAYS, shapely.box(-10, -80, 50, 20), shapely.box(10, -80, 20, 20),
                      Law.for_airport(ICAO), [])
-    assert [round(s.polygon.area) for s in got.shapes] == [80 + 10 * 13, 30]
+    assert [round(s.polygon.area) for s in got.shapes] == [80, 30]
     assert got.at_ends == []
 
 
@@ -3421,6 +3426,12 @@ def _pad(structure, z, *ring):
                 [[x * 1e-5, y * 1e-5] for x, y in (*ring, ring[0])]]}}
 
 
+def _slope(x0, y0, x1, y1):
+    """A sheet 60 m long that faces up, from ``(x0, y0)`` to ``(x1, y1)``."""
+    a, b, c, d = (x0, y0, 120.0), (x1, y1, 120.0), (x1, y1, 180.0), (x0, y0, 180.0)
+    return [(a, b, c), (a, c, d)]
+
+
 def _trench(tmp_path, *names, far=(), tunnel="yes"):
     """A pack at a mapped tunnel way: a trench ``shell`` 8 m deep and 200 m long with its
     rim at the ground, the hard ``deck`` over it, a ``liner`` in it, and a ``hall`` beside;
@@ -3437,8 +3448,11 @@ def _trench(tmp_path, *names, far=(), tunnel="yes"):
         return [t for a, b, c, d in q for t in ((a, b, c), (a, c, d))]
     comps = {"shell": ([trough(4.0, -8.0, 1.0, 199.0)], ()),
              "liner": ([trough(2.0, -5.0, 20.0, 180.0)], ()),
-             "deck": ([_box(-10.0, 90.0, 20.0, 20.0, 0.3, -0.3)], (0,))}
-    at = {"shell": (0.0, 0.0), "liner": (0.0, 0.0), "deck": (0.0, 0.0), "hall": (60.0, 0.0)}
+             "deck": ([_box(-10.0, 90.0, 20.0, 20.0, 0.3, -0.3)], (0,)),
+             # (a slope 8 m down in a file with a bridge, and a ramp a road goes down by)
+             "both": ([_box(-10.0, 30.0, 20.0, 6.0, 0.3, -0.3), _slope(4.0, -8.0, 11.0, 0.0),
+                       _slope(-3.0, -8.0, 3.0, -7.0)], (0,))}
+    at = {**dict.fromkeys(comps, (0.0, 0.0)), "hall": (60.0, 0.0)}
     models = {}
     for n in names:
         if n != "hall":
@@ -3472,6 +3486,38 @@ def test_a_shell_that_stands_in_for_a_trench_says_nothing_of_the_ground(tmp_path
                      + [f"OBJECT {k} 0.0 0.0 0.0" for k in range(5)])
     assert dsf["hidden"] == [2, 3]
     assert {m.index for m in AG.row_seats(dsf, NATIVE, text) if m.why == HIDDEN} == {2, 3}
+
+
+def test_the_slopes_of_a_trench_in_one_file_with_a_bridge_are_left_out(tmp_path):
+    """LGAV ``Trench_08``, 37.93733,23.94561: the banks of a hidden trench are drawn in one
+    file with its bridges.  The banks say nothing of the ground and are not drawn; the bridge
+    and the ramp a road goes down by are, and with no trench so are the banks."""
+    from auto_patch_v2.airport import underside_grid as UG
+    from auto_patch_v2.airport.obj8 import parse_obj8, solid_components
+    from auto_patch_v2.model.placement import MslSeat
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    none = _trench(tmp_path / "a", "deck", "both")[0].objects[NATIVE]
+    assert none.sheets == none.shells == ()
+    got, _w, said = _trench(tmp_path / "b", "deck", "both", "shell")
+    assert got.objects[NATIVE].sheets == ((1, "both.obj", (2,)),), said
+    assert got.objects[NATIVE].shells == (2,) and "1 part(s) of both.obj" in said[0]
+    root = str(tmp_path / "b" / "pack")
+    whole = solid_components(parse_obj8(f"{root}/both.obj"))
+    read = solid_components(UG.ground_model(got.file(root, "both.obj")))
+    assert [(c.min_y, c.cx) for c in read] == [(c.min_y, c.cx) for c in whole[:2]]
+    assert got.file(root, "deck.obj") == f"{root}/deck.obj"
+    # the file drawn is what was read, bent with its plan or not
+    entry = AG.seat_rows(got, dict.fromkeys(range(1, 9), 0.0))["dsfs"][NATIVE]
+    seat = MslSeat(1, "both.obj", 0.0, 0.0, 0.0, 100.0, "authored ground")
+    grid = {"corner": [-20.0, -200.0], "cell_m": 400.0, "cells": [[0, 0, 0]], "rows": [1],
+            "own": 0.0, "axes": [0.0, 0.0, 1.0, 0.0, 0.0, -1.0], "parted": True}
+    for more in ({}, {"bends": [grid]}):
+        seats, (split,), (drawn,), stiff = AG.bent_splits({**entry, **more}, (seat,), root)
+        assert not seats and not stiff and split.bodies[0].components == (0, 1)
+        (tmp_path / "drawn.obj").write_text(drawn.text, encoding="utf-8", newline="\n")
+        out = solid_components(parse_obj8(str(tmp_path / "drawn.obj")))
+        assert sorted((c.min_y, c.cx) for c in out) == sorted((c.min_y, c.cx) for c in read)
 
 
 def test_the_deck_of_a_bridge_is_no_pad(tmp_path):
@@ -3974,6 +4020,39 @@ def test_the_knife_of_his_ground_is_the_ground_he_drew(world, far):
     left = sum(shapely.Polygon(c.ring, c.holes).area for c in got if c.ref.startswith("lot"))
     plan = shapely.union_all([shapely.Polygon(q) for q in his])
     assert left == pytest.approx(1050.0 ** 2 - plan.area, abs=0.5)
+
+
+def test_a_run_out_ends_at_the_survey_once_the_complex_meets_the_apron(world, monkeypatch):
+    """LFLL 45.692933,5.070922: the contacts with the pavement say how high a complex
+    stands.  A run-out laid before they were found ended 2 m under the survey."""
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    B = importlib.import_module("auto_patch_v2.planar.build")
+    from auto_patch_v2.planar.object_floor_cells import lies_over
+    law = Law.for_airport(ICAO)
+    flat = 100.0 * np.ones(1)
+    dem = SimpleNamespace(z_many=lambda x, _y: np.broadcast_to(flat, np.shape(x)).copy(),
+                          z=lambda *_q: 100.0)
+    # (2 m under the survey on three sides, on it where the apron meets it)
+    his = (Shape("pad", 3, 0, _box(-20, -100, 20, 0), (90.0,) * 4),
+           Shape("pad", 3, 1, _box(200, -400, 600, -100), (98.0, 100.0, 100.0, 98.0)))
+    apron = Cell(1, "apron", "a", _box(600, -400, 900, -100), (), 4, "E", "airside", "", {})
+    ap = dataclasses.replace(
+        world.airport, dem=dem, pavements=(), runways=(), retaining_walls=(), taxi_nodes={},
+        taxi_edges=(), startups=(SimpleNamespace(xy=(700.0, -200.0)),),
+        osm_ways=(OsmWay(-1, "rail", ((0.0, -5.0), (0.0, 900.0)), False, {"railway": "rail"}),),
+        authored_ground=Ground("", "", "", his, {}, outlines=(his[1].polygon,)))
+    monkeypatch.setattr(B, "authored_ground_cells", lambda a, c, *_q: (c, [], ()))
+    got = B._author_floors(ap, Classification((apron,), (), {}, ()), law, ())[0]
+    g = got.authored_ground
+    out, = (s for s in g.ground() if s.n in g.landings)
+    bare = lies_over(got, dataclasses.replace(g, shapes=g.ground()), law)[3]
+    lift = lies_over(got, g, law)[3]
+    assert bare - lift > 1.0 and out.n > max(s.n for s in g.shapes if s is not out)
+    assert max(out.z) + lift == pytest.approx(100.0, abs=0.05)
 
 
 def test_the_houses_of_a_town_drawn_as_one_model_stand_each_on_its_own_ground(tmp_path):

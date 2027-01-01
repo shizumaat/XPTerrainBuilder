@@ -54,6 +54,7 @@ from .object_floor_cells import (
     authored_ground_cells,
     decks_frame_off,
     floor_mouths,
+    lies_over,
     not_floors,
     object_floor_stage,
     pit_group,
@@ -61,6 +62,7 @@ from .object_floor_cells import (
 from .channel import ChannelStats, identify_channels
 from .channel_claims import crossing_claims
 from .cut_feet import footed
+from .cut_runout import rail_runouts
 from .water_deck import cut_water_decks
 from .walled_cuts import walled_cuts
 from .structures import StructureStats, build_structures, ramp_targets
@@ -370,6 +372,11 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
         ground = _dc.replace(ground, led=tied)
         notes.append("one_building_one_change: " + "; ".join(
             f"structure {k} moves as {a}" for k, a in tied))
+    # (once the contacts and the building it is part of say how high a cut lies: MEASURED LFLL
+    # 45.692933,5.070922, a run-out laid before ended 2 m under the survey)
+    ground = rail_runouts(ground, airport, shapely.union_all([shapely.make_valid(
+        shapely.Polygon(c.ring, c.holes)) for c in classification.cells]), law,
+        lies_over, notes)
     ground = at_steps(ground, airport, law, notes)
     airport = _dc.replace(airport, authored_ground=ground)
     airport = _dc.replace(airport, retaining_walls=(

@@ -1018,6 +1018,28 @@ def test_a_floor_deep_under_the_survey_is_ground_where_the_sky_sees_it(ground, s
     assert at(55, 25) == -12.0
 
 
+@pytest.mark.parametrize("down, over, bank, deck, want", [
+    (-6.0, 0.0, 0.5, False, True),      # (40 %, a bank down to a railway)
+    (-12.0, 0.0, 0.5, False, False),    # (80 %: stairs, a hopper)
+    (-6.0, 6.0, 0.5, False, False),     # (a roof's slope, all of it over the zero)
+    (-6.0, 0.0, 0.5, True, False),      # (the underside of a deck, LOWS 47.8022,13.0425)
+    (-6.0, 0.0, 0.0, False, False)])
+def test_a_bank_drawn_down_from_the_zero_is_a_floor_a_roof_s_slope_is_none(
+        down, over, bank, deck, want):
+    """LFLL 45.721434,5.075121: the slopes beside a station, 21 to 45 %, were neither floor
+    nor wall, and our ground lay level over them, up to 10 m."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+    t = _slab(0, 0, 40, 30, over, over) + _slab(0, 30, 40, 45, over, down + over) + _slab(
+        0, 45, 40, 60, down, down) + _slab(0, -20, 40, 0, 0, 0) + _slab(
+            0, 30, 40, 45, 1.5, down + 1.5) * deck
+    floors = floors_of(np.array(t, float), lambda q: np.where(
+        np.asarray(q)[:, 1] > 40, down, 0.0), 3.0, 0.05, 2.0, bank=bank)[0]
+    leans = [h for _q, h in floors if np.ndim(h)]
+    assert bool(leans) == want
+    if want:
+        assert on_triangles(leans[0], np.array([[20.0, 37.5]]))[0] == pytest.approx(down / 2)
+
+
 @pytest.mark.parametrize("spread, level", [(900, None), (0, 95.0)])
 def test_a_track_that_only_passes_a_hangar_says_nothing_of_its_pad(tmp_path, spread, level):
     """KPHX 33.436019,-112.015159: two piers of a track 1 km long stood by a hangar with

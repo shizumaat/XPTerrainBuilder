@@ -226,7 +226,7 @@ def _main_ways(e: np.ndarray, of: np.ndarray, n: int) -> np.ndarray:
 
 
 def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
-              wall: float = 0.0, stands: float = 0.0
+              wall: float = 0.0, stands: float = 0.0, bank: float = 0.0
               ) -> tuple[list[tuple[_t.Any, "float | np.ndarray"]], np.ndarray, list]:
     """``(floors, feet, drawn)`` of one model's solid triangles ``t`` over its own zero, in its
     own axes: the plans it stands on the ground with, each with its level, per cell
@@ -262,11 +262,15 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     33.638654,-84.417116: an apron's wall read as a floor, fitted to the survey 18 m up)."""
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     up = np.abs(n[:, 1]) / np.maximum(np.linalg.norm(n, axis=1), 1e-9)
-    flat = t[up >= _FLAT]
+    # (a slope no steeper than a ``bank`` is drawn from the zero down into a cut; over the
+    # zero it is a roof.  MEASURED LFLL 45.721434,5.075121: slopes of 21 to 45 % down to a
+    # railway were no floor, and filled level)
+    lies = (up >= _FLAT) | (up >= math.cos(math.atan(bank))) & (
+        t[:, :, 1].max(1) <= ON_LEVEL_M) & (t[:, :, 1].min(1) < -ON_LEVEL_M)
+    flat = t[lies]
     p = _spread(flat, _UP, np.arange(len(flat)))
     p, of_face = p[:, :3], p[:, 4].astype(int)
-    slopes = up[up >= _FLAT] < math.cos(math.atan(lot))
-    leans = slopes[of_face]
+    slopes = up[lies] < math.cos(math.atan(lot))
     e = t[up <= _LEVEL][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2, 3)
     reps = np.clip(np.ceil(2.0 * np.hypot(*(e[:, 1] - e[:, 0])[:, [0, 2]].T)).astype(int), 1, 2000)
     of = np.repeat(np.arange(len(e)), reps + 1)
@@ -282,9 +286,15 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         z = np.full(size, np.inf)
         np.minimum.at(z, tuple(((q[:, [0, 2]] - corner) / CELL_M).astype(int).T), q[:, 1])
         return z
-    floor, foot = lowest(p), lowest(w)
     #: per cell the highest face that is no wall
     cover = -lowest(_spread(t[up > _LEVEL] * (1, -1, 1), _UP))
+    # (a bank is open to the sky: what is steep under another face is the underside of a deck.
+    # MEASURED LOWS 47.8022,13.0425)
+    open_ = (up[lies] >= _FLAT)[of_face] | (p[:, 1] + _TERRACE_M >= cover[
+        tuple(((p[:, [0, 2]] - corner) / CELL_M).astype(int).T)])
+    p, of_face = p[open_], of_face[open_]
+    leans = slopes[of_face]
+    floor, foot = lowest(p), lowest(w)
     # ONLY A BUILDING HAS A FLOOR (owner 2026-12-31: most other objects just sit on the
     # graded pavement or terrain): of the things a model draws, none where it is narrow, for
     # one as low as a car, or no wider than a wall; a broad low one may be a hall's floor or a

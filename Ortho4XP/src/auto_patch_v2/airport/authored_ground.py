@@ -25,6 +25,7 @@ import json
 import math
 import os
 import typing as _t
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -37,7 +38,6 @@ from shapely.ops import substring
 
 from ..geom.authored_ground import (
     NEAR_M,
-    RAISED,
     SLOPE,
     SQUARE,
     STEP_M,
@@ -909,14 +909,17 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
     at, tree = shapely.STRtree(spans), shapely.STRtree([ln.boundary for ln in on])
     roads = shapely.STRtree(on)
     thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
+    rails = shapely.STRtree([ln for _w, ln in bridge_lines(
+        osm_ways, lambda tags: "railway" in tags and is_bridge_way(tags))])
 
     # (kept: his height of a model, that height read again and the ends of its deck all ask)
     @functools.cache
     def of(dsf: str, rows: tuple[int, ...], xy, size: float) -> list:
-        near = [spans[i] for i in at.query(shapely.Point(xy), "dwithin", distance=size)]
-        under = [on[i] for i in roads.query(shapely.Point(xy), "dwithin", distance=size)]
+        near, under, track = ([tree.geometries[i] for i in tree.query(
+            shapely.Point(xy), "dwithin", distance=size)] for tree in (at, roads, rails))
         t = models.driven(dsf, rows) if near or under else ()
-        own = _own_ends(models.driven(dsf, rows, drawn=True), near, under, law) if len(t) else []
+        own = _own_ends(
+            models.driven(dsf, rows, drawn=True), near, under, track, law) if len(t) else []
         if own or not near:
             return own
         plans = shapely.STRtree(shapely.polygons(t[:, :, :2])) if len(t) else None
@@ -1018,13 +1021,13 @@ def _outlined(t: np.ndarray, thick: float) -> list:
             -STEP_M - 0.5 * thick, join_style="mitre").buffer(0.5 * thick, join_style="mitre"))
 
 
-def _own_ends(t: np.ndarray, spans: _t.Sequence, under: _t.Sequence,
-              law) -> list[tuple[str, np.ndarray, np.ndarray, tuple]]:
+def _own_ends(t: np.ndarray, spans: _t.Sequence, under: _t.Sequence, rails: _t.Sequence, law
+              ) -> list[tuple[str, np.ndarray, np.ndarray, tuple]]:
     """:func:`deck_ends` of a model that is a bridge alone, by its own deck: the sides its
     outline (of all it draws flat, ``t``) is longer behind than they are wide, between two
     corners that stand out (``[]``: no such model; decks that go round a hole are a net of
     roads).  That it is a bridge the map says: one of the mapped ``spans`` lies on it, or a
-    road (``under``) runs below it from side to side.  MEASURED KPHX: no way is mapped over
+    road (``under``) runs below it from side to side and none of the ``rails`` along it.  MEASURED KPHX: no way is mapped over
     33.436166,-111.983526, and the one over 33.437226,-111.984596 ends 50 m short of the
     deck."""
     obj = law.tables.structures.tunnel.object
@@ -1033,7 +1036,7 @@ def _own_ends(t: np.ndarray, spans: _t.Sequence, under: _t.Sequence,
             plan_of(t)) for h in q.interiors):
         return []
     plans, out = _outlined(t, thick), []
-    mapped = bridge_plans(plans, spans)
+    mapped, track = bridge_plans(plans, spans), bridge_plans(plans, rails)
     for k, q in enumerate(plans):
         q = shapely.orient_polygons(q.simplify(0.5 * thick))
         ring, lines = shapely.get_coordinates(q.exterior)[:-1], []
@@ -1046,7 +1049,7 @@ def _own_ends(t: np.ndarray, spans: _t.Sequence, under: _t.Sequence,
                     ring, e, q, thick):
                 lines.append(ln)
         met = [shapely.get_parts(ln.intersection(q.exterior)) for ln in under
-               if ln.intersects(q)] if k not in mapped else []
+               if ln.intersects(q)] if k not in mapped | track else []
         if len(lines) < 2 or k not in mapped and not any(len(c) > 1 and not any(
                 ln.dwithin(p, thick) for p in c for ln in lines) for c in met):
             continue
@@ -1160,10 +1163,16 @@ def road_onward(drawn: Ground, osm_ways, dem, law) -> _t.Callable:
 def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
     """Of a placed model (:class:`Placed`) the ``ends`` (:func:`road_ends`) of each
     of its decks that come down to the ground (:func:`_landed`): the bridge ends there
-    where none is mapped across the far side of the landing laid at such an end."""
+    where none is mapped across the far side of the landing laid at such an end.  One alone,
+    over none of his ground, that ends at one of them has them all: they seat it
+    (``geom/authored_ground.ground_fit``), wherever its height puts it now (MEASURED KPHX
+    33.435988,-111.986669 and 33.436270,-111.978931: 5.8 m under the one end, 7 m over
+    both, so they had none)."""
     onward = road_onward(drawn, osm_ways, dem, law)
     spans = shapely.STRtree(road_bridges(osm_ways))
     landing = float(law.tables.structures.deck_gen.end_landing_m)
+    of_models = Counter(p.group for p in drawn.placed)
+    free = {k for k, n in of_models.items() if n == 1} - {s.structure for s in drawn.ground()}
 
     def last(low: str, xy) -> bool:
         return not len(spans.query(shapely.LineString(
@@ -1173,8 +1182,9 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
         decks: dict[tuple, list] = {}
         for e in ends(p.dsf, p.rows, p.xy, p.size):
             decks.setdefault(e[3], []).append(e)
-        return [e for got in decks.values() for e in _landed(
-            got, p.z, drawn, dem, law, onward, last)]
+        return [e for got in decks.values() for e in (
+            got if p.group in free and len(got) > 1 and any(last(*e[:2]) for e in got) else
+            _landed(got, p.z, drawn, dem, law, onward, last))]
     return of
 
 
@@ -1203,8 +1213,7 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
         for low, xy, z, ring in ends(p.dsf, p.rows, p.xy, p.size) if p.group >= 0 else ():
             n += 1
             new.append(Shape("bridge end", int(ground.parts_of(p.group, xy[:1])[0]), n, tuple(
-                map(tuple, xy.tolist())), tuple((p.z + z).tolist()), low=low,
-                cls=RAISED if p.fixed and p.how == "its ends" else ""))
+                map(tuple, xy.tolist())), tuple((p.z + z).tolist()), low=low))
             met.setdefault(ring, []).append(new[-1])
         first, rings = len(new), set()
         for low, xy, z, ring in roads(p) if p.group >= 0 and not met else ():

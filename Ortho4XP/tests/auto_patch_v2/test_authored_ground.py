@@ -2736,14 +2736,14 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
         (40 * 60, 1.2)] * 2
     beside = [shapely.LineString([(60, -80), (60, 140)])]
     assert AG.bridged(g, models, AG.deck_ends(models, beside, law), law).bridge_ends == ()
-    # (a mapped road bridge with the road that goes on from it; never one under it)
+    # (a deck alone has its own two ends where a mapped bridge lies on it or a road runs
+    # below it from side to side; nothing else makes a hard surface a bridge)
     over, on, below = (N(id=k, tags=tags, points=pts) for k, tags, pts in (
         (1, {"highway": "service", "bridge": "yes"}, ((20, 10), (20, 50))),
         (2, {"highway": "service"}, ((20, 50), (20, 140))),
         (3, {"highway": "service"}, ((-80, 30), (140, 30)))))
     was = (over, on, below)
-    for ways, ends in ((was, 0), ((*was, N(id=4, tags=on.tags, points=((20, 10), (20, -80)))), 2),
-                       ((on, below), 0)):
+    for ways, ends in ((was, 2), ((on, below), 2), ((on,), 0)):
         assert len(AG.road_ends(models, ways, law)("a.dsf", (0,), (0.0, 0.0), 72.0)) == ends
     # (nothing of it hard: a deck where the surface ends where the mapped bridge does, once
     # though the map holds the way twice; KPHX 33.434638,-112.006162)
@@ -3378,27 +3378,6 @@ def test_a_road_bridge_s_end_lands_level_and_keeps_off_the_aircraft_pavement():
     whole = shapely.union_all([s.polygon for s in land])
     assert whole.bounds == pytest.approx((0.0, 0.0, 12.0, 3.0), abs=0.05)
     assert whole.distance(shapely.box(-5, 2.0, 6, 9)) > 0.5
-
-
-@pytest.mark.parametrize("raised", [True, False])
-def test_the_survey_at_a_raised_bridge_is_read_past_the_bank_of_its_cut(raised):
-    """KDFW 32.889483,-97.059902: two taxiway bridges raised to the taxiways he drew
-    took their whole complex 3.4 m down, to the bank the survey has at their ends."""
-    from types import SimpleNamespace as NS
-
-    from auto_patch_v2.geom.authored_ground import RAISED, Ground, Shape, ground_fit
-    # a cut 40 m wide, its banks 10 m, taxiways at 9 on both sides; his deck at 10
-    dem = NS(z_many=lambda x, y: 9.0 - 6.0 * np.clip((30.0 - np.abs(x)) / 10.0, 0.0, 1.0))
-    ends = tuple(Shape("bridge end", 1, 8 + k, ((x, 0.0), (x, 30.0)), (10.0, 10.0), low=low,
-                       cls=RAISED if raised else "")
-                 for k, (x, low) in enumerate(((-20.0, "right"), (20.0, "left"))))
-    met = tuple(Shape("contact", 1, 2 + k, ((x, 0.0), (x, 30.0)), (10.0, 10.0), meets="airside")
-                for k, x in enumerate((-20.0, 25.0)))
-    pad = Shape("pad", 1, 0, ((25.0, 0.0), (60.0, 0.0), (60.0, 30.0), (25.0, 30.0)), (10.0,) * 4)
-    g = Ground("", "", "", (pad, *met), {}, outlines=(), bridge_ends=ends)
-    (moves, _spread), = ground_fit(g, dem, step=2.0, pad_floor=1.0, cap=0.015,
-                                      storey=3.0).values()
-    assert moves == pytest.approx(-1.1 if raised else -5.5, abs=0.1)
 
 
 @pytest.mark.parametrize("ground, moves", [("pit", -0.6), ("slope", -1.0), ("stated", -4.6)])

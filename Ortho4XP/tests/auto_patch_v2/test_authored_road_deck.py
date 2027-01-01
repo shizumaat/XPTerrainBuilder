@@ -110,7 +110,7 @@ def test_the_end_of_a_piece_of_a_longer_bridge_stays_in_the_air():
     ring = ((-5.0, -30.0), (5.0, -30.0), (5.0, 30.0), (-5.0, 30.0))
     ends = [(low, np.array([(-5.0, y), (5.0, y)]), np.full(2, 6.0), ring)
             for low, y in (("left", -30.0), ("right", 30.0))]
-    model_ = N(dsf="", rows=(0,), xy=(0.0, 0.0), size=62.0, z=100.0)
+    model_ = N(dsf="", rows=(0,), xy=(0.0, 0.0), size=62.0, z=100.0, group=0)
     dem = N(z_many=lambda x, y: 100.0 + _rise((-0.2, -2.1))(x, y))
 
     def got(beyond):
@@ -197,4 +197,4 @@ def test_a_bridge_alone_has_its_ends_in_its_own_deck(deck, hard, bridge, road, e
         assert [q for q, _z in got] == [pytest.approx(e, abs=2.5) for e in ends]
         assert all(z < 0.3 for _q, z in got)
     else:
-        assert not AG._own_ends(t, [shapely.LineString(bridge)], [], LAW)
+        assert not AG._own_ends(t, [shapely.LineString(bridge)], [], [], LAW)

@@ -85,30 +85,6 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
     return got, lines, text
 
 
-def test_a_taxiway_bridge_of_no_height_meets_the_ground_at_its_ends(tmp_path):
-    """KDFW's north taxiway bridge, 32.9096,-97.0404: 3.5 m over a ground he
-    states no height for, taken off a level near it, stood 8.7 m over the two
-    taxiways it carries.  Its deck meets the ground at its ends (our survey, 97
-    m), a group of its own where it touches nothing then; a guess the survey
-    leaves open there stays, and so does his height."""
-    def at(height, fixed, top):
-        def ends(_dsf, _rows, xy, size):
-            line = np.array([(xy[0], 205.0), (xy[0], 210.0)])
-            return [("left", line + (e, 0.0), np.full(2, top), ()) for e in (-1.0, 61.0)
-                    ] if size > 40.0 else []
-        got, _l, _t = world(tmp_path, [("deck", 100, 200, height, fixed),
-                                       ("hall", 160, 200, 100.0, True)],
-                            ends=ends, deck=SPAN + HALL, hall=HALL)
-        p, = (p for p in got.placed if p.name.startswith("deck"))
-        # (the model he stood it at is where our survey has it: no shift is due)
-        assert fixed or p.how != "its ends" or p.z + p.foot - p.over == pytest.approx(97.0)
-        return p.how, p.z
-    assert at(0.0, False, 0.0) == ("its ends", 97.0)
-    assert at(0.0, False, 8.0) == ("its ends", 89.0)
-    assert at(0.0, False, -2.5) == ("his level", 100.0)
-    assert at(100.0, True, 8.0) == ("fixed", 100.0)
-
-
 def test_a_taxiway_bridge_on_his_ground_is_of_it_at_his_level(tmp_path):
     """KPHX's taxiway bridge at Terminal 4, 33.435740,-111.992612: its road lay on
     his pad to the centimetre, and it was lifted 2.8 m off it to our survey at its
@@ -127,9 +103,9 @@ def test_a_taxiway_bridge_on_his_ground_is_of_it_at_his_level(tmp_path):
 
 def test_a_road_bridge_stands_on_his_ground_at_its_end(tmp_path):
     """KPHX's road bridge beside a taxiway bridge, 33.436261,-111.991638: at the
-    level of the walls it touches its deck stood 3 m over his pad at its end.  Of
-    the levels he states it takes the one that sets it on that pad; where he drew
-    none at its ends, the one it took before."""
+    level of the walls it touches its deck stood 3 m over his pad at its end.  A
+    building is drawn against it: it takes the height that sets it on that pad; where
+    he drew none at its ends, his level."""
     def height(end_x):
         def roads(_dsf, _rows, xy, size):
             line = np.array([(end_x, 5.0), (end_x, 10.0)])
@@ -138,14 +114,14 @@ def test_a_road_bridge_stands_on_his_ground_at_its_end(tmp_path):
                             [(0, 0.0, 100.0), (1, 150.0, 104.0), (2, 200.0, 97.0)], roads=roads,
                             deck=SPAN + HALL, hall=HALL)
         return next((p.z, p.how) for p in got.placed if p.name.startswith("deck"))
-    assert (height(170.0), height(300.0)) == ((97.0, "his level"), (100.0, "his level"))
+    assert (height(170.0), height(300.0)) == ((97.0, "its ends"), (100.0, "his level"))
 
 
 @pytest.mark.parametrize("zero, over, z, how", [
     (-6.6, ((0, -8.6),), 1.4, "its ends"),      # worked out from the cut it spans: raised
     (-6.6, (), -6.6, "fixed"),                  # stated by him: kept
-    (6.0, ((0, 4.0),), 6.0, "fixed"),           # over his ground: only ever up
-    (-0.6, ((0, -2.6),), -0.6, "fixed"),        # under by less than a storey
+    (3.0, ((0, 1.0),), 1.4, "its ends"),        # over his ground by less than a storey: down
+    (6.0, ((0, 4.0),), 1.4, "its ends"),        # by more than one too
 ])
 def test_a_taxiway_bridge_worked_out_under_his_ground_comes_up_to_it(tmp_path, zero, over, z, how):
     """KDFW's bridges over W Airfield Drive, 32.889483,-97.059902: 8.68 m under his ground
@@ -188,30 +164,40 @@ def test_a_road_bridge_that_meets_no_model_is_of_the_ground_it_ends_on(
         assert got.objects[NAME].joined == {hall.group: ((0, z),)}
 
 
-@pytest.mark.parametrize("below", [0.0, 2.0])
-def test_a_road_bridge_placed_on_the_road_under_it_is_seated_by_its_two_ends(tmp_path, below):
+@pytest.mark.parametrize("below, lower, said", [
+    (0.0, 0.0, False), (2.0, 0.0, False),
+    (2.0, 0.0, True),                   # at a height the file worked out from the road
+    (0.0, 1.0, True),                   # the other end 1 m lower: the middle of both
+    (0.0, 4.4, False), (0.0, 4.4, True),        # more than a storey: on the higher, never in it
+])
+def test_a_road_bridge_placed_on_the_road_under_it_is_seated_by_its_two_ends(
+        tmp_path, below, lower, said):
     """KDFW's parkway bridges, 32.873452,-97.041172 and six more: each stood on the street
     under its middle, its deck up to 3 m off the roads on the two embankments it joins.  A
     hall 30 m off keeps its own height, and the embankment he drew that holds nothing
-    but the bridge stays the survey's."""
+    but the bridge stays the survey's.  One the file states a height for keeps it, and
+    moves as its two ends ask (KPHX 33.435988,-111.986669: up by the lowest point of its
+    ramp, 1.7 m over the one end; owner RULINGS 2027-01-01a)."""
     class Valley(Dem):
         def z_many(self, x, _y):
             x = np.asarray(x)
-            return np.where((x < 99.5) | (x > 160.5), 97.0 + 8.0 + below, 97.0)
+            return np.select([x < 99.5, x > 160.5], [105.0 + below, 105.0 + below - lower], 97.0)
 
     def roads(_dsf, _rows, _xy, size):
         return [(low, np.array([(x, 205.0), (x, 210.0)]), np.full(2, 8.0), (
             (99.0, 205.0), (161.0, 205.0), (161.0, 210.0), (99.0, 210.0)))
-            for low, x in (("left", 99.0), ("right", 161.0))] if 40.0 < size < 70.0 else []
+            for low, x in (("right", 99.0), ("left", 161.0))] if 40.0 < size < 70.0 else []
     bank = Shape("pad", 0, 2, ((162, 200), (180, 200), (180, 215), (162, 215)), (106.0,) * 4,
                  author_shape=2, cls="pad")
     dem = Valley()
     got, _l, _t = world(
-        tmp_path, [("deck", 100, 200, 0.0, False), ("hall", 210, 200, 100.0, True)],
+        tmp_path, [("deck", 100, 200, 90.0 if said else 0.0, said),
+                   ("hall", 210, 200, 100.0, True)], over=((0, -7.0),) if said else (),
         whole=(bank, pad(3, 195.0, 100.0)), isles=(), roads=roads, dem=dem, deck=SPAN, hall=HALL)
     deck, = (p for p in got.placed if p.name.startswith("deck"))
     hall, = (p for p in got.placed if p.name.startswith("hall"))
-    assert (deck.z, deck.how) == (97.0, "its ends") and deck.group != hall.group
+    assert (deck.z, deck.how) == ((90.0, "fixed") if said else (97.0, "its ends"))
+    assert deck.group != hall.group
     assert all(s.pts[0][0] > 185.0 for s in got.ground())
     a, b, c, d = (-1.0, 5.0, 8.0), (61.0, 5.0, 8.0), (61.0, 10.0, 8.0), (-1.0, 10.0, 8.0)
     top = np.array([(a, b, c), (a, c, d)]) + (100.0, 200.0, 0.0)
@@ -220,10 +206,11 @@ def test_a_road_bridge_placed_on_the_road_under_it_is_seated_by_its_two_ends(tmp
         lambda *_model: (), LAW, landed(lambda *m: roads(*m), got, (), dem, LAW))
     fit = ground_fit(got, dem, **ground_fit_figures(LAW))
     under, = got.limits()
-    assert min(under.z2) == max(under.z2) == pytest.approx(105.0 - 0.05, abs=0.03)
-    assert under.polygon.bounds[0] > 99.5 and under.polygon.bounds[2] < 160.5
+    assert min(under.z2) == max(under.z2) == pytest.approx(deck.z + 8.0 - 0.05, abs=0.03)
+    assert under.polygon.bounds[0] > 98.5 and under.polygon.bounds[2] < 161.5
     assert len(got.bridge_ends) == 2 and got.bridges == {deck.group}
-    assert deck.z + 8.0 + fit[deck.group][0] == pytest.approx(105.0 + below, abs=0.05)
+    assert deck.z + 8.0 + fit[deck.group][0] == pytest.approx(
+        105.0 + below - (0.5 * lower if lower < 3.0 else 0.0), abs=0.05)
 
 
 def test_our_ground_stays_under_the_drivable_deck_of_a_viaduct_at_a_height_of_the_file():
@@ -282,52 +269,6 @@ def test_our_ground_stays_under_the_rest_of_a_mapped_bridge(name, made_hard, lif
                for s in got)
     # (no road mapped over it: what is hard alone)
     assert len(limits()) == made_hard and all(s.polygon.bounds[2] < 30.5 for s in limits())
-
-
-@pytest.mark.parametrize("far, seated", [
-    (99.0, False),      # 4 m in the air at the far end, 3.5 m at worst before: as it was
-    (101.5, True),      # 1.5 m
-    (102.5, True),      # both ends within a metre of the ground
-])
-def test_a_bridge_whose_ends_do_not_fit_keeps_the_height_it_had(tmp_path, far, seated):
-    """KPHX 33.436372,-111.983319: seated on his ground at one end, the other stood 4.4 m in
-    the air, 2.4 m before."""
-    def roads(_dsf, _rows, _xy, size):
-        return [(low, np.array([(x, 5.0), (x, 10.0)]), np.full(2, 7.0), ())
-                for low, x in (("left", 89.0), ("right", 151.0))] if size > 40.0 else []
-    dem = Dem()
-    dem.z_many = lambda x, _y: np.where(np.asarray(x) < 89.5, far, 103.0)
-    got, _l, _t = world(tmp_path, [("deck", 90, 0, -10.5, False), ("hall", 160, 0, 100.0, True)],
-                        [(0, 150.0, 100.0)], roads=roads, dem=dem, deck=SPAN, hall=HALL)
-    assert [p.z for p in got.placed if p.name.startswith("deck")] == ([93.0] if seated else [])
-
-
-@pytest.mark.parametrize("far, z", [(105.0, 100.0), (97.0, 97.5)])
-def test_a_bridge_at_a_level_of_his_goes_back_to_it_where_its_ends_do_not_fit(tmp_path, far, z):
-    """KDFW 32.878862,-97.039866: brought down to his ground at one end, the other went from
-    0.4 to 2.1 m under the road."""
-    def roads(_dsf, _rows, _xy, size):
-        return [(low, np.array([(x, 5.0), (x, 10.0)]), np.full(2, 7.0), ())
-                for low, x in (("left", 42.0), ("right", 170.0))] if size > 40.0 else []
-    dem = Dem()
-    dem.z_many = lambda x, _y: np.where(np.abs(np.asarray(x) - 42.0) < 0.5, far, 97.0)
-    got, _l, _t = world(tmp_path, [("deck", 45, 0, 0.0, False), ("hall", 105, 0, 100.0, True)],
-                        [(0, 105.0, 100.0), (1, 150.0, 104.5)], roads=roads, dem=dem,
-                        deck=SPAN + HALL, hall=HALL)
-    assert next(p.z for p in got.placed if p.name.startswith("deck")) == z
-
-
-def test_a_bridge_at_a_level_of_his_still_ends_on_the_ground_he_drew(monkeypatch):
-    """KDFW 32.883458,-97.039820: of the levels voted for none was within a metre of its
-    ends, so it stood 2 m over the ground he drew under them."""
-    def at(ends, levels):
-        monkeypatch.setattr(AL, "_met_ends", lambda *_a: ends)
-        me = SimpleNamespace(pack=None, his=None, roads=None, storey=3.0, before={})
-        return AL._Heights._on_his_road(me, [0], levels)
-    votes = [(0.5, 104.0), (0.9, 102.0)]
-    assert at(100.0, votes) == [(0.9, 100.0)]
-    assert at(103.5, votes) == [(0.5, 104.0)]
-    assert at(98.0, votes) == at(None, votes) == votes      # a storey off, or no end: as voted
 
 
 @pytest.mark.parametrize("building, z", [(False, 97.5), (True, 100.0)])

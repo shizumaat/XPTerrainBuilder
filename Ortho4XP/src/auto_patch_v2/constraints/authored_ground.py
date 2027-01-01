@@ -35,7 +35,7 @@ import highspy
 import numpy as np
 import shapely
 
-from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, ground_fit, outward, survey_off
+from ..geom.authored_ground import NEAR_M, STEP_M, Bend, Ground, ground_fit, outward
 from ..geom.exact import dist, hypot_array
 from ..geom.wall_faces import _wall_faces
 from ..law import Law
@@ -241,7 +241,7 @@ def _net(ref: PlanarMap, law: Law, airport: Airport, level: _t.Mapping[int, floa
         own = [v for m, v in at if m == n]
         m = max(1, int(math.ceil(s.line.length / step)))
         xy = shapely.get_coordinates(s.line.interpolate((np.arange(m) + 0.5) / m, normalized=True))
-        off = survey_off(ground, s, xy, airport.dem, ground_fit_figures(law)["cap"])
+        off = airport.dem.z_many(*xy.T) - s.at(xy)
         by = np.argmin([hypot_array(*(xy - ref.vertices[v].xy).T) for v in own]
                        or [[0] * m], axis=0)
         for q, v in enumerate(own):

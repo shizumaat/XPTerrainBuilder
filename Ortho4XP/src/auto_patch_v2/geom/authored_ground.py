@@ -140,8 +140,7 @@ class Shape:
     tool: str = ""
     author_shape: "int | None" = None
     blend_m: "float | None" = None
-    #: what that shape is and its slope (:meth:`Ground.classes`); of a bridge's end
-    #: :data:`RAISED`
+    #: what that shape is and its slope (:meth:`Ground.classes`)
     cls: str = ""
     grade: float = 0.0
 
@@ -920,10 +919,6 @@ _END_STEP_M = 2.0
 #: working grid's posting, which smears the hole's side that far
 _ROUND_M = 10.0
 
-#: :attr:`Shape.cls` of the end of a bridge the file had under his ground at a height it
-#: worked out, raised to it (``airport/authored_links._Heights``)
-RAISED = "raised"
-
 
 def is_sunken(floor: float, survey: float, storey: float) -> bool:
     """Whether a model's ``floor`` lies under the terrain on purpose: over a ``storey`` under
@@ -973,7 +968,7 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, sto
                 n = max(1, int(math.ceil(ln.length / step)))
                 xy = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n,
                                                             normalized=True))
-                off.append(survey_off(g, s, xy, dem, cap))
+                off.append(dem.z_many(*xy.T) - s.at(xy))
                 if s.structure in dug:
                     off[-1] = _round_a_hole(off[-1], ln, xy, s, dem, dug[s.structure])
         return _middle(np.concatenate(off))
@@ -1024,7 +1019,7 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, sto
         a = np.array(rows)
         out[k] = _middle(dem.z_many(*a[:, :2].T) - a[:, 2])
     for k in g.bridges:
-        out[k] = _ends_terrain([e for e in g.bridge_ends if e.structure == k], dem, cap)
+        out[k] = _ends_terrain([e for e in g.bridge_ends if e.structure == k], dem, cap, storey)
     led = dict(g.led)
     return {k: out.get(led.get(k, k), (0.0, math.inf)) for k in g.moving()}
 
@@ -1104,26 +1099,6 @@ def _dug(own, dem, step: float, deep: float) -> bool:
         own.buffer(_ROUND_M), dem, step, np.nanmin) - deep
 
 
-def survey_off(g: Ground, s: Shape, xy: np.ndarray, dem, cap: float) -> np.ndarray:
-    """How far the survey is over the height of ``s`` at the points ``xy`` of it; by a
-    bridge that was raised to his ground (:data:`RAISED`), over what it says outside the
-    end, where it shows the taxiway and not the cut's bank (:func:`_outside`; MEASURED
-    KDFW 32.889483,-97.059902: 3 to 5 m)."""
-    z = dem.z_many(*xy.T)
-    ends = [e for e in g.bridge_ends if e.structure == s.structure and e.cls == RAISED
-            ] if s.kind == "contact" else []
-    if ends:
-        mid = np.array([np.mean(e.pts, axis=0) for e in ends])
-        far = hypot_array(*(mid[:, None] - mid).T)
-        np.fill_diagonal(far, np.inf)
-        off = hypot_array(*(mid[:, None] - xy).transpose(2, 0, 1))
-        for k, e in enumerate(ends):
-            at = (off.argmin(axis=0) == k) & (off[k] <= far[k].min())
-            if at.any():
-                z[at] = np.nanmax(_outside(e, xy[at], far[k].min(), dem, cap), axis=0)
-    return z - s.at(xy)
-
-
 def _outside(e: Shape, xy, span: float, dem, cap: float) -> np.ndarray:
     """Per step out from the bridge end ``e``, as far as the bridge is long (``span``),
     the height that pavement no steeper than a taxiway comes down to at each of ``xy``
@@ -1133,14 +1108,22 @@ def _outside(e: Shape, xy, span: float, dem, cap: float) -> np.ndarray:
     return np.array([dem.z_many(*(np.array(xy) + d * out).T) - cap * d for d in far])
 
 
-def _ends_terrain(ends: _t.Sequence, dem, cap: float) -> tuple[float, float]:
-    """``(median, spread)`` over the ``ends`` of one bridge of how far the
+def seat_of(zeros: _t.Sequence[float], storey: float) -> float:
+    """The height of a bridge whose ends ask for ``zeros``: their middle, and where they are
+    a ``storey`` or more apart the highest: a deck goes into no ground, which comes up to
+    its low end (``planar/author_pads``).  MEASURED KPHX 33.435988,-111.986669: 4.4 m."""
+    return float(max(zeros) if max(zeros) - min(zeros) >= storey else np.median(zeros))
+
+
+def _ends_terrain(ends: _t.Sequence, dem, cap: float, storey: float) -> tuple[float, float]:
+    """``(shift, spread)`` over the ``ends`` of one bridge of how far the
     pavement that meets each stands over the deck there: the highest that
     :func:`_outside` says for the most of it."""
     mid = np.array([np.mean(e.pts, axis=0) for e in ends])
     span = float(hypot_array(*(mid[:, None] - mid).T).max())
-    return _middle(np.array([np.nanmax(np.nanmedian(
-        _outside(e, e.pts, span, dem, cap), axis=1)) - np.mean(e.z) for e in ends]))
+    off = [float(q) for e in ends for q in [np.nanmax(np.nanmedian(_outside(
+        e, e.pts, span, dem, cap), axis=1)) - np.mean(e.z)] if np.isfinite(q)]
+    return (seat_of(off, storey), float(np.ptp(off))) if off else (0.0, math.inf)
 
 
 def _middle(d: np.ndarray) -> tuple[float, float]:

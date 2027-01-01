@@ -2247,25 +2247,28 @@ def _objects(texts: _t.Mapping[str, str]) -> list[str]:
 
 
 def reads(ground: Ground, root: str, texts: _t.Mapping[str, str], frame, osm_ways,
-          ways: _t.Sequence, paved: _t.Sequence, own=None) -> dict[str, str]:
+          ways: _t.Sequence, paved: _t.Sequence, own=None, runways: _t.Sequence = ()
+          ) -> dict[str, str]:
     """What :func:`derived` is a function of beside the law and the survey (its
     record's witnesses): ``{name: digest}`` of the
     file's ground as read, the frame, the pristine DSF dumps, the CONTENT of every
     model they place (a file that is gone is one too), the mapped ways, the taxi
-    lines, the pavement and the airport's ``own`` ground."""
+    lines, the pavement, the airport's ``own`` ground and the centrelines of its
+    ``runways``."""
     files = _objects(texts)
     shas = file_shas([os.path.join(root, *f.split("/")) for f in files])
     return {"ground": value_digest(ground), "frame": repr(frame),
             "dsfs": value_digest(sorted(texts.items())),
             "models": value_digest(list(zip(files, shas, strict=True))),
             "ways": value_digest(tuple(osm_ways)), "taxi": value_digest(tuple(ways)),
-            "paved": value_digest(tuple(paved)), "own": value_digest(own and own.wkb)}
+            "paved": value_digest(tuple(paved)), "own": value_digest(own and own.wkb),
+            "runways": value_digest(tuple(runways))}
 
 
 @_undersides.read_once()
 def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy,
-            osm_ways, ways: _t.Sequence, paved: _t.Sequence, law, dem, own=None
-            ) -> tuple[Ground, tuple[str, ...]]:
+            osm_ways, ways: _t.Sequence, paved: _t.Sequence, law, dem, own=None,
+            runways: _t.Sequence = ()) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: the pack's authored ``ground`` as read made the one
     the build takes: what each of his shapes is, as he drew it (owner RULINGS
     2026-12-22b), his ground wherever he shaped it (2026-12-25a), what of it
@@ -2281,8 +2284,8 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     if not ground.stated:
         ground, shells = _off_shells(ground, root, texts, to_xy, osm_ways, dem, law)
     models = _authored.Models(ground, root, texts, to_xy)
-    ends, roads = _authored.deck_ends(models, ways, law), _authored.road_ends(
-        models, osm_ways, law)
+    ends, roads = _authored.deck_ends(models, (*ways, *runways), law), \
+        _authored.road_ends(models, osm_ways, law)
     # (a face of a terrace MODEL is that model's, no ground of his: the simulator draws
     # the model over the ground whatever we lay under it.  MEASURED KMRY
     # 36.582611,-121.831465: a patchwork of trenches)

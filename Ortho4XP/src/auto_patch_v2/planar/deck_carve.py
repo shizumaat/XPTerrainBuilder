@@ -124,6 +124,12 @@ def _road_ways(airport) -> list:
             and not (w.tags or {}).get("aeroway")]
 
 
+def ways_under(airport) -> list:
+    """The ways of :func:`_road_ways` that may pass under a deck, a mapped tunnel among
+    them: no bridge."""
+    return [w for w in _road_ways(airport) if not is_bridge_way(w.tags or {})]
+
+
 def _road_lines(airport) -> tuple[list, "STRtree | None"]:
     """Every mapped road and railway line of the airport's OSM (never an
     aeroway) and whether it is a bridge, with their index."""
@@ -157,6 +163,16 @@ def _onward(end: Point, heading: XY, lines, tree) -> "tuple[LineString, bool] | 
             if cos > best_cos:
                 best, best_cos = (LineString(c), up), cos
     return best
+
+
+def leads_on(line: LineString, lines, tree) -> bool:
+    """A mapped road goes on from both ends of ``line``."""
+    c = list(line.coords)
+    for (x0, y0), (x1, y1) in ((c[1], c[0]), (c[-2], c[-1])):
+        n = max(hypot(x1 - x0, y1 - y0), 1e-9)
+        if _onward(Point(x1, y1), ((x1 - x0) / n, (y1 - y0) / n), lines, tree) is None:
+            return False
+    return True
 
 
 def _grow(coords: list[XY], reach: float, lines, tree) -> list[XY]:
@@ -551,7 +567,7 @@ def beside_decks(classification, decks, airport, law) -> tuple[tuple, list[str]]
              if c.role in air and len(c.ring) >= 3]
     index, by_id = STRtree(paved), {d.object_id: d for d in gen}
     lines, tree = _road_lines(airport)
-    ways = [w for w in _road_ways(airport) if not is_bridge_way(w.tags or {})]
+    ways = ways_under(airport)
     routes = unary_union(taxi_lines(airport.taxi_nodes, airport.taxi_edges))
     took, notes = {}, []
     for d in his:

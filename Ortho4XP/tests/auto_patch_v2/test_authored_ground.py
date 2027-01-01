@@ -2723,6 +2723,16 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     assert set(deck.ends) == {e.n for e in got.bridge_ends}
     assert round(shapely.Polygon(deck.ring).area) == 40 * 60
     assert top - deck.feet[:, 2].min() == 2.0
+    # (one that falls off sideways is the same deck, whole: CYYZ 43.666851,-79.624777)
+    rows = [s.split() for s in text.replace("TRIS", "ATTR_hard concrete\nTRIS").splitlines()]
+    (tmp_path / "leans.obj").write_text("\n".join(" ".join(
+        [*q[:2], str(float(q[2]) + 0.03 * float(q[1])), *q[3:]] if q[:1] == ["VT"] else q)
+        for q in rows) + "\n", encoding="utf-8", newline="\n")
+    leans = AG.Models(g, str(tmp_path), {"a.dsf": dump.replace("deck", "leans")},
+                      lambda x, y: (x, y))
+    ends = AG.deck_ends(leans, way, law)("a.dsf", (0,), (0.0, 0.0), 72.0)
+    assert [(round(shapely.Polygon(e[3]).area), round(float(np.ptp(e[2])), 1)) for e in ends] == [
+        (40 * 60, 1.2)] * 2
     beside = [shapely.LineString([(60, -80), (60, 140)])]
     assert AG.bridged(g, models, AG.deck_ends(models, beside, law), law).bridge_ends == ()
     # (a mapped road bridge with the road that goes on from it; never one under it)
@@ -2918,6 +2928,64 @@ def test_the_pavement_beside_a_bridge_he_drew_leaves_with_it(world):
     assert across(first, lambda f: f.role in air) > 0.99
 
 
+def test_the_cut_under_a_bridge_he_drew_follows_the_tunnel_mapped_there(world):
+    """LFPG 49.005191,2.595768 (2026-12-31): every road under his bridges is mapped as a
+    tunnel, the cut followed none, and three service roads ended in its bank.  A tunnel
+    mapped under the deck alone (KPHX 33.43536,-112.0047) gives it no way to follow, and
+    a road mapped in the open is asked first."""
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    from auto_patch_v2.planar.deck_carve import _deck_paths
+    from auto_patch_v2.planar.deck_generated import author_decks
+    law, bare = Law.for_airport(ICAO), _under_a_bridge(world)
+
+    def road(n, pts, **tags):
+        return OsmWay(n, "roads", pts, False, {"highway": "service", **tags})
+    bore = road(1, ((-10.0, 50.0), (50.0, 50.0)), tunnel="yes")
+    west, east = road(2, ((-300.0, 20.0), (-10.0, 50.0))), road(3, ((50.0, 50.0), (340.0, 80.0)))
+
+    def cut(*ways):
+        ap = dataclasses.replace(bare, osm_ways=ways)
+        (deck,), _notes = author_decks(ap, law)
+        path, = _deck_paths(deck, (deck,), ap, law).paths
+        on = shapely.LineString(path.coords).buffer(path.half_m)
+        return {w for w, _tags, _line in deck.covered}, path.way, [
+            round(on.intersection(shapely.LineString(w.points)).length) for w in (west, east)]
+    assert cut(bore, west, east)[:2] == ({"1"}, "1")
+    assert min(cut(bore, west, east)[2]) > 50
+    alone = cut()
+    assert alone[:2] == (set(), "")
+    assert cut(bore) == cut(bore, west) == alone
+    assert cut(bore, west, east, road(4, ((-300.0, 10.0), (340.0, 10.0))))[0] == {"4"}
+
+
+def test_a_runway_over_a_bridge_he_drew_is_one_runway(world):
+    """LFPG 09R/27L at 49.021585,2.534274 (2026-12-31): the piece of it past the bridge was
+    a runway of its own with no profile (its edges 0.37 m off), the ridge ran on down into
+    the cut, and the app refused the airport."""
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import Runway, RunwayEnd
+    from auto_patch_v2.planar.build import build as planar_build
+    law = Law.for_airport(ICAO)
+    ends = tuple(RunwayEnd(n, (20.0, y), (0.0, 0.0), 0.0, 0.0, 50.0, "") for n, y in (
+        ("18", -400.0), ("36", 500.0)))
+    ap = dataclasses.replace(_under_a_bridge(world), runways=(
+        Runway("18/36", 30.0, 1, ends, 3, "D"),))
+    strip = Cell(0, "runway", "18/36", _box(5, -400, 35, 500), (), 3, "D", "airside", "runway", {})
+    pm, _stats = planar_build(ap, Classification((strip,), (), {}, ()), law)
+    runway = [f for f in pm.faces.values() if f.role == "runway"]
+    assert {f.ref for f in runway} == {"18/36"}
+    at = [[pm.vertices[v].xy[1] for v in pm.ring_vertices(f.ring)] for f in runway]
+    assert min(map(min, at)) < -390 and max(map(max, at)) > 490
+    assert not any(min(ys) < 30 < max(ys) for ys in at)
+    chains = [[pm.vertices[v].xy[1] for e in b.edges for v in (pm.edges[e].a, pm.edges[e].b)]
+              for b in pm.breaklines.values() if b.kind == "runway_profile"]
+    assert {0.0, 60.0} <= {y for ys in chains for y in (min(ys), max(ys))}
+    assert not any(1 < y < 59 for ys in chains for y in ys)
+
+
 def _cut_under_a_bridge(world, *shapes, bridges=None):
     """His cells and floors on the full map of :func:`_under_a_bridge` in one lot:
     ``(the bridges, [(ref, role, plan)], {ref: his floor})``."""
@@ -3002,6 +3070,27 @@ def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it()
                      Law.for_airport(ICAO), [])
     assert [round(s.polygon.area) for s in got.shapes] == [80, 30]
     assert got.at_ends == []
+
+
+def test_no_pad_stands_in_the_openings_of_a_bridge_drawn_askew():
+    """CYYZ 43.669867,-79.626012: the taxiway is drawn wider than its bridge, and what of it
+    stood behind an end's line, past the deck's side, was a pad across the road there."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Deck, Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _abutments
+    ends = tuple(Shape("bridge end", 7, n, ((x, y), (x + 40.0, y)), (56.0, 56.0), low=low)
+                 for n, x, y, low in ((90, 0.0, 0.0, "left"), (91, 10.0, 30.0, "right")))
+    ring = ((0.0, 0.0), (40.0, 0.0), (50.0, 30.0), (10.0, 30.0))
+    got = _abutments(
+        Ground("", "g", "", (), {}, outlines=(), bridge_ends=ends,
+               decks=(Deck((90, 91), ring, np.zeros((0, 3))),)),
+        N(osm_ways=(), dem=None), shapely.box(-20, -60, 70, 90), None, Law.for_airport(ICAO), [])
+    pads = shapely.union_all([s.polygon for s in got.ground()])
+    openings = shapely.box(-20, 2, 70, 28).difference(shapely.Polygon(ring))
+    assert pads.intersection(shapely.Polygon(ring)).area > 1000.0
+    assert pads.intersection(openings).area < 0.1
 
 
 @pytest.mark.parametrize("wide, open_", [(4.0, False), (10.0, True)])
@@ -3385,7 +3474,7 @@ NATIVE = "Earth nav data/+10+020/+10+020.dsf"
 
 
 def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), ways=(),
-            ours=lambda at: [True] * len(at), own=None, routes=(), **models):
+            ours=lambda at: [True] * len(at), own=None, routes=(), runways=(), **models):
     """``(ground, warnings, log)`` of a pack of ``models`` (``name -> (slabs or text,
     (x, y))``), 1e-5 of a degree a metre, no file but the ``listed`` one, among the
     mapped ``ways`` and taxi ``routes``; the survey is ``100 + rise``."""
@@ -3413,7 +3502,7 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
     dem.z = lambda x, y: float(dem.z_many([x], [y])[0])
     ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, ways, routes, (),
-                           Law.for_airport(ICAO), dem, own=own)
+                           Law.for_airport(ICAO), dem, own=own, runways=runways)
     return ground, warn, said
 
 
@@ -3522,7 +3611,8 @@ def test_the_slopes_of_a_trench_in_one_file_with_a_bridge_are_left_out(tmp_path)
 
 def test_the_deck_of_a_bridge_is_no_pad(tmp_path):
     """LGAV 37.931322,23.939407 (2026-12-31): a taxiway's bridge was read as a floor, and a
-    wall of ground stood across the railway under it.  With no taxi route over it the same
+    wall of ground stood across the railway under it; LFPG 49.025332,2.536173: a runway's
+    had no cut, no taxi line over it.  With no taxi route over it the same
     slab is a floor, on a mapped road bridge too (LFLL's terminals lost 243,450 m2 of pads)."""
     from auto_patch_v2.model.airport import OsmWay
     from test_hanging_objects1298 import _box, _write
@@ -3535,18 +3625,20 @@ def test_the_deck_of_a_bridge_is_no_pad(tmp_path):
         (1, ((-30.5, 0.0), (30.5, 0.0)), {"bridge": "yes", "layer": "1"}),
         (2, ((-90.0, 0.0), (-30.5, 0.0)), {}), (3, ((30.5, 0.0), (90.0, 0.0)), {}))]
     got = {}
-    for name, mapped, routes in (("taxi", (), [shapely.LineString([(-90, 0), (90, 0)])]),
-                                 ("road", tuple(ways), ()), ("none", (), ())):
+    over = {"routes": [shapely.LineString([(-90, 0), (90, 0)])]}
+    for name, mapped, how in (("taxi", (), over), ("runway", (), {"runways": over["routes"]}),
+                              ("road", tuple(ways), {}), ("none", (), {})):
         (tmp_path / name).mkdir()
-        g, _w, said = _native(tmp_path / name / "p", ways=mapped, routes=routes,
+        g, _w, said = _native(tmp_path / name / "p", ways=mapped, **how,
                               slab=(slab, (0.0, 0.0)))
         assert [p.name for p in g.placed] == ["slab.obj"]
         got[name] = g, sum(s.polygon.intersection(shapely.box(-25, -5, 25, 5)).area
                            for s in g.ground()), said
-    assert got["none"][1] == got["road"][1] > 400.0 and got["taxi"][1] == 0.0
-    assert any("1 deck(s) of bridges are no floor" in q for q in got["taxi"][2])
-    ends = got["taxi"][0].bridge_ends
-    assert len(ends) == 2 and {e.structure for e in ends} <= {*got["taxi"][0].moving()}
+    assert got["none"][1] == got["road"][1] > 400.0
+    for g, pads, said in (got["taxi"], got["runway"]):
+        assert pads == 0.0 and any("1 deck(s) of bridges are no floor" in q for q in said)
+        assert len(g.bridge_ends) == 2 and {e.structure for e in g.bridge_ends} <= {*g.moving()}
+        assert len(g.decks) == 1
 
 
 def _asked(monkeypatch) -> list[list[str]]:

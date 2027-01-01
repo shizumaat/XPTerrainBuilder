@@ -304,9 +304,10 @@ def _keep(root: Path, **changed) -> str:
     keep = LoadRecords("TEST", law, enabled=True, mod_cache_root=str(root / "mod"))
     pack = type("P", (), {"name": "Made up", "root": str(p)})
     keep("authored_ground", pack, dem,
-         lambda: AL.reads(ground, str(p), texts, frame, ways, taxi, changed.get("paved", ())),
+         lambda: AL.reads(ground, str(p), texts, frame, ways, taxi, changed.get("paved", ()),
+                          runways=changed.get("runways", ())),
          functools.partial(AL.derived, "TEST", ground, str(p), texts, to_xy, ways, taxi,
-                           changed.get("paved", ())))
+                           changed.get("paved", ()), runways=changed.get("runways", ())))
     return keep.stages["authored_ground"]["state"]
 
 
@@ -321,7 +322,7 @@ ROAD = OsmWay(-1, "airport_small_roads", ((0.0, 0.0), (50.0, 0.0)), False, {"hig
 
 @pytest.mark.parametrize("change", [
     "the terrain file", "the dsf", "a model", "a model gone", "a row of the law", "the survey",
-    "the mapped roads", "the taxi lines", "the frame", "the code"])
+    "the mapped roads", "the taxi lines", "the runways", "the frame", "the code"])
 def test_a_changed_input_derives_the_authored_ground_again(tmp_path, monkeypatch, change):
     """#2487: a wrong hit is worse than a miss."""
     root, p = tmp_path, AW.pack(tmp_path, AW.outlined())
@@ -345,6 +346,7 @@ def test_a_changed_input_derives_the_authored_ground_again(tmp_path, monkeypatch
         how = {"a row of the law": {"pad": 6.0}, "the survey": {"tilt": (0.01, 0.0)},
                "the mapped roads": {"ways": (ROAD,)},
                "the taxi lines": {"taxi": (LineString([(0.0, 0.0), (9.0, 0.0)]),)},
+               "the runways": {"runways": (LineString([(0.0, 0.0), (9.0, 0.0)]),)},
                "the frame": {"frame": Frame("TEST", (10.0, 20.00001), 9)}}[change]
     assert _keep(root, **how) != "hit"
 

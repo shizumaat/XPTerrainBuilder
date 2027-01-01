@@ -730,9 +730,14 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
     (``deck_span_cut.spans_of``) it stands on that ground, and each is a deck of
     its own.  Its floor: the foot of
     what stands under it, where that reaches a road's clearance down; else ours
-    (:func:`_depth_m`).  Heights are his, over the mean of the two ends."""
+    (:func:`_depth_m`).  Heights are his, over the mean of the two ends.
+    The cut follows the roads under it: with none but mapped tunnels, those, where one
+    leads on past it at both ends (MEASURED LFPG 49.005191,2.595768: three service roads
+    ran into the bank of a cut that followed none; KPHX 33.43536,-112.0047: a tunnel
+    mapped under the deck alone gives the cut no way to follow)."""
     from ..geom.deck_end_edge import end_edge
     from ..geom.deck_spans import span_pieces
+    from .deck_carve import _road_lines, leads_on, ways_under
     from .deck_span_cut import spans_of
     from .deck_takeover import roads_under
     g, out, notes = getattr(airport, "authored_ground", None), [], []
@@ -781,6 +786,10 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
                      if 2.0 * s.polygon.intersection(piece).area > s.polygon.area
                      and (s.n not in g.added or near.covers(q))]
             roads = roads_under([db], airport, law)
+            if not roads:
+                bored = roads_under([db], airport, law, ways_under(airport))
+                if any(leads_on(r.parent, *_road_lines(airport)) for r in bored):
+                    roads = bored
             depth = _depth_m(law, roads) if low is None else z - low
             main = max(roads, key=lambda r: r.line.length, default=None)
             out.append(_dc.replace(

@@ -328,7 +328,7 @@ def joined_surfaces(pages: _t.Sequence[Pavement], drawn: _t.Sequence[int], law: 
     polys = [Polygon(p.outer, p.holes) for p in pages]
     tree = STRtree(polys)
     lead = list(range(len(pages)))
-    for i, (p, a) in enumerate(zip(pages, polys)):
+    for i, (p, a) in enumerate(zip(pages, polys, strict=True)):
         for j in map(int, tree.query(a)):
             q, b = pages[j], polys[j]
             if j <= i or lead[i] == lead[j] or drawn[i] == drawn[j] or \
@@ -338,17 +338,18 @@ def joined_surfaces(pages: _t.Sequence[Pavement], drawn: _t.Sequence[int], law: 
             seam = a.boundary.intersection(b.boundary.buffer(near)).length
             if seam >= edge and a.intersection(b).area <= near * seam:
                 lead = [lead[i] if k == lead[j] else k for k in lead]
-    out = []
-    for k, p in enumerate(pages):
-        own = [m for m in range(len(pages)) if lead[m] == lead[k]]
-        if k != max(own, key=lambda m: polys[m].area):
-            continue
-        if len(own) > 1:
-            one = shapely.union_all([polys[m] for m in own], grid_size=near)
-            p = _dc.replace(p, outer=tuple(one.exterior.coords)[:-1],
-                            holes=tuple(tuple(h.coords)[:-1] for h in one.interiors))
-        out.append(p)
-    return tuple(out)
+    areas: dict[int, list[int]] = {}
+    for k, i in enumerate(lead):
+        areas.setdefault(i, []).append(k)
+    out = list(pages)
+    for own in (q for q in areas.values() if len(q) > 1):
+        big = max(own, key=lambda m: polys[m].area)
+        one = shapely.union_all([polys[m] for m in own], grid_size=near)
+        for m in own:
+            out[m] = None
+        out[big] = _dc.replace(pages[big], outer=tuple(one.exterior.coords)[:-1],
+                               holes=tuple(tuple(h.coords)[:-1] for h in one.interiors))
+    return tuple(p for p in out if p is not None)
 
 
 def load(icao: str, inputs: Inputs, law: Law | None = None) -> Airport:

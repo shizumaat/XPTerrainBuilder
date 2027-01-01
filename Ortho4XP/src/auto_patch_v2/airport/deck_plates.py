@@ -412,7 +412,9 @@ def _span_grade(fp: _FramePlates, k: int, mine: list, mean_k: float,
     grade over it is held to it about the middle and counted
     (``deck_span_over_cap``), the bend is what that leaves; end lines whose
     bend is under the weld (``_GRADE_MIN_M``) stay flat; ``()`` for a flat
-    band."""
+    band.  A trench's plate whose end line runs along curved pavement is off it by
+    more than that weld under a straight one: it follows every station
+    (:func:`_curved`)."""
     cap = fp.cap_of(k)
     if cap is None or not fp.keep:
         return ()
@@ -434,7 +436,14 @@ def _span_grade(fp: _FramePlates, k: int, mine: list, mean_k: float,
                                           for e in ends)
     run = (math.hypot(xb - xa, zb - za) if fp.ends
            else abs(ux * (xb - xa) + uz * (zb - za)))
-    if run <= 0.0 or abs(gb - ga) <= _GRADE_MIN_M:
+    if run <= 0.0:
+        return ()
+    if fp.ends and abs(pb - pa) <= cap * run and max(
+            abs(q[2] - g) for e, g in zip(ends, (ga, gb), strict=True) for q in e) > _GRADE_MIN_M:
+        if counts is not None:
+            counts["deck_span_curved"] = counts.get("deck_span_curved", 0) + 1
+        return _curved(*(np.array([(x, z, g - mean_k) for x, z, g, _p in e]) for e in ends))
+    if abs(gb - ga) <= _GRADE_MIN_M:
         return ()
     if abs(pb - pa) > cap * run:
         if counts is not None:
@@ -445,6 +454,32 @@ def _span_grade(fp: _FramePlates, k: int, mine: list, mean_k: float,
         counts["deck_span_graded"] = counts.get("deck_span_graded", 0) + 1
     return (("track", ((round(xa, 4), round(za, 4), round(ga - mean_k, 4)),
                        (round(xb, 4), round(zb, 4), round(gb - mean_k, 4)))),)
+
+
+def _curved(a: np.ndarray, b: np.ndarray) -> tuple:
+    """The warp (``obj8_warp.Grid``) of a plate through every station ``(x, z, D)`` of
+    its end lines ``a`` and ``b``: a node at each station along ``a``, straight across
+    to ``b``, and one node further out on every side, straight on."""
+    u = a[-1, :2] - a[0, :2]
+    u /= np.hypot(*u)
+    v = np.array([-u[1], u[0]])
+    if (b[:, :2] - a[0, :2]).mean(axis=0) @ v < 0.0:
+        v = -v
+    lines = []
+    for e in (a, b):
+        s = (e[:, :2] - a[0, :2]) @ u
+        by = np.argsort(s, kind="stable")
+        lines.append((s[by], e[by, 2]))
+    cell = float(np.diff(lines[0][0]).min())
+    n = round(float(np.ptp(lines[0][0])) / cell) + 1
+    far = float(((b[:, :2] - a[0, :2]) @ v).mean())
+    da, db = (np.pad(np.interp(np.arange(n) * cell, *q), 1, "reflect", reflect_type="odd")
+              for q in lines)
+    t = np.arange(-1, math.ceil(far / cell) + 2) * cell / far
+    mm = np.round(1000.0 * (da[:, None] + (db - da)[:, None] * t)).astype(int)
+    return (("grid", (-1.5 * cell, -1.5 * cell, cell),
+             tuple((i, j, int(d)) for (i, j), d in np.ndenumerate(mm)),
+             tuple(float(round(q, 9)) for q in (-a[0, :2] @ u, -a[0, :2] @ v, *u, *v)), 0.0),)
 
 
 #: end lines whose ground differs by no more than this stay flat (the

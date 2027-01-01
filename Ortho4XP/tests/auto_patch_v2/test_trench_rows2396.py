@@ -7,6 +7,7 @@ frame: ``pack_deck_trench_floors`` -> ``floor_decks._trench_decks`` ->
 ``placement_write.build_plan`` calls), its cuts written to a tmp pack."""
 from __future__ import annotations
 
+import collections
 import types
 
 import numpy as np
@@ -143,10 +144,10 @@ def _records(tmp_path):
     return OF.seat_records([f], _to_ll), f, dump
 
 
-def _run(tmp_path):
+def _run(tmp_path, ground=_ground):
     recs, f, dump = _records(tmp_path)
     reach = float(LAW.tables.structures.placement.rigid_reach_m)
-    tr = TR.trench_rows(dump, recs, _ground, str(tmp_path), reach)
+    tr = TR.trench_rows(dump, recs, ground, str(tmp_path), reach)
     for sf in tr.files:
         (tmp_path / sf.resource).write_text(sf.text, encoding="utf-8", newline="\n")
     return recs, f, dump, tr
@@ -215,6 +216,71 @@ def test_each_band_top_meets_its_end_lines_published_top(tmp_path):
         assert abs(got[0] - pub[0]) <= 0.05 and abs(got[1] - pub[1]) <= 0.05, (kk, got, pub)
         graded = "graded" in by_k[kk].anchor_reason
         assert graded == (kk in (1, 2)), (kk, by_k[kk].anchor_reason)
+
+
+def _curved_ground(la, lo):
+    """:func:`_ground`, the pavement along the second plate's end lines 0.3 m higher in
+    their middle."""
+    z = ll_authored(*ORIGIN, 0.0, la, lo)[1]
+    return _ground(la, lo) + (0.3 * np.sin(np.pi * (z - 40.0) / 60.0) if 40.0 <= z <= 100.0
+                              else 0.0)
+
+
+def _faces(path):
+    """A written file's triangles ``(n, 3, 5)``: x, y, z, u, v of each corner."""
+    t = [q.split() for q in path.read_text().splitlines()]
+    v = np.array([[float(q[k]) for k in (1, 2, 3, 7, 8)] for q in t if q[:1] == ["VT"]])
+    idx = [int(k) for q in t if q[:1] in (["IDX"], ["IDX10"]) for k in q[1:]]
+    return v[idx].reshape(-1, 3, 5)
+
+
+def test_a_plate_along_curved_pavement_is_cut_and_meets_it_at_every_station(tmp_path):
+    """Owner 2027-01-01: a plate drawn with four corners cannot follow a curved end line
+    (MEASURED YBBN: 0.20 m off at its edge, 0.11 m in the wheel tracks)."""
+    from auto_patch_v2.airport import obj8_memo
+    from auto_patch_v2.airport.obj8_split import BodyCut, split_obj8
+    from auto_patch_v2.geom.lowest_face import every_z_at
+    flat = _run(tmp_path / "flat")[3]
+    recs, f, dump = _records(tmp_path)
+    deck = tmp_path / "objects/deck.obj"        # (its texture laid flat over its plan)
+    deck.write_text("\n".join(
+        " ".join([*q.split()[:7], f"{float(q.split()[1]) / 100:.6f}",
+                  f"{float(q.split()[3]) / 300:.6f}"]) if q.startswith("VT ") else q
+        for q in deck.read_text().splitlines()) + "\n")
+    tr = TR.trench_rows(dump, recs, _curved_ground, str(tmp_path),
+                        float(LAW.tables.structures.placement.rigid_reach_m))
+    for sf in tr.files:
+        (tmp_path / sf.resource).write_text(sf.text)
+    by_k = {_band_of_body(tmp_path, b): b for b in _row_bodies(tr, 0)}
+    q = _faces(tmp_path / by_k[1].new_resource)
+    d = next(d for d in f.decks if _plate_of(-float(np.mean([p[1] for p in d.ring]))) == 1)
+    for st in (d.seats_a, d.seats_b):
+        x, z = np.array(st).T * [[1.0], [-1.0]]
+        assert len(x) >= 8 and np.ptp([_curved_ground(*_to_ll(*p)) for p in st]) > 0.2
+        # (a hair inside the plate, whose sides the stations stand on)
+        tops = [max(h) + by_k[1].msl_z for h in every_z_at(q[:, :, [0, 2, 1]], x * 0.999, z)]
+        assert max(abs(t - _curved_ground(*_to_ll(*p)))
+                   for t, p in zip(tops, st, strict=True)) <= 0.05
+    # no crack: of the closed plate every edge is still two faces'
+    edges = collections.Counter(
+        tuple(sorted((tuple(t[i, :3].round(3)), tuple(t[(i + 1) % 3, :3].round(3)))))
+        for t in q for i in range(3))
+    assert len(q) > 12 and set(edges.values()) == {2}
+    assert np.abs(q[:, :, 3:] - q[:, :, [0, 2]] / [100.0, 300.0]).max() < 1e-4
+    # the plates on straight pavement: the same files (but for the texture)
+    was = {_band_of_body(tmp_path / "flat", b): b for b in _row_bodies(flat, 0)}
+    for k in (0, 2, 3):
+        assert by_k[k].new_resource == was[k].new_resource
+        assert np.array_equal(_faces(tmp_path / by_k[k].new_resource)[:, :, :3],
+                              _faces(tmp_path / "flat" / was[k].new_resource)[:, :, :3])
+    # a rail's grid is no plate's: bent as it is, not cut
+    comps = tuple(range(len(obj8_memo.components(obj8_memo.parse(str(deck))))))
+    grid = ("grid", (-50.0, -50.0, 20.0), tuple(
+        (i, j, 10 * (j % 3) ** 2) for i in range(6) for j in range(16)),
+        (0.0, 0.0, 1.0, 0.0, 0.0, 1.0), 0.0)
+    (one,) = split_obj8(str(deck), [BodyCut(0, comps, warp=(grid,))], "objects/deck.obj",
+                        allow_single=True).files
+    assert one.warped and one.tris == 12 * len(_BANDS)
 
 
 def test_each_rider_stands_on_its_bands_zero(tmp_path):

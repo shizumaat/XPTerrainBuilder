@@ -153,6 +153,24 @@ class Field:
         """Whether each point lies in a cell of the grid."""
         return np.isin(self._grid.cell_of(self._plan(x, z)), self._grid.cell_of()).ravel()
 
+    def folds(self) -> tuple[tuple[float, float, float], ...]:
+        """The lines ``(nx, nz, c)`` of the authored plan the grid bends along: where
+        its slope from one row of cells to the next changes."""
+        if self._grid is None:
+            return ()
+        q = self._grid.cells - self._grid.cells.min(axis=0)
+        mm = np.full(q.max(axis=0) + 1, np.nan)
+        mm[q[:, 0], q[:, 1]] = 1000.0 * self._mm
+        e, n, ex, ez, nx, nz = self._axes
+        mid = np.array(self._grid.corner) + (self._grid.cells.min(axis=0) + 0.5) * self._grid.cell_m
+        out = []
+        for m, at, (a, b), o in ((mm, mid[0], (ex, ez), e), (mm.T, mid[1], (nx, nz), n)):
+            # (each cell's own rounding is half a millimetre: 2 of a straight row)
+            bent = (np.abs(np.diff(m, 2, axis=0)) > 2.0).any(axis=1)
+            out += [(a, b, float(at + (i + 1) * self._grid.cell_m - o))
+                    for i in np.flatnonzero(bent)]
+        return tuple(out)
+
     def grad(self, x: np.ndarray, z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """``(dD/dx, dD/dz)`` by central differences of :data:`GRAD_STEP_M`."""
         h = GRAD_STEP_M

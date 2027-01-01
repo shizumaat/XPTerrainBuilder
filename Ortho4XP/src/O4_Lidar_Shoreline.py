@@ -47,10 +47,11 @@ POSTING_M = 2.0          # the decimated read of each band cell
 FINE_M = 5.0             # band cells at or below this answer (owner 2026-11-29: 5 m)
 REACH_M = 60.0           # OSM-vs-lidar p5..p95 is -20..+27 m (spec §3.2)
 MIN_LAND_M2 = 400.0      # a lidar "island" inside OSM sea below this: noise
+MEET_M = 0.1             # an answer's overlap with OSM's line (floats)
 SIMPLIFY_M = 2.0         # the posting (+22-160: 13,864 nodes; 51,324 at 1 m)
 LAND_ABOVE_M = 0.0       # the band's own vertical datum: 0 m is the sea
 PRODUCT_NAME = "lidar_shoreline.json"
-PRODUCT_VERSION = 4      # 4: airport insets; no sea on a steep face
+PRODUCT_VERSION = 5      # 5: the answers meet OSM's own line
 _MEMOS = ("_lidar_shoreline", "_water_datum_layers", "_shore_sea_wkt",
           "_constrained_shore")
 
@@ -473,8 +474,12 @@ def _derive(tile, vrt, insets=()):
         land_parts.append(answer[1])
     back = lambda g: translate(g, xoff=-tile.lon, yoff=-tile.lat)  # noqa
     rocks["rings"] = [back(ring) for ring in rocks["rings"]]
-    return (back(ops.unary_union(sea_parts)),
-            back(ops.unary_union(land_parts + rocks["land"])), rocks)
+    meet = MEET_M / GEO.lat_to_m
+    to_sea = back(ops.unary_union(sea_parts)).difference(osm_sea.buffer(-meet))
+    to_land = back(ops.unary_union(land_parts)).intersection(
+        osm_sea.buffer(meet))
+    return (to_sea, ops.unary_union([to_land] + [
+        back(rock) for rock in rocks["land"]]), rocks)
 
 
 def _inset_shores(insets, band_cells, survey, coast):
@@ -646,8 +651,9 @@ def _is_ground_survey(definition):
 
 
 def _cell(path, sea_wkt, coast_wkt, fills=(), rocks=None):
-    """One fine band cell's ``(to_sea, to_land)`` in absolute degrees.  Its
-    voids read ``fills``; ``rocks``: :func:`_rocks_of_cell`'s mask."""
+    """One fine band cell's ``(to_sea, to_land)`` in absolute degrees, each
+    run on past OSM's line (:func:`_past_the_line`).  Its voids read
+    ``fills``; ``rocks``: :func:`_rocks_of_cell`'s mask."""
     import O4_Elevation_Level as ELEV
     from osgeo import gdal
 
@@ -677,12 +683,23 @@ def _cell(path, sea_wkt, coast_wkt, fills=(), rocks=None):
     def mask(wkt):
         return ELEV._region_strip_mask(wkt, grid_x, grid_y, 0, rows, sx, sy)
 
-    to_sea, to_land = _classify(values, valid, mask(sea_wkt), mask(coast_wkt),
-                               res_m * k, rocks)
+    osm_sea = mask(sea_wkt)
+    to_sea, to_land = _classify(values, valid, osm_sea, mask(coast_wkt),
+                                res_m * k, rocks)
     transform = (x0, sx, 0.0, y0, 0.0, -sy)
     m2_per_deg2 = GEO.lat_to_m * GEO.lon_to_m(y0)
     return tuple(_polygons(grid, transform, m2_per_deg2, k * res_m)
-                 for grid in (to_sea, to_land))
+                 for grid in (_past_the_line(to_sea, osm_sea & ~to_land),
+                              _past_the_line(to_land, ~osm_sea & ~to_sea)))
+
+
+def _past_the_line(cells, beyond):
+    """``cells`` run on into the cells ``beyond`` OSM's line, which already
+    are what they answer.  Their own staircase, smoothed and simplified, ends
+    up to a posting and a half off the line and left a hairline of the old
+    ground along it (PHPA: land 0.5 m wide in the new sea)."""
+    return cells | (beyond & ndimage.binary_dilation(
+        cells, numpy.ones((3, 3)), iterations=2))
 
 
 def _polygons(grid, transform, m2_per_deg2, posting_m):
@@ -699,7 +716,10 @@ def _polygons(grid, transform, m2_per_deg2, posting_m):
     union = (_cells_union(grid, transform)
              .buffer(-half, quad_segs=2).buffer(2 * half, quad_segs=2)
              .buffer(-half, quad_segs=2).simplify(step))
-    kept = [p for p in getattr(union, "geoms", [union])
+    kept = [geometry.Polygon(p.exterior, [
+                hole for hole in p.interiors
+                if geometry.Polygon(hole).area >= floor])
+            for p in getattr(union, "geoms", [union])
             if p.geom_type == "Polygon" and p.area >= floor]
     return geometry.MultiPolygon(kept)
 

@@ -794,9 +794,12 @@ class Ground:
         return frozenset(s.n for s in own if of.get(s.key) == {"cut"})
 
     def moving(self) -> tuple[int, ...]:
-        """The structures with a height: each has one shift."""
+        """The structures with a height: each has one shift, a complex that is the deck of a
+        bridge alone too (it has no ground)."""
         return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}
-                            | {p.group for p in self.placed}))
+                            | {p.group for p in self.placed}
+                            | {k for b in self.tracks if b.parts is not None
+                               for k in np.unique(b.parts).tolist()}))
 
     def parts_of(self, k: int, xy) -> np.ndarray:
         """Per point the structure what a model of the structure ``k`` has there moves

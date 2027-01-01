@@ -1086,12 +1086,13 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
     return of
 
 
-def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law,
+def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
             roads: _t.Callable = lambda *_model: ()) -> Ground:
     """``ground`` with the ends of the bridges he drew as MODELS (contract C4;
     :attr:`Ground.bridge_ends`): the surface of a model that moves with a
-    structure, made hard to drive on, that a taxi route (``routes``) runs over
-    from one side to another.  Per side it leaves by the whole edge, corner to
+    structure, made hard to drive on, that a taxi route runs over
+    from one side to another (``ends``: :func:`deck_ends`).  Per side it leaves by the whole
+    edge, corner to
     corner (``geom/deck_end_edge``), at the height of the surface there.  The file
     states no deck nor contact for one, so the pavement at its ends stood where
     the survey or the pad under it took it (MEASURED KPHX: 0.6 to 5.4 m off
@@ -1103,7 +1104,6 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law,
     the ground there, and the road meets them; the ground between them stays under a
     deck that is a structure alone (:func:`_under_deck`)."""
     n, new, decks, spans = max((s.n for s in ground.shapes), default=-1), [], [], []
-    ends = deck_ends(models, routes, law)
     for p in ground.placed:
         met: dict[tuple, list[Shape]] = {}
         for low, xy, z, ring in ends(p.dsf, p.rows, p.xy, p.size) if p.group >= 0 else ():
@@ -1131,6 +1131,23 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law,
               for s in _under_deck(ring, at, thick)]
     return _dc.replace(ground, shapes=(*ground.shapes, *(
         _dc.replace(s, n=n + k) for k, s in enumerate(limits, 1))))
+
+
+def deck_faces(models: "Models", ends: _t.Callable) -> _t.Callable:
+    """Of a model as :func:`deck_ends` (``ends``) takes it: per deck a taxi route runs over,
+    its outline and what is driven on there.  A road mapped as a bridge takes none out of the
+    pads (MEASURED LFLL: 243,450 m2 of them, its terminals')."""
+    def faces(dsf: str, rows: _t.Sequence[int], xy, size: float) -> list:
+        out = []
+        for ring in dict.fromkeys(e[3] for e in ends(dsf, rows, xy, size)):
+            for drawn in (False, True):
+                t = models.driven(dsf, rows, drawn=drawn)
+                t = t[shapely.contains_xy(shapely.Polygon(ring), t.mean(axis=1)[:, :2])]
+                if len(t):
+                    out.append((shapely.Polygon(ring), t))
+                    break
+        return out
+    return faces
 
 
 def _under_deck(ring, ends: _t.Sequence[Shape], thick: float) -> list[Shape]:

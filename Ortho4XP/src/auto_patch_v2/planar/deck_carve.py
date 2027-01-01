@@ -52,14 +52,14 @@ from shapely.strtree import STRtree
 from ..airport.deck_signature import is_bridge_way
 from ..geom.carve_profile import PathFrame, floor_profile, smoothed
 from ..geom.exact import hypot
-from ..geom.fixed_overlay import canonical_union, fixed_difference
+from ..geom.fixed_overlay import canonical_union, fixed_difference, fixed_intersection
 from ..geom.parts import densified_parts, polygon_parts_with_area
 from ..model.deck_bank import bank_past_m, deck_bank_slope
 from ..model.deck_carve import CARVE_REF, CarvePath, DeckCarve, floor_band
 from ..model.road_clearance import carriageway_width_m, design_clearance_m
-from ..model.structures import is_carved
+from ..model.structures import AUTHOR_WITNESS, is_carved
 
-__all__ = ["deck_carve", "end_walls"]
+__all__ = ["beside_decks", "deck_carve", "end_walls"]
 
 #: the wall under the end of a deck on supports: from the pavement's crest to
 #: the floor at their foot in one step of the map
@@ -117,13 +117,17 @@ def _kind(tags: _t.Mapping[str, str]) -> str:
     return "rail" if (tags or {}).get("railway") else "road"
 
 
+def _road_ways(airport) -> list:
+    """Every mapped road and railway way of the airport's OSM (never an aeroway)."""
+    return [w for w in getattr(airport, "osm_ways", ()) or ()
+            if len(w.points) >= 2 and any((w.tags or {}).get(k) for k in ("highway", "railway"))
+            and not (w.tags or {}).get("aeroway")]
+
+
 def _road_lines(airport) -> tuple[list, "STRtree | None"]:
     """Every mapped road and railway line of the airport's OSM (never an
     aeroway) and whether it is a bridge, with their index."""
-    lines = [(LineString(w.points), is_bridge_way(w.tags or {}))
-             for w in getattr(airport, "osm_ways", ()) or ()
-             if len(w.points) >= 2 and any((w.tags or {}).get(k) for k in ("highway", "railway"))
-             and not (w.tags or {}).get("aeroway")]
+    lines = [(LineString(w.points), is_bridge_way(w.tags or {})) for w in _road_ways(airport)]
     return lines, (STRtree([ln for ln, _up in lines]) if lines else None)
 
 
@@ -523,6 +527,64 @@ def _path_cells(p: CarvePath, decks_by_id, law, airport, owner: str = "") -> tup
     floor = Polygon(fl[k0:k1 + 1] + list(reversed(fr[k0:k1 + 1]))).buffer(0.0)
     band = Polygon(left[k0:k1 + 1] + list(reversed(right[k0:k1 + 1]))).buffer(0.0)
     return floor, band.difference(floor)
+
+
+def beside_decks(classification, decks, airport, law) -> tuple[tuple, list[str]]:
+    """``(decks, notes)``: each bridge the pack's author drew with the pavement beside it that
+    leaves with its ring (``DeckBridge.approach``, as ``planar/deck_generated`` gives one of
+    ours; RULINGS 2026-11-19s (4) (c)).  Where the pack paints the taxiway wider than his
+    deck, the strip of it that touches the deck, between its two end lines and over the floor
+    of its own cut, stood across the road (MEASURED LGAV 37.931111,23.939154: 7 m over the
+    railway).  It leaves where a mapped road or rail under the deck, in a mapped tunnel or
+    not, runs on under it; a strip with none stays, and so does one a taxi route runs on
+    (a WARNING in the notes)."""
+    from ..airport.network_pages import taxi_lines
+    from ..geom.deck_frame import deck_frame
+    from ..law.tables import rolled_on_roles
+    from .deck_bridge import deck_polygon
+    from .deck_takeover import roads_under
+    his = [d for d in decks if is_carved(d) and d.witness == AUTHOR_WITNESS]
+    if not his or classification is None or getattr(airport, "dem", None) is None:
+        return tuple(decks), []
+    air, gen = rolled_on_roles(law), [d for d in decks if is_carved(d)]
+    paved = [Polygon(c.ring, c.holes).buffer(0.0) for c in classification.cells
+             if c.role in air and len(c.ring) >= 3]
+    index, by_id = STRtree(paved), {d.object_id: d for d in gen}
+    lines, tree = _road_lines(airport)
+    ways = [w for w in _road_ways(airport) if not is_bridge_way(w.tags or {})]
+    routes = unary_union(taxi_lines(airport.taxi_nodes, airport.taxi_edges))
+    took, notes = {}, []
+    for d in his:
+        frame, under = deck_frame(d), {r.id: r.parent for r in roads_under([d], airport, law, ways)}
+        floors = [f for p in _deck_paths(d, gen, airport, law, lines, tree).paths
+                  for f in _path_cells(p, by_id, law, airport, d.object_id)[:1] if f is not None]
+        if frame is None or not under or not floors:
+            continue
+        (ox, oy), (ux, uy), (wx, wy) = frame
+        floor, ring = canonical_union(floors), deck_polygon(d)
+        k = (floor.length + ring.length) / max(hypot(wx, wy), 1e-9)
+        between = Polygon([(ox + s * ux + t * wx, oy + s * uy + t * wy)
+                           for s, t in ((0, -k), (1, -k), (1, 1 + k), (0, 1 + k))])
+        zone = fixed_difference(fixed_intersection(floor, between), canonical_union(
+            [ring, *(Polygon(q).buffer(0.0) for q in d.approach if len(q) >= 3)]))
+        parts = polygon_parts_with_area(fixed_intersection(
+            canonical_union([paved[i] for i in index.query(zone).tolist()]), zone))
+        leave, stay = [], []
+        for q in parts:
+            over = {i for i, ln in under.items() if ln.intersection(q).length > 1.0}
+            if over and q.area > 1.0 and q.distance(ring) < _RING_BAND_M:
+                (stay if routes.intersection(q).length > 1.0 else leave).append((q, over))
+        if leave:
+            took[d.object_id] = tuple(tuple(q.exterior.coords)[:-1] for q, _over in leave)
+        for what, got in (("leaves with its ring", leave),
+                          ("stays: WARNING, a taxi route runs on it", stay)):
+            if got:
+                notes.append(
+                    f"{d.object_id}: {sum(q.area for q, _over in got):,.0f} m2 of pavement in "
+                    f"{len(got)} part(s) beside it over its cut {what}; under it "
+                    f"{', '.join(sorted(set().union(*(over for _q, over in got))))}")
+    return tuple(_dc.replace(d, approach=(*d.approach, *took[d.object_id]))
+                 if d.object_id in took else d for d in decks), notes
 
 
 def _untouched(c, law) -> bool:

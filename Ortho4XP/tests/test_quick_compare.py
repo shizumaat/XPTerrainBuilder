@@ -1,5 +1,7 @@
 """``tools/harness/quick_compare.py``: made-up sides; what moved is found at its place, what
 did not (another order, an edge or a height under the bar) is not, and a crash is told."""
+import dataclasses
+import functools
 import os
 import subprocess
 import sys
@@ -167,3 +169,38 @@ def test_the_lattice_is_one_for_both_sides():
     a, b = QC.lattice(PAD), QC.lattice(shapely.box(0, 0, 60, 30))
     assert len(a) == 200 and {tuple(q) for q in np.round(a, 6)} <= {
         tuple(q) for q in np.round(b, 6)}
+
+
+def test_the_fast_side_gets_what_the_base_was_given(tmp_path, monkeypatch):
+    """The derivation's inputs are kept as the loader hands them over, and given again with
+    the frame's function put back and this tree's law."""
+    from auto_patch_v2.airport import authored_links
+    path = str(tmp_path / "KAAA.inputs")
+    keep = QC.inputs_to(path, lambda *a: ("ground", ["said"]))
+    given = ["KAAA", "file", "root", {}, len, ["an uncut way"], [], []]
+    assert keep("authored_ground", None, "survey", dict,
+                functools.partial(print, *given, own=1, runways=[]))[0] == "ground"
+    QC._write((Frame(), {"pack": 1}), path + ".frame")
+    seen = []
+    monkeypatch.setattr(authored_links, "derived", lambda *a, **k: (
+        seen.append((a, k)), ("g", []))[1])
+    assert QC.derive_again("KAAA", path)[0] == "g"
+    (got, more), = seen
+    assert got[:4] == tuple(given[:4]) and got[4](3) == 6 and got[5] == ["an uncut way"]
+    assert got[-1] == "survey" and more == {"own": 1, "runways": []}
+
+
+class Frame:
+    def transformers(self):
+        return (lambda x: 2 * x), None
+
+
+def test_a_fast_side_of_other_inputs_is_stale(tmp_path):
+    base = QC.Job("KAAA", tmp_path, tmp_path / "a", fast=True)
+    new = dataclasses.replace(base, folder=tmp_path / "b")
+    for j, read in ((base, 1), (new, 1)):
+        j.folder.mkdir()
+        QC._write(side(read=read), str(j.out))
+    assert not QC.stale(new, base)
+    QC._write(side(read=2), str(base.out))
+    assert QC.stale(new, base)

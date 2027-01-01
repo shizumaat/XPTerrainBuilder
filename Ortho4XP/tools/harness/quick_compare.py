@@ -4,7 +4,7 @@
 before every merge, from ``Ortho4XP/``::
 
     venv/bin/python tools/harness/quick_compare.py --base SHA|TREE \\
-        --candidate SHA|TREE [ICAO ...] [--keep DIR] [--jobs 4] [--top 6]
+        --candidate SHA|TREE [ICAO ...] [--fast] [--keep DIR] [--jobs 4] [--top 6]
 
 A side is a worktree that EXISTS at that commit (a sha is looked up among them;
 none is made).  Each airport is LOADED AFRESH on each side by that tree's own
@@ -14,6 +14,12 @@ first constraint -- so no step is taken from a stored capture.  What comes out i
 kept as LAYERS of pieces with their places and heights under ``--keep/<commit>/``;
 a commit's airport is computed once (a tree with edits is keyed by them too) and
 again only when what it read (pack, maps, survey) has changed since.
+
+``--fast`` runs on the candidate ONLY the derivation of the author's ground (``airport/
+authored_links.derived``: the models' heights, complexes, levels, pads, walls, bridge ends)
+on what the base's own load handed it, the maps' uncut ways too; the base keeps those
+inputs with its side.  What it does not run (:data:`NOT_RUN`) it says.  The full load is
+the truth.  Without ``--candidate`` the base alone is computed and kept.
 
 The two sides are compared BY PLACE: in every layer the ground that is on one side
 only, more than ``EDGE_M`` from the other side's, and the heights that differ by more
@@ -79,8 +85,14 @@ WALL_M = 2.0
 LEVEL_M2, LISTED = 5.0, 12
 #: what the machine's watch writes where it ends a job, and how often one is started
 WATCH, TRIES = "Machine watch: this job is being ended", 4
+#: how the fast sides' files end
+FAST = ".fast.pkl"
 #: the folder of a commit's second run, for the comparison with itself
 AGAIN = ".again"
+#: what the fast comparison takes from the base's load, or has not at all
+NOT_RUN = ("the pack's file and models as read, the maps, the pavement and the survey are the "
+           "BASE's; classify, the planar map (bridge cuts, ground roles, walls on the map), road "
+           "heights, shapes, C10 and the shift of each complex are NOT run")
 #: a change this near a must-hold place, or another change, is at it
 AT_M, SAME_PLACE_M = 25.0, 8.0
 
@@ -223,15 +235,25 @@ def map_layers(pm, airport, layers) -> None:
                 shapely.LineString(w.points).buffer(STRIP_M))
 
 
+def models_of(g) -> tuple[list, list, list, list]:
+    placed = getattr(g, "placed", ()) or ()
+    return ([p.name for p in placed], [p.xy for p in placed], [p.z for p in placed],
+            [(p.how, p.group) for p in placed])
+
+
+def parts_of(g) -> list[tuple]:
+    """``(name, place, complex)`` of every model and shape."""
+    return [*((p.name, tuple(map(float, p.xy)), p.group) for p in g.placed),
+            *((s.kind, tuple(map(float, s.pts[0][:2])), s.structure) for s in g.shapes)]
+
+
 def points_of(pm, airport) -> dict:
     """What is compared as points: ``{kind: (names, xy, z, more)}``."""
     g = pm.authored_ground or airport.authored_ground
-    placed = getattr(g, "placed", ()) or ()
     road = [(pm.vertices[v].xy, z) for v, z in pm.preferred_z.items() if v in pm.vertices]
     ends = [(f"{r.id} {e.name}", e.xy, e.threshold_elev_m) for r in airport.runways for e in r.ends]
     return {
-        "model": ([p.name for p in placed], [p.xy for p in placed], [p.z for p in placed],
-                  [(p.how, p.group) for p in placed]),
+        "model": models_of(g),
         "height wanted of a road": ([""] * len(road), [q for q, _z in road],
                                     [z for _q, z in road], None),
         "runway threshold": ([e[0] for e in ends], [e[1] for e in ends],
@@ -272,43 +294,64 @@ def shifts_of(cap: dict) -> tuple[list, list, list, list]:
     if g is None:
         return out
     of = authored_ground.shifts(cap["pm"], Law.for_airport(cap["icao"]), cap["airport"]).of
-    for name, xy, k in (*((p.name, p.xy, p.group) for p in g.placed),
-                        *((s.kind, s.pts[0][:2], s.structure) for s in g.shapes)):
+    for name, xy, k in parts_of(g):
         if k in of:
-            for to, v in zip(out, (name, tuple(map(float, xy)), float(of[k]), k), strict=True):
+            for to, v in zip(out, (name, xy, float(of[k]), k), strict=True):
                 to.append(v)
     return out
+
+
+def marked(loaded) -> tuple[dict, dict]:
+    """The pads, levels and roads of the author's ground as loaded (the map's stage cuts and
+    adds to them): their layers, and how many with their area."""
+    layers = collections.defaultdict(Layer)
+    for s in getattr(loaded, "shapes", ()):
+        for field, what in MARKS.items():
+            if s.n in getattr(loaded, field, ()):
+                layers[what + LOADED].add(s.polygon if s.kind in ("pad", "floor", "deck")
+                                          else s.line.buffer(STRIP_M), s.at if len(s.z) else None)
+    counts = {}
+    for what in MARKS.values():
+        got = vars(layers[what + LOADED])["geom"] if what + LOADED in layers else ()
+        counts[what + LOADED] = f"{len(got)} ({sum(g.area for g in got):.0f} m2)"
+    return layers, counts
+
+
+def _side(icao: str, frame, read: dict, g, loaded, layers, counts, points, shifts) -> dict:
+    return {"form": FORM, "icao": icao, "frame": frame.origin, "read": read,
+            "layers": {k: vars(v) for k, v in layers.items()}, "points": points,
+            "complexes": complexes(g), "counts": counts, "levels": levels_of(loaded),
+            "shifts": shifts,
+            "ground": "none" if g is None else "stated" if g.stated else "read off the models"}
 
 
 def side_of(cap: dict, read: dict) -> dict:
     """One captured airport as its layers."""
     airport, pm = cap["airport"], cap["pm"]
     g = pm.authored_ground or airport.authored_ground
-    layers = collections.defaultdict(Layer)
+    layers, counts = marked(airport.authored_ground)
     if g is not None:
         ground_layers(g, layers)
     map_layers(pm, airport, layers)
-    counts = {}
-    if airport.authored_ground is not None:
-        # (the map's stage cuts and adds to them: as they were loaded too)
-        for s in airport.authored_ground.shapes:
-            for field, what in MARKS.items():
-                if s.n in getattr(airport.authored_ground, field, ()):
-                    layers[what + LOADED].add(s.polygon if s.kind in ("pad", "floor", "deck")
-                                              else s.line.buffer(STRIP_M),
-                                              s.at if len(s.z) else None)
-    for what in MARKS.values():
-        got = vars(layers[what + LOADED])["geom"] if what + LOADED in layers else ()
-        counts[what + LOADED] = f"{len(got)} ({sum(g.area for g in got):.0f} m2)"
     # (what the planar stage could not give as it is stated: a note each, counted)
     counts.update(collections.Counter("note " + n.partition(":")[0]
                                       for n in getattr(g, "notes", ()) or ()
                                       if re.match(r"\w+: ", n)))
-    return {"form": FORM, "icao": cap["icao"], "frame": airport.frame.origin, "read": read,
-            "layers": {k: vars(v) for k, v in layers.items()},
-            "points": points_of(pm, airport), "complexes": complexes(g), "counts": counts,
-            "levels": levels_of(airport.authored_ground), "shifts": shifts_of(cap),
-            "ground": "none" if g is None else "stated" if g.stated else "read off the models"}
+    return _side(cap["icao"], airport.frame, read, g, airport.authored_ground, layers, counts,
+                 points_of(pm, airport), shifts_of(cap))
+
+
+def side_of_ground(icao: str, frame, g, read: dict) -> dict:
+    """The author's ground alone as its layers, as derived (``--fast``)."""
+    layers, points, parts = collections.defaultdict(Layer), {"model": ([], [], [], [])}, []
+    if g is not None:
+        ground_layers(g, layers)
+        points["model"] = models_of(g)
+        parts = parts_of(g)
+    # (no shift is found: the parts alone say which complex is which)
+    shifts = ([n for n, _q, _k in parts], [q for _n, q, _k in parts], [0.0] * len(parts),
+              [k for _n, _q, k in parts])
+    return _side(icao, frame, read, g, g, layers, marked(g)[1], points, shifts)
 
 
 def what_was_read(airport, rep) -> dict:
@@ -324,10 +367,52 @@ def what_was_read(airport, rep) -> dict:
             "maps": maps, "survey": hashlib.sha256(dem.encode()).hexdigest()[:16]}
 
 
-def worker(icao: str, tree: str, out: str) -> int:
+def _write(what, path: str) -> None:
+    part = f"{path}.{os.getpid()}.part"
+    with open(part, "wb") as fh:
+        pickle.dump(what, fh, protocol=5)
+    os.replace(part, path)
+
+
+def inputs_to(path: str, kept):
+    """``kept`` (``airport/load``'s), writing first what the derivation is given: the maps'
+    ways uncut, and no function of the frame (:func:`derive_again` makes it)."""
+    def keep(stage, pack, dem, digests, derive):
+        args = list(derive.args)
+        args[TO_XY] = None
+        _write((args, dict(derive.keywords), dem), path)
+        return kept(stage, pack, dem, digests, derive)
+    return keep
+
+
+#: the place of the frame's function among the derivation's arguments
+TO_XY = 4
+
+
+def derive_again(icao: str, path: str) -> tuple:
+    """``(the author's ground, the frame, what the base read)`` by this tree's derivation on
+    the inputs ``path`` and its law."""
+    from auto_patch_v2.airport import authored_links
+    from auto_patch_v2.law import Law
+    with open(path + ".frame", "rb") as fh:
+        frame, read = pickle.load(fh)
+    if not os.path.exists(path):            # (a pack without any)
+        return None, frame, read
+    with open(path, "rb") as fh:
+        args, more, dem = pickle.load(fh)
+    args[TO_XY] = importlib.import_module("auto_patch_v2.airport.load")._vector_to_xy(frame)
+    g, said = authored_links.derived(*args, Law.for_airport(icao), dem, **more)
+    print("\n".join(f"[authored-ground] {icao}: {ln}" for ln in said))
+    return g, frame, read
+
+
+def worker(icao: str, tree: str, out: str, inputs: str = "") -> int:
     """One airport on one tree: load to shapes, then its layers into ``out``.  What the
     engine's own stage cache holds for this very code and these inputs is served, as a
-    build's is, but for a commit compared with itself."""
+    build's is, but for a commit compared with itself.  ``inputs``: where what the
+    derivation of the author's ground is given is kept, and what it gave beside it; of a
+    fast side (``out`` says) where it is read."""
+    fast = out.endswith(FAST)
     records = not Path(out).parent.name.endswith(AGAIN)
     os.chdir(tree)
     import build_airport as builds
@@ -336,7 +421,9 @@ def worker(icao: str, tree: str, out: str) -> int:
     from auto_patch.engine_v2 import speed_cuts_off
     from auto_patch_v2.model import clocks, speed_cuts
     speed_cuts.install(speed_cuts_off())
-    with jobs.admit("capture", icao):
+    # (the derivation's memory is a record of its own; before its first, as a library job's)
+    jobs.DEFAULT_GB.setdefault("derive", jobs.DEFAULT_GB["library"])
+    with jobs.admit("derive" if fast else "capture", icao):
         began = time.time()
         print(f"[quick] {icao} begins", flush=True)
         # (the engine's caches in the tree this tool stands in, never in the one it reads)
@@ -349,30 +436,39 @@ def worker(icao: str, tree: str, out: str) -> int:
         from auto_patch_v2.pipeline.front_cache import LoadRecords
         whole, read = L.load_with_report, {}
 
-        def load(name, inputs, law):
-            kept = LoadRecords(name, law, enabled=records, mod_cache_root=inputs.mod_cache_root)
-            airport, rep = whole(name, inputs, law, kept=kept)
+        def load(name, like, law):
+            kept = LoadRecords(name, law, enabled=records, mod_cache_root=like.mod_cache_root)
+            derived = []
+
+            def keep(*a):
+                got = (inputs_to(inputs, kept) if inputs else kept)(*a)
+                derived.append(got[0])
+                return got
+            airport, rep = whole(name, like, law, kept=keep)
             print(f"[quick] records {({k: v.get('state') for k, v in kept.stages.items()})}")
             read.update(what_was_read(airport, rep))
+            if inputs:
+                _write((airport.frame, read), inputs + ".frame")
+                _write({**side_of_ground(icao, airport.frame, derived[0] if derived else None,
+                                         read), "seconds": 0.0}, out.removesuffix(".pkl") + FAST)
             laps = clocks.take("load")
             if laps is not None:
                 print(f"[quick] load {laps.line(20)}")
             return airport, rep
         L.load_with_report = load
         with guard:
-            cap = replay.capture(icao, None, stage_cache="write" if records else "off")
-        laps = clocks.take("classify")
-        if laps is not None:
-            print(f"[quick] classify {laps.line(12)}")
-        got = time.time()
-        side = side_of(cap, read)
+            if fast:
+                g, frame, read = derive_again(icao, inputs)
+                side = side_of_ground(icao, frame, g, read)
+            else:
+                cap = replay.capture(icao, None, stage_cache="write" if records else "off")
+                laps = clocks.take("classify")
+                if laps is not None:
+                    print(f"[quick] classify {laps.line(12)}")
+                side = side_of(cap, read)
         side["seconds"] = round(time.time() - began, 1)
-        part = f"{out}.{os.getpid()}.part"
-        with open(part, "wb") as fh:
-            pickle.dump(side, fh, protocol=5)
-        os.replace(part, out)
-        print(f"[quick] {icao} done in {side['seconds']:.0f} s, "
-              f"its layers and shifts {time.time() - got:.1f} s")
+        _write(side, out)
+        print(f"[quick] {icao} done in {side['seconds']:.0f} s")
     return 0
 
 
@@ -827,6 +923,9 @@ class Job:
     folder: Path
     #: the tree's commit (and edits) as it was asked for
     key: str = ""
+    #: a fast side; the inputs it reads, or a full one keeps
+    fast: bool = False
+    inputs: "Path | None" = None
     proc: "subprocess.Popen | None" = None
     began: float = 0.0
     end: str = ""
@@ -834,22 +933,27 @@ class Job:
 
     @property
     def out(self) -> Path:
-        return self.folder / f"{self.icao}.pkl"
+        return self.folder / (self.icao + (FAST if self.fast else ".pkl"))
+
+    @property
+    def log_file(self) -> Path:
+        return self.out.with_suffix(".log")
 
     def start(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.end = ""
         self.out.unlink(missing_ok=True)
         env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
-        with open(self.folder / f"{self.icao}.log", "w", encoding="utf-8") as log:
+        with open(self.log_file, "w", encoding="utf-8") as log:
             self.proc = subprocess.Popen(
                 [str(self.tree / "venv" / "bin" / "python"), "-B", os.path.abspath(__file__),
-                 "--worker", self.icao, str(self.tree), str(self.out)], cwd=self.tree, env=env,
+                 "--worker", self.icao, str(self.tree), str(self.out),
+                 *([str(self.inputs)] if self.inputs else [])], cwd=self.tree, env=env,
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         self.began = time.time()
 
     def log(self) -> str:
-        p = self.folder / f"{self.icao}.log"
+        p = self.log_file
         return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
 
     def done(self, limit_s: float) -> bool:
@@ -882,6 +986,13 @@ def load_side(path: Path) -> "dict | None":
     except (OSError, EOFError, pickle.UnpicklingError):
         return None
     return side if side.get("form") == FORM else None
+
+
+def stale(job: Job, base: "Job | None") -> bool:
+    """Whether a side is to be computed: none is kept, or (``base``: a fast one) it was
+    derived from other inputs than the base's."""
+    side = load_side(job.out)
+    return side is None or (base is not None and side["read"] != load_side(base.out)["read"])
 
 
 def run_jobs(todo: list[Job], jobs: int, limit_s: float, poll_s: float = 1.0) -> None:
@@ -935,6 +1046,9 @@ def report(icao: str, base: Job, new: Job, top: int, walls: list, rows_file: str
               for k in {**a["counts"], **b["counts"]}
               if a["counts"].get(k, 0) != b["counts"].get(k, 0)]
     word = "CHANGED" if changes else "SAME"
+    if new.fast and a["ground"] == b["ground"] == "none":
+        return {"word": "NOT COVERED", "lines": [f"{icao}  NOT COVERED  no author's ground to "
+                                                 "derive: the full comparison sees the rest"]}
     kinds = collections.Counter(r["kind"] for r in changes)
     head = f"{icao}  {word}"
     if changes:
@@ -967,29 +1081,49 @@ def main(argv=None) -> int:
     ap.add_argument("--fresh", action="store_true", help="compute the candidate again")
     ap.add_argument("--top", type=int, default=6)
     ap.add_argument("--json", type=Path)
-    ap.add_argument("--worker", nargs=3, metavar=("ICAO", "TREE", "OUT"), help=argparse.SUPPRESS)
+    ap.add_argument("--fast", action="store_true",
+                    help="only the author's ground, on the base's inputs (see above)")
+    ap.add_argument("--worker", nargs="+", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.worker:
         return worker(*a.worker)
-    if not (a.base and a.candidate):
-        ap.error("--base and --candidate")
+    if not a.base:
+        ap.error("--base")
     began = time.time()
     a.keep = a.keep.resolve()
-    (bt, bk), (ct, ck) = (find_tree(x, a.keep) for x in (a.base, a.candidate))
+    (bt, bk), (ct, ck) = (find_tree(x, a.keep) for x in (a.base, a.candidate or a.base))
     names = a.icao or airports_with_captures(a.captures)
     if not names:
         ap.error(f"no capture under {', '.join(a.captures)}: name the airports")
     times = a.keep / "seconds.json"
     took = json.loads(times.read_text(encoding="utf-8")) if times.exists() else {}
     names = sorted(names, key=lambda n: -took.get(n, 300.0))
-    print(f"quick compare: {len(names)} airport(s), base {bk}, candidate {ck}; kept in {a.keep}")
-    base = {n: Job(n, bt, a.keep / bk, bk) for n in names}
+    print(f"quick compare{' (FAST)' if a.fast else ''}: {len(names)} airport(s), base {bk}, "
+          f"candidate {ck if a.candidate else 'none'}; kept in {a.keep}")
+    if a.fast:
+        print(f"FAST: {NOT_RUN}")
+    base = {n: Job(n, bt, a.keep / bk, bk, inputs=a.keep / bk / f"{n}.inputs") for n in names}
     # (the same commit against itself is run twice: what differs then is chance)
-    new = {n: Job(n, ct, a.keep / (ck if ck != bk else ck + AGAIN), ck) for n in names}
+    new = {n: Job(n, ct, a.keep / (ck if ck != bk else ck + AGAIN), ck, a.fast,
+                  base[n].inputs if a.fast else None) for n in names}
     limit = a.limit * 60.0
-    todo = [j for n in names for j in (base[n], new[n])
-            if (a.fresh and j is new[n]) or load_side(j.out) is None]
+    bare = [base[n] for n in names if load_side(base[n].out) is None or (
+        (a.fast or not a.candidate) and load_side(dc.replace(base[n], fast=True).out) is None)]
+    if not a.candidate:
+        run_jobs(bare, a.jobs, limit)
+        for j in bare:
+            print(f"{j.icao}  {j.end or 'kept'}")
+        print(f"{len(names) - sum(bool(j.end) for j in bare)} of {len(names)} kept; "
+              f"{(time.time() - began) / 60:.1f} minutes, {len(bare)} side(s) computed")
+        return int(any(j.end for j in bare))
+    if a.fast:                              # (the base's inputs come first)
+        run_jobs(bare, a.jobs, limit)
+        base = {n: dc.replace(j, fast=True) for n, j in base.items()}
+    todo = [j for n in names for j in (base[n], new[n]) if not base[n].end and (
+        j is new[n] and (a.fresh or stale(j, base[n] if a.fast else None))
+        or j in bare)]
     run_jobs(todo, a.jobs, limit)
+    todo = todo + bare if a.fast else todo
     # both sides read the same: a kept one that read something older is computed again
     again = []
     for n in names:
@@ -1003,6 +1137,8 @@ def main(argv=None) -> int:
     run_jobs(again, a.jobs, limit)
     with open(os.path.join(_HERE, "owner_walls.json"), encoding="utf-8") as fh:
         walls = json.load(fh)["walls"]
+    if a.fast:                              # (C10 is read on the map's walls)
+        walls = []
     got = {n: report(n, base[n], new[n], a.top, walls,
                      os.path.join(_ROOT, "docs", "SEATING-REGRESSIONS.md")) for n in sorted(names)}
     for n, g in got.items():
@@ -1013,6 +1149,8 @@ def main(argv=None) -> int:
     tally = collections.Counter(g["word"] for g in got.values())
     print(f"{', '.join(f'{k} {v}' for k, v in tally.most_common())}; "
           f"{(time.time() - began) / 60:.1f} minutes, {len(todo) + len(again)} side(s) computed")
+    if a.fast:
+        print(f"FAST: {NOT_RUN}")
     print("NOT SEEN before the solve: C1/C2 a group moved apart by it, C3 feet, C4 deck ends, "
           "C5 grades, C8 touch points, C9 steps along roads, the mesh")
     if a.json:

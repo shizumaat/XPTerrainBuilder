@@ -3412,7 +3412,7 @@ NATIVE = "Earth nav data/+10+020/+10+020.dsf"
 
 
 def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), ways=(),
-            ours=lambda at: [True] * len(at), own=None, routes=(), **models):
+            ours=lambda at: [True] * len(at), own=None, routes=(), runways=(), **models):
     """``(ground, warnings, log)`` of a pack of ``models`` (``name -> (slabs or text,
     (x, y))``), 1e-5 of a degree a metre, no file but the ``listed`` one, among the
     mapped ``ways`` and taxi ``routes``; the survey is ``100 + rise``."""
@@ -3440,7 +3440,7 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
     dem.z = lambda x, y: float(dem.z_many([x], [y])[0])
     ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, ways, routes, (),
-                           Law.for_airport(ICAO), dem, own=own)
+                           Law.for_airport(ICAO), dem, own=own, runways=runways)
     return ground, warn, said
 
 
@@ -3549,7 +3549,8 @@ def test_the_slopes_of_a_trench_in_one_file_with_a_bridge_are_left_out(tmp_path)
 
 def test_the_deck_of_a_bridge_is_no_pad(tmp_path):
     """LGAV 37.931322,23.939407 (2026-12-31): a taxiway's bridge was read as a floor, and a
-    wall of ground stood across the railway under it.  With no taxi route over it the same
+    wall of ground stood across the railway under it; LFPG 49.025332,2.536173: a runway's
+    had no cut, no taxi line over it.  With no taxi route over it the same
     slab is a floor, on a mapped road bridge too (LFLL's terminals lost 243,450 m2 of pads)."""
     from auto_patch_v2.model.airport import OsmWay
     from test_hanging_objects1298 import _box, _write
@@ -3562,18 +3563,20 @@ def test_the_deck_of_a_bridge_is_no_pad(tmp_path):
         (1, ((-30.5, 0.0), (30.5, 0.0)), {"bridge": "yes", "layer": "1"}),
         (2, ((-90.0, 0.0), (-30.5, 0.0)), {}), (3, ((30.5, 0.0), (90.0, 0.0)), {}))]
     got = {}
-    for name, mapped, routes in (("taxi", (), [shapely.LineString([(-90, 0), (90, 0)])]),
-                                 ("road", tuple(ways), ()), ("none", (), ())):
+    over = {"routes": [shapely.LineString([(-90, 0), (90, 0)])]}
+    for name, mapped, how in (("taxi", (), over), ("runway", (), {"runways": over["routes"]}),
+                              ("road", tuple(ways), {}), ("none", (), {})):
         (tmp_path / name).mkdir()
-        g, _w, said = _native(tmp_path / name / "p", ways=mapped, routes=routes,
+        g, _w, said = _native(tmp_path / name / "p", ways=mapped, **how,
                               slab=(slab, (0.0, 0.0)))
         assert [p.name for p in g.placed] == ["slab.obj"]
         got[name] = g, sum(s.polygon.intersection(shapely.box(-25, -5, 25, 5)).area
                            for s in g.ground()), said
-    assert got["none"][1] == got["road"][1] > 400.0 and got["taxi"][1] == 0.0
-    assert any("1 deck(s) of bridges are no floor" in q for q in got["taxi"][2])
-    ends = got["taxi"][0].bridge_ends
-    assert len(ends) == 2 and {e.structure for e in ends} <= {*got["taxi"][0].moving()}
+    assert got["none"][1] == got["road"][1] > 400.0
+    for g, pads, said in (got["taxi"], got["runway"]):
+        assert pads == 0.0 and any("1 deck(s) of bridges are no floor" in q for q in said)
+        assert len(g.bridge_ends) == 2 and {e.structure for e in g.bridge_ends} <= {*g.moving()}
+        assert len(g.decks) == 1
 
 
 def _asked(monkeypatch) -> list[list[str]]:

@@ -18,7 +18,7 @@ import types as _types
 import typing as _t
 
 import shapely
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 from shapely.strtree import STRtree
 
 from ..law import Law
@@ -916,18 +916,20 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         # needs a pad of ours (``authored_links.derived``): read once, kept as
         # the record of a stage where the build keeps them (``kept``)
         ways = _netpages.taxi_lines(taxi_nodes, taxi_edges)
+        # (a bridge of his may carry a runway: LFPG 49.025332,2.536173)
+        along = [LineString([e.xy for e in r.ends]) for r in runways]
         extent = _own_extent(runways, pavements, boundaries, 0.0)
 
         def read() -> dict[str, str]:
             laps.section("authored ground: its files hashed")
             try:
                 return _links.reads(ground, sel.root, texts, frame, osm_ways, ways, pavements,
-                                    extent)
+                                    extent, along)
             finally:
                 laps.section("authored ground: its record, or derived")
 
         derive = _ft.partial(_links.derived, icao, ground, sel.root, texts, to_xy, osm_ways,
-                             ways, pavements, own=extent)
+                             ways, pavements, own=extent, runways=along)
         laps.section("authored ground: its record, or derived")
         ground, said = derive(law, dem) if kept is None else kept(
             "authored_ground", sel, dem, read, derive)

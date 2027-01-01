@@ -665,18 +665,18 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
 
 def trench_shells(airport, objects: _t.Sequence[_obj8.PlacedObject],
                   cache: _obj8.ResourceCache, law
-                  ) -> tuple[frozenset[str], dict[str, tuple[int, ...]]]:
-    """``(the placements, per other placement the parts)`` that only stand in for a trench
-    (owner RULINGS 2026-12-12m (1)): every shell :func:`read_object_floors` hides, and the
-    shells inside one that own no ground for it (A4); and the slopes of one drawn with a
-    bridge over it in one file (:func:`_slopes`).  ``airport``: its DEM, mapped
-    ways and ``OBJECT_MSL`` rows."""
+                  ) -> tuple[frozenset[str], dict[str, tuple[int, ...]], _t.Any]:
+    """``(the placements, per other placement the parts, the plan of the trench)``
+    that only stand in for a trench (owner RULINGS 2026-12-12m (1)): every shell
+    :func:`read_object_floors` hides, and the shells inside one that own no ground for it
+    (A4); and the slopes of one drawn with a bridge over it in one file (:func:`_slopes`).
+    ``airport``: its DEM, mapped ways and ``OBJECT_MSL`` rows."""
     from .dem import dem_z_many
     from .tunnel_objects import admitted_shells
     cuts = admitted_shells(airport, objects, cache, law)[1]
     shells = {c.object_id: (c.cover_object_id, None) for c in cuts if c.cover_object_id}
     if not shells:
-        return frozenset(), {}
+        return frozenset(), {}, None
     floors = [f for f in read_object_floors(
         objects, cache, law, {o.id: o.y_offset_m for o in airport.dsf_objects
                               if o.kind == "OBJECT_MSL"}, shells=shells,
@@ -691,7 +691,8 @@ def trench_shells(airport, objects: _t.Sequence[_obj8.PlacedObject],
     ids = frozenset(f.object_id for f in floors
                     if f.hidden or not has_footprint(f) and inside(f.faces))
     return ids, {o.id: got for o in objects if hidden and o.id not in ids
-                 for got in [_slopes(o, cache, law, inside)] if got}
+                 for got in [_slopes(o, cache, law, inside)] if got}, (
+        shapely.union_all([h.footprint for h in hidden]) if hidden else None)
 
 
 def _slopes(o: _obj8.PlacedObject, cache: _obj8.ResourceCache, law, inside) -> tuple[int, ...]:

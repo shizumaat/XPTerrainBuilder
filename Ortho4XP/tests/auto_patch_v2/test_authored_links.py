@@ -328,6 +328,21 @@ def test_a_bridge_at_a_level_of_his_still_ends_on_the_ground_he_drew(monkeypatch
     assert at(98.0, votes) == at(None, votes) == votes      # a storey off, or no end: as voted
 
 
+@pytest.mark.parametrize("building, z", [(False, 97.5), (True, 100.0)])
+def test_a_road_deck_drawn_with_a_building_sets_no_height_but_its_own(tmp_path, building, z):
+    """KPHX's Terminal 4, 33.435745,-112.002209: nine models drawn with one another came
+    1.8 m down to the road that ends on one of them."""
+    def roads(_dsf, _rows, _xy, size):
+        return [("left", np.array([(170.0, 5.0), (170.0, 10.0)]), np.full(2, 7.0), ())
+                ] if size > 40.0 else []
+    house = [*HALL, (0, 0, 20, 20, 6.5), (0, 0, 20, 20, 9.0)]
+    rows = [("deck", 45, 0, 0.0, False), ("hall", 105, 0, 100.0, True)] + [
+        ("wing", 46, 0, 0.0, False)] * building
+    got, _l, _t = world(tmp_path, rows, [(0, 105.0, 100.0), (1, 150.0, 104.5)], roads=roads,
+                        deck=SPAN + house, hall=HALL, wing=house)
+    assert {p.z for p in got.placed if not p.fixed} == {z}
+
+
 def groups(g):
     return [p.group for p in sorted(g.placed, key=lambda p: p.rows)]
 

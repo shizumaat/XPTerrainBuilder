@@ -141,3 +141,16 @@ def test_the_middle_of_its_ends_says_whether_a_bridge_comes_down(off, ends):
     dem = N(z_many=lambda _x, y: 106.0 + np.where(np.asarray(y) < 0.0, *off))
     assert len(AG._landed(got, 100.0, Ground("", "", "", (), {}), dem, LAW,
                           last=lambda *_end: True)) == ends
+
+
+@pytest.mark.parametrize("over, bridge", [
+    (1.5, True),                # its rail
+    (7.3, False),               # the top floor of the garage the ramp is drawn with
+])
+def test_a_building_drawn_with_its_ramp_is_no_bridge(over, bridge):
+    """KPHX's employee garage, 33.437129,-112.013832: 4 ha stood on the ends of its ramp."""
+    got = [("left", np.array([(-5.0, y), (5.0, y)]), np.array([0.0, z]), ()) for y, z in (
+        (-30.0, 0.0), (30.0, 6.0))]
+    top = np.array([[(-40, 0, 6 + over), (-20, 0, 6 + over), (-20, 20, 6 + over)]], float)
+    ends = AG.of_bridges(N(driven=lambda _dsf, _rows, drawn: top), lambda *_model: got, LAW)
+    assert ends("", (0,), (0.0, 0.0), 60.0) == (got if bridge else [])

@@ -945,6 +945,19 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
     return lambda dsf, rows, xy, size: of(dsf, tuple(rows), tuple(xy), size)
 
 
+def of_bridges(models: "Models", ends: _t.Callable, law) -> _t.Callable:
+    """The ``ends`` (:func:`road_ends`) of the models that are bridges: one with a roof or a
+    floor a storey over its road is a building drawn as one with the road to it, and stands
+    by itself (MEASURED KPHX 33.437129,-112.013832: a garage of 4 ha stood on the ends of
+    its 400 m2 of ramps)."""
+    def of(dsf: str, rows: _t.Sequence[int], xy, size: float) -> list:
+        got = ends(dsf, rows, xy, size)
+        top = max((float(z.max()) for _low, _xy, z, _ring in got), default=math.inf)
+        return [] if got and (models.driven(dsf, rows, drawn=True)[:, :, 2].min(
+            1) > top + storey_m(law)).any() else got
+    return of
+
+
 def _deck_ends(t: np.ndarray, routes, law, least: int = 2, leans: bool = False
                ) -> list[tuple[str, np.ndarray, np.ndarray, tuple]]:
     """:func:`deck_ends` of the faces ``t`` (:meth:`Models.driven`), of a deck with

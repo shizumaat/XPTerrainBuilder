@@ -859,12 +859,16 @@ class _Heights:
 
     def _on_his_road(self, of: list[int], s: list) -> list:
         """The one of the heights ``s`` for ``of`` that rule (5) leaves, whatever
-        leans on the bridge (all, where it says nothing); where he states none that sets
-        it there, its ends' own, if less than a storey off the best (MEASURED KDFW
-        32.883458,-97.039820: 2 m over the ground he drew under its end, which went down
-        with it)."""
+        leans on the bridge (all, where it says nothing, and where a model with no such end
+        is drawn with it: a road's end sets no building.  MEASURED KPHX
+        33.435745,-112.002209: one of nine models of a terminal, all 1.8 m down to it);
+        where he states none that sets it there, its ends' own, if less than a storey off
+        the best (MEASURED KDFW 32.883458,-97.039820: 2 m over the ground he drew under its
+        end, which went down with it)."""
         at = [z for k in of for z in [_met_ends(self.pack, k, self.his, lambda q: np.full(
             len(q), np.nan), self.roads)] if z is not None]
+        if len(at) < len(of):
+            return s
         near = [q for q in s if at and abs(q[1] - np.median(at)) <= _COARSE_M]
         if at and not near and abs(max(s)[1] - np.median(at)) < self.storey:
             near = [(max(s)[0], round(float(np.median(at)), 3))]
@@ -2315,7 +2319,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
             # (what may be a bridge is asked for its deck: those files at once)
             models.read(pack.rows[k][:2] for k in stand.plans if not pack.fixed[k])
             ground, linked = _grouped(ground, pack, stand, dem, law,
-                                     ends=ends, roads=roads,
+                                     ends=ends, roads=_authored.of_bridges(models, roads, law),
                                      spans=[ln for _w, ln in bridge_lines(osm_ways)],
                                      rails=[ln for _w, ln in bridge_lines(
                                          osm_ways, lambda t: "railway" in t)],

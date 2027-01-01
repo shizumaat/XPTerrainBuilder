@@ -193,10 +193,12 @@ WAY_IN, FALLS = ([(a, b, c) for a, b, c in (((-5, 0, z), (5, 0, z), (5, 50, 6.0)
     ({"tip": -5, "hard": False}, 6.0),      # ... and past it
     ({"apart": True}, 6.0),                 # a model of its own, against the hall
     ({"apart": True, "hard": False}, 6.0),
+    ({"sill": True, "tip": -3}, 6.0),       # set back on a sill 1.2 m lower, mapped to its edge
     ({"survey": 2.5}, None),                # a viaduct's end in the air
     ({"road": False}, None),                # nobody drives on from it
     ({"on": True}, None),                   # the next bridge does
     ({"his": True}, None),                  # on ground he drew
+    ({"his": True, "ours": True}, None),    # over our floor: a deck inside the terminal
     ({"stand": True}, None),                # a building in front of it
     ({"alone": True, "apart": True}, None),  # no building: its two ends seat it
 ])
@@ -205,10 +207,15 @@ def test_the_ground_comes_to_the_free_end_of_a_roadway_joined_to_a_building(case
     the road on from it dipped 1.4 m there.  Owner RULINGS 2027-01-01a: the building keeps
     its height, the ground comes to the end."""
     c = {"deck": WAY_IN, "hard": True, "tip": 0, "apart": False, "survey": 4.6, "road": True,
-         "on": False, "his": False, "stand": False, "alone": False, "roof": False, **case}
+         "on": False, "his": False, "stand": False, "alone": False, "roof": False,
+         "sill": False, "ours": False, **case}
     drawn = {0: np.array(c["deck"] + HOUSE * (not c["apart"]), float), 1: np.array(HOUSE, float)}
     if c["roof"]:
         drawn[0] = np.concatenate([drawn[0], np.array(HOUSE, float) + (0.0, 0.0, 3.0)])
+    if c["sill"]:
+        drawn[0] = np.concatenate([drawn[0], np.array([
+            ((-5, -2.5, 4.8), (5, -2.5, 4.8), (5, 0, 4.8)),
+            ((-5, -2.5, 4.8), (5, 0, 4.8), (-5, 0, 4.8))])])
     models = N(driven=lambda _dsf, rows, drawn_=drawn, drawn=False: drawn_[rows[0]] if (
         drawn or c["hard"]) else drawn_[0][:0])
     tags = {"highway": "service"}
@@ -225,7 +232,9 @@ def test_the_ground_comes_to_the_free_end_of_a_roadway_joined_to_a_building(case
     model_ = [Placed("a", (k,), "m.obj", 0.0, 0.0, (0.0, 40.0), 100.0, 0.0, 90.0, (0.0, 0.0), 0.0,
                      True, 0.0, "fixed", 3) for k in range(1 if c["alone"] else 2)]
     g = Ground("", "", "", shapes, {}, placed=tuple(model_), outlines=(
-        () if c["alone"] else (hall,)) + ((shapely.box(*box["stand"]),) if c["stand"] else ()))
+        () if c["alone"] else (hall,)) + ((shapely.box(-5, -2.5, 5, 50),) if c["sill"] else ()
+                                          ) + ((shapely.box(*box["stand"]),) if c["stand"] else ()))
+    g = dc.replace(g, added=frozenset({0} if c["ours"] else ()))
     dem = N(z_many=lambda _x, y: np.where(y < 20.0, 100.0 + c["survey"], 100.0))
     # (neither end is a road bridge's: it seats nothing)
     assert AG.bridged(g, N(driven=models.driven, faces=None), lambda *_m: (), LAW, AG.landed(

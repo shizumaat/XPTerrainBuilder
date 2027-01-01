@@ -2918,6 +2918,33 @@ def test_the_pavement_beside_a_bridge_he_drew_leaves_with_it(world):
     assert across(first, lambda f: f.role in air) > 0.99
 
 
+def test_a_runway_over_a_bridge_he_drew_is_one_runway(world):
+    """LFPG 09R/27L at 49.021585,2.534274 (2026-12-31): the piece of it past the bridge was
+    a runway of its own with no profile (its edges 0.37 m off), the ridge ran on down into
+    the cut, and the app refused the airport."""
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import Runway, RunwayEnd
+    from auto_patch_v2.planar.build import build as planar_build
+    law = Law.for_airport(ICAO)
+    ends = tuple(RunwayEnd(n, (20.0, y), (0.0, 0.0), 0.0, 0.0, 50.0, "") for n, y in (
+        ("18", -400.0), ("36", 500.0)))
+    ap = dataclasses.replace(_under_a_bridge(world), runways=(
+        Runway("18/36", 30.0, 1, ends, 3, "D"),))
+    strip = Cell(0, "runway", "18/36", _box(5, -400, 35, 500), (), 3, "D", "airside", "runway", {})
+    pm, _stats = planar_build(ap, Classification((strip,), (), {}, ()), law)
+    runway = [f for f in pm.faces.values() if f.role == "runway"]
+    assert {f.ref for f in runway} == {"18/36"}
+    at = [[pm.vertices[v].xy[1] for v in pm.ring_vertices(f.ring)] for f in runway]
+    assert min(map(min, at)) < -390 and max(map(max, at)) > 490
+    assert not any(min(ys) < 30 < max(ys) for ys in at)
+    chains = [[pm.vertices[v].xy[1] for e in b.edges for v in (pm.edges[e].a, pm.edges[e].b)]
+              for b in pm.breaklines.values() if b.kind == "runway_profile"]
+    assert {0.0, 60.0} <= {y for ys in chains for y in (min(ys), max(ys))}
+    assert not any(1 < y < 59 for ys in chains for y in ys)
+
+
 def _cut_under_a_bridge(world, *shapes, bridges=None):
     """His cells and floors on the full map of :func:`_under_a_bridge` in one lot:
     ``(the bridges, [(ref, role, plan)], {ref: his floor})``."""

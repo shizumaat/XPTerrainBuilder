@@ -72,7 +72,7 @@ from .ground_chords import near_any, road_ground_densifier
 from ..model.planar import (RUNWAY_ZONE_PREFIX, ROAD_ROLES, is_agp_ground_ref,
                             is_collar_ref, is_pit_bank_ref,
                             is_stack_apron_ref, is_stack_ground_ref)
-from ..model.structures import on_pack_ground
+from ..model.structures import is_carved, on_pack_ground
 from ..airport.old_dem_fill import fill_model_of
 
 __all__ = ["Region", "SourceLine", "Arrangement", "build_arrangement", "seam_bands",
@@ -258,19 +258,22 @@ def _runway_ridges(airport: Airport, spacing: float
     return out
 
 
-def _ridges_off_cuts(ridges, classification, spacing: float
+def _ridges_off_cuts(ridges, classification, decks, spacing: float
                      ) -> list[tuple[str, LineString]]:
     """The ridges with the stretch a STRUCTURE CUT took out of the runway
     removed (owner RULINGS 2026-11-03b, accepted 2026-11-03T13:58Z: under a
     pack deck the trench is cut through the runway, whose surface the deck
     shows): a ridge vertex in the trench would carry the runway profile down
-    into it.  Only a runway whose own pavement was cut changes."""
+    into it.  So does one under a carved deck of ``decks``, whose pavement left with it
+    (``deck_generated.carried_off``).  Only a runway whose own pavement was cut changes."""
+    from .deck_bridge import deck_polygon
     cut_refs = {c.ref for c in classification.cells
                 if c.role in ("runway", "runway_crossing")
-                and (c.evidence or {}).get("structure_cut")}
-    if not cut_refs or not classification.keepouts:
+                and {"structure_cut", "generated_deck_cut"} & set(c.evidence or {})}
+    rings = [deck_polygon(d) for d in decks if is_carved(d)]
+    if not cut_refs or not (classification.keepouts or rings):
         return ridges
-    holes = unary_union([Polygon(k) for k in classification.keepouts if len(k) >= 3])
+    holes = unary_union([*rings, *(Polygon(k) for k in classification.keepouts if len(k) >= 3)])
     out: list[tuple[str, LineString]] = []
     for ref, line in ridges:
         if ref not in cut_refs or not line.intersects(holes):
@@ -404,7 +407,7 @@ def build_arrangement(airport: Airport, classification: Classification,
     # END is a vertex the noding will put on the runway's end edge, and the
     # weld must see it as one (``weld_cells`` ``nodes``, #556)
     ridges = _ridges_off_cuts(_runway_ridges(airport, law.tables.emit.chords.station_spacing_m),
-                              classification, law.tables.emit.chords.station_spacing_m)
+                              classification, decks, law.tables.emit.chords.station_spacing_m)
     ridge_ends = tuple(xy for _ref, line in ridges
                        for xy in (line.coords[0], line.coords[-1]))
     cells, weld = weld_cells(tuple(c for c in classification.cells

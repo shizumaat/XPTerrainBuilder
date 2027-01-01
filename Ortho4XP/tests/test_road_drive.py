@@ -51,6 +51,14 @@ def test_the_room_under_a_bridge(deck, want):
                 lambda x: [(deck, "deck.obj")] if 50 < x < 60 else [], _way(1, 0, 120))
     assert [(w, m) for w, _x, m in got] == want
 
+def test_the_lip_of_a_deck_is_a_step_and_no_low_bridge():
+    """KDFW 32.883396,-97.041092: the deck of a bridge began 0.45 m over the road before it,
+    which came up to it under the deck: read as 0.45 m of headroom."""
+    got = _read(lambda x: np.clip(99.0 + 0.1 * (x - 50), 99.0, 100.0),
+                lambda x: [(100.0, "deck.obj")] if 51 < x else [], _way(1, 0, 120))
+    assert got == [("step", 50, 1.0)]
+
+
 def test_a_slope_a_car_does_not_take_and_ground_over_the_road():
     steep = _read(lambda x: 100.0 + 0.15 * np.clip(x - 40, 0, 40), lambda _x: [], _way(1, 0, 120))
     assert [q[0] for q in steep] == ["steep"] and steep[0][2] == 0.15

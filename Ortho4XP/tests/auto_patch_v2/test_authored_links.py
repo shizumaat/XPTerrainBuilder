@@ -54,7 +54,8 @@ def pad(n, x, z):
 def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
           ends=lambda *_model: (), roads=lambda *_model: (),
           to_xy=lambda lon, lat: (lon, lat), spans=(), whole=(), rails=(),
-          rises=lambda _outline: np.inf, over=(), driven=lambda *_model: np.zeros((0, 3, 3)),
+          rises=lambda _outline: np.inf, over=(), road_spans=(),
+          driven=lambda *_model: np.zeros((0, 3, 3)),
           **models):
     """``rows``: ``(model, east, north, height, fixed)`` -- over the ground
     where not ``fixed``; an island 40 m square per ``(n, east, height)``; ``rises``: per
@@ -79,7 +80,8 @@ def world(tmp_path, rows, isles=((0, 0.0, 100.0), (1, 80.0, 104.0)), dem=None,
         stand = AL._standing(pack, ground, np.array([rises(q) for q, _r in outlines]), LAW)
         ground, _line = standing(ground, (), stand.aside)
         got, lines = AL._grouped(ground, pack, stand, dem or Dem(), LAW, ends=ends, roads=roads,
-                                 driven=driven, spans=(*spans, *rails), rails=rails)
+                                 driven=driven, spans=(*spans, *rails), rails=rails,
+                                 road_spans=road_spans)
     return got, lines, text
 
 
@@ -510,6 +512,20 @@ def test_his_ramp_goes_with_the_ground_it_is_near_and_cars_with_their_garage(tmp
     a, cars, far = groups(got)
     assert {s.n: s.structure for s in got.ground()} == {0: a, 1: a, 2: a} and a == cars != far
     assert "1 piece(s) of his ground (1600 m2) near none are ours" in lines[0]
+
+
+@pytest.mark.parametrize("z,bridge,kept", [
+    (97.5, True, False), (101.0, True, True), (97.5, False, True)])
+def test_the_bank_a_mapped_road_bridge_lands_on_is_no_part_of_the_place_beside_it(
+        tmp_path, z, bridge, kept):
+    """KDFW 32.914740,-97.041409: nothing stands on a freeway's bank at the survey's height,
+    and it went 3 m down with the car park across the road.  One that fits better with the
+    place beside it is of that, as is one no bridge lands on (our survey: 97 m)."""
+    got, lines, _t = world(tmp_path, [("hall", x, 10, 100.0, True) for x in (10, -30)],
+                           isles=((0, 0.0, 100.0), (1, -40.0, 100.0), (2, 50.0, z)), hall=HALL,
+                           road_spans=[shapely.LineString([(90, 20), (150, 20)])] if bridge else ())
+    assert {s.n for s in got.ground()} == ({0, 1, 2} if kept else {0, 1})
+    assert ("1 piece(s) of his ground (1600 m2) near none are ours" in lines[0]) == (not kept)
 
 
 @pytest.mark.parametrize("slabs,one", [(SPAN, True), (FENCE, False)])

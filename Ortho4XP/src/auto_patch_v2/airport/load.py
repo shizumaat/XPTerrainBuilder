@@ -17,6 +17,10 @@ import sys as _sys
 import types as _types
 import typing as _t
 
+import shapely
+from shapely.geometry import Polygon
+from shapely.strtree import STRtree
+
 from ..law import Law
 from ..law.reference_code import is_instrument, runway_code_number
 from ..law.tables import identity_dp, input_quantum_m
@@ -306,6 +310,50 @@ def normalise_surface(code: int) -> Surface:
         return Surface.ASPHALT
 
 
+def joined_surfaces(pages: _t.Sequence[Pavement], drawn: _t.Sequence[int], law: Law,
+                    apart: _t.Collection[str] = ()) -> tuple[Pavement, ...]:
+    """ONE PAVED AREA DRAWN IN SEVERAL TEXTURES IS ONE PAGE.
+
+    ``drawn`` is each page's surface code as the file states it, before
+    :func:`normalise_surface` folds the textures of one material.  Pages the
+    file tells apart by that code alone (same material, description and source)
+    and that are cut along one line, neither apart nor overlapping, become the
+    largest one's page.  Every later reader takes a page by itself
+    (``classify/sources``: no taxiway and no stand on it, a road at its edge,
+    so a car park), and a seam between two textures is no edge of the ground.
+    A gap, an overlap, another name and the same code again are edges the
+    author drew.  ``apart``: pages a role was set on by hand."""
+    near = input_quantum_m(law)
+    edge = law.tables.emit.identity.min_distinct_spacing_m
+    polys = [Polygon(p.outer, p.holes) for p in pages]
+    tree = STRtree(polys)
+    lead = list(range(len(pages)))
+    for i, (p, a) in enumerate(zip(pages, polys, strict=True)):
+        for j in map(int, tree.query(a)):
+            q, b = pages[j], polys[j]
+            if j <= i or lead[i] == lead[j] or drawn[i] == drawn[j] or \
+                    (p.surface, p.description, p.source) != (q.surface, q.description, q.source) \
+                    or {p.id, q.id} & set(apart) or not (a.is_valid and b.is_valid):
+                continue
+            seam = a.boundary.intersection(b.boundary.buffer(near)).length
+            if seam >= edge and a.intersection(b).area <= near * seam:
+                lead = [lead[i] if k == lead[j] else k for k in lead]
+    areas: dict[int, list[int]] = {}
+    for k, i in enumerate(lead):
+        areas.setdefault(i, []).append(k)
+    out = list(pages)
+    for own in (q for q in areas.values() if len(q) > 1):
+        big = max(own, key=lambda m: polys[m].area)
+        one = shapely.union_all([polys[m] for m in own], grid_size=near)
+        if one.geom_type != "Polygon":        # a seam that closes only at points: as drawn
+            continue
+        for m in own:
+            out[m] = None
+        out[big] = _dc.replace(pages[big], outer=tuple(one.exterior.coords)[:-1],
+                               holes=tuple(tuple(h.coords)[:-1] for h in one.interiors))
+    return tuple(p for p in out if p is not None)
+
+
 def load(icao: str, inputs: Inputs, law: Law | None = None) -> Airport:
     """The airport, loaded once."""
     return load_with_report(icao, inputs, law)[0]
@@ -417,12 +465,13 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
     rep.cifp_coordinate_joins = tuple(joins)
 
     # ── pavements / lines / boundaries / network / startups ────────
-    pavements = tuple(
+    pavements = joined_surfaces([
         Pavement(f"pav{p.index}", normalise_surface(p.surface),
                  _ring(p.rings[0], to_xy),
                  tuple(_ring(h, to_xy) for h in p.rings[1:]), p.description,
                  _borrow.BORROWED_SOURCE if i >= n_own_pav else "")
-        for i, p in enumerate(apt.pavements)) + _helipad_pavements(apt, to_xy)
+        for i, p in enumerate(apt.pavements)], [p.surface for p in apt.pavements], law,
+        {o.source for o in inputs.role_overrides}) + _helipad_pavements(apt, to_xy)
     lines = tuple(
         LinearFeature(f"line{ln.index}", ln.line_type,
                       tuple(to_xy(lo, la) for lo, la in ln.points), ln.closed)

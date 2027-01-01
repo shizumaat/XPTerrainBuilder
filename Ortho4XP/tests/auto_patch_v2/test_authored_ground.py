@@ -3917,6 +3917,8 @@ def test_a_house_outside_the_airport_sits_on_the_terrain_without_a_pad(tmp_path)
     own = shapely.box(-50, -50, 100, 150)
     g, *_said = _native(tmp_path, rise=rise, own=own, town=(town, (0.0, 0.0)))
     assert {int(s.polygon.centroid.x) for s in g.shapes if s.n in g.added} == {10, 730}
+    # (nor is the next house fitted to the floor of it: LOWS 47.802322,12.978357)
+    assert {int(s.polygon.centroid.x) for s in g.uncut} == {10, 730}
     b, = g.tracks
     rec, = _tracks(g, dict.fromkeys(np.unique(b.parts).tolist(), 0.0), lambda x, y: (y, x),
                    lambda xy: 100.0 + rise(*np.asarray(xy).T))

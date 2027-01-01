@@ -1904,6 +1904,10 @@ def _from_models(ground: Ground, pack: _Pack, dem, law, extent
                         dem.z_many(*q.T), float), float(pack.over[k]))
                     town, bare = set(at[house].tolist()), bare | house
                 gone = {id(s) for s, off in zip(level, bare, strict=True) if off}
+                # (with what was drawn of it, or the next house is fitted to it: MEASURED LOWS
+                # 47.802322,12.978357, 10 m into the hill by a house 230 m away)
+                off = shapely.union_all([s.polygon for s in level if id(s) in gone])
+                was = [s for s in was if 2.0 * s.polygon.intersection(off).area <= s.polygon.area]
                 mine, level = ([s for s in q if id(s) not in gone] for q in (mine, level))
             whose, held, tree = _parted(bits, one, level, last + 1, k + 1)
 

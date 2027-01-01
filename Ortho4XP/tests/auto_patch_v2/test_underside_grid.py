@@ -1100,6 +1100,19 @@ def test_a_cellar_s_rim_is_no_light_well():
     assert deep((1.5, 1.5, 38.5, 20), (1.5, 40, 38.5, 58.5)) == pytest.approx(37 * 20, rel=0.2)
 
 
+@pytest.mark.parametrize("grade", [0.08, 0.13, 0.19])
+def test_the_low_end_of_a_slope_under_a_roof_is_no_cellar_s_rim(grade):
+    """CYYZ 43.687095,-79.614257, KATL 33.640984,-84.424890: the slope down into a cellar lies
+    a strip wider than the roof over both.  With its low end filled as a cellar's rim is, what
+    is left of it was a ramp down to nothing, a pit 3 m deep: it is filled with its slope."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+    deep, end = -5.0, 20 + 5.0 / grade
+    t = _slab(0, 0, 40, 20, 0, 0) + _slab(10, 20, 20, end, 0, deep)
+    t += _slab(10, end, 20, end + 20, deep, deep) + _slab(11.5, 20, 20, end + 20, 4, 4)
+    floors = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)[0]
+    assert [h for _q, h in floors if np.ndim(h)] == [] and 0.0 in [h for _q, h in floors]
+
+
 def test_a_ramp_is_the_lowest_of_the_decks_over_it():
     """KATL 33.641512,-84.415051: a garage's sloping decks lie one over the other, and the
     ground under the lowest went up to any of them.  The deck over it may reach past it."""

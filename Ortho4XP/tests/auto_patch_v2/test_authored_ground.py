@@ -2667,7 +2667,7 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
         False, 0.0, "his level", 3),))
     models = AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
     way = [shapely.LineString([(20, -80), (20, 140)])]
-    got = AG.bridged(g, models, way, law)
+    got = AG.bridged(g, models, AG.deck_ends(models, way, law), law)
     assert sorted((round(min(y for _x, y in e.pts), 6), e.structure, min(e.z), max(e.z),
                    round(e.line.length)) for e in got.bridge_ends) == [
         (0.0, 3, 106.0, 106.0, 40), (60.0, 3, 106.0, 106.0, 40)]
@@ -2677,7 +2677,7 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     assert round(shapely.Polygon(deck.ring).area) == 40 * 60
     assert top - deck.feet[:, 2].min() == 2.0
     beside = [shapely.LineString([(60, -80), (60, 140)])]
-    assert AG.bridged(g, models, beside, law).bridge_ends == ()
+    assert AG.bridged(g, models, AG.deck_ends(models, beside, law), law).bridge_ends == ()
     # (a mapped road bridge with the road that goes on from it; never one under it)
     over, on, below = (N(id=k, tags=tags, points=pts) for k, tags, pts in (
         (1, {"highway": "service", "bridge": "yes"}, ((20, 10), (20, 50))),
@@ -3366,6 +3366,33 @@ def test_a_shell_that_stands_in_for_a_trench_says_nothing_of_the_ground(tmp_path
     assert {m.index for m in AG.row_seats(dsf, NATIVE, text) if m.why == HIDDEN} == {2, 3}
 
 
+def test_the_deck_of_a_bridge_is_no_pad(tmp_path):
+    """LGAV 37.931322,23.939407 (2026-12-31): a taxiway's bridge was read as a floor, and a
+    wall of ground stood across the railway under it.  With no map of a road on it the same
+    slab is a floor."""
+    from auto_patch_v2.model.airport import OsmWay
+    from test_hanging_objects1298 import _box, _write
+    # (piers down to what it passes over, 8 m under it)
+    _write(tmp_path / "b.obj", [_box(-30.0, -6.0, 60.0, 12.0, 1.5, -1.5),
+                                _box(-31.0, -6.0, 1.0, 12.0, 9.5, -9.5),
+                                _box(30.0, -6.0, 1.0, 12.0, 9.5, -9.5)], hard=(0,))
+    slab = (tmp_path / "b.obj").read_text(encoding="utf-8")
+    ways = [OsmWay(n, "roads", xy, False, {"highway": "primary", **tags}) for n, xy, tags in (
+        (1, ((-30.5, 0.0), (30.5, 0.0)), {"bridge": "yes", "layer": "1"}),
+        (2, ((-90.0, 0.0), (-30.5, 0.0)), {}), (3, ((30.5, 0.0), (90.0, 0.0)), {}))]
+    got = {}
+    for name, mapped in (("road", tuple(ways)), ("none", ())):
+        (tmp_path / name).mkdir()
+        g, _w, said = _native(tmp_path / name / "p", ways=mapped, slab=(slab, (0.0, 0.0)))
+        assert [p.name for p in g.placed] == ["slab.obj"]
+        got[name] = g, sum(s.polygon.intersection(shapely.box(-25, -5, 25, 5)).area
+                           for s in g.ground()), said
+    assert got["none"][1] > 400.0 and got["road"][1] == 0.0
+    assert any("1 deck(s) of bridges are no floor" in q for q in got["road"][2])
+    assert {e.meets for e in got["road"][0].bridge_ends} == {"road"}
+    assert {e.structure for e in got["road"][0].bridge_ends} <= {*got["road"][0].moving()}
+
+
 def test_a_model_nearer_another_airport_of_the_pack_is_left_to_that_one(tmp_path):
     """KSEA, one pack for five airports (2026-12-31): its patch graded Renton and Paine Field."""
     def near(lonlat):
@@ -4037,7 +4064,7 @@ def test_only_what_touches_is_one_complex(tmp_path):
     hall = [shapely.box(x, 0, x + 40, 20) for x in (0, 90)]
     pads = [SimpleNamespace(polygon=q) for q in (*hall, shapely.box(40, 0, 90, 1))]
     of = [whose[tree.nearest([s.polygon for s in pads])].tolist() for n in (2, 3)
-          for whose, _held, tree in [_parted(np.array(hall), np.arange(2), pads[:n], 7, 1)]]
+          for whose, _held, tree in [_parted(np.array(hall), np.arange(2), pads[:n], 7, 1, n)]]
     assert sorted(of[0][:2]) == [1, 7] and of[1] == [1, 1, 1]
     # GEML 35.283867,-2.960566: which floor of a house on a hillside its ground is at, its
     # author's height says alone: it moves as the halls do, but where an apron meets it

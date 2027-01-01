@@ -355,3 +355,15 @@ def test_a_bridge_seated_by_its_ends_is_no_more_where_the_survey_put_it(
     assert [(s.structure, round(s.z2[0], 1)) for s in got.limits()] == [
         (-1, 100.5), *([(-1, 106.0)] if twice else [(9, 110.0)])]
     assert len({s.n for s in got.shapes}) == len(got.shapes)
+
+
+def test_a_bridge_stands_at_its_ends_and_not_on_the_road_under_its_feet(monkeypatch):
+    """KLAX 33.944688,-118.395834: the plan took two decks 5.4 m down to the ground under
+    their feet, as it does any model with no ground of its own."""
+    from auto_patch_v2.constraints import authored_ground as CG
+    monkeypatch.setattr(CG, "_ours", lambda _pm, _z, xy, _dem: np.full(len(xy), 31.5))
+    deck = Placed("a", (1,), "m.obj", 0.0, 0.0, (0.0, 0.0), 33.2, -5.6, 90.0, (0.0, 0.0), -5.6,
+                  False, 0.0, "our ground", 3)
+    for bridges, alone in ((frozenset({3}), {}), (frozenset(), {"3": -1.7})):
+        g = N(placed=(deck,), ground=lambda: (), bridges=bridges, stated=True)
+        assert CG._models(None, g, {3: 0.4}, [], LAW, lambda x, y: (x, y), None)["alone"] == alone

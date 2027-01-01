@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import itertools
 import typing as _t
+from types import SimpleNamespace
 
 import numpy as np
 import shapely
@@ -190,8 +191,8 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
             out.append(s)
             continue
         z, here = np.mean(s.z), s.polygon.buffer(_SAME_M)
-        off = [limits[i].polygon for i in over.query(s.polygon, predicate="intersects").tolist()
-               if min(limits[i].z2) < z]
+        off = [_lower_part(limits[i], z) for i in over.query(
+            s.polygon, predicate="intersects").tolist() if min(limits[i].z2) < z]
         buried += unary_union(off).intersection(s.polygon).area
         low = [w for w in walls if _low_at(w, z)]
         off += [shapely.union(w.poly, w.lower) for w in walls if not _low_at(w, z)]
@@ -233,6 +234,14 @@ def _pads_ended(g, notes: list[str], level: float, thick: float):
                      f"road the pack draws under the model")
     return _dc.replace(g, shapes=tuple(out), added=frozenset(added), roads=frozenset(roads),
                        levels=frozenset(levels))
+
+
+def _lower_part(deck: Shape, z: float):
+    """The plan of ``deck`` where it is lower than ``z``: a viaduct comes down to the
+    ground somewhere (MEASURED KPHX 33.436150,-111.986553: 745 m2 of the pad under a deck 1 m
+    over it)."""
+    return deck.polygon if max(deck.z2) < z else areal_part(deck.into_ground(
+        SimpleNamespace(z_many=lambda x, _y: np.full(len(x), z)), 0.0))
 
 
 def _under_his(shapes: list, added: _t.Collection[int], walls, step: float) -> list[tuple]:

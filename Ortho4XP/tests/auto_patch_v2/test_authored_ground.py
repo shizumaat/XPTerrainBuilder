@@ -1523,7 +1523,10 @@ def test_a_bank_up_the_foot_of_a_wall_is_flat_unless_a_road_runs_along_it(why, t
     assert any(n.startswith("authored_bank_flat") for n in notes) == (top == 10.0)
 
 
-@pytest.mark.parametrize("road, east", [(8.0, 20.0), (12.0, 40.0)])
+@pytest.mark.parametrize("road, east", [
+    ((8.0, 8.0), 20.0), ((12.0, 12.0), 40.0),
+    ((16.0, 8.0), 40.0),        # a viaduct that comes down past the pad (33.436150,-111.986553)
+    ((11.0, 7.0), 30.0)])       # ... and on it
 def test_a_pad_of_ours_ends_at_the_lower_road_its_model_stands_over(road, east):
     """KPHX's pier D2 stands over a drawn road 2 m lower than its base: the
     ground of its pad stood on the road (docs/SEATING-CONTRACT.md, roads)."""
@@ -1533,13 +1536,14 @@ def test_a_pad_of_ours_ends_at_the_lower_road_its_model_stands_over(road, east):
     def plan(x0, x1):
         return (x0, 0.0), (x1, 0.0), (x1, 30.0), (x0, 30.0)
     pads = [Shape("pad", 1, n, plan(0.0, 40.0), (10.0,) * 4) for n in (3, 4)]
-    deck = Shape("deck", 1, 5, plan(20.0, 60.0), (road,) * 4, z2=(road,) * 4, derived=True)
+    z = (road[0], road[1], road[1], road[0])
+    deck = Shape("deck", 1, 5, plan(20.0, 60.0), z, z2=z, derived=True)
     notes = []
     got = _pads_ended(Ground("", "", "", (*pads, deck), {}, added=frozenset({3})), notes,
                       0.5, 2.0)
     ends = {s.n: s.polygon.bounds[2] for s in got.of("pad")}
     assert ends == {3: pytest.approx(east), 4: 40.0}         # (4 is his own)
-    assert bool(notes) == (road < 10.0)
+    assert bool(notes) == (east < 40.0)
 
 
 @pytest.mark.parametrize("out, up, moves, walled, slopes", [

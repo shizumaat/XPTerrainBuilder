@@ -918,7 +918,7 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     name = os.path.relpath(dsf_path, target_root).replace(os.sep, "/")
     dsfs = plan_.authored_ground["dsfs"]
     dsf = dsfs.get(name)
-    if dsf is None or not (dsf["runs"] or dsf.get("joined")):
+    if dsf is None or not (dsf["runs"] or dsf.get("joined") or dsf.get("hidden")):
         return None
     cache = _dsf2.mod_cache_dir(FNAMES.airport_mod_cache_root(), pack_name)
 

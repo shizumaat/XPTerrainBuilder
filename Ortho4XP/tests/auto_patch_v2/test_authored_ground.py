@@ -3300,6 +3300,7 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
         return lon * 1e5, lat * 1e5
     ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy, ours)
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
+    dem.z = lambda x, y: float(dem.z_many([x], [y])[0])
     ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, ways, (), (),
                            Law.for_airport(ICAO), dem, own=own)
     return ground, warn, said
@@ -3312,6 +3313,57 @@ def _pad(structure, z, *ring):
     return {"type": "Feature", "properties": {"kind": "pad", "structure": structure, "z": z},
             "geometry": {"type": "Polygon", "coordinates": [
                 [[x * 1e-5, y * 1e-5] for x, y in (*ring, ring[0])]]}}
+
+
+def _trench(tmp_path, *names):
+    """A pack at a mapped tunnel way: a trench ``shell`` 8 m deep and 200 m long with its
+    rim at the ground, the hard ``deck`` over it, a ``liner`` in it, and a ``hall`` beside."""
+    from auto_patch_v2.model.airport import OsmWay
+    from test_hanging_objects1298 import _box, _write
+    (tmp_path / "w").mkdir(parents=True)
+
+    def trough(half, floor, y0, y1):         # a floor, a bank and a wall at either side
+        at = [(half, floor), (half - 0.5 * floor, 0.5 * floor), (half - 0.5 * floor, 0.0)]
+        line = [(-x, y) for x, y in at[::-1]] + at
+        q = [[(a, b, y0), (c, d, y0), (c, d, y1), (a, b, y1)]
+             for (a, b), (c, d) in zip(line, line[1:], strict=False)]
+        return [t for a, b, c, d in q for t in ((a, b, c), (a, c, d))]
+    comps = {"shell": ([trough(4.0, -8.0, 1.0, 199.0)], ()),
+             "liner": ([trough(2.0, -5.0, 20.0, 180.0)], ()),
+             "deck": ([_box(-10.0, 90.0, 20.0, 20.0, 0.3, -0.3)], (0,))}
+    at = {"shell": (0.0, 0.0), "liner": (0.0, 0.0), "deck": (0.0, 0.0), "hall": (60.0, 0.0)}
+    models = {}
+    for n in names:
+        if n != "hall":
+            _write(tmp_path / "w" / f"{n}.obj", *comps[n][:1], hard=comps[n][1])
+            models[n] = (tmp_path / "w" / f"{n}.obj").read_text(encoding="utf-8"), at[n]
+        else:
+            models[n] = HALL, at[n]
+    way = OsmWay("w1", "roads", ((0.0, 60.0), (0.0, -260.0)), False,
+                 {"highway": "primary", "tunnel": "yes"})
+    return _native(tmp_path / "pack", ways=(way,), **models)
+
+
+def test_a_shell_that_stands_in_for_a_trench_says_nothing_of_the_ground(tmp_path):
+    """Owner RULINGS 2026-12-12m (LGAV ``Trench_06``, 2026-12-31): what is read off the other
+    models is what it is in the pack without the shell, and its row is not drawn."""
+    from auto_patch_v2.model.placement import HIDDEN
+    (tmp_path / "with").mkdir()
+    (tmp_path / "without").mkdir()
+    got, _w, said = _trench(tmp_path / "with" / "a", "deck", "hall", "shell", "liner")
+    bare = _trench(tmp_path / "without" / "a", "deck", "hall")[0]
+    assert got.objects[NATIVE].shells == (2, 3), said
+    assert got.objects[NATIVE].unread == {2, 3} and "only stand in for a trench" in said[0]
+    assert [(s.kind, s.z, s.pts) for s in got.shapes] == [
+        (s.kind, s.z, s.pts) for s in bare.shapes]
+    assert [p.name for p in got.placed] == [p.name for p in bare.placed]
+    assert "hall.obj" in {p.name for p in got.placed}
+    # the writer leaves the shells out, as it does on the path that reads the pack's objects
+    dsf = AG.seat_rows(got, dict.fromkeys(range(1, 9), 0.0))["dsfs"][NATIVE]
+    text = "\n".join([*(f"OBJECT_DEF {n}.obj" for n in ("deck", "hall", "shell", "liner", "t"))]
+                     + [f"OBJECT {k} 0.0 0.0 0.0" for k in range(5)])
+    assert dsf["hidden"] == [2, 3]
+    assert {m.index for m in AG.row_seats(dsf, NATIVE, text) if m.why == HIDDEN} == {2, 3}
 
 
 def test_a_model_nearer_another_airport_of_the_pack_is_left_to_that_one(tmp_path):

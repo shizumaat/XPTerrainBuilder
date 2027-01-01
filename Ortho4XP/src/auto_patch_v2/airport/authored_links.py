@@ -54,9 +54,11 @@ from .deck_signature import bridge_lines, bridge_plans
 from .dem import on_survey
 from .dsf_rows import placement_rows
 from .file_readings import file_shas
+from .frame_entry import quantum
 from .line_object import columns_of, is_line_outline, is_line_shaped, line_law
-from .obj8 import solid_components
+from .obj8 import PlacedObject, ResourceCache, solid_components
 from .obj8_split import has_motion
+from .object_floor import _shell_candidate, trench_shells
 from .outline_walls import is_wall, may_be_wall
 from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
@@ -287,6 +289,51 @@ def _read(law, path: str) -> "tuple | None":
             moving) if on.any() else None
 
 
+def _hollow(law, path: str) -> bool:
+    return _shell_candidate(_undersides.ground_model(path), law)
+
+
+def _off_shells(ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, osm_ways, dem,
+                law) -> tuple[Ground, str]:
+    """``(ground, log line)``: with the rows told that only stand in for a trench
+    (``object_floor.trench_shells``, owner RULINGS 2026-12-12m (1)).  Asked of the whole
+    pack where a file of it may be one."""
+    rows, objects = {}, []
+    for dsf, text in sorted(texts.items()):
+        lines = text.splitlines()
+        defs = [s.split(None, 1)[1].strip() for s in lines if s.startswith("OBJECT_DEF ")]
+        off = ground.objects[dsf].unread
+        rows |= {(dsf, r): (defs[int(t[1])], t) for r, _l, t in placement_rows(lines)
+                 if r not in off and defs[int(t[1])].lower().endswith(".obj")}
+    paths = {f: os.path.join(root, *f.split("/")) for f in sorted({f for f, _t0 in rows.values()})}
+    paths = {f: p for f, p in paths.items() if os.path.isfile(p)}
+    with WorkPool(_law, (law,)) as pool:
+        if not any(pool.map(_hollow, list(paths.values()), law, chunk=8,
+                            what="authored ground: trench shells", unit="files")):
+            return ground, ""
+    for (dsf, r), (f, t) in rows.items():
+        if f in paths:
+            xy = tuple(map(float, anchor_at(to_xy, float(t[3]), float(t[2]))))
+            flat = t[0] == KIND_ON_GROUND
+            objects.append(PlacedObject(
+                f"{dsf}:{r}", f, paths[f], xy, float(t[4 if flat else 5]),
+                0.0 if flat or t[0] == KIND_MSL else float(t[4]), t[0],
+                float(dem.z(*xy)), *[None] * 6))
+    shells = trench_shells(SimpleNamespace(
+        dem=dem, osm_ways=osm_ways, dsf_objects=[SimpleNamespace(
+            id=f"{dsf}:{r}", kind=KIND_MSL, y_offset_m=float(t[4]))
+            for (dsf, r), (_f, t) in rows.items() if t[0] == KIND_MSL]), objects, ResourceCache(
+                law.tables.structures.basin.min_solid_thickness_m, quantum(law)), law)
+    of: dict[str, list[int]] = {}
+    for dsf, r in rows:
+        if f"{dsf}:{r}" in shells:
+            of.setdefault(dsf, []).append(r)
+    return _dc.replace(ground, objects={dsf: _dc.replace(d, shells=tuple(of.get(dsf, ())))
+                                        for dsf, d in ground.objects.items()}), "" if not of else (
+        f"{len(shells)} model(s) only stand in for a trench, are not drawn and say nothing of "
+        "the ground: " + ", ".join(rows[dsf, r][0] for dsf, rs in of.items() for r in rs))
+
+
 class _Pack:
     """Every model of the pack once (``tri``: all their triangles; ``cut``:
     the first of each part) and every placement of them."""
@@ -302,7 +349,7 @@ class _Pack:
         for dsf in sorted(ground.objects):
             lines = texts.get(dsf, "").splitlines()
             defs = [s.split(None, 1)[1].strip() for s in lines if s.startswith("OBJECT_DEF ")]
-            others = frozenset(ground.objects[dsf].others)
+            others = ground.objects[dsf].unread
             for r, _l, t in placement_rows(lines):
                 name = defs[int(t[1])]
                 if r in others:
@@ -2084,6 +2131,9 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     pad = law.tables.structures.building_pad
     laps = _clocks.Laps(announce=f"{icao} authored ground")
     laps.section("what his shapes are")
+    shells = ""
+    if not ground.stated:
+        ground, shells = _off_shells(ground, root, texts, to_xy, osm_ways, dem, law)
     models = _authored.Models(ground, root, texts, to_xy)
     roads = _authored.road_ends(models, osm_ways, law)
     # (a face of a terrace MODEL is that model's, no ground of his: the simulator draws
@@ -2093,7 +2143,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
     ground = _dc.replace(ground, shapes=tuple(s for s in ground.shapes if not s.model))
     ground = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
     ground = _dc.replace(ground, between=_authored.between_walls(ground, models, law))
-    said, thin = [], ()
+    said, thin = [shells], ()
     if not ground.stated:
         laps.section("what stands where")
         with _Pack(ground, root, texts, to_xy, law).at_work() as pack:

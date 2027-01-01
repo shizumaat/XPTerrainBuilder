@@ -329,7 +329,9 @@ class DsfRows:
     ``(first, last)`` of rows that move with it; ``joined`` its rows over the
     ground that do, ``(row, his height of its origin)``; ``over`` the fixed rows he
     placed over his ground, and how far: the file worked their heights out; ``others`` the
-    rows of another airport the pack serves (``airport/object_window``), which its build reads."""
+    rows of another airport the pack serves (``airport/object_window``), which its build
+    reads; ``shells`` those that only stand in for a trench (owner RULINGS 2026-12-12m):
+    they say nothing of the ground and are left out of the written DSF."""
 
     sha256: str
     rows: int
@@ -338,6 +340,12 @@ class DsfRows:
     joined: _t.Mapping[int, tuple[tuple[int, float], ...]] = _dc.field(default_factory=dict)
     over: _t.Mapping[int, float] = _dc.field(default_factory=dict)
     others: tuple[int, ...] = ()
+    shells: tuple[int, ...] = ()
+
+    @property
+    def unread(self) -> frozenset[int]:
+        """The rows no reader of the ground takes in."""
+        return frozenset((*self.others, *self.shells))
 
 
 def joined_rows(walls: _t.Sequence) -> tuple:

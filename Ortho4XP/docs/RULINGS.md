@@ -12083,4 +12083,4 @@ Test: to be named by the change that carries it (`classify/ramp_runout.py`).
 ## 2027-01-01b — OWNER: THE COASTLINE SETTING IS OFF; LIDAR STILL SETS THE WATER'S EDGE (amends 2026-11-29b, #2515)
 Owner 2027-01-01, verbatim: 15:00Z "The mapped coastline tends to be inaccurate, I believe we generally prefer to use the elevation and bathymetry data now to identify the coastline right? Clearly we have to be able to identify and fix an issue like this, but also not lose places that actually have rugged rocky coastline."; 15:09Z "I turned of the coastline setting, since it seemed unnecessary with our newer system that adds detail at steep areas and airports anyway."
 RULE. Lidar of 5 m or finer that a tile already holds sets the water's edge, whether or not the coastline setting is on. Ground that has lidar does not change, and a real cliff the lidar missed is neither flattened nor turned to sea.
-Test: to be named by the change that carries it (`O4_Lidar_Shoreline.py`).
+Test: `tests/test_lidar_shoreline.py`; the built PHPA tile (#2515).

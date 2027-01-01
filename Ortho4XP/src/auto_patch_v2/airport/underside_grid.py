@@ -29,7 +29,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.distance import cdist
 from shapely import ops
 
-from ..geom.authored_ground import Ground, Shape, ground_fit, on_triangles
+from ..geom.authored_ground import Ground, Shape, ground_fit, is_sunken, on_triangles
 from ..geom.fixed_overlay import canonical_union, fixed_difference
 from ..geom.parts import areal_part, hole_free_parts, parts_met, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
@@ -336,7 +336,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
             # another.  MEASURED LFLL 45.720696,5.076972: a road 5.5 m down through a forecourt
             # and 45.720705,5.077781, its light well, were filled level with it)
             sky[i, j] = seen(i, j, floor[i, j])
-            if not (ground(i, j) < 0.5 * np.median(floor[i, j]) or sky[i[0], j[0]]):
+            if not sky[i[0], j[0]] and is_sunken(np.median(floor[i, j]), ground(i, j), storey):
                 under = cover[i, j] > floor[i, j] + _TERRACE_M
                 i, j = i[under], j[under]
                 floor[i, j] = higher[i, j]

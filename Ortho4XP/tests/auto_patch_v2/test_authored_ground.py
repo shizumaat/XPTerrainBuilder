@@ -2885,11 +2885,11 @@ def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it()
     paving = shapely.box(-10, -80, 50, -0.15).difference(pad.polygon)
     got = _abutments(g, NO_WAYS, paving, shapely.Polygon(), Law.for_airport(ICAO), [])
     assert [round(s.polygon.area) for s in got.shapes] == [80, 30]
-    # (the end of a road's bridge takes the road alone)
+    # (... and at a road bridge's end nothing of the road, which runs on under the deck)
     road = dataclasses.replace(g, bridge_ends=(dataclasses.replace(end, meets="road"),))
     got = _abutments(road, NO_WAYS, shapely.box(-10, -80, 50, 20), shapely.box(10, -80, 20, 20),
                      Law.for_airport(ICAO), [])
-    assert [round(s.polygon.area) for s in got.shapes] == [80 + 10 * 13, 30]
+    assert [round(s.polygon.area) for s in got.shapes] == [80, 30]
     assert got.at_ends == []
 
 

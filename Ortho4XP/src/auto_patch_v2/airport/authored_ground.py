@@ -962,8 +962,10 @@ def _deck_ends(t: np.ndarray, routes, law, least: int = 2
     way, z = way[np.isfinite(z)], z[np.isfinite(z)]
     if not len(way):
         return out
-    near = cKDTree(way).query(t.mean(axis=1)[:, :2])[1]
-    t = t[(np.abs(t[:, :, 2] - z[near][:, None]) <= level).all(axis=1)]
+    # (corner by corner: a deck's long faces slope.  MEASURED KDFW 32.873452,-97.041172:
+    # of 110 m of deck only the 3 m slabs at its two ends were found)
+    near = cKDTree(way).query(t[:, :, :2].reshape(-1, 2))[1].reshape(-1, 3)
+    t = t[(np.abs(t[:, :, 2] - z[near]) <= level).all(axis=1)]
     # (its outline alone, less the rails and walls that run on past it)
     plan = shapely.union_all(shapely.buffer(shapely.polygons(t[:, :, :2]), STEP_M,
                                             join_style="mitre"))
@@ -1002,8 +1004,8 @@ def _landed(got: list, zero: float, drawn: Ground, dem, law,
     on = [z for h, z in zip(his, ours, strict=True) if abs(h) <= level]
     storey = storey_m(law)
     # (his ground a storey under a deck is what the bridge passes over)
-    if all(math.isnan(h) or h < -storey for h in his) and max(
-            (abs(z - zero) for z in ours), default=math.inf) < storey:
+    if ours and all(math.isnan(h) or h < -storey for h in his) and abs(
+            np.median(ours) - zero) < storey:
         his, on = [math.nan] * len(his), [float(np.median(ours))]
     out = [e for e, h, z in zip(got, his, ours, strict=True) if abs(h) <= level or (
         math.isnan(h) and min((abs(z - q) for q in on), default=math.inf) <= (

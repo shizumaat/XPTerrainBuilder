@@ -239,14 +239,18 @@ def dem_many(dem: _t.Any, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
     return np.array([dem.z(float(a), float(b)) for a, b in zip(xs, ys, strict=True)], float)
 
 
+def one_z(self: _t.Any, x: float, y: float) -> float:
+    """``z`` of a ground that reads many points at once."""
+    return float(self.z_many(np.array([x]), np.array([y]))[0])
+
+
 class _SurveyGround:
     """``dem`` with its own survey laid over it (:func:`on_survey`)."""
 
     def __init__(self, dem: _t.Any, survey: _t.Any) -> None:
         self.dem, self.survey_at = dem, survey
 
-    def z(self, x: float, y: float) -> float:
-        return float(self.z_many(np.array([x]), np.array([y]))[0])
+    z = one_z
 
     def z_many(self, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
         z = self.survey_at.z_many(xs, ys)

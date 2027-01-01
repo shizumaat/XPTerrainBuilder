@@ -257,6 +257,8 @@ def test_an_empty_inset_is_NOT_a_missing_shared_artifact(tmp_path,
                         lambda *a, **k: [])
     monkeypatch.setattr(harness, "missing_pack_dsf_dumps",
                         lambda *a, **k: [])
+    monkeypatch.setattr(harness, "unsettled_inset_stamp_rows",
+                        lambda *a, **k: [])     # reads this machine's own layer
     missing = harness.missing_shared_artifacts(
         tmp_path, LAT, LON, ICAO, state=state,
         inset_problem=("empty", "DECLARED-EMPTY …"))

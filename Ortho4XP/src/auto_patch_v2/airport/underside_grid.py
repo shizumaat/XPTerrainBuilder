@@ -280,7 +280,10 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
 
     def lowest(q: np.ndarray) -> np.ndarray:
         z = np.full(size, np.inf)
-        np.minimum.at(z, tuple(((q[:, [0, 2]] - corner) / CELL_M).astype(int).T), q[:, 1])
+        k = np.floor((q[:, [0, 2]] - corner) / CELL_M).astype(int)
+        # (a roof goes out past the floors and walls the grid is laid on: MEASURED KLAX, it failed)
+        on = ((k >= 0) & (k < size)).all(1)
+        np.minimum.at(z, tuple(k[on].T), q[on, 1])
         return z
     floor, foot = lowest(p), lowest(w)
     #: per cell the highest face that is no wall

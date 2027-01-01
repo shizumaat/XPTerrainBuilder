@@ -4940,3 +4940,13 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
     if {"auto_patch_v2.airport.wall_sides", "auto_patch_v2.constraints.apron_trend",
             "auto_patch_v2.constraints.authored_ground"} & set(_mods_of):
         CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("geom.trend geom.wall_faces")}))
+
+# lshell (2026-12-31): a shell that stands in for a trench is told by the one reader of them
+# (``airport/object_floor.trench_shells`` names ``airport/tunnel_objects.admitted_shells``)
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.airport.object_floor" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods(
+            "airport.cover_rim airport.entrance_front airport.footed_portal airport.hung_face "
+            "airport.portal_objects airport.split_level airport.split_level_wings "
+            "airport.trench_objects airport.tunnel_objects airport.tunnel_walls "
+            "geom.deck_plan")}))

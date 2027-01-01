@@ -361,7 +361,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     leaning = np.zeros(size, bool)
     for of_it in (True, False):         # (a level floor in the cell is the ground there)
         leaning[tuple(q[here & (leans == of_it)] for q in cell)] = of_it
-    ramps, k = ndimage.label(leaning)
+    ramps, steep = ndimage.label(leaning)
     for m, at_ in enumerate(ndimage.find_objects(ramps), 1):
         on_it = ramps[at_] == m
         if on_it.sum() * CELL_M ** 2 < _LANDING_M2 or np.ptp(z[at_][on_it]) <= ON_LEVEL_M:
@@ -445,6 +445,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     feet = rim & np.isfinite(foot)
     # (the ground is at the foot of the wall outside, not at the floor in it: MEASURED
     # KBIL 45.8039,-108.5427, a loading dock's floor 1 m up)
+    lowered: set[int] = set()
     order = np.argsort(of_[feet], kind="stable")
     beside, down = of_[feet][order], foot[feet][order]
     at_foot = [i[order] for i in np.nonzero(feet)]
@@ -453,6 +454,18 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
                 h := np.median(down[q])) < level[k] and there(
                     h, ground(*(i[q] for i in at_foot))):
             level[k] = h
+            lowered.add(k)
+    # (one that climbs a storey, however gently, has no one level: off its middle's it is a
+    # ramp too.  MEASURED LFLL 45.69644,5.07201: a railway at 0.8 %, 4.6 m over ours)
+    gentle = np.zeros(size, bool)
+    for k in on - ramp.keys() - lowered:
+        if np.ptp(high[q := cells[k]]) > storey:
+            q = q[np.abs(high[q] - level[k]) > ON_LEVEL_M]
+            gentle[tuple(i[q] for i in at_known)] = True
+    parts, _ = ndimage.label(gentle)
+    parts[np.bincount(parts.ravel())[parts] * CELL_M ** 2 < _LANDING_M2] = 0
+    ramps = np.where(parts > 0, parts + steep, ramps)
+    parts = np.where(whole, parts[tuple(near)], 0)
     # (one floor however many rooms it is drawn as: the largest first)
     levels: list[float] = []
     size_of = np.bincount(of_[whole], minlength=_n)
@@ -494,7 +507,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         more = ndimage.binary_fill_holes(flat_on | inside) & ~whole & (inside | ~roofed)
         # (on from a floor, never one of its own: MEASURED HECA 30.129184,31.400886, between
         # the two walls of a ramp's foot, the road at it 11 m up)
-        on_from, _n = ndimage.label(flat_on | more)
+        on_from, _ = ndimage.label(flat_on | more)
         more &= np.isin(on_from, on_from[flat_on])
         # (a wall before a building, on from its corner, is no floor of it)
         built = np.bincount(piece[whole | more], minlength=n_ + 1) * 2 >= np.bincount(piece.ravel())
@@ -510,6 +523,12 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     if bare and wide(whole) < SMALL_M:
         return [], np.zeros((0, 3)), []
 
+    if parts.any():                     # (each part as wide as it is, at its own heights)
+        ramp |= {_n + m: m + steep for m in np.unique(parts[parts > 0]).tolist()}
+        own, read = (np.where((parts > 0) & np.isfinite(q), _RAMP + _n + parts, q)
+                     for q in (own, read))
+        levels = np.unique(own[np.isfinite(own)]).tolist()
+
     def laid(own: np.ndarray) -> np.ndarray:
         named = np.zeros(size, int)
         on = np.isfinite(own)
@@ -522,7 +541,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     drawn = plans if read is own else laid(read)
     i, j = np.nonzero(feet & (foot <= own + _TERRACE_M) & (own < _RAMP))
     lean = flat[:, :, [0, 2, 1]]
-    slopes &= shapely.area(shapely.polygons(lean[:, :, :2])) > _GRAIN_M2
+    grain = shapely.area(shapely.polygons(lean[:, :, :2])) <= _GRAIN_M2
     low_there = np.abs(p[:, 1] - floor[cell]) <= _TERRACE_M
 
     def surface(m: int) -> np.ndarray:
@@ -530,7 +549,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         on_it = ramps[cell] == m
         all_, low = (np.bincount(of_face[q], minlength=len(flat))
                      for q in (on_it, on_it & low_there))
-        return lean[slopes & (2 * low > all_)]
+        return lean[(slopes | (m > steep)) & ~grain & (2 * low > all_)]
     out = [(shapely.make_valid(q), round(v, 3) if v < _RAMP else surface(ramp[int(v - _RAMP)]),
             shapely.make_valid(was)) for q, v, was in zip(plans, levels, drawn, strict=True)]
     return [f[:2] for f in out if np.size(f[1])], np.c_[

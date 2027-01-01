@@ -981,6 +981,23 @@ def test_ground_follows_a_basin_down_into_its_valley():
     assert len(laid(-3.3)[1]) == 1
 
 
+def test_a_railway_that_climbs_gently_is_no_level_floor():
+    """LFLL 45.69644,5.07201: a railway in its cut climbs 4.5 m at 0.8 %, flatter than a car
+    lot, and one level was read off it: its track hung 4.6 m over our ground."""
+    from auto_patch_v2.airport.underside_grid import floor_pads, floors_of
+    t = _slab(0, 0, 12, 300, -9.0, -9.0) + _slab(0, 300, 12, 800, -9.0, -5.0)
+    floors, feet, _seen = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)
+    pads = floor_pads(floors, feet, [True] * len(floors), 0.5, 0.5)
+    at = np.array([(6.0, y) for y in np.arange(5.0, 796.0, 5.0)])
+    ours = np.array([min(s.at([q])[0] for s in pads if s.polygon.covers(shapely.Point(q)))
+                     for q in at])
+    assert ours == pytest.approx(np.interp(at[:, 1], [300, 800], [-9.0, -5.0]) - 0.5, abs=0.35)
+    # (one that rises less than a storey stays one level)
+    t = _slab(0, 0, 12, 300, -9.0, -9.0) + _slab(0, 300, 12, 800, -9.0, -6.5)
+    assert not any(np.ndim(h) for _q, h in floors_of(
+        np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)[0])
+
+
 def test_a_ramp_is_the_lowest_of_the_decks_over_it():
     """KATL 33.641512,-84.415051: a garage's sloping decks lie one over the other, and the
     ground under the lowest went up to any of them.  The deck over it may reach past it."""

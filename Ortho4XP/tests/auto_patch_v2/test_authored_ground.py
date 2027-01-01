@@ -3315,9 +3315,10 @@ def _pad(structure, z, *ring):
                 [[x * 1e-5, y * 1e-5] for x, y in (*ring, ring[0])]]}}
 
 
-def _trench(tmp_path, *names):
+def _trench(tmp_path, *names, far=(), tunnel="yes"):
     """A pack at a mapped tunnel way: a trench ``shell`` 8 m deep and 200 m long with its
-    rim at the ground, the hard ``deck`` over it, a ``liner`` in it, and a ``hall`` beside."""
+    rim at the ground, the hard ``deck`` over it, a ``liner`` in it, and a ``hall`` beside;
+    the ``far`` ones stand 2 km off, and a way that is no ``tunnel`` proves no trench."""
     from auto_patch_v2.model.airport import OsmWay
     from test_hanging_objects1298 import _box, _write
     (tmp_path / "w").mkdir(parents=True)
@@ -3339,8 +3340,9 @@ def _trench(tmp_path, *names):
             models[n] = (tmp_path / "w" / f"{n}.obj").read_text(encoding="utf-8"), at[n]
         else:
             models[n] = HALL, at[n]
+    models |= {n: (models[n][0], (2000.0, at[n][1])) for n in far}
     way = OsmWay("w1", "roads", ((0.0, 60.0), (0.0, -260.0)), False,
-                 {"highway": "primary", "tunnel": "yes"})
+                 {"highway": "primary", "tunnel": tunnel})
     return _native(tmp_path / "pack", ways=(way,), **models)
 
 
@@ -3364,6 +3366,34 @@ def test_a_shell_that_stands_in_for_a_trench_says_nothing_of_the_ground(tmp_path
                      + [f"OBJECT {k} 0.0 0.0 0.0" for k in range(5)])
     assert dsf["hidden"] == [2, 3]
     assert {m.index for m in AG.row_seats(dsf, NATIVE, text) if m.why == HIDDEN} == {2, 3}
+
+
+def _asked(monkeypatch) -> list[list[str]]:
+    """The placements each call of ``trench_shells`` is handed, by model."""
+    from auto_patch_v2.airport import authored_links as L
+    real, asked = L.trench_shells, []
+    monkeypatch.setattr(L, "trench_shells", lambda air, objects, *a: (
+        asked.append(sorted(o.path for o in objects)), real(air, objects, *a))[1])
+    return asked
+
+
+def test_a_pack_with_no_trench_at_a_tunnel_has_no_placement_read_for_one(tmp_path, monkeypatch):
+    """HECA, KMCI (2026-12-31): no file that may be a shell, or none at a mapped tunnel."""
+    asked = _asked(monkeypatch)
+    for n, (names, kw) in enumerate([(("deck", "hall"), {}),
+                                     (("deck", "hall", "shell"), {"tunnel": "no"}),
+                                     (("deck", "hall", "shell"), {"far": ("deck", "shell")})]):
+        (tmp_path / str(n)).mkdir()
+        got = _trench(tmp_path / str(n) / "a", *names, **kw)[0]
+        assert got.objects[NATIVE].shells == () and not asked, (names, kw)
+
+
+def test_one_trench_reads_only_what_stands_at_it(tmp_path, monkeypatch):
+    """A hall 2 km off says nothing of whether the shell is a trench's."""
+    asked = _asked(monkeypatch)
+    got = _trench(tmp_path / "a", "deck", "hall", "shell", far=("hall",))[0]
+    assert got.objects[NATIVE].shells == (2,)
+    assert asked == [["deck.obj", "shell.obj"]]
 
 
 def test_a_model_nearer_another_airport_of_the_pack_is_left_to_that_one(tmp_path):

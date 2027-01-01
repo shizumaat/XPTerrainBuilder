@@ -631,7 +631,7 @@ def _taken_over(decks, tunnels, past: float):
     return unary_union(parts)
 
 
-def _need_strips(carves, taken_over):
+def _need_strips(decks, carves, taken_over):
     """THE ROADS' OWN FLOOR, NODED (lane lcross20): per path of every cut its
     ``need`` strip -- every road under the deck with its shoulders
     (``CarvePath.need``), the least floor stage 2 lays whatever the solved
@@ -640,7 +640,11 @@ def _need_strips(carves, taken_over):
     face spanning it then reads the road over its banks (MEASURED KRDU
     1.0.567 ``o4gen_80bc82b9``: the deck-ground face across ``-254``'s floor
     had no vertex within 10 m of the road, which stood 2.6 m over its floor,
-    clearance 3.55 m of 4.2)."""
+    clearance 3.55 m of 4.2).  Under a deck it ends at the foot of the walls at the two
+    ends (:func:`end_walls`), a point every :data:`RING_NODE_M`: the rise to an end is
+    between its line and its foot (MEASURED CYYZ 43.669960,-79.626378: a strip run on to
+    1 m from the end had no point left in the map, and the face from the end ran down
+    6 m across the road, 3.2 m up on it)."""
     parts = []
     for dc in carves:
         for p in dc.paths:
@@ -657,7 +661,10 @@ def _need_strips(carves, taken_over):
             strip = Polygon(left + right[::-1]).buffer(0.0)
             if not strip.is_empty:
                 parts.append(strip)
-    return unary_union(parts).intersection(taken_over) if parts else None
+    if not parts:
+        return None
+    return unary_union(parts).intersection(taken_over).difference(
+        unary_union([end_walls(d) for d in decks])).segmentize(RING_NODE_M)
 
 
 def _road_spans(gen, carves, airport, law, spans=None) -> list[tuple]:
@@ -864,7 +871,7 @@ def _ring_dense(cells, rings, law) -> tuple[list, int]:
 
 
 def end_walls(db):
-    """The plan of the walls at the two ends of ``db``, a bridge the pack's author drew,
+    """The plan of the walls at the two ends of ``db``, a bridge with a cut under it,
     :data:`ABUTMENT_M` inside it: its deck's height at the end line, the floor under it
     on the other side (owner RULINGS 2026-12-25a: vertical where no slope fits)."""
     from .deck_bridge import deck_polygon
@@ -962,7 +969,7 @@ def deck_carve(classification, decks, airport, law, tunnels=()
     taken_over = _taken_over(gen, tunnels, past)
     if not floors.is_empty:
         cells, n_split = _split_structures(cells, floors.intersection(taken_over), law)
-    need = _need_strips([carves[d.object_id] for d in gen], taken_over)
+    need = _need_strips(gen, [carves[d.object_id] for d in gen], taken_over)
     n_need = 0
     if need is not None and not need.is_empty:
         cells, n_need = _split_structures(cells, need, law, own=True)

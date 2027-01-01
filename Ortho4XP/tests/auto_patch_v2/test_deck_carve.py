@@ -701,3 +701,109 @@ def test_between_two_spans_of_a_bridge_he_drew_the_ground_stays_under_its_deck()
     assert lid[:2] == pytest.approx([99.95, 100.95])        # just under the nearer span's end
     assert 102.0 < lid[2] < 105.0 and lid[3] > 300.0        # beside it a bank up
     assert np.isinf(_between_spans(pm, spans[:1], tops, Law.load(), xy)).all()
+
+
+def _cut_map(monkeypatch, deck, roads, pavement, tops, floor_dem=163.0):
+    """The cut of ``deck`` over ``roads`` (the y of each, along x) cut into its cells and
+    levelled: ``(the cells, height(x, y))``.  Pavement stands on ``pavement``; ground
+    nearer it than the map tells two points apart is one point with it."""
+    import auto_patch_v2.planar.structure_underpass as su
+    import shapely
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.deck_carve import deck_carve
+    law = Law.load()
+    monkeypatch.setattr(su, "aeroway_decks", lambda _a, _l: [])
+    dem = types.SimpleNamespace(z=lambda _x, _y: floor_dem)
+    ways = [types.SimpleNamespace(points=((-300.0, y), (300.0, y)), tags={"highway": "primary"})
+            for y in roads]
+    paved = shapely.Polygon(pavement)
+    lot = shapely.box(-320.0, -90.0, 320.0, 90.0).difference(paved).difference(
+        shapely.Polygon(deck.ring))
+    cells = [Cell(0, "primary_parallel", "twy", pavement, (), None, None, "airside",
+                  "pavement", {})]
+    cells += [Cell(0, "groundside_pavement", "lot", tuple(q.exterior.coords)[:-1], tuple(
+        tuple(h.coords)[:-1] for h in q.interiors), None, None, "groundside", "pavement", {})
+        for q in shapely.get_parts(lot)]
+    got, (deck,), _notes = deck_carve(Classification(tuple(cells), (), {}, ()), [deck],
+                                      types.SimpleNamespace(osm_ways=ways, dem=dem), law)
+    near = float(law.tables.emit.identity.min_distinct_spacing_m)
+    edge, verts, faces = paved.exterior, {}, {c.id: c for c in got.cells}
+    for c in got.cells:
+        for q in (*c.ring, *(p for h in c.holes for p in h)):
+            k = tuple(round(v, 3) for v in q)
+            verts.setdefault(k, set()).add(c.id)
+    ids = {q: i for i, q in enumerate(verts)}
+    pm = types.SimpleNamespace(faces=faces, vertices={ids[q]: types.SimpleNamespace(
+        xy=q, dem_z=floor_dem, incident_faces=tuple(f)) for q, f in verts.items()})
+    air = {ids[q] for q in verts if edge.distance(shapely.Point(q)) < near}
+    z = carve_levels(pm, [deck], tops, air, {v: 173.0 for v in air}, {}, law, dem=dem)[0]
+    at = {q: 173.0 if i in air else z.get(i, floor_dem) for q, i in ids.items()}
+    tri = [t for c in got.cells if c.role != "primary_parallel" for t in shapely.get_parts(
+        shapely.constrained_delaunay_triangles(shapely.Polygon(c.ring, c.holes)))]
+    tree = shapely.STRtree(tri)
+
+    def height(x, y):
+        k = int(tree.query(shapely.Point(x, y), predicate="intersects")[0])
+        p = np.array(tri[k].exterior.coords)[:3]
+        w = np.linalg.solve(np.vstack([p.T, np.ones(3)]), [x, y, 1.0])
+        return float(w @ [at[tuple(round(v, 3) for v in q)] for q in p.tolist()])
+    return at, height
+
+
+def test_under_a_skewed_deck_the_floor_runs_to_the_foot_of_both_ends(monkeypatch):
+    """CYYZ 43.669960,-79.626378 and 43.669867,-79.626012: two roads 13 m apart under a
+    bridge on supports, askew; the bank behind the end line ran down across the one beside
+    it, 3 m up on its carriageway: no row of the map stood at the foot."""
+    import dataclasses
+
+    import shapely
+    from auto_patch_v2.geom.coons_patch import CoonsPatch
+    from auto_patch_v2.model.structures import AUTHOR_WITNESS
+    a, b = ((-12.5, -20.0), (12.5, -13.0)), ((-12.5, 20.0), (12.5, 27.0))
+    d = dataclasses.replace(
+        _deck(), object_id="author1.0.0", witness=AUTHOR_WITNESS, datum=(173.0, 1), carve=None,
+        ring=(*a, *b[::-1]), seats_a=a, seats_b=b, bottom_y=-6.5, foot_y=-6.5, floor_min_m=0.0,
+        feet=((-12.4, -18.4), (12.4, -11.4), (-12.4, 18.4), (12.4, 25.4)),
+        covered=tuple((f"-{k}", (("highway", "primary"),), ((-100.0, y), (100.0, y)))
+                      for k, y in enumerate((5.0, 18.0), 1)))
+    flat = ((0.0, 173.0), (1.0, 173.0))
+    top = CoonsPatch(a[0], (0.0, 40.0), (25.0, 7.0), flat, flat, flat, flat)
+    at, height = _cut_map(monkeypatch, d, (5.0, 18.0), (
+        (-12.5, 20.0), (0.0, 23.5), (0.0, 80.0), (-12.5, 80.0)), {d.object_id: top})
+    ring, ends = shapely.Polygon(d.ring), shapely.MultiLineString([a, b])
+    floor, foot = 173.0 - 6.5, 1.5
+    for end in (a, b):
+        line = shapely.LineString(end)
+        row = sorted(line.project(shapely.Point(q)) for q in at if ring.contains(shapely.Point(q))
+                     and line.distance(shapely.Point(q)) == pytest.approx(foot, abs=0.01))
+        assert np.diff([0.0, *row, line.length]).max() <= 2.5
+    for y in (3.0, 5.0, 7.0, 16.0, 18.0, 20.0):
+        for x in np.arange(-12.0, 12.1, 1.0):
+            p = shapely.Point(x, y)
+            if ring.contains(p) and ends.distance(p) > foot:
+                assert height(x, y) <= floor + 0.05, (x, y)
+    # past the end line, where no pavement is, the ground stands at the end's level
+    assert height(6.0, 25.6) == pytest.approx(173.0, abs=0.05)
+
+
+def test_pavement_a_hand_from_the_road_under_a_plain_deck_leaves_the_road_its_floor(monkeypatch):
+    """LFPG: the edge of the road's strip and the pavement are one point of the map, and the
+    face from the end of the deck ran on down across the road."""
+    import dataclasses
+    d = dataclasses.replace(_deck(), carve=None, covered=(
+        ("-1", (("highway", "primary"),), ((-100.0, 0.0), (100.0, 0.0))),))
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.road_clearance import carriageway_width_m
+    law = Law.load()
+    half = carriageway_width_m({"highway": "primary"}, law) / 2.0
+    y = 20.0 - 0.2 - half - float(law.tables.structures.deck_gen.shoulder_m)
+    d = dataclasses.replace(d, covered=(("-1", d.covered[0][1], ((-100.0, y), (100.0, y))),))
+    _at, height = _cut_map(monkeypatch, d, (y,), (
+        (-12.5, 20.0), (12.5, 20.0), (12.5, 80.0), (-12.5, 80.0)), {"o4gen_t": _Top()}, 173.0)
+    for x in np.arange(-12.0, 12.1, 2.0):
+        for q in (y - half, y, y + half - 0.01):
+            if q < 18.5:
+                assert height(x, q) <= 167.05, (x, q)

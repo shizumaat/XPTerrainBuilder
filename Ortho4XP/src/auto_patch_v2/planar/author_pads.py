@@ -45,6 +45,7 @@ from ..law.tables import (family, groundside_ramp_max, is_rigid_role, role_cap, 
                           storey_m)
 from ..model.planar import ROAD_ROLES
 from ..model.wall_reach import wall_reach_m
+from .cut_runout import rail_runouts
 from .object_floor_cells import _lines, aircraft_pavement, lies_over
 from .reach_after_pads import cut_off_at_decks
 
@@ -632,6 +633,9 @@ def at_objects(airport, cells, law: Law, notes: list[str]):
         g = _dc.replace(g, bridge_ends=ends, added=was | g.added, ours=g.ours.difference(
             unary_union([s.polygon for s in g.ground() if s.n in g.added])))
         n = max(s.n for s in (*g.shapes, *ends))
+    # (the contacts say how high a complex stands: MEASURED LFLL 45.692933,5.070922, a run-out
+    # laid before them ended 2 m under the survey)
+    g = rail_runouts(g, airport, unary_union([p for _r, p in polys]), law, notes)
     g = _landings_last(g, n)
     if (street := _street_margins(g, airport, law, notes)).is_empty:
         return g

@@ -847,9 +847,11 @@ class Ground:
     @_ft.cached_property
     def bridges(self) -> frozenset[int]:
         """The structures that are a bridge alone (:attr:`bridge_ends`): none of
-        his ground is theirs, only what we lay at their ends."""
+        his ground is theirs, only what we lay at their ends and past their cuts
+        (MEASURED LGAV 37.937521,23.945429: a railway's run-out laid as his ground put
+        the bridge 1.8 m higher than its ends say)."""
         return frozenset({e.structure for e in self.bridge_ends} - {
-            s.structure for s in self.ground() if s.n not in self.added})
+            s.structure for s in self.ground() if s.n not in self.added | self.landings})
 
     @_ft.cached_property
     def at_ends(self) -> list[tuple]:

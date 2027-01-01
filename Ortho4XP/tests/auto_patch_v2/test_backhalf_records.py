@@ -432,9 +432,10 @@ _ALONE_LIVE = max(1, min(4, os.cpu_count() or 1))
 #: (``constraints/deck_lines._rim_seats``, ``constraints/walled_floor._pieces``).
 #: ``r``: ``design_stage.stage_one_entry`` drops rows of ONE set by their
 #: identity in that same set, inside one call, as ``pad_weld_release`` does.
+#: ``p_``: ``deck_carve`` asks which author's deck a carve path belongs to, in one call.
 _ID_OF = frozenset({"planar", "pm", "law", "airport", "airside", "ps.stations",
                     "out[1]", "rep_y", "p", "row.source", "x", "db", "e.deck",
-                    "outline", "r"})   # outline: cluster_pad memo key (lonepad3)
+                    "outline", "r", "p_"})   # outline: cluster_pad memo key (lonepad3)
 
 
 def test_t6_no_reader_keys_a_row_by_its_identity():

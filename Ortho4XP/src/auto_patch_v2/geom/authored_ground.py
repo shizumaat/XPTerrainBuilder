@@ -26,6 +26,7 @@ from shapely.geometry import LineString, Polygon
 
 from .fixed_overlay import canonical_union
 from .exact import hypot_array
+from .line_walk import points_along
 from .parts import parts_met, polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 
@@ -1060,11 +1061,12 @@ def _dug(own, dem, step: float, deep: float) -> bool:
     ground ``own`` it lies ``deep`` or more under the lowest of it all round,
     :data:`_ROUND_M` outside (a slope never does).  MEASURED KMSO 46.919209,-114.084322:
     4,700 m2 dug 4.7 m deep in 2019 put the terminal, and the apron at it, 0.5 m under
-    the ground round it."""
+    the ground round it.  The rim is walked once (MEASURED LOWS, a town drawn as one
+    complex, 190,000 vertices: 460 s a call, 13 s so)."""
     def low(area) -> float:
         rim = area.boundary
-        z = dem.z_many(*shapely.get_coordinates(rim.interpolate(
-            np.arange(0.0, rim.length, step))).T)
+        z = dem.z_many(*shapely.get_coordinates(points_along(
+            rim, np.arange(0.0, rim.length, step))).T)
         return float(np.nanmin(z)) if np.isfinite(z).any() else math.nan
     return low(own) <= low(own.buffer(_ROUND_M)) - deep
 

@@ -917,6 +917,8 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
     counts["tilted"] = sum(1 for v in tilt_of.values() if v is not None)
     warp_of = _warp_fields(bodies, blocks, tilt_of, counts, bands)
     on_grid = {b.body_id for b in bodies if b.warp and _warp.is_grid(b.warp[0])} & warp_of.keys()
+    #: a plate bent along its end lines is cut where it bends (a rail's grid has no band)
+    folds = {k: warp_of[k].folds() for k in on_grid & bands.siblings.keys()}
     warped_vt: dict[int, list[str]] = {}
     warped_vline: dict[int, list[str]] = {}
 
@@ -998,7 +1000,7 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
         bid = tri_body(*tri)
         if bid in bands.siblings:
             for sb, piece in bands.clip(bid, tri):
-                per.setdefault(sb, []).append(piece)
+                per.setdefault(sb, []).extend(bands.folded(piece, folds.get(sb, ())))
             return
         lines = warp_of.get(bid)
         per.setdefault(bid, []).extend(

@@ -150,6 +150,21 @@ class Bands:
                 out.append(self._corner(prev, cur, plane))
         return out
 
+    def folded(self, tri: tuple[int, int, int], lines: _t.Sequence[tuple]
+               ) -> list[tuple[int, int, int]]:
+        """``tri`` cut along every one of ``lines`` ``(nx, nz, c)`` (a plate bent on a
+        grid, ``obj8_warp.Field.folds``), in the authored winding; whole where none
+        crosses it."""
+        polys = [list(tri)]
+        for nx, nz, c in lines:
+            cut = []
+            for p in polys:
+                s = [self._s(v, (nx, nz)) - c for v in p]
+                cut += ([p] if min(s) >= -self.EPS_M or max(s) <= self.EPS_M else
+                        [self._half(p, (nx, nz, c)), self._half(p, (-nx, -nz, -c))])
+            polys = cut
+        return [(p[0], p[k], p[k + 1]) for p in polys for k in range(1, len(p) - 1)]
+
     def clip(self, bid: int, tri: tuple[int, int, int]
              ) -> list[tuple[int, tuple[int, int, int]]]:
         """``(sibling, triangle)`` for every piece of ``tri`` in each of

@@ -12,7 +12,8 @@ Two actions of the ``pack_adjust`` command (``adjust_stage.adjust_choice``):
   the pack's tile DSF, answered or not, each ``checked`` as the pack is
   now (``applied``: the live file carries it), and the "Optimise pack"
   ``steps`` with work on the tile, each ``checked`` when the live recipe
-  carries it.  Nothing is written.
+  carries it; and ``clear``, every check that found nothing to change
+  (#2372).  Nothing is written.
 * :func:`change` (``"change"``) — the answer: a row (of ``shown``) or a
   step whose tick is the same as :func:`report` says is NOT touched;
   each one that differs goes through its own stage (a tick is that
@@ -92,15 +93,21 @@ def _row(base: dict, applied: bool, choice: str) -> dict:
                 applied=bool(applied), rebuild=base["key"] in TILE_ROWS)
 
 
-def _rows(pack_root: str, lat: int, lon: int) -> list[dict]:
+def _rows(pack_root: str, lat: int, lon: int,
+          clear: list[dict] | None = None) -> list[dict]:
     """Every adjustment row that applies to the pack's tile DSF, in the
-    question's order, ticked as the pack is now."""
+    question's order, ticked as the pack is now.  ``clear`` gets one
+    ``{"key", "count"}`` per check that was made and lists no row
+    (``count``: the forests read, for ``trees``)."""
     from . import adjust_stage as _AS
     from . import drape_stage as _DS
     from . import forest_stage as _FS
     out: list[dict] = []
+    nothing = [] if clear is None else clear
     pf = _FS.check(pack_root, lat, lon, read_only=False)
-    if pf is not None and pf.renames:
+    if pf is not None and not pf.renames:
+        nothing.append({"key": "trees", "count": pf.forests})
+    elif pf is not None:
         out.append(_row(_AS._trees_row(pf), pf.current or bool(pf.upgraded),
                         _FS.pack_choice(pack_root)))
     found = _DS.check_all(pack_root, lat, lon, read_only=False)
@@ -116,6 +123,8 @@ def _rows(pack_root: str, lat: int, lon: int) -> list[dict]:
                             **({"objects": objects} if objects else {})))
             if objects:
                 out.append(_all_row(pack_root, objects))
+        elif pd is not None:
+            nothing.append({"key": kind.key, "count": 0})
     if _AS._flatten(pack_root, writes=False):
         out.append(dict(_AS._flatten_row(), applied=True, rebuild=False))
     return out
@@ -256,8 +265,9 @@ def _forget_reports() -> None:
 def report(pack_root: str, lat: int, lon: int) -> dict:
     """The Adjust… report: ``items`` (each row with ``checked``,
     ``applied``, ``rebuild``), ``steps`` (each Optimise step with
-    ``checked``) and ``state`` ``"adjust"``, or ``"none"`` when nothing
-    applies.  Kept between opens while :func:`_report_inputs` holds
+    ``checked``), ``clear`` (the checks with nothing to change, #2372) and
+    ``state`` ``"adjust"``, or ``"none"`` when nothing could be checked.
+    Kept between opens while :func:`_report_inputs` holds
     (#2366); a copy either way (the caller may change it)."""
     key = (os.path.normcase(os.path.abspath(pack_root)), int(lat), int(lon))
     before = _report_inputs(pack_root, lat, lon)
@@ -280,12 +290,15 @@ def report(pack_root: str, lat: int, lon: int) -> dict:
 
 def _report(pack_root: str, lat: int, lon: int) -> dict:
     """:func:`report`, read in full."""
-    items = _rows(pack_root, lat, lon)
+    clear: list[dict] = []
+    items = _rows(pack_root, lat, lon, clear)
     pw, on = _optimise(pack_root, lat, lon)
     steps = [dict(r, checked=r["key"] in on) for r in (pw.steps if pw else ())]
     choose = [r for r in items if not r.get("automatic")]
-    return {"items": items, "steps": steps,
-            "state": "adjust" if choose or steps else "none"}
+    if clear and not steps:
+        clear.append({"key": "optimise", "count": 0})
+    return {"items": items, "steps": steps, "clear": clear,
+            "state": "adjust" if choose or steps or clear else "none"}
 
 
 def _set(key: str, on: bool, applied: bool, pack_root: str, lat: int,

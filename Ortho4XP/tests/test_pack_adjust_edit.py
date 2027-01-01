@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "src"))
 
 import O4_UI_Utils as UI  # noqa: E402
+from auto_patch import adjust_edit as AE  # noqa: E402
 from auto_patch import adjust_stage as AS  # noqa: E402
 from auto_patch import drape_stage as DS  # noqa: E402
 from auto_patch import forest_stage as FS  # noqa: E402
@@ -192,6 +193,24 @@ def test_a_pack_with_nothing_to_adjust_says_none(pack, monkeypatch):
     monkeypatch.setattr(FS, "check", lambda *a, **k: None)
     monkeypatch.setattr(OS, "check", lambda *a, **k: None)
     assert _report(pack)["state"] == "none"
+
+
+def test_every_check_with_nothing_to_change_is_named(pack, monkeypatch):
+    """#2372: a pack whose trees are 3D already and that hides nothing
+    still opens the window, which says what was checked."""
+    assert _report(pack)["clear"] == [], "every check listed a row"
+    monkeypatch.setattr(DS, "check_all", lambda *a, **k: {
+        k.key: DS.PackDrapes("Some Pack", "/p/d.dsf", (), (), ())
+        for k in DS.KINDS})
+    monkeypatch.setattr(FS, "check", lambda *a, **k: FS.PackForests(
+        "Some Pack", "/p/d.dsf", (), {}, forests=7))
+    monkeypatch.setattr(OS, "check", lambda *a, **k: None)
+    AE._forget_reports()
+    out = _report(pack)
+    assert out["items"] == [] and out["state"] == "adjust"
+    assert out["clear"][0] == {"key": "trees", "count": 7}
+    assert {r["key"] for r in out["clear"]} == (
+        {"trees", "optimise"} | {k.key for k in DS.KINDS})
 
 
 def test_the_terrain_row_lists_every_object_and_takes_per_object_answers(pack):

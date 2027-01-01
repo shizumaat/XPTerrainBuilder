@@ -666,6 +666,11 @@ public enum O4Event: Sendable, Equatable {
                         id: row["id"] as? String ?? tile, lat: (row["lat"] as? NSNumber)?.intValue ?? 0,
                         lon: (row["lon"] as? NSNumber)?.intValue ?? 0, tile: tile,
                         pack: row["pack"] as? String ?? "", change: row["change"] as? String ?? "")
+                },
+                clear: ((object["clear"] as? [[String: Any]]) ?? []).map { row in
+                    O4PackAdjustClear(
+                        key: row["key"] as? String ?? "",
+                        count: (row["count"] as? NSNumber)?.intValue ?? 0)
                 }))
         // Another STRING LITERAL match: `class PackPackage` in
         // Ortho4XP/src/o4_engine/events.py.

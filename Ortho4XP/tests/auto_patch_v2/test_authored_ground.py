@@ -2723,6 +2723,16 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     assert set(deck.ends) == {e.n for e in got.bridge_ends}
     assert round(shapely.Polygon(deck.ring).area) == 40 * 60
     assert top - deck.feet[:, 2].min() == 2.0
+    # (one that falls off sideways is the same deck, whole: CYYZ 43.666851,-79.624777)
+    rows = [s.split() for s in text.replace("TRIS", "ATTR_hard concrete\nTRIS").splitlines()]
+    (tmp_path / "leans.obj").write_text("\n".join(" ".join(
+        [*q[:2], str(float(q[2]) + 0.03 * float(q[1])), *q[3:]] if q[:1] == ["VT"] else q)
+        for q in rows) + "\n", encoding="utf-8", newline="\n")
+    leans = AG.Models(g, str(tmp_path), {"a.dsf": dump.replace("deck", "leans")},
+                      lambda x, y: (x, y))
+    ends = AG.deck_ends(leans, way, law)("a.dsf", (0,), (0.0, 0.0), 72.0)
+    assert [(round(shapely.Polygon(e[3]).area), round(float(np.ptp(e[2])), 1)) for e in ends] == [
+        (40 * 60, 1.2)] * 2
     beside = [shapely.LineString([(60, -80), (60, 140)])]
     assert AG.bridged(g, models, AG.deck_ends(models, beside, law), law).bridge_ends == ()
     # (a mapped road bridge with the road that goes on from it; never one under it)

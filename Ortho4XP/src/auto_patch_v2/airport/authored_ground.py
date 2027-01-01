@@ -881,7 +881,7 @@ def deck_ends(models: "Models", routes: _t.Iterable, law) -> _t.Callable:
     shapely.prepare(routes)
 
     def ends(dsf: str, rows: _t.Sequence[int], xy, size: float) -> list:
-        return _deck_ends(models.driven(dsf, rows), routes, law) if routes.dwithin(
+        return _deck_ends(models.driven(dsf, rows), routes, law, leans=True) if routes.dwithin(
             shapely.Point(xy), size) else []
     return ends
 
@@ -945,10 +945,12 @@ def road_ends(models: "Models", osm_ways, law) -> _t.Callable:
     return lambda dsf, rows, xy, size: of(dsf, tuple(rows), tuple(xy), size)
 
 
-def _deck_ends(t: np.ndarray, routes, law, least: int = 2
+def _deck_ends(t: np.ndarray, routes, law, least: int = 2, leans: bool = False
                ) -> list[tuple[str, np.ndarray, np.ndarray, tuple]]:
     """:func:`deck_ends` of the faces ``t`` (:meth:`Models.driven`), of a deck with
-    ``least`` of them."""
+    ``least`` of them; ``leans``: one may fall off sideways from the way over it
+    (MEASURED CYYZ 43.666851,-79.624777: 1 m over the 67 m of a taxiway's width; of
+    1,200 m2 of deck a wedge of 400 was found, and the rest made pads over the road)."""
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     step = float(law.tables.structures.tunnel.object.wall_sample_m)
     thick = float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
@@ -959,14 +961,20 @@ def _deck_ends(t: np.ndarray, routes, law, least: int = 2
     # (what stands on the deck, a kerb or a rail, is not the way over it)
     way = shapely.get_coordinates(shapely.segmentize(routes.intersection(
         shapely.box(*shapely.total_bounds(plans[on]))), step))
-    z = _tops(t, way)
-    way, z = way[np.isfinite(z)], z[np.isfinite(z)]
+    z, top = _top_faces(t, way)
+    way, z, top = (q[np.isfinite(z)] for q in (way, z, top))
     if not len(way):
         return out
     # (corner by corner: a deck's long faces slope.  MEASURED KDFW 32.873452,-97.041172:
     # of 110 m of deck only the 3 m slabs at its two ends were found)
     near = cKDTree(way).query(t[:, :, :2].reshape(-1, 2))[1].reshape(-1, 3)
-    t = t[(np.abs(t[:, :, 2] - z[near]) <= level).all(axis=1)]
+    off = np.abs(t[:, :, 2] - z[near])
+    if leans:
+        q = t[top[near]]                        # (the face under the way there, run on)
+        n = np.cross(q[:, :, 1] - q[:, :, 0], q[:, :, 2] - q[:, :, 0])
+        own = q[:, :, 0, 2] - ((t[:, :, :2] - q[:, :, 0, :2]) * n[:, :, :2]).sum(2) / n[:, :, 2]
+        off = np.minimum(off, np.abs(t[:, :, 2] - own))
+    t = t[(off <= level).all(axis=1)]
     # (its outline alone, less the rails and walls that run on past it)
     plan = shapely.union_all(shapely.buffer(shapely.polygons(t[:, :, :2]), STEP_M,
                                             join_style="mitre"))
@@ -1222,13 +1230,21 @@ def _driven_on(xy: np.ndarray, z: np.ndarray, met: np.ndarray) -> np.ndarray:
 def _tops(t: np.ndarray, xy: np.ndarray, reach: float = 0.0) -> np.ndarray:
     """The highest of the faces ``t`` over each point, or within ``reach`` of it
     (nan: none)."""
-    z = np.full(len(xy), np.nan)
+    return _top_faces(t, xy, reach)[0]
+
+
+def _top_faces(t: np.ndarray, xy: np.ndarray, reach: float = 0.0
+               ) -> tuple[np.ndarray, np.ndarray]:
+    """:func:`_tops`, and which of ``t`` that is."""
+    z, of = np.full(len(xy), np.nan), np.zeros(len(xy), int)
     at, on = shapely.STRtree(shapely.polygons(t[:, :, :2])).query(
         shapely.points(xy), predicate="dwithin", distance=reach)
     for k in np.unique(on):
         i = at[on == k]
-        z[i] = np.fmax(z[i], on_triangles(t[[k]], xy[i]))
-    return z
+        got = on_triangles(t[[k]], xy[i])
+        up = np.isfinite(got) & ~(z[i] >= got)
+        z[i[up]], of[i[up]] = got[up], k
+    return z, of
 
 
 #: a corner grown by a buffer lies at most so many times its width out (GEOS's own limit is 5)

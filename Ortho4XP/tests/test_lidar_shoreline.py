@@ -28,7 +28,7 @@ NEAR = numpy.abs(COLS - 50) * P <= LS.REACH_M
 NONE = numpy.zeros((N, N), dtype=bool)
 
 
-def _lidar(last_land_col, height=5.0):
+def _lidar(last_land_col, height=1.2):
     """Valid land up to ``last_land_col``, nodata (the sea) beyond."""
     valid = COLS <= last_land_col
     values = numpy.where(valid, height, -32768.0)
@@ -66,13 +66,8 @@ def test_seam_beyond_reach_keeps_osm():
 
 
 def test_an_airport_on_a_lidar_coast_takes_the_lidar_line():
-    """Owner 2026-11-29: no aerodrome box keeps OSM any more -- the
-    classifier has no airport input, and a seawall shore 16 m seaward of
-    OSM (a reclaimed apron edge) is land wherever it lies."""
-    import inspect
-
-    assert "airport" not in inspect.getsource(LS).lower().replace(
-        "airport patch", "").replace("o4_airport_elevation_insets", "")
+    """Owner 2026-11-29: no aerodrome box keeps OSM any more: a seawall
+    shore 16 m seaward of OSM (a reclaimed apron edge) is land."""
     values, valid = _lidar(57)
     _, to_land = LS._classify(values, valid, OSM_SEA, NEAR, P)
     assert to_land[:, 50:58].all()
@@ -86,6 +81,45 @@ def test_land_hole_and_pier_noise_do_not_move_the_shore():
     values[10:15, 70:75] = 2.0
     to_sea, to_land = LS._classify(values, valid, OSM_SEA, NEAR, P)
     assert not to_sea.any() and not to_land.any()
+
+
+def _cliff():
+    """A cliff whose face the lidar lacks (columns 30-49, 40 m) above OSM's
+    water line, behind it 60 m of ground."""
+    values = numpy.where(COLS < 30, 60.0, -32768.0)
+    return values, COLS < 30
+
+
+def test_a_cliff_face_the_lidar_lacks_is_no_sea():
+    values, valid = _cliff()
+    assert not any(grid.any() for grid in LS._classify(
+        values, valid, OSM_SEA, NEAR, P))
+
+
+def test_a_beach_at_its_foot_does_not_make_the_face_sea():
+    """The void between a cliff and its beach lies nearer the low lidar."""
+    values, valid = _cliff()
+    beach = (COLS >= 46) & (COLS < 50) & (numpy.arange(N)[:, None] > 20)
+    values[beach], valid = 1.0, valid | beach       # open to the sea above
+    to_sea, _ = LS._classify(values, valid, OSM_SEA, NEAR, P)
+    assert not to_sea.any()
+
+
+def test_the_lidars_own_water_surface_is_no_land():
+    """A survey holds its water flat at its own level, above 0 or not: what
+    runs on past the reach is water, a shore that ends inside it is land."""
+    values, valid = _lidar(99)
+    values[:, 50:] = 0.83
+    to_sea, to_land = LS._classify(values, valid, OSM_SEA, NEAR, P)
+    assert not to_sea.any() and not to_land.any()
+
+
+def test_ground_a_survey_left_out_or_filled_with_zero_is_no_sea():
+    values, valid = _lidar(99)
+    values[40:60, :50] = 0.0            # a strip of OSM's land, to the frame
+    for known in (valid, valid & (values > 0.0)):
+        to_sea, _ = LS._classify(values, known, OSM_SEA, NEAR, P)
+        assert not to_sea.any()
 
 
 def _sea_square():
@@ -118,14 +152,14 @@ def test_apply_reads_the_product_and_rewrites_the_line(tmp_path, monkeypatch):
                "to_land": to_land.wkb_hex}
     (tmp_path / LS.PRODUCT_NAME).write_text(json.dumps(product), encoding="utf-8",
                                          newline="\n")
-    monkeypatch.setattr(LS, "_band_key", lambda tile: ("vrt", "k"))
+    monkeypatch.setattr(LS, "_sources", lambda tile: ("band.vrt", [], "k"))
     tile = types.SimpleNamespace(lat=22, lon=-160, build_dir=str(tmp_path))
     line = LS.apply_lidar_shoreline(osm_line, tile)
     rebuilt = VMAP.sea_area_from_coastline(line, 22, -160, False)
     expected = sea.union(to_sea).difference(to_land)
     assert rebuilt.symmetric_difference(expected).area < 1e-9
     stale = types.SimpleNamespace(lat=22, lon=-160, build_dir=str(tmp_path))
-    monkeypatch.setattr(LS, "_band_key", lambda tile: ("vrt", "other"))
+    monkeypatch.setattr(LS, "_sources", lambda tile: ("band.vrt", [], "other"))
     assert LS.apply_lidar_shoreline(osm_line, stale) is osm_line
 
 
@@ -163,7 +197,7 @@ def _product_tile(tmp_path, monkeypatch, to_sea, key="k"):
                "to_land": geometry.MultiPolygon().wkb_hex}
     (tmp_path / LS.PRODUCT_NAME).write_text(json.dumps(product), encoding="utf-8",
                                          newline="\n")
-    monkeypatch.setattr(LS, "_band_key", lambda tile: ("vrt", "k"))
+    monkeypatch.setattr(LS, "_sources", lambda tile: ("band.vrt", [], "k"))
     return types.SimpleNamespace(lat=22, lon=-160, build_dir=str(tmp_path))
 
 
@@ -247,9 +281,10 @@ def test_the_shipped_surface_models_are_excluded():
     assert out == {"ARCTICDEM2M", "COPERNICUSGLO30"}
 
 
-def _band_of(tmp_path, monkeypatch, names):
+def _band_of(tmp_path, monkeypatch, names, insets=()):
     """``_derive`` over a band of two cells side by side (edge at lon
-    0.10): 5 m land reaching 16 m past an OSM shore along lat 0.975."""
+    0.10): 5 m land reaching 16 m past an OSM shore along lat 0.975.  The
+    ``names`` at the places in ``insets`` are airport insets, no cells."""
     import O4_Airport_Elevation_Insets as INSETS
     import O4_Vector_Map as VMAP
     pytest.importorskip("osgeo")
@@ -274,15 +309,18 @@ def _band_of(tmp_path, monkeypatch, names):
         band.WriteArray(values)
         band = raster = None
         files.append(path)
-    vrt = str(tmp_path / "band.vrt")
-    gdal.BuildVRT(vrt, files).FlushCache()
+    cells = [f for k, f in enumerate(files) if k not in insets]
+    vrt = str(tmp_path / "band.vrt") if cells else None
+    if cells:
+        gdal.BuildVRT(vrt, cells).FlushCache()
     line = geometry.MultiLineString([[(0.0, 0.975), (1.0, 0.975)]])
     monkeypatch.setattr(VMAP, "cached_coastline_multilinestring",
                         lambda tile: (line, False))
     monkeypatch.setattr(VMAP, "sea_area_from_coastline",
                         lambda *a: geometry.box(0.0, 0.975, 1.0, 1.0))
     monkeypatch.setattr(INSETS, "elevation_providers_dict", PROVIDERS)
-    product = LS._derive(types.SimpleNamespace(lat=10, lon=20), vrt)
+    product = LS._derive(types.SimpleNamespace(lat=10, lon=20), vrt,
+                         [files[k] for k in insets])
     return None if product is None else product[:2]
 
 
@@ -299,8 +337,8 @@ def test_a_surface_model_band_leaves_the_osm_coast(tmp_path, monkeypatch):
 
     (tmp_path / LS.PRODUCT_NAME).write_text(
         "{}", encoding="utf-8", newline="\n")
-    monkeypatch.setattr(LS, "_band_key", lambda tile: ("band.vrt", "k"))
-    monkeypatch.setattr(LS, "_derive", lambda tile, vrt: None)
+    monkeypatch.setattr(LS, "_sources", lambda tile: ("band.vrt", [], "k"))
+    monkeypatch.setattr(LS, "_derive", lambda tile, vrt, insets: None)
     tile = types.SimpleNamespace(lat=10, lon=20, build_dir=str(tmp_path))
     assert LS.ensure_lidar_shoreline(tile) is None
     assert not (tmp_path / LS.PRODUCT_NAME).exists()
@@ -321,3 +359,55 @@ def test_a_ground_neighbour_sets_the_shore_up_to_the_cell_edge(
     assert land.area == pytest.approx(both[1].area / 2, rel=0.05)
     west = both[1].intersection(land.envelope)
     assert land.symmetric_difference(west).area < 0.02 * land.area
+
+
+# --- an airport's own lidar inset sets the shore without a band ---------
+
+
+def test_an_airports_inset_gives_the_shore_a_band_cell_gives(
+        tmp_path, monkeypatch):
+    cells = ["cell_00_00_ground_2.00m.tif", "cell_01_00_ground_2.00m.tif"]
+    band = _band_of(tmp_path, monkeypatch, cells)
+    alone = _band_of(tmp_path, monkeypatch, cells, insets=(0, 1))
+    beside = _band_of(tmp_path, monkeypatch, cells, insets=(1,))
+    for other in (alone, beside):
+        for (one, two) in zip(band, other, strict=True):
+            assert one.symmetric_difference(two).area <= 0.02 * one.area
+
+
+@pytest.fixture
+def one_inset(tmp_path, monkeypatch):
+    """A tile whose only baked inset is ``ZZZZ_<code>.tif``; the returned
+    call states its sidecar."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    def of(code, **meta):
+        path = tmp_path / ("ZZZZ_%s.tif" % code.lower())
+        path.write_bytes(b"x")
+        path.with_suffix(".json").write_text(
+            json.dumps(meta), encoding="utf-8", newline="\n")
+        monkeypatch.setattr(INSETS, "elevation_providers_dict", PROVIDERS)
+        monkeypatch.setattr(INSETS, "bake_candidate_inset_paths",
+                            lambda tile: [str(path)])
+        return types.SimpleNamespace(lat=10, lon=20), str(path)
+    return of
+
+
+@pytest.mark.parametrize("code, meta, sets", [
+    ("GROUND", {"native_resolution_m": 1.0}, True),
+    ("GROUND", {"native_resolution_m": 30.0}, False),
+    ("RADAR", {"native_resolution_m": 2.0}, False),
+    ("GROUND", {"native_resolution_m": 5.0,
+                "provider_fill": {"valid_fraction": 0.3}}, False),   # #2271
+])
+def test_which_insets_set_the_shore(one_inset, code, meta, sets):
+    tile, path = one_inset(code, **meta)
+    assert LS._shore_insets(tile) == ([path] if sets else [])
+
+
+def test_a_new_inset_file_makes_the_product_stale(one_inset):
+    tile, path = one_inset("GROUND", native_resolution_m=1.0)
+    first = LS._sources(tile)
+    assert first[:2] == (None, [path]) and first == LS._sources(tile)
+    os.utime(path, (1, 1))
+    assert LS._sources(tile)[2] != first[2]

@@ -213,7 +213,6 @@ WAY_IN, FALLS = ([(a, b, c) for a, b, c in (((-5, 0, z), (5, 0, z), (5, 50, 6.0)
     ({"sill": True, "tip": -3}, 6.0),       # set back on a sill 1.2 m lower, mapped to its edge
     ({"survey": 2.5}, None),                # a viaduct's end in the air
     ({"road": False}, None),                # nobody drives on from it
-    ({"on": True}, None),                   # the next bridge does
     ({"his": True}, None),                  # on ground he drew
     ({"his": True, "ours": True}, None),    # over our floor: a deck inside the terminal
     ({"stand": True}, None),                # a building in front of it
@@ -224,7 +223,7 @@ def test_the_ground_comes_to_the_free_end_of_a_roadway_joined_to_a_building(case
     the road on from it dipped 1.4 m there.  Owner RULINGS 2027-01-01a: the building keeps
     its height, the ground comes to the end."""
     c = {"deck": WAY_IN, "hard": True, "tip": 0, "apart": False, "survey": 4.6, "road": True,
-         "on": False, "his": False, "stand": False, "alone": False, "roof": False,
+         "his": False, "stand": False, "alone": False, "roof": False,
          "sill": False, "ours": False, **case}
     drawn = {0: np.array(c["deck"] + HOUSE * (not c["apart"]), float), 1: np.array(HOUSE, float)}
     if c["roof"]:
@@ -240,8 +239,6 @@ def test_the_ground_comes_to_the_free_end_of_a_roadway_joined_to_a_building(case
     ways = [OsmWay(-1, "airport_small_roads", ((0, 70), (0, c["tip"])), False, bridge)]
     if c["road"]:
         ways.append(OsmWay(-2, "airport_small_roads", ((0, c["tip"]), (0, -90)), False, tags))
-    if c["on"]:
-        ways.append(OsmWay(-3, "airport_small_roads", ((-60, -2), (60, -2)), False, bridge))
     box = {"his": (-20, -20, 20, 8), "stand": (-9, -9, 9, -0.5)}
     hall = shapely.box(-60, 50, 60, 80)
     shapes = (Shape("pad", 3, 0, tuple(shapely.box(*box["his"]).exterior.coords)[:-1],

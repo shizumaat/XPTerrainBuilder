@@ -1199,9 +1199,8 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
 
 def _as_far_as_level(t: np.ndarray, ln, tip, law) -> "shapely.LineString | None":
     """The bridge ``ln`` from its end ``tip`` on as far as the surface of ``t`` it first runs
-    on for a landing's length goes on without a step: the roof over the building's end of a
-    roadway is none of it, and held against its height the whole deck was no way.  Nor is
-    the sill a deck is set back on (KPHX 33.434808,-112.007966: 2 m of it, 1.2 m lower)."""
+    on goes on without a step: the roof over the building's end of a roadway is none of it,
+    and held against its height the whole deck was no way."""
     obj = law.tables.structures.tunnel.object
     ln = ln if tip.equals(shapely.Point(ln.coords[0])) else ln.reverse()
     # (its end may be mapped on the very edge of the deck)
@@ -1210,8 +1209,7 @@ def _as_far_as_level(t: np.ndarray, ln, tip, law) -> "shapely.LineString | None"
     z, far = _tops(t, xy), np.r_[0.0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
     even = np.abs(np.diff(z)) <= STEP_M + groundside_ramp_max(law) * np.diff(far)
     for run in np.split(np.arange(len(z)), np.flatnonzero(~even) + 1):
-        if len(run) > 1 and far[run[-1]] - far[run[0]] >= float(
-                law.tables.structures.deck_gen.end_landing_m):
+        if len(run) > 1:
             return shapely.LineString(xy[:run[-1] + 1])
     return None
 
@@ -1223,8 +1221,7 @@ def roadways(ground: Ground, models: "Models", osm_ways, dem, law) -> tuple[Grou
     to a road bridge's.  The bridge mapped there leads into the building, so one end of it
     is no end of the deck (:func:`road_ends` has none) or not on the ground (:func:`landed`
     has neither).  An end is where the deck stands out (:func:`_stands_out`) and a road goes
-    on, with no other bridge, no standing object and no ground of his or of ours in its
-    landing and the survey less than a storey off: a viaduct's in the air is none, nor a
+    on, with no standing object and no ground of his or of ours in its landing and the survey less than a storey off: a viaduct's in the air is none, nor a
     deck's between two floors of a terminal (MEASURED KPHX: five of them, 2 to 7 m over the
     pads of Terminals 3 and 4).
 
@@ -1247,14 +1244,13 @@ def roadways(ground: Ground, models: "Models", osm_ways, dem, law) -> tuple[Grou
         up = t[near][:, :, 2].max(axis=1) >= z - STEP_M
         return shapely.union_all(plans[near][~up]).difference(shapely.union_all(plans[near][up]))
 
-    def free(ln, low: str, xy: np.ndarray, zero: np.ndarray, ring, t: np.ndarray,
+    def free(low: str, xy: np.ndarray, zero: np.ndarray, ring, t: np.ndarray,
              z: float) -> bool:
         edge, deck = shapely.LineString(xy), shapely.Polygon(ring).simplify(0.5 * thick)
         before = shapely.Polygon([*xy, *(xy + landing * outward(xy, low))[::-1]])
         return not any(edge.dwithin(q, thick) for q in have) and _stands_out(
             shapely.get_coordinates(shapely.orient_polygons(deck).exterior)[:-1],
-            xy if low == "left" else xy[::-1], deck, thick) and not any(
-            not q.equals(ln) for q in spans.geometries[spans.query(before, "intersects")]) and (
+            xy if low == "left" else xy[::-1], deck, thick) and (
             2.0 * shapely.union_all(things.geometries[things.query(before, "intersects")]
                                     ).intersection(before).difference(
                 sill(t, before, z)).area < before.area) and abs(
@@ -1283,7 +1279,7 @@ def roadways(ground: Ground, models: "Models", osm_ways, dem, law) -> tuple[Grou
                 low, xy, z, ring = min(met, key=lambda e, q=tip: q.distance(
                     shapely.LineString(e[1])), default=("", (), (), ()))
                 if ring and 2.0 * tip.distance(shapely.LineString(xy)) <= ln.length and free(
-                        ln, low, xy, p.z + z, ring, t, float(np.mean(z))):
+                        low, xy, p.z + z, ring, t, float(np.mean(z))):
                     n += 1
                     new.append(Shape(ROADWAY_END, int(ground.parts_of(p.group, xy[:1])[0]), n,
                                      tuple(map(tuple, xy.tolist())), tuple((p.z + z).tolist()),

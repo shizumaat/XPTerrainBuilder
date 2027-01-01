@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import importlib
 import json
 from types import SimpleNamespace
 
@@ -3974,6 +3975,39 @@ def test_the_knife_of_his_ground_is_the_ground_he_drew(world, far):
     left = sum(shapely.Polygon(c.ring, c.holes).area for c in got if c.ref.startswith("lot"))
     plan = shapely.union_all([shapely.Polygon(q) for q in his])
     assert left == pytest.approx(1050.0 ** 2 - plan.area, abs=0.5)
+
+
+def test_a_run_out_ends_at_the_survey_once_the_complex_meets_the_apron(world, monkeypatch):
+    """LFLL 45.692933,5.070922: the contacts with the pavement say how high a complex
+    stands.  A run-out laid before they were found ended 2 m under the survey."""
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    B = importlib.import_module("auto_patch_v2.planar.build")
+    from auto_patch_v2.planar.object_floor_cells import lies_over
+    law = Law.for_airport(ICAO)
+    flat = 100.0 * np.ones(1)
+    dem = SimpleNamespace(z_many=lambda x, _y: np.broadcast_to(flat, np.shape(x)).copy(),
+                          z=lambda *_q: 100.0)
+    # (2 m under the survey on three sides, on it where the apron meets it)
+    his = (Shape("pad", 3, 0, _box(-20, -100, 20, 0), (90.0,) * 4),
+           Shape("pad", 3, 1, _box(200, -400, 600, -100), (98.0, 100.0, 100.0, 98.0)))
+    apron = Cell(1, "apron", "a", _box(600, -400, 900, -100), (), 4, "E", "airside", "", {})
+    ap = dataclasses.replace(
+        world.airport, dem=dem, pavements=(), runways=(), retaining_walls=(), taxi_nodes={},
+        taxi_edges=(), startups=(SimpleNamespace(xy=(700.0, -200.0)),),
+        osm_ways=(OsmWay(-1, "rail", ((0.0, -5.0), (0.0, 900.0)), False, {"railway": "rail"}),),
+        authored_ground=Ground("", "", "", his, {}, outlines=(his[1].polygon,)))
+    monkeypatch.setattr(B, "authored_ground_cells", lambda a, c, *_q: (c, [], ()))
+    got = B._author_floors(ap, Classification((apron,), (), {}, ()), law, ())[0]
+    g = got.authored_ground
+    out, = (s for s in g.ground() if s.n in g.landings)
+    bare = lies_over(got, dataclasses.replace(g, shapes=g.ground()), law)[3]
+    lift = lies_over(got, g, law)[3]
+    assert bare - lift > 1.0 and out.n > max(s.n for s in g.shapes if s is not out)
+    assert max(out.z) + lift == pytest.approx(100.0, abs=0.05)
 
 
 def test_the_houses_of_a_town_drawn_as_one_model_stand_each_on_its_own_ground(tmp_path):

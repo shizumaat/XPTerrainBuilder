@@ -1632,7 +1632,7 @@ def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
     they are within ``shell_rim_ground_m`` of such a pad of their structure: one floor
     (KPHX: his walls cut Terminal 4's road level into some thirty pads, a road on ten;
     the road under pier B1 is at the apron's level).  So is what stands a storey
-    under the ends of the bridge it moves with: the way it spans."""
+    under the nearest end of the bridges it moves with: the way that one spans."""
     storey = storey_m(law)
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
     ours = [s for s in ground.ground() if s.n in ground.added]
@@ -1642,13 +1642,15 @@ def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
             2.0 * SMALL_M))).T) - s.at(xy)) >= storey]
     # (each mean once: thousands of pads against each other)
     low, ends = {}, {}
-    for by, some in ((low, down), (ends, ground.bridge_ends)):
-        for q in some:
-            by.setdefault(q.structure, []).append(np.mean(q.z))
+    for q in down:
+        low.setdefault(q.structure, []).append(np.mean(q.z))
+    for q in ground.bridge_ends:
+        ends.setdefault(q.structure, []).append(q)
     return _dc.replace(ground, roads=frozenset(
         s.n for s, z in ((s, np.mean(s.z)) for s in ours)
         if any(abs(q - z) <= level for q in low.get(s.structure, ()))
-        or any(q - z >= storey for q in ends.get(s.structure, ()))))
+        or s.structure in ends and np.mean(min(ends[s.structure], key=lambda q, s=s: (
+            q.line.distance(s.polygon))).z) - z >= storey))
 
 
 def _plans_of(paved: _t.Iterable) -> list:

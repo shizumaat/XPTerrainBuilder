@@ -110,7 +110,7 @@ def test_the_end_of_a_piece_of_a_longer_bridge_stays_in_the_air():
     ring = ((-5.0, -30.0), (5.0, -30.0), (5.0, 30.0), (-5.0, 30.0))
     ends = [(low, np.array([(-5.0, y), (5.0, y)]), np.full(2, 6.0), ring)
             for low, y in (("left", -30.0), ("right", 30.0))]
-    model_ = N(dsf="", rows=(0,), xy=(0.0, 0.0), size=62.0, z=100.0)
+    model_ = N(dsf="", rows=(0,), xy=(0.0, 0.0), size=62.0, z=100.0, group=0)
     dem = N(z_many=lambda x, y: 100.0 + _rise((-0.2, -2.1))(x, y))
 
     def got(beyond):
@@ -152,5 +152,49 @@ def test_a_building_drawn_with_its_ramp_is_no_bridge(over, bridge):
     got = [("left", np.array([(-5.0, y), (5.0, y)]), np.array([0.0, z]), ()) for y, z in (
         (-30.0, 0.0), (30.0, 6.0))]
     top = np.array([[(-40, 0, 6 + over), (-20, 0, 6 + over), (-20, 20, 6 + over)]], float)
-    ends = AG.of_bridges(N(driven=lambda _dsf, _rows, drawn: top), lambda *_model: got, LAW)
+    ends = AG.of_bridges(N(driven=lambda _dsf, _rows, drawn=False: top[:len(top) * drawn]), lambda *_model: got, LAW)
     assert ends("", (0,), (0.0, 0.0), 60.0) == (got if bridge else [])
+
+
+def _strip(*line, wide=10.0):
+    """The faces of a deck ``wide`` along the points ``(east, north, up)``."""
+    p = np.array(line, float)
+    d = np.gradient(p[:, :2], axis=0)
+    n = np.c_[-d[:, 1], d[:, 0], 0.0 * d[:, 0]] / np.hypot(*d.T)[:, None] * wide / 2
+    a, b = p + n, p - n
+    return [t for k in range(len(p) - 1) for t in ((a[k], b[k], b[k + 1]), (a[k], b[k + 1], a[k + 1]))]
+
+
+#: 200 m of a turn that climbs 9 m to its middle and comes down again
+TURN = _strip(*((150 * np.sin(q), 150 - 150 * np.cos(q), 9 * np.sin(q / 1.3 * np.pi))
+                for q in np.linspace(0.0, 1.3, 14)))
+FORK = [*_strip((0, 0, 0), (40, 0, 0), wide=24), *_strip((30, 7, 0), (100, 20, 0)),
+        *_strip((30, -7, 0), (100, -20, 0))]
+
+
+@pytest.mark.parametrize("deck, hard, bridge, road, ends", [
+    # KPHX 33.436166,-111.983526: no way is mapped over the deck, a road runs under it
+    (TURN, 99, None, ((90, -60), (90, 160)), [(0, 0), (145, 110)]),
+    (TURN, 0, None, ((90, -60), (90, 160)), []),                # (a canopy)
+    (TURN, 99, None, ((-60, -90), (160, -90)), []),             # (it bridges nothing)
+    # 33.437226,-111.984596: the way is mapped over the half that is hard to drive on
+    (_strip((0, 0, 0), (60, 0, 3), (120, 0, 7)), 2, ((8, 0), (55, 0)), None, [(0, 0), (120, 0)]),
+    # 33.437664,-112.034295: two that come together
+    (FORK, 99, ((8, 7), (90, 18)), None, [(0, 0), (100, -20), (100, 20)]),
+    # (roads that go round a hole: a net of them)
+    (_strip((0, 0, 0), (90, 0, 0), (90, 90, 0), (0, 90, 0), (0, 0, 0)), 99, ((8, 0), (80, 0)),
+     None, None),
+])
+def test_a_bridge_alone_has_its_ends_in_its_own_deck(deck, hard, bridge, road, ends):
+    t = np.array(deck, float)
+    ways = [OsmWay(-k, "airport_small_roads", line, False, tags) for k, (line, tags) in enumerate((
+        (bridge, {"highway": "primary", "bridge": "yes"}), (road, {"highway": "primary"})), 1)
+        if line]
+    of = AG.road_ends(N(driven=lambda _d, _r, drawn=False: t if drawn else t[:hard]), ways, LAW)
+    got = sorted((xy.mean(0).tolist(), float(np.ptp(z))) for _low, xy, z, _ring in of(
+        "", (0,), (0.0, 0.0), 300.0))
+    if ends is not None:
+        assert [q for q, _z in got] == [pytest.approx(e, abs=2.5) for e in ends]
+        assert all(z < 0.3 for _q, z in got)
+    else:
+        assert not AG._own_ends(t, [shapely.LineString(bridge)], [], [], LAW)

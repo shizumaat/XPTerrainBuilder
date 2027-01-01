@@ -537,6 +537,25 @@ def _trench(tmp_path, *shapes, ways=(), more=(), survey=106.0):
 ALONG = (((-300.0, 0.0), (300.0, 0.0)), {"highway": "service"})
 
 
+def test_a_pad_is_a_bridge_s_way_by_the_end_nearest_it():
+    """KPHX 33.434463,-112.011364: a high bridge that lands on a complex made every pad of
+    it, 2 km off and level with the road's own bridge, a road and no anchor of the apron."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.law import Law
+
+    def pad(n, e, z):
+        return Shape("pad", 1, n, ((e, 0.0), (e + 9, 0.0), (e + 9, 9.0), (e, 9.0)), (z,) * 4)
+
+    def end(n, e, z):
+        return Shape("bridge end", 1, n, ((e, 0.0), (e, 9.0)), (z, z))
+    ground = Ground("", "", "", (pad(1, 20.0, 100.0), pad(2, 60.0, 105.5), pad(3, 2000.0, 105.5)),
+                    {}, added=frozenset({1, 2, 3}), bridge_ends=(end(4, 0.0, 106.0),
+                                                                 end(5, 2100.0, 112.0)))
+    dem = N(z_many=lambda x, y: np.full(np.shape(x), 105.0))
+    assert on_roads(ground, (), dem, Law.for_airport("TEST")).roads == {1, 3}
+
+
 def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
     """RULINGS 2026-12-24b: flat to the foot of each wall at the pads' level,
     nothing behind a wall or between the two faces of one that runs off from it, and a

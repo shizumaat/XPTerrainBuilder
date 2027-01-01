@@ -171,6 +171,37 @@ def test_a_foot_no_pavement_holds_is_not_graded(tmp_path, law):
     assert rep["runouts"] == 0 and rep["ungraded"] == 1
 
 
+@pytest.mark.parametrize("level, wall, runouts, south", [
+    (14.0, None, 1, -83.0),         # 4 m over the survey: 80 m out at 5 %
+    (6.5, None, 1, -73.0),          # the survey 3.5 m over the deck: cut down to it as far
+    (10.2, None, 0, None),
+    (14.0, 30.0, 1, -33.0),         # up to a column of the train's track, never into it
+])
+def test_the_ground_comes_to_the_free_end_of_a_road_bridge(law, level, wall, runouts, south):
+    """KPHX 33.435447,-111.987390: a ramp drawn 5 m over the survey where it ends, and no
+    road mapped there.  Owner RULINGS 2027-01-01a: the ground comes to the end and runs out
+    from it at a road's grade."""
+    from auto_patch_v2.classify.roles import Classification
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    end = Shape("bridge end", 1, 5, ((0.0, 0.0), (8.0, 0.0)), (level, level), low="left",
+                meets="road")
+    taxied = Shape("bridge end", 1, 6, ((0.0, 90.0), (8.0, 90.0)), (level, level), low="right")
+    landing = Shape("floor", 1, 7, ((0.0, -3.0), (8.0, -3.0), (8.0, 0.0), (0.0, 0.0)), (level,) * 4)
+    g = Ground("", "", "", (landing,), {}, bridge_ends=(end, taxied), added=frozenset({7}),
+               landings=frozenset({7}), outlines=() if wall is None else (
+                   Polygon([(-9, -wall - 5), (19, -wall - 5), (19, -wall - 3), (-9, -wall - 3)]),))
+    ap = types.SimpleNamespace(authored_ground=g, partition=None, dem=_Dem(), frame=_frame())
+    pm = types.SimpleNamespace(authored_ground=g, vertices={
+        k: types.SimpleNamespace(xy=(x, -3.0)) for k, x in enumerate(np.linspace(0, 8, 5))})
+    cl, rep = mint_ramp_runouts(Classification((), (), {}, ()), ap, law, load_rules(), pm,
+                                {k: level for k in pm.vertices})
+    assert (rep["feet"], rep["runouts"]) == (1, runouts), rep
+    if runouts:
+        q, = (Polygon(c.ring) for c in cl.cells if c.ref == "runout:0")
+        assert q.bounds[1] == pytest.approx(south, abs=1.5)
+        assert (q.bounds[0], q.bounds[2], q.bounds[3]) == pytest.approx((0.0, 8.0, -3.0), abs=0.05)
+
+
 class _Planar:
     """A one-face map: the run-out strip's four corners."""
 

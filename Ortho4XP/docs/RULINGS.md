@@ -12078,7 +12078,7 @@ Test: `tests/auto_patch_v2/test_authored_ground.py::test_a_file_that_lists_some_
 ## 2027-01-01a — OWNER: THE GROUND COMES TO THE FREE END OF A ROADWAY THAT BELONGS TO A BUILDING (KPHX bridges)
 Owner 2027-01-01T15:39Z, verbatim: "When a long bridge is connected to other pieces or buildings, we may have to raise terrain to meet it's end(s), not sure seating only would work for example with a road deck attached to a building that then ramps down to the ground, since it can't be seated separate from it's building."
 RULE. A bridge that stands alone is seated by its two ends. A roadway joined to a building or other pieces keeps their height; the ground is raised or lowered to its free end and runs out to the real ground at a road's grade. Airside pavement never moves for it; a misfit there is named in the log.
-Test: to be named by the change that carries it (`classify/ramp_runout.py`).
+Test: `tests/auto_patch_v2/test_ramp_runout.py::test_the_ground_comes_to_the_free_end_of_a_road_bridge` (the ground); the seat by two ends in `tests/auto_patch_v2/test_authored_links.py`.
 
 ## 2027-01-01b — OWNER: THE COASTLINE SETTING IS OFF; LIDAR STILL SETS THE WATER'S EDGE (amends 2026-11-29b, #2515)
 Owner 2027-01-01, verbatim: 15:00Z "The mapped coastline tends to be inaccurate, I believe we generally prefer to use the elevation and bathymetry data now to identify the coastline right? Clearly we have to be able to identify and fix an issue like this, but also not lose places that actually have rugged rocky coastline."; 15:09Z "I turned of the coastline setting, since it seemed unnecessary with our newer system that adds detail at steep areas and airports anyway."

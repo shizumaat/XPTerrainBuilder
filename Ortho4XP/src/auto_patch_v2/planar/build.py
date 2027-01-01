@@ -374,8 +374,8 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
     # (once the contacts and the building it is part of say how high a cut lies: MEASURED LFLL
     # 45.692933,5.070922, a run-out laid before ended 2 m under the survey)
     ground = rail_runouts(ground, airport, shapely.union_all([shapely.make_valid(
-        shapely.Polygon(c.ring, c.holes)) for c in classification.cells]), law,
-        lies_over, notes)
+        shapely.Polygon(c.ring, c.holes)) for c in classification.cells
+        if not is_rigid_role(law, c.role)]), bridges, law, lies_over, notes)
     ground = at_steps(ground, airport, law, notes)
     airport = _dc.replace(airport, authored_ground=ground)
     airport = _dc.replace(airport, retaining_walls=(

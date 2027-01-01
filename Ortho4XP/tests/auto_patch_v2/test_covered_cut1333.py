@@ -362,78 +362,125 @@ def test_the_level_is_the_floor_the_cuts_own_objects_state(monkeypatch):
     assert rec["y_lo"] == pytest.approx(-9.1, abs=0.15)
 
 
-@pytest.mark.parametrize("survey, road, closed, run, grade", [
-    (94.0, None, False, 320.0, 0.0125),      # the design grade reaches the survey
-    (100.0, None, False, 399.0, 10 / 399),   # steeper, for the run has an end
-    (100.0, 330.0, False, 326.0, None),      # ... which a road that crosses brings nearer
-    (100.0, 150.0, False, None, None),       # no grade of a railway fits: the cut keeps its bank
-    (88.0, None, False, None, None),         # a floor over the survey is no cut
-    (100.0, None, True, None, None),         # ground of his closes the cut
-    (94.0, "bridge", False, None, None),     # a road's bridge over the railway is no cut
-    (94.0, "span", False, None, None),       # nor where the railway comes off its own
-    (94.0, "track", False, None, None)])     # a track of his own runs on over the ground
-def test_a_railway_runs_out_of_a_cut_read_off_his_models(survey, road, closed, run, grade):
-    """LFLL 45.69644,5.07201: the floor of the cut took a bank of 9.8 m across the track.
-    None for LGAV 37.940565,23.948238 and KPHX 33.431427,-112.037985."""
+@pytest.mark.parametrize("fixed, survey, worst, top, short", [
+    # (LGAV 37.93426,23.94226: a bridge's floor and a station's, one line between them)
+    ([(170, 210, 70.0), (788, 848, 68.54)], 77.4, 0.3, 70.0, None),
+    ([(0, 0, 90.0)], 101.0, 2.76, 101.0, None),         # 11 m in 399: as steep as it asks
+    ([(0, 0, 90.0)], 94.0, 1.25, 94.0, None),           # 4 m: the design grade
+    ([(0, 0, 90.0), (91, 91, 99.0)], 99.0, 3.5, 93.15, 5.8)])      # 9 m in 91: named
+def test_a_railway_has_one_line_through_its_fixed_points(fixed, survey, worst, top, short):
+    from auto_patch_v2.planar.cut_runout import _rail_line
+    s = np.arange(400.0 if len(fixed) == 1 else fixed[-1][1] + 1.0)
+    z = np.full(len(s), np.nan)
+    for a, b, h in fixed:
+        z[a:b + 1] = h
+    line, left = _rail_line(s, np.full(len(s), survey), z, z == np.nanmin(z), 0.0125, 0.035, 0.0005)
+    a, b = fixed[0][0], fixed[-1][1] if short is None and len(fixed) > 1 else -1
+    between = line[a:b]
+    assert 100.0 * np.abs(np.diff(between)).max() <= worst + 0.01
+    assert between.max() == pytest.approx(top, abs=0.05)
+    assert [round(by, 1) for _k, by in left] == ([] if short is None else [short])
+
+
+def _railway(his, survey, ways=(), held=None, x=(0.0,), stated=False, ends=(-300.0, 900.0)):
+    """``(ground before, after, notes)`` with railways north over ``his`` ``(plan, height)``."""
     from types import SimpleNamespace as N
 
-    from auto_patch_v2.airport.object_floor import ObjectFloor
-    from auto_patch_v2.geom.authored_ground import Bend, Ground, Shape
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
     from auto_patch_v2.model.airport import OsmWay
-    from auto_patch_v2.model.structures import AUTHORED
     from auto_patch_v2.planar.cut_runout import rail_runouts
-    from auto_patch_v2.planar.object_floor_cells import lies_over
-    from auto_patch_v2.planar.object_floor_cells import _open_edges
-    law = Law.for_airport("TEST")
-
-    def shape(n, plan, z):
+    shapes = []
+    for plan, z in his:
         xy = tuple(plan.exterior.coords)[:-1]
-        return Shape("pad", 3, n, xy, z if isinstance(z, tuple) else (z,) * len(xy))
-    # (the rest of the complex stands on the survey: it says how high the floor is)
-    his = [shape(0, shapely.box(-20, -12 if road == "bridge" else -100, 20, 0), 90.0),
-           shape(2, shapely.box(200, -600, 800, -100), survey)]
-    if closed:      # (up to his own ground over the survey)
-        his.append(shape(1, shapely.box(-20, 0, 20, 60), (90.0, 102.0, 102.0, 90.0)))
-    start = -90.0 if road == "bridge" else -5.0
-    ways = [OsmWay(-k, "rail", ((x, start), (x, 900.0)), False, {"railway": "rail"})
-            for k, x in ((1, -2.25), (2, 2.25))]
-    if road == "span":
-        ways.append(OsmWay(-3, "rail", ((-2.25, -40.0), (-2.25, -5.0)), False,
-                           {"railway": "rail", "bridge": "yes"}))
-    if isinstance(road, float):
-        ways.append(OsmWay(-3, "road", ((-90.0, road), (90.0, road)), False,
-                           {"highway": "residential"}))
+        shapes.append(Shape("pad", 3, len(shapes), xy, (z,) * len(xy)))
+    ways = [*(OsmWay(-k - 1, "rail", tuple((q, y) for y in ends), False, {"railway": "rail"})
+              for k, q in enumerate(x)), *ways]
     dem = N(z_many=lambda x, _y: np.full(np.shape(x), survey), z=lambda *_q: survey)
+    was = Ground("", "", "", tuple(shapes), {}, added=frozenset(range(len(shapes))), stated=stated)
     notes: list[str] = []
-    tracks = (Bend(3, (0.0, 0.0), 10.0, np.array([(x, y) for x in (-1, 0) for y in range(90)]),
-                   ends=((0.0, 0.0, 3), (0.0, 900.0, 3))),) if road == "track" else ()
-    was = Ground("", "", "", tuple(his), {}, added=frozenset({0, 1, 2}), tracks=tracks)
-    g = rail_runouts(was, N(osm_ways=ways, dem=dem, frame=N(
-        transformers=lambda: (None, lambda *q: q))), shapely.Polygon(), law, lies_over, notes)
-    if run is None:
-        assert g is was
-        # (either side of the bridge)
-        assert [n.split(":")[0] for n in notes] == ["rail_runout_none"] * {
-            150.0: 1, "track": 1, "span": 1, "bridge": 2}.get(road, 0)
-        return
-    out, = (s for s in g.ground() if s.n in g.landings)
-    assert out.polygon.bounds[0] == -out.polygon.bounds[2] and out.polygon.bounds[2] < 8.0
-    assert out.polygon.bounds[1] == 0.0
-    assert out.polygon.bounds[3] == pytest.approx(run, abs=4.0 if road else 1.5)
-    top = out.at([(0.0, out.polygon.bounds[3])])[0]
-    assert out.at([(0.0, 0.0)])[0] == 90.0 and top == pytest.approx(survey, abs=0.05)
-    got = (top - 90.0) / out.polygon.bounds[3]
-    assert got == pytest.approx(grade, abs=1e-4) if grade else 0.0125 < got <= 0.035
-    # no bank across the track, and one on either side of it
-    tn = law.tables.structures.tunnel.object
+    return was, rail_runouts(was, N(osm_ways=ways, dem=dem, frame=N(
+        transformers=lambda: (None, lambda *q: q))), held or shapely.Polygon(), (),
+        Law.for_airport("TEST"), lambda *_q: {}, notes), notes, dem
+
+
+def _laid(g):
+    return [s for s in g.ground() if s.n in g.landings]
+
+
+def _height(g, x, y):
+    at = shapely.Point(x, y)
+    return next((float(s.at([(x, y)])[0]) for s in g.ground() if s.polygon.covers(at)), None)
+
+
+def test_a_railway_runs_from_floor_to_floor():
+    """Two floors of his 500 m apart, and the survey past each; its sides take their banks."""
+    from auto_patch_v2.airport.object_floor import ObjectFloor
+    from auto_patch_v2.model.structures import AUTHORED
+    from auto_patch_v2.planar.object_floor_cells import _open_edges
+    law, tn = Law.for_airport("TEST"), Law.for_airport("TEST").tables.structures.tunnel.object
+    _was, g, notes, dem = _railway([(shapely.box(-20, -100, 20, 0), 90.0),
+                                    (shapely.box(-20, 500, 20, 600), 91.0)], 97.0,
+                                   x=(-2.25, 2.25), ends=(-700.0, 1200.0))
+    assert [round(_height(g, 0.0, y), 1) for y in (-50, 0, 250, 500, 550)] == [
+        90.0, 90.0, 90.5, 91.0, 91.0]
+    assert _height(g, 0.0, -200) == pytest.approx(91.75, abs=0.1)   # (7 m in 400)
+    assert _height(g, 7.0, 250) is None and _height(g, 6.0, 250) is not None
+    assert not [n for n in notes if n.startswith("rail_line_short")]
     floors = [ObjectFloor(f"object_floor:ag3.{s.n}", "", "f", (), 0.0, min(s.z), s.polygon,
                           s.triangles(), kind=AUTHORED, clearance_m=0.0) for s in g.ground()]
     banks = np.array([t[:2] for f in _open_edges(
         floors, shapely.union_all([f.footprint for f in floors]), shapely.Polygon(), dem, law, [])
         for t in f.rim_tops])
-    half = out.polygon.bounds[2]
-    on = np.abs(banks[:, 0]) < half - 0.1
-    assert not on[np.abs(banks[:, 1]) < 1.0].any() and not on[banks[:, 1] > 1.0].any()
-    for side in (-half, half):
-        y = banks[np.abs(banks[:, 0] - side) < 0.01, 1]
-        assert y.max() > 0.8 * run and np.diff(np.sort(y)).max() <= 2.0 * tn.wall_sample_m
+    between = banks[(banks[:, 1] > 1.0) & (banks[:, 1] < 499.0)]
+    for side in (-1.0, 1.0):        # (on both sides of the track, and none across it)
+        y = np.sort(between[between[:, 0] * side > 6.0, 1])
+        assert np.diff(y).max() <= 2.0 * tn.wall_sample_m
+    assert (np.abs(between[:, 0]) > 6.0).all()
+
+
+def test_a_railway_ends_at_held_pavement_and_says_what_is_left():
+    _was, g, notes, _dem = _railway([(shapely.box(-20, -100, 20, 0), 90.0)], 99.0,
+                                    ends=(-500.0, 900.0), held=shapely.box(-50, 91, 50, 130))
+    assert all(not s.polygon.intersects(shapely.box(-50, 91, 50, 900)) for s in _laid(g))
+    short, = (n for n in notes if n.startswith("rail_line_short"))
+    assert "ends 5.9 m off" in short      # (it lies level as far as it is beside the floor)
+
+
+def test_what_stands_over_the_track_gives_it_up():
+    """LGAV: a road bridge's pad 6 m over the track, and a hall's over the one beside it."""
+    his = [(shapely.box(-20, a, 20, b), z) for a, b, z in (
+        (-100, 0, 90.0), (340, 420, 90.0), (80, 100, 96.0), (150, 170, 90.4), (230, 250, 89.0),
+        (420, 520, 96.0), (520, 620, 90.0))]
+    _was, g, notes, _dem = _railway(his, 97.0)
+    assert [round(_height(g, 0.0, y), 1) for y in (90, 160, 240, 450)] == [90.0, 90.0, 89.0, 90.0]
+    assert [round(_height(g, 10.0, y), 1) for y in (90, 160, 450)] == [96.0, 90.4, 96.0]
+    assert sorted(n.split(": ")[2].split(" of")[0] for n in notes
+                  if n.startswith("rail_through_pad")) == ["pad 2", "pad 5"]
+
+
+@pytest.mark.parametrize("his, survey, stated", [
+    ([(shapely.box(-20, -100, 20, 0), 90.0)], 97.0, True),      # a pack that states its ground
+    ([(shapely.box(-20, -100, 20, 0), 90.0)], 88.0, False),     # over the survey: no cut
+    ([(shapely.box(-20, -12, 20, 0), 90.0)], 97.0, False)])     # it only crosses
+def test_a_railway_that_comes_out_of_no_cut_takes_nothing(his, survey, stated):
+    was, g, notes, _dem = _railway(his, survey, stated=stated)
+    assert g is was and not notes
+
+
+def test_a_bridges_wide_cut_leaves_the_track_its_own():
+    """LGAV 37.932308,23.940244: the ramp was cut back at his floor, but its whole outline then
+    cut the floor out of the map, and a strip of ours filled the track to 2 m over its line."""
+    from auto_patch_v2.airport.object_floor import ObjectFloor
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.model.structures import AUTHORED
+    from auto_patch_v2.planar.object_floor_cells import add_object_floor_cells
+    track, ramp = shapely.box(-6, 0, 6, 100), shapely.box(-30, 0, 30, 100)
+    floor = ObjectFloor("object_floor:ag3.1", "", "f", (), 0.0, 70.0, track, (), kind=AUTHORED,
+                        clearance_m=0.0)
+    cells, feet = [("tunnel_ramp", "tunnel_ramp", ramp, "t")], [ramp]
+    his = Cell(1, "tunnel_trench", floor.id, tuple(track.exterior.coords)[:-1], (), None, None,
+               "groundside", "structure", {})
+    add_object_floor_cells(
+        [floor], Law.for_airport("TEST"), cells, feet, [], [], [his], [track], [])
+    assert all(q.intersection(track).area == 0.0 for q in (feet[0], *(c[2] for c in cells)))
+    assert feet[0].area == ramp.area - track.area

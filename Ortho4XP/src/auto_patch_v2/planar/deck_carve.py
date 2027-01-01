@@ -262,7 +262,9 @@ def _ground(airport, pts, decks) -> list[tuple[float, "int | None"]]:
     structure it moves with where a pack ships its own, but under a bridge of
     ``decks``; else the survey's (nan off it)."""
     g = getattr(airport, "authored_ground", None)
-    own = [None] * len(pts) if g is None else g.standing(pts)
+    # (not the ground laid along a track, which is beside a road that runs on at its own)
+    own = [None] * len(pts) if g is None else _dc.replace(
+        g, added=g.added | g.landings).standing(pts)
     under = [Polygon(q) for d in decks if g is not None
              for q in (d.ring, *getattr(d, "approach", ())) if len(q) >= 3]
     out = []

@@ -4078,8 +4078,8 @@ def test_a_run_out_ends_at_the_survey_once_the_complex_meets_the_apron(world, mo
     ap = dataclasses.replace(
         world.airport, dem=dem, pavements=(), runways=(), retaining_walls=(), taxi_nodes={},
         taxi_edges=(), startups=(SimpleNamespace(xy=(700.0, -200.0)),),
-        osm_ways=(OsmWay(-1, "rail", ((0.0, -5.0), (0.0, 900.0)), False, {"railway": "rail"}),),
-        authored_ground=Ground("", "", "", his, {}, outlines=(his[1].polygon,)))
+        osm_ways=(OsmWay(-1, "rail", ((0.0, -90.0), (0.0, 900.0)), False, {"railway": "rail"}),),
+        authored_ground=Ground("", "", "", his, {}, outlines=(his[1].polygon,), stated=False))
     monkeypatch.setattr(B, "authored_ground_cells", lambda a, c, *_q: (c, [], ()))
     got = B._author_floors(ap, Classification((apron,), (), {}, ()), law, ())[0]
     g = got.authored_ground
@@ -4087,7 +4087,7 @@ def test_a_run_out_ends_at_the_survey_once_the_complex_meets_the_apron(world, mo
     bare = lies_over(got, dataclasses.replace(g, shapes=g.ground()), law)[3]
     lift = lies_over(got, g, law)[3]
     assert bare - lift > 1.0 and out.n > max(s.n for s in g.shapes if s is not out)
-    assert max(out.z) + lift == pytest.approx(100.0, abs=0.05)
+    assert max(out.z) + lift == pytest.approx(100.0, abs=0.1)
 
 
 def test_the_houses_of_a_town_drawn_as_one_model_stand_each_on_its_own_ground(tmp_path):

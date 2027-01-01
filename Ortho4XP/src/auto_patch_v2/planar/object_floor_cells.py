@@ -103,7 +103,7 @@ def add_object_floor_cells(floors: _t.Sequence[ObjectFloor], law, new_cells: lis
     band_m = 0.5 * float(ob.wall_face_max_thickness_m)
     runway = unary_union([p for p, c in zip(polys, cells, strict=False)
                           if c.role in _RUNWAY_FAMILY])
-    n = 0
+    cuts, n = {c.ref.split("#")[0] for c in cells if c.role == "tunnel_trench"}, 0
     for fl in floors:
         if not owns_ground(fl):
             notes.append(f"{fl.id}: hidden, it leaves the terrain solve — no cell (2026-11-06d)"
@@ -130,6 +130,8 @@ def add_object_floor_cells(floors: _t.Sequence[ObjectFloor], law, new_cells: lis
                 kept.append((role, ref, part, tid))
         new_cells[:] = kept
         if his:
+            if fl.id in cuts:       # (nor does a ramp beside it cut it out of the map)
+                footprints[:] = [q.difference(outer) for q in footprints]
             continue
         faces = _planes(fl, foot, law) if fl.kind == SHELL else _floor_faces(fl, foot, parts, law)
         for k, q in enumerate(faces):

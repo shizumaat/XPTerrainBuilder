@@ -40,6 +40,7 @@ import O4_Unpatched_Airports as UNPATCHED
 import O4_UI_Utils as UI
 
 from . import build_order as _ORDER
+from .command_errors import where_raised
 from .events import (
     AirportIndexReady,
     BoundaryAirportsReady,
@@ -2729,9 +2730,13 @@ class EngineSession:
         hook, #562).  With ``exc`` the exception's class picks the code and
         ``code`` is the fallback."""
         if exc is not None:
-            code = FAIL.code_for_exception(exc, default=code)
+            known = FAIL.code_for_exception(exc, default="")
+            code = known or code
             params = {**FAIL.params_for_exception(exc), **params}
             detail = ("%s %s: %s" % (detail, type(exc).__name__, exc)).strip()
+            if not known:       # nobody catalogued it: say where (#2517)
+                raised = " / ".join(filter(None, where_raised(exc)))
+                detail += " (raised at %s)" % raised if raised else ""
         self._tile_failures.append(FAIL.record(code, detail, **params))
 
     def _failed_not_cancelled(self, tile):

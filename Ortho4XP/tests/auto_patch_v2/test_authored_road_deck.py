@@ -12,9 +12,9 @@ import numpy as np
 import pytest
 import shapely
 from auto_patch_v2.airport import authored_ground as AG
+from auto_patch_v2.airport import ramp_feet
 from auto_patch_v2.airport import underside_grid as UG
-from auto_patch_v2.airport.ramp_feet import bridge_feet
-from auto_patch_v2.geom.authored_ground import ROADWAY_END, Ground, Placed, Shape
+from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import OsmWay
 from test_authored_ground import _native
@@ -117,7 +117,7 @@ def test_the_road_meets_the_roadway_of_a_building_that_stays(tmp_path, monkeypat
         tmp_path, monkeypatch, [DECK, (-60, -60, 60, -30, 6.0, "walls"), (-60, -60, 60, -30, 9.0)],
         ((-300, -300, 300, -20, 4.6), (-300, -19.99, 300, 200, 0.0)), ways,
         things=(shapely.box(-60, 30, 60, 60),), foot=0.0, size=140.0)
-    assert [e.kind for e in w.airport.authored_ground.bridge_ends] == [ROADWAY_END]
+    assert [e.kind for e in w.airport.authored_ground.bridge_ends] == [AG.ROADWAY_END]
     assert w.pm.authored_shift[9] == 0.0
     way = {q: h - zero for q, h in z.items() if abs(q[0]) < 5.2 and -130.0 < q[1] < -29.0}
     end = [h for q, h in way.items() if q[1] > -30.3]
@@ -233,10 +233,10 @@ def test_the_ground_comes_to_the_free_end_of_a_roadway_joined_to_a_building(case
     assert got.bridges == frozenset() and bool(said) == (want is not None)
     assert [(e.kind, e.structure, e.meets, e.line.bounds[1], e.line.length, min(e.z), max(e.z))
             for e in got.bridge_ends] == ([] if want is None else [(
-                ROADWAY_END, 3, "road", pytest.approx(0.0, abs=0.1), pytest.approx(10.0, abs=0.2),
+                AG.ROADWAY_END, 3, "road", pytest.approx(0.0, abs=0.1), pytest.approx(10.0, abs=0.2),
                 pytest.approx(100.0 + want), pytest.approx(100.0 + want))])
     # (the ground is laid outside it, and the road runs out from there)
-    for foot in bridge_feet(got, 3.0):
+    for foot in ramp_feet.bridge_feet(got, 3.0):
         assert foot.lip == pytest.approx((0.0, -3.0), abs=0.1)
         assert foot.direction == pytest.approx((0.0, -1.0), abs=1e-6)
 

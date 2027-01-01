@@ -3497,11 +3497,13 @@ def test_the_slopes_of_a_trench_in_one_file_with_a_bridge_are_left_out(tmp_path)
     from auto_patch_v2.model.placement import MslSeat
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
-    none = _trench(tmp_path / "a", "deck", "both")[0].objects[NATIVE]
+    bare = _trench(tmp_path / "a", "deck", "both")[0]
+    none, none_trench = bare.objects[NATIVE], bare.trench
     assert none.sheets == none.shells == ()
     got, _w, said = _trench(tmp_path / "b", "deck", "both", "shell")
     assert got.objects[NATIVE].sheets == ((1, "both.obj", (2,)),), said
     assert got.objects[NATIVE].shells == (2,) and "1 part(s) of both.obj" in said[0]
+    assert none_trench is None and got.trench.area == pytest.approx(16.0 * 198.0)
     root = str(tmp_path / "b" / "pack")
     whole = solid_components(parse_obj8(f"{root}/both.obj"))
     read = solid_components(UG.ground_model(got.file(root, "both.obj")))
@@ -3518,6 +3520,39 @@ def test_the_slopes_of_a_trench_in_one_file_with_a_bridge_are_left_out(tmp_path)
         (tmp_path / "drawn.obj").write_text(drawn.text, encoding="utf-8", newline="\n")
         out = solid_components(parse_obj8(str(tmp_path / "drawn.obj")))
         assert sorted((c.min_y, c.cx) for c in out) == sorted((c.min_y, c.cx) for c in read)
+
+
+def test_what_is_left_of_a_model_in_a_trench_moves_with_what_it_was_drawn_with():
+    """LGAV 37.934968,23.942845: the railway's floor before the station, a complex of its own
+    once the slopes of the trench were left out, went 6.4 m up to the survey and stood across
+    the track.  It moves as the station does; not where no trench was left out, nor one the
+    survey follows down, one beside the trench, one the airside meets or one at the ground."""
+    from auto_patch_v2.geom.authored_ground import Bend, Ground, Shape, ground_fit, leads
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import ground_fit_figures
+    fig = ground_fit_figures(Law.for_airport(ICAO))
+
+    def pad(k, n, x, z, y=0.0):
+        return Shape("pad", k, n, _box(x, y, x + 20.0, y + 20.0), (z,) * 4)
+    cut = shapely.box(-10, -10, 400, 30)
+    # (the station: a hall at the ground and its platforms; the track's floors; a hut)
+    his = (pad(1, 0, 0, 100.0, 60.0), pad(1, 1, 0, 92.0), pad(2, 2, 60, 92.0),
+           pad(3, 3, 300, 92.0), pad(4, 4, 90, 92.0, 60.0), pad(5, 5, 120, 100.0))
+    parts = np.array([1, 2, 3, 4, 5])
+    g = Ground("", "", "", his, {}, stated=False, added=frozenset(range(6)), trench=cut,
+               placed=(SimpleNamespace(z=100.0, group=1, over=0.0, foot_xy=(0.0, 0.0), foot=0.0),),
+               tracks=(Bend(1, (0.0, 0.0), 10.0, np.array([(k, 0) for k in range(5)]), model=0,
+                            parts=parts),))
+
+    def survey(x, _y):
+        return np.where(np.asarray(x) > 290.0, 92.5, 99.0)
+    dem = SimpleNamespace(z_many=survey)
+    assert leads(g, dem, **fig) == ((2, 1),)
+    fit = ground_fit(dataclasses.replace(g, led=((2, 1),)), dem, **fig)
+    assert fit[2] == fit[1] and fit[3][0] == pytest.approx(0.5) and fit[4][0] == 7.0
+    assert leads(dataclasses.replace(g, trench=None), dem, **fig) == ()
+    met = Shape("contact", 2, 9, ((60.0, 0.0), (80.0, 0.0)), (92.0, 92.0), meets="airside")
+    assert leads(dataclasses.replace(g, shapes=(*his, met)), dem, **fig) == ()
 
 
 def test_the_deck_of_a_bridge_is_no_pad(tmp_path):

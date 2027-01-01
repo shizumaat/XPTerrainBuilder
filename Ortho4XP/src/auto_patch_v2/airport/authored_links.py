@@ -352,7 +352,7 @@ def _off_shells(ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, o
         0.0 if t[0] in (KIND_ON_GROUND, KIND_MSL) else float(t[4]), t[0],
         float(dem.z(*xy)), *[None] * 6)
         for (dsf, r), f, t, xy, turn in (at[i] for i in sorted(near))]
-    shells, sheets = trench_shells(SimpleNamespace(
+    shells, sheets, trench = trench_shells(SimpleNamespace(
         dem=dem, osm_ways=osm_ways, dsf_objects=[SimpleNamespace(
             id=f"{dsf}:{r}", kind=KIND_MSL, y_offset_m=float(t[4]))
             for (dsf, r), (_f, t) in rows.items() if t[0] == KIND_MSL]), objects, ResourceCache(
@@ -367,7 +367,7 @@ def _off_shells(ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, o
     for (dsf, r), (f, _t0) in rows.items():
         if once[f] == 1 and (q := sheets.get(f"{dsf}:{r}")):
             less.setdefault(dsf, []).append((r, f, q))
-    return _dc.replace(ground, objects={dsf: _dc.replace(
+    return _dc.replace(ground, trench=trench, objects={dsf: _dc.replace(
         d, shells=tuple(of.get(dsf, ())), sheets=tuple(less.get(dsf, ())))
         for dsf, d in ground.objects.items()}), "" if not of else (
         f"{len(shells)} model(s) only stand in for a trench, are not drawn and say nothing of "

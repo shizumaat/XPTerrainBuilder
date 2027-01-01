@@ -617,6 +617,8 @@ class Ground:
     #: of a pack that ships no ground, the pairs of structures whose floors on the ground
     #: touch: one building (``airport/authored_links._joined``)
     one: tuple[tuple[int, int], ...] = ()
+    #: the plan of the trenches whose shells are left out (:attr:`DsfRows.shells`)
+    trench: _t.Any = None
     #: ... and of them each that moves as another one does, and that one (:func:`leads`)
     led: tuple[tuple[int, int], ...] = ()
 
@@ -1037,9 +1039,11 @@ def leads(g: Ground, dem, **figures: float) -> tuple[tuple[int, int], ...]:
     canopy begun on a bank), and so is one whose edge on aircraft pavement agrees with
     itself (contract C2, to ``pad_floor``; MEASURED RJTT 35.544514,139.789976: a taxiway's
     bridge, 4.1 m over it).  MEASURED KLAX 33.94384,-118.40997: a terminal's road floor
-    went 6 m up to the apron, its glass hall 1.5 m."""
+    went 6 m up to the apron, its glass hall 1.5 m.
+    And what is left of a parted model in a trench without its shell (:func:`_left_in`)."""
+    left_in = _left_in(g, dem, figures["step"], figures["storey"])
     if not g.one:
-        return ()
+        return tuple(sorted(left_in.items()))
     fit = ground_fit(_dc.replace(g, led=()), dem, **figures)
     near: dict[int, set[int]] = {}
     for a, b in g.one:
@@ -1064,7 +1068,34 @@ def leads(g: Ground, dem, **figures: float) -> tuple[tuple[int, int], ...]:
                 if min(off, np.ptp(levels[b])) >= figures["storey"] and not (
                         size[b][0] and fit[b][1] <= figures["pad_floor"]):
                     out[b] = out.get(a, a)
-    return tuple(sorted(out.items()))
+    return tuple(sorted({**out, **{k: out.get(a, a) for k, a in left_in.items()}}.items()))
+
+
+def _left_in(g: Ground, dem, step: float, storey: float) -> dict[int, int]:
+    """Per complex of a parted model (:attr:`Bend.parts`) all of whose pads lie sunken
+    (:func:`is_sunken`) in a trench whose shell and slopes are left out
+    (:attr:`Ground.trench`) the one it was drawn with: the nearest with a floor down there and
+    one at the ground.  Nothing is left that says how deep it lies, and the survey is over it
+    (MEASURED LGAV 37.934968,23.942845: the railway's floor before the station, 6.4 m up at
+    the survey, stood across the track)."""
+    if g.trench is None:
+        return {}
+    zero = {int(k): g.placed[b.model].z for b in g.tracks if b.parts is not None
+            for k in np.unique(b.parts)}
+    low: dict[int, list] = {}
+    high = {s.structure for s in g.of("contact") if s.meets == "airside"}
+    for s in g.of("pad"):
+        if s.z and s.structure in zero:
+            z = zero[s.structure]
+            if is_sunken(min(s.z) - z, _survey_round(s.polygon, dem, step) - z, storey
+                         ) and 2.0 * s.polygon.intersection(g.trench).area > s.polygon.area:
+                low.setdefault(s.structure, []).append(s.polygon)
+            else:
+                high.add(s.structure)
+    plans = {k: shapely.union_all(q) for k, q in low.items()}
+    to = sorted(plans.keys() & high)
+    return {k: min(to, key=lambda a: plans[a].distance(plans[k]))
+            for k in sorted(plans.keys() - high) if to}
 
 
 def _round_a_hole(off: np.ndarray, ln, xy: np.ndarray, s: Shape, dem, own) -> np.ndarray:

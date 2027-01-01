@@ -548,8 +548,10 @@ class Ground:
     #: the pads that are ours, under models he shaped no ground for
     #: (``airport/underside_grid``)
     added: frozenset = frozenset()
-    #: those of them on a level a mapped road runs on, a storey down: a trench's
-    #: floor (``airport/underside_grid.among``)
+    #: those of them on a level a storey under the apron beside it, another floor of the
+    #: building: a mapped road runs on it (``airport/underside_grid.on_roads``), it is a
+    #: trench's floor (``among`` there), or the survey steps down across the building
+    #: (``planar/author_pads.at_steps``)
     roads: frozenset = frozenset()
     #: what of his ground and of our pads is on a level the complex gives the ground
     #: among its objects (``airport/underside_grid.among``), by number

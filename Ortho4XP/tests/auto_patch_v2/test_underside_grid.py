@@ -601,6 +601,26 @@ def test_a_street_up_to_his_wall_beside_a_ramp_does_not_open_it(tmp_path, walled
     assert (shapely.LineString(got.points).intersection(ramp.polygon).length > 0.5) is not walled
 
 
+@pytest.mark.parametrize("kind", ["floor", "pad"])
+def test_a_road_mapped_along_a_sloped_floor_of_a_trench_is_not_on_it(tmp_path, kind):
+    """LFLL 45.70053,5.07270: a railway's floor climbs out of its trench, and a farm track
+    mapped beside it took 200 m of it away.  (A level of ours beside a trench is none of it.)"""
+    from auto_patch_v2.model.airport import OsmWay
+    g, _ways, _line = _trench(tmp_path, ways=[ALONG])
+    x0, y0, x1, y1 = shapely.union_all([s.polygon for s in g.ground() if s.n in g.levels]).bounds
+    low = min(s.z[0] for s in g.ground() if s.n in g.levels)
+    up = Shape(kind, 1, 900, ((x1, y0), (x1 + 60.0, y0), (x1 + 60.0, y1), (x1, y1)),
+               (low, low + 4.0, low + 4.0, low) if kind == "floor" else (low + 2.0,) * 4)
+    g = dataclasses.replace(g, shapes=(*g.shapes, up), added=g.added | {900},
+                            roads=g.roads | {900})
+    y = 0.5 * (y0 + y1)
+    road = OsmWay(-9, "airport_small_roads", ((x1 + 5.0, y), (x1 + 120.0, y)), False,
+                  {"highway": "track"})
+    on_it = sum(shapely.LineString(w.points).intersection(up.polygon).length
+                for w in ways_off(g, (road,)))
+    assert (on_it < 1.5) is (kind == "floor")
+
+
 def test_a_slab_of_his_past_the_wall_of_a_trench_is_no_limit_for_the_ground_there(tmp_path):
     """KPHX 33.434733,-112.007094: the foot of a garage's bridge deck, past the wall, drew
     the apron down 3.6 m; a slope of his past a wall that climbs a storey keeps its own."""
@@ -979,6 +999,23 @@ def test_ground_follows_a_basin_down_into_its_valley():
             if a is not b and len(seam):
                 assert a.at(seam) == pytest.approx(b.at(seam), abs=0.3)
     assert len(laid(-3.3)[1]) == 1
+
+
+def test_a_railway_that_climbs_gently_is_no_level_floor():
+    """LFLL 45.69644,5.07201: a railway in its cut climbs 4.5 m at 0.8 %, flatter than a car
+    lot, and one level was read off it: its track hung 4.6 m over our ground."""
+    from auto_patch_v2.airport.underside_grid import floor_pads, floors_of
+    t = _slab(0, 0, 12, 300, -9.0, -9.0) + _slab(0, 300, 12, 800, -9.0, -5.0)
+    floors, feet, _seen = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)
+    pads = floor_pads(floors, feet, [True] * len(floors), 0.5, 0.5)
+    at = np.array([(6.0, y) for y in np.arange(5.0, 796.0, 5.0)])
+    ours = np.array([min(s.at([q])[0] for s in pads if s.polygon.covers(shapely.Point(q)))
+                     for q in at])
+    assert ours == pytest.approx(np.interp(at[:, 1], [300, 800], [-9.0, -5.0]) - 0.5, abs=0.35)
+    # (one that rises less than a storey stays one level)
+    t = _slab(0, 0, 12, 300, -9.0, -9.0) + _slab(0, 300, 12, 800, -9.0, -6.5)
+    assert not any(np.ndim(h) for _q, h in floors_of(
+        np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)[0])
 
 
 def test_a_ramp_is_the_lowest_of_the_decks_over_it():

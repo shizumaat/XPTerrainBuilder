@@ -95,6 +95,18 @@ def test_a_hall_stands_on_a_pad_and_a_deck_joins_nothing(tmp_path):
     assert low == pytest.approx(106.0)
 
 
+def test_a_roof_that_reaches_past_floors_and_walls_changes_no_floor():
+    """KLAX, CYYZ, YBBN: a sloping roof 12 m out past all its floors and walls left the grid
+    they lay (``IndexError``), and the airport got no ground."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+
+    def read(*more):
+        t = np.array(_slab(0, 0, 40, 30, 0, 0) + sum(more, []), float)
+        return [(q.area, h) for q, h in floors_of(t, lambda q: np.zeros(len(q)), 3.0, 0.05, 2.0)[0]]
+    roof = _slab(-12, -12, 52, 15, 4, 17.5), _slab(-12, 15, 52, 42, 17.5, 4)
+    assert read(*roof) == read() == [(pytest.approx(1200.0, rel=0.1), 0.0)]
+
+
 def test_a_sunken_road_is_kept_clear_and_a_cellar_under_a_floor_is_not_dug(tmp_path):
     g, got = areas(tmp_path, [("cut", 0, 0, None), ("house", 0, 60, None)],
                    cut=[(0, 0, 60, 10, -3.0)], house=[(0, 0, 30, 20, 0.0), (0, 0, 30, 20, -3.0)])

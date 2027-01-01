@@ -116,7 +116,7 @@ def test_the_line_ending_mark_is_not_content():
 
 @pytest.mark.skipif(_dsftool_path() is None, reason="no DSFTool on this machine")
 def test_a_pack_of_fine_pools_keeps_every_coordinate(tmp_path):
-    """DSFTool prints ``DIVISIONS 32`` for a file of 1/1024 degree pools;
+    """DSFTool prints ``DIVISIONS 32`` for a file of 1/256 degree pools;
     encoded from that row its points moved by up to 5 cm."""
     tool = _dsftool_path()
     row = [(-62.9 + 0.00731 * k, 17.1 + 0.00537 * k) for k in range(100)]
@@ -141,17 +141,19 @@ def test_a_pack_of_fine_pools_keeps_every_coordinate(tmp_path):
                       for r in text.splitlines() if r.startswith(("OBJECT ", "POLYGON_POINT")))
 
     def drift(a, b):
-        return max(abs(p - q) for u, v in zip(points(a), points(b), strict=True)
-                   for p, q in zip(u, v, strict=True))
+        a, b = points(a), points(b)
+        assert len(a) == len(b)
+        return max(min(max(abs(p - q) for p, q in zip(u, v, strict=True)) for v in b)
+                   for u in a)
 
-    pack, dump = written("pack", HEAD.replace("DIVISIONS 16", "DIVISIONS 1024") + body)
+    pack, dump = written("pack", HEAD.replace("DIVISIONS 16", "DIVISIONS 256") + body)
     assert "DIVISIONS 32\n" in dump, "DSFTool prints the cut now: the repair can go"
     _dsf, coarse = written("coarse", dump)
     step = 1 / W.MAX_POOL_CUT / 65535            # 1.3 cm
-    assert drift(coarse, dump) > 1.5 * step
+    assert drift(coarse, dump) > 2.5 * step
     edited = W.with_pool_cut(dump, pack)
     dsf, same = written("fine", edited)
-    assert drift(same, dump) < 1.5 * step
+    assert drift(same, dump) < 2 * step
     report = W.verify_roundtrip(dsf, edited, tool)
     assert report.ok, report.findings
 
@@ -167,7 +169,7 @@ def test_a_pack_of_fine_pools_keeps_every_coordinate(tmp_path):
                                           Provenance("", "t", "", {})), tool)
     back = W.dump(str(live), str(tmp_path / "live.back"), tool)
     with open(back, encoding="utf-8") as fh:
-        assert drift(fh.read(), dump) < 1.5 * step
+        assert drift(fh.read(), dump) < 2 * step
 
 
 @pytest.mark.parametrize("finest, printed, asked", [

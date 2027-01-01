@@ -21,7 +21,7 @@ from auto_patch_v2.airport.underside_grid import (
     with_pads,
 )
 from auto_patch_v2.classify.pad_cut_corridor import trim_cut_corridors
-from auto_patch_v2.geom.authored_ground import Bend, Ground, Placed, Shape
+from auto_patch_v2.geom.authored_ground import Bend, Ground, Placed, Shape, on_triangles
 
 
 def model(path, *slabs, lod=None):
@@ -988,6 +988,34 @@ def test_a_height_a_storey_off_is_ground_where_the_survey_is_there(model, ground
     floors, *_feet = floors_of(np.array(model, float), lambda q: ground(np.asarray(q)[:, 1]) if (
         callable(ground)) else np.full(len(q), ground), 3.0, 0.05, 2.0, stands)
     assert sorted(h for _q, h in floors) == want
+
+
+#: a forecourt at the zero, open over a road down through it (not where it runs under the
+#: forecourt, 10 m) and over a light well; under it a cellar
+_FORECOURT = (
+    _slab(0, 0, 20, 60, 0, 0) + _slab(30, 0, 50, 60, 0, 0) + _slab(50, 0, 60, 20, 0, 0)
+    + _slab(50, 30, 60, 60, 0, 0) + _slab(60, 0, 90, 60, 0, 0) + _slab(20, 25, 30, 35, 0, 0)
+    + _slab(20, 0, 30, 25, 0, -5) + _slab(20, 25, 30, 35, -5, -5) + _slab(20, 35, 30, 60, -5, 0)
+    + _walls(50, 20, 60, 30, -12, 0) + _slab(50, 20, 60, 30, -12, -12)
+    + _walls(65, 30, 85, 55, -4, 0) + _slab(65, 30, 85, 55, -4, -4))
+
+
+@pytest.mark.parametrize("ground, side", [(0.5, 1), (-1.4, 1), (0.5, -1)])
+def test_a_floor_deep_under_the_survey_is_ground_where_the_sky_sees_it(ground, side):
+    """LFLL 45.720696,5.076972: a road 5.5 m down through a forecourt and the light wells
+    beside it, 12 m, were read as cellars, for the survey knows nothing of them, and filled
+    level with the forecourt.  The road stays low where it passes under the forecourt; the
+    cellar there, under its floor alone, is not dug, whichever ``side`` its faces show."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+    floors = floors_of(np.array(_FORECOURT, float)[:, ::side], lambda q: np.full(len(q), ground),
+                       3.0, 0.05, 2.0)[0]
+
+    def at(x, z):
+        (h,), p = [h for q, h in floors if q.contains(shapely.Point(x, z))], np.array([[x, z]])
+        return float(on_triangles(h, p)[0]) if np.ndim(h) else h
+    assert at(10, 30) == at(40, 50) == at(75, 42) == 0.0        # (the last: over the cellar)
+    assert [at(25, 12), at(25, 30), at(25, 50)] == pytest.approx([-2.4, -5.0, -2.0], abs=0.01)
+    assert at(55, 25) == -12.0
 
 
 @pytest.mark.parametrize("spread, level", [(900, None), (0, 95.0)])

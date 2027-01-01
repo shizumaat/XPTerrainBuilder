@@ -308,12 +308,24 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         """The survey over the cells ``i, j``."""
         return float(np.nanmedian(survey(corner + CELL_M * (np.c_[i, j] + 0.5))))
 
+    def seen(i: np.ndarray, j: np.ndarray, h: np.ndarray) -> bool:
+        """Whether over half of the cells ``i, j`` has nothing of the model over its floor ``h``."""
+        return len(i) * CELL_M ** 2 >= _LANDING_M2 and 2 * (
+            cover[i, j] <= h + _TERRACE_M).sum() > len(i)
+
+    sky = np.zeros(size, bool)          # (the deep floors that are seen, each as one)
     if (deep := floor < -storey).any():
         lab, _k = ndimage.label(deep)
         higher = lowest(p[p[:, 1] >= -storey])
         for m, at_ in enumerate(ndimage.find_objects(lab), 1):
             i, j = (q + s.start for q, s in zip(np.nonzero(lab[at_] == m), at_, strict=True))
-            if not ground(i, j) < 0.5 * np.median(floor[i, j]):     # (the floor over a cellar)
+            # (the floor over a cellar: of what is not open to the sky, where it lies under
+            # another.  MEASURED LFLL 45.720696,5.076972: a road 5.5 m down through a forecourt
+            # and 45.720705,5.077781, its light well, were filled level with it)
+            sky[i, j] = seen(i, j, floor[i, j])
+            if not (ground(i, j) < 0.5 * np.median(floor[i, j]) or sky[i[0], j[0]]):
+                under = cover[i, j] > floor[i, j] + _TERRACE_M
+                i, j = i[under], j[under]
                 floor[i, j] = higher[i, j]
                 foot[i, j] = np.where(foot[i, j] < -storey, np.inf, foot[i, j])
 
@@ -381,12 +393,6 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     near = ndimage.distance_transform_edt(~mine, return_distances=False, return_indices=True)
     of_ = np.where(whole, lab[tuple(near)], -1)
 
-    def seen(k: int) -> bool:
-        """Whether over half of the plan of floor ``k`` has nothing of the model over it."""
-        plan = whole & (of_ == k)
-        return plan.sum() * CELL_M ** 2 >= _LANDING_M2 and 2 * (plan & (
-            cover <= np.where(lab == k, z, level[k]) + _TERRACE_M)).sum() > plan.sum()
-
     @functools.lru_cache(maxsize=None)
     def stood(k: int) -> bool:
         """Whether floor ``k`` is :func:`there`, a ramp where it is furthest from the zero;
@@ -399,7 +405,9 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         if there(h, at_ := ground(*ij)):
             return True
         if h < at_:
-            return h < stands and seen(k)
+            i, j = np.nonzero(whole & (of_ == k))
+            return h < stands and (2 * sky[tuple(ij)].sum() > len(q) or seen(
+                i, j, np.where(lab[i, j] == k, z[i, j], level[k])))
         plan = np.zeros(size, bool)
         plan[tuple(ij)] = True
         sides = (side_ground(_Survey(survey), q, h - at_) for q in

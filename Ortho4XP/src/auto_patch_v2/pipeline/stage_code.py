@@ -4213,6 +4213,10 @@ for _stage, _names in _GROWN_BRIDGES.items():
 _GROWN_CARVE = "geom.carve_profile model.deck_carve planar.deck_carve"
 for _stage in ("planar", "solve", "late_cut", "late_solve"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(_GROWN_CARVE)}))
+# lrwydeck (2027-01-01): an author's deck asks which mapped ways lead on past it
+# (``planar/deck_carve.leads_on``)
+CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(
+    "airport.network_pages planar.chords planar.deck_carve")}))
 
 # ltaxisize (RULINGS 2026-12-23l): a taxiway's strip reads the survey's banks
 for _stage in ("planar", "solve", "late_cut", "late_solve"):

@@ -1048,6 +1048,17 @@ def test_the_foundation_of_a_ramp_hung_over_the_ground_is_no_pit():
     assert min(float(np.min(h)) for _q, h in floors) == pytest.approx(-8.5)
 
 
+def test_a_cellar_is_under_the_ground_where_the_survey_is_not_where_the_pack_stands_it():
+    """LFPG 49.013597,2.544319: a pack that is 13 m under the survey there, its model drawn with
+    its zero on the ground: the floor of the cellar was ground, with what lies beside it."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+    t = _walls(0, 0, 40, 40, -5.0, 8.0) + _slab(0, 0, 40, 40, -5.0, -5.0) + _slab(
+        0, 0, 40, 40, 0.0, 0.0) + _slab(0, 0, 40, 40, 8.0, 8.0)
+    floors, _feet, _seen = floors_of(np.array(t, float), lambda q: np.full(len(q), -0.3), 3.0,
+                                     0.05, stands=-13.0)
+    assert [float(np.min(h)) for _q, h in floors] == [pytest.approx(0.0)]
+
+
 def test_a_bank_with_no_floor_at_its_foot_is_a_skirt_in_the_ground():
     """KMCI 39.293682,-94.692479: a yard is drawn with skirts that slope 4 m down into level
     ground, and a ditch was dug round it.  One down to a railway is a bank (LFLL

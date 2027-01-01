@@ -345,12 +345,16 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         return len(i) * CELL_M ** 2 >= _LANDING_M2 and 2 * (
             cover[i, j] <= h + _TERRACE_M).sum() > len(i)
 
-    # (deep: under where the pack stands it, not its zero.  MEASURED KMCI 39.299808,-94.718064,
-    # a model hung 8.5 m up: the foundation of a ramp was dug out 4 m, as seen as its deck)
+    # (deep: under the ground, which is at its zero or where the pack stands it, whichever the
+    # survey is nearer to.  MEASURED KMCI 39.299808,-94.718064, a model hung 8.5 m up: the
+    # foundation of a ramp was dug out 4 m, as seen as its deck; LFPG 49.013597,2.544319, the
+    # pack 13 m under the survey: a cellar's floor was ground)
+    solid = np.nonzero(np.isfinite(floor) | np.isfinite(foot))
+    base = min((stands, 0.0), key=lambda h: abs(ground(*solid) - h)) if stands else 0.0
     sky = np.zeros(size, bool)          # (the deep floors that are seen, each as one)
-    if (deep := floor < stands - storey).any():
+    if (deep := floor < base - storey).any():
         lab, _k = ndimage.label(deep)
-        higher = lowest(p[p[:, 1] >= stands - storey])
+        higher = lowest(p[p[:, 1] >= base - storey])
         for m, at_ in enumerate(ndimage.find_objects(lab), 1):
             i, j = (q + s.start for q, s in zip(np.nonzero(lab[at_] == m), at_, strict=True))
             # (the floor over a cellar: of what is not open to the sky, where it lies under
@@ -358,19 +362,19 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
             # and 45.720705,5.077781, its light well, were filled level with it)
             sky[i, j] = seen(i, j, floor[i, j])
             if not sky[i[0], j[0]] and is_sunken(
-                    np.median(floor[i, j]) - stands, ground(i, j) - stands, storey):
+                    np.median(floor[i, j]) - base, ground(i, j) - base, storey):
                 # (and its rim, a cell or two that the roof inside the walls leaves open.  MEASURED
                 # KSEA 47.448439,-122.302288: a concourse's cellar was dug out 9 m by its rim)
                 well = np.zeros(lab[at_].shape, bool)
                 well[i - at_[0].start, j - at_[1].start] = cover[i, j] <= floor[i, j] + _TERRACE_M
                 # (not the low end of a slope up out of it, which then is a ramp down to nothing.
                 # MEASURED CYYZ 43.687095,-79.614257, KATL 33.640984,-84.424890: pits, 3 m)
-                if floor[i, j].max() < stands - storey - _TERRACE_M:
+                if floor[i, j].max() < base - storey - _TERRACE_M:
                     well = ndimage.binary_opening(well, np.ones((3, 3)))
                 i, j = (q + s.start for q, s in zip(
                     np.nonzero((lab[at_] == m) & ~well), at_, strict=True))
                 floor[i, j] = higher[i, j]
-                foot[i, j] = np.where(foot[i, j] < stands - storey, np.inf, foot[i, j])
+                foot[i, j] = np.where(foot[i, j] < base - storey, np.inf, foot[i, j])
 
     def there(h: float, at_: float) -> bool:
         """Whether the ground, the survey ``at_`` there, is at the height ``h`` of the model."""

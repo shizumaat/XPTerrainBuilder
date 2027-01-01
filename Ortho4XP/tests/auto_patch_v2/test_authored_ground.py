@@ -2918,6 +2918,37 @@ def test_the_pavement_beside_a_bridge_he_drew_leaves_with_it(world):
     assert across(first, lambda f: f.role in air) > 0.99
 
 
+def test_the_cut_under_a_bridge_he_drew_follows_the_tunnel_mapped_there(world):
+    """LFPG 49.005191,2.595768 (2026-12-31): every road under his bridges is mapped as a
+    tunnel, the cut followed none, and three service roads ended in its bank.  A tunnel
+    mapped under the deck alone (KPHX 33.43536,-112.0047) gives it no way to follow, and
+    a road mapped in the open is asked first."""
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.model.airport import OsmWay
+    from auto_patch_v2.planar.deck_carve import _deck_paths
+    from auto_patch_v2.planar.deck_generated import author_decks
+    law, bare = Law.for_airport(ICAO), _under_a_bridge(world)
+
+    def road(n, pts, **tags):
+        return OsmWay(n, "roads", pts, False, {"highway": "service", **tags})
+    bore = road(1, ((-10.0, 50.0), (50.0, 50.0)), tunnel="yes")
+    west, east = road(2, ((-300.0, 20.0), (-10.0, 50.0))), road(3, ((50.0, 50.0), (340.0, 80.0)))
+
+    def cut(*ways):
+        ap = dataclasses.replace(bare, osm_ways=ways)
+        (deck,), _notes = author_decks(ap, law)
+        path, = _deck_paths(deck, (deck,), ap, law).paths
+        on = shapely.LineString(path.coords).buffer(path.half_m)
+        return {w for w, _tags, _line in deck.covered}, path.way, [
+            round(on.intersection(shapely.LineString(w.points)).length) for w in (west, east)]
+    assert cut(bore, west, east)[:2] == ({"1"}, "1")
+    assert min(cut(bore, west, east)[2]) > 50
+    alone = cut()
+    assert alone[:2] == (set(), "")
+    assert cut(bore) == cut(bore, west) == alone
+    assert cut(bore, west, east, road(4, ((-300.0, 10.0), (340.0, 10.0))))[0] == {"4"}
+
+
 def test_a_runway_over_a_bridge_he_drew_is_one_runway(world):
     """LFPG 09R/27L at 49.021585,2.534274 (2026-12-31): the piece of it past the bridge was
     a runway of its own with no profile (its edges 0.37 m off), the ridge ran on down into

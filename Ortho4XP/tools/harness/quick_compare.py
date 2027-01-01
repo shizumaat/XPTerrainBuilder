@@ -659,7 +659,8 @@ def compare_ground(a: dict, b: dict) -> list[dict]:
 
 def matched(a, b) -> tuple[list, list, list]:
     """``(pairs, the base's without one, the candidate's without one)`` of two sets of
-    points, by name within a metre."""
+    points, by name within a metre; of several there (a stack of one model) those whose
+    heights are nearest, each once."""
     from scipy.spatial import cKDTree
     pairs, gone, new = [], [], []
 
@@ -670,15 +671,21 @@ def matched(a, b) -> tuple[list, list, list]:
         return out
     ia, ib = by_name(a), by_name(b)
     xa, xb = (np.array(s[1], float).reshape(-1, 2) for s in (a, b))
+    za, zb = (np.nan_to_num(np.array(s[2], float)) for s in (a, b))
     for n in sorted({*ia, *ib}):
-        i, j = np.array(ia.get(n, []), int), np.array(ib.get(n, []), int)
-        d, k = (cKDTree(xb[j]).query(xa[i], distance_upper_bound=1.0) if len(i) and len(j)
-                else (np.full(len(i), np.inf), np.zeros(len(i), int)))
-        ok = np.isfinite(d)
-        pairs += zip(i[ok], j[k[ok]], strict=True)
+        i, j = ia.get(n, []), ib.get(n, [])
+        near = cKDTree(xb[j]).query_ball_point(xa[i], 1.0) if i and j else [[]] * len(i)
+        both = sorted((abs(zb[j[q]] - za[p]), float(np.hypot(*(xb[j[q]] - xa[p]))), p, j[q])
+                      for p, got in zip(i, near, strict=True) for q in got)
+        left, over = set(i), set(j)
+        for _dz, _d, p, q in both:
+            if p in left and q in over:
+                left.discard(p)
+                over.discard(q)
+                pairs.append((p, q))
         if n:                               # (an unnamed point is told by its ground)
-            gone += i[~ok].tolist()
-            new += sorted(set(j.tolist()) - set(j[k[ok]].tolist()))
+            gone += sorted(left)
+            new += sorted(over)
     return pairs, gone, new
 
 
@@ -942,7 +949,6 @@ class Job:
     def start(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.end = ""
-        self.out.unlink(missing_ok=True)
         env = {**os.environ, "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
         with open(self.log_file, "w", encoding="utf-8") as log:
             self.proc = subprocess.Popen(
@@ -1031,6 +1037,9 @@ def report(icao: str, base: Job, new: Job, top: int, walls: list, rows_file: str
                 word, why = "NOT COVERED", why[len("COVERED "):]
             return {"word": word, "lines": [f"{icao}  {word}  the {side}: {why}"]}
     a, b = load_side(base.out), load_side(new.out)
+    if a is None or b is None:
+        return {"word": "FAILED", "lines": [
+            f"{icao}  FAILED  the {'base' if a is None else 'candidate'}'s kept side is gone"]}
     try:
         import drawn_site
         from handover_check import read_rows

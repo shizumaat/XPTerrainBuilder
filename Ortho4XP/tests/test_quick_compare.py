@@ -103,6 +103,12 @@ def test_models_by_name_and_place():
     assert got["complex", "left its complex"]["unit"] == "b.obj"
 
 
+def test_a_stack_of_one_model_is_matched_by_height():
+    a = side(models=[("rung.obj", 0, 0, z, 1) for z in (5.0, 7.0, 9.0)])
+    b = side(models=[("rung.obj", 0, 0, z, 1) for z in (9.0, 5.0, 7.5)])
+    assert [(r["before"], r["after"]) for r in QC.compare_sides(a, b)] == [("7.00 m", "7.50 m")]
+
+
 def test_what_is_listed_by_name():
     """The complexes are matched by what they hold, not by their number."""
     a = side(models=[("a.obj", 0, 0, 5.0, 1)],
@@ -186,13 +192,15 @@ def test_the_fast_side_gets_what_the_base_was_given(tmp_path, monkeypatch):
         seen.append((a, k)), ("g", []))[1])
     assert QC.derive_again("KAAA", path)[0] == "g"
     (got, more), = seen
-    assert got[:4] == tuple(given[:4]) and got[4](3) == 6 and got[5] == ["an uncut way"]
+    assert got[:4] == tuple(given[:4]) and got[4](3, 1) == (6, 1) and got[5] == ["an uncut way"]
     assert got[-1] == "survey" and more == {"own": 1, "runways": []}
 
 
 class Frame:
-    def transformers(self):
-        return (lambda x: 2 * x), None
+    """The entry projection is the loader's; the exact one is not it."""
+
+    def entry(self):
+        return lambda lon, lat: (2 * lon, lat)
 
 
 def test_a_fast_side_of_other_inputs_is_stale(tmp_path):

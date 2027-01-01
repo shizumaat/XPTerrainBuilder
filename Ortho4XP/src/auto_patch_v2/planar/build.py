@@ -83,7 +83,7 @@ from .storey_pad import pit_skip, read_storey_shells, shells_key, storey_pads
 from .free_bridge import admitted as free_admitted, plated as free_plated
 from .free_bridge import planar_stacks as free_planar_stacks
 from ..model.deck_stack import live_stacks
-from .author_pads import at_objects
+from .author_pads import at_objects, at_steps
 from .overpass_deck import road_overpasses
 from .road_shadow import road_shadow
 from .road_wall_witness import road_witness
@@ -369,6 +369,7 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
         ground = _dc.replace(ground, led=tied)
         notes.append("one_building_one_change: " + "; ".join(
             f"structure {k} moves as {a}" for k, a in tied))
+    ground = at_steps(ground, airport, law, notes)
     airport = _dc.replace(airport, authored_ground=ground)
     airport = _dc.replace(airport, retaining_walls=(
         () if deriving() else airport.authored_ground.retaining))

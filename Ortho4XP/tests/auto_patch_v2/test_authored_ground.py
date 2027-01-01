@@ -1232,6 +1232,48 @@ def test_a_pad_of_ours_a_storey_off_the_pavement_has_a_wall_there(why, walled):
         assert void.distance(shapely.LineString(way.points)) == pytest.approx(4.0)
 
 
+@pytest.mark.parametrize("why, south, pad, named", [
+    ("a road 6 m under the apron behind it", -6.0, -6.0, True),
+    ("a pier, the apron all round", 0.0, -6.0, False),
+    ("less than a storey across it", -2.5, -6.0, False),
+    ("its floor is the apron's", -6.0, 0.0, False),
+    ("a concourse along a hillside", -6.0, -6.0, False),
+    ("a storey over the road, two under the apron", -9.0, -6.0, True)])
+def test_a_building_between_a_low_road_and_a_high_apron_is_a_wall(why, south, pad, named):
+    """KLAX's Tom Bradley terminal (33.942477,-118.409113): no mapped road runs on its
+    floor, and the apron came 5.1 m down to it.  Owner RULINGS 2026-12-29a/30a (9): the
+    apron stays at its level up to the face, the floor at the road's."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import at_steps
+    from auto_patch_v2.planar.object_floor_cells import _storey_edges
+    law, z, hill = Law.for_airport(ICAO), FIELD + pad, "hillside" in why
+    # (two pages of one floor, the apron north of them, the front full of corners)
+    floor = [_box_shape(k, x, -400.0 * hill, x + 40.0, 60.0, (z,) * 4)
+             for k, x in ((3, 0.0), (4, 40.0))]
+    met = Shape("contact", 1, 9, tuple((0.5 * x, 60.0) for x in range(161)), (z,) * 161,
+                meets="pad")
+    g = Ground("", "", "", (*floor, met), {}, outlines=(), added=frozenset({3, 4}), stated=False)
+    ap = N(osm_ways=(), frame=N(transformers=lambda: (None, lambda x, y: (x, y))), dem=N(
+        z_many=lambda _x, y: FIELD + (south * (60.0 - np.asarray(y)) / 460.0 if hill else
+                                      np.where(np.asarray(y) > 55.0, 0.0, south))))
+    with pytest.MonkeyPatch.context() as mp:
+        from auto_patch_v2.planar import author_pads, object_floor_cells
+        for m in (author_pads, object_floor_cells):         # (it stands where it is read)
+            mp.setattr(m, "lies_over", lambda *_a: {1: 0.0})
+        notes: list = []
+        got = at_steps(g, ap, law, notes)
+        assert got.roads == (frozenset({3, 4}) if named else frozenset())
+        assert len(notes) == named and not g.roads
+        walls = _storey_edges(ap, got, [(s, 0, s.polygon) for s in floor], (
+            shapely.box(0.0, 60.0, 80.0, 200.0), shapely.Polygon()), law, 1.0, [], lambda *p: p)
+    face = shapely.LineString([(0.0, 60.0), (80.0, 60.0)])
+    assert shapely.union_all([q for w in walls for q in w]).intersection(
+        face).length == pytest.approx(80.0 * named, abs=0.1)
+
+
 @pytest.mark.parametrize("stands", [True, False])
 def test_a_street_s_wall_goes_on_through_a_gap_his_wall_model_stands_along(stands):
     """KPHX 33.434682,-112.002761: the survey lies under the apron there, level with the
@@ -3379,9 +3421,10 @@ def _pad(structure, z, *ring):
                 [[x * 1e-5, y * 1e-5] for x, y in (*ring, ring[0])]]}}
 
 
-def _trench(tmp_path, *names):
+def _trench(tmp_path, *names, far=(), tunnel="yes"):
     """A pack at a mapped tunnel way: a trench ``shell`` 8 m deep and 200 m long with its
-    rim at the ground, the hard ``deck`` over it, a ``liner`` in it, and a ``hall`` beside."""
+    rim at the ground, the hard ``deck`` over it, a ``liner`` in it, and a ``hall`` beside;
+    the ``far`` ones stand 2 km off, and a way that is no ``tunnel`` proves no trench."""
     from auto_patch_v2.model.airport import OsmWay
     from test_hanging_objects1298 import _box, _write
     (tmp_path / "w").mkdir(parents=True)
@@ -3403,8 +3446,9 @@ def _trench(tmp_path, *names):
             models[n] = (tmp_path / "w" / f"{n}.obj").read_text(encoding="utf-8"), at[n]
         else:
             models[n] = HALL, at[n]
+    models |= {n: (models[n][0], (2000.0, at[n][1])) for n in far}
     way = OsmWay("w1", "roads", ((0.0, 60.0), (0.0, -260.0)), False,
-                 {"highway": "primary", "tunnel": "yes"})
+                 {"highway": "primary", "tunnel": tunnel})
     return _native(tmp_path / "pack", ways=(way,), **models)
 
 
@@ -3457,6 +3501,34 @@ def test_the_deck_of_a_bridge_is_no_pad(tmp_path):
     assert any("1 deck(s) of bridges are no floor" in q for q in got["taxi"][2])
     ends = got["taxi"][0].bridge_ends
     assert len(ends) == 2 and {e.structure for e in ends} <= {*got["taxi"][0].moving()}
+
+
+def _asked(monkeypatch) -> list[list[str]]:
+    """The placements each call of ``trench_shells`` is handed, by model."""
+    from auto_patch_v2.airport import authored_links as L
+    real, asked = L.trench_shells, []
+    monkeypatch.setattr(L, "trench_shells", lambda air, objects, *a: (
+        asked.append(sorted(o.path for o in objects)), real(air, objects, *a))[1])
+    return asked
+
+
+def test_a_pack_with_no_trench_at_a_tunnel_has_no_placement_read_for_one(tmp_path, monkeypatch):
+    """HECA, KMCI (2026-12-31): no file that may be a shell, or none at a mapped tunnel."""
+    asked = _asked(monkeypatch)
+    for n, (names, kw) in enumerate([(("deck", "hall"), {}),
+                                     (("deck", "hall", "shell"), {"tunnel": "no"}),
+                                     (("deck", "hall", "shell"), {"far": ("deck", "shell")})]):
+        (tmp_path / str(n)).mkdir()
+        got = _trench(tmp_path / str(n) / "a", *names, **kw)[0]
+        assert got.objects[NATIVE].shells == () and not asked, (names, kw)
+
+
+def test_one_trench_reads_only_what_stands_at_it(tmp_path, monkeypatch):
+    """A hall 2 km off says nothing of whether the shell is a trench's."""
+    asked = _asked(monkeypatch)
+    got = _trench(tmp_path / "a", "deck", "hall", "shell", far=("hall",))[0]
+    assert got.objects[NATIVE].shells == (2,)
+    assert asked == [["deck.obj", "shell.obj"]]
 
 
 def test_a_model_nearer_another_airport_of_the_pack_is_left_to_that_one(tmp_path):

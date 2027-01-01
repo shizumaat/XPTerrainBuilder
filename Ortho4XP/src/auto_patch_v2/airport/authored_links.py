@@ -62,6 +62,7 @@ from .object_floor import _shell_candidate, trench_shells
 from .outline_walls import is_wall, may_be_wall
 from .pool import SharedArrays, WorkPool, attach
 from .stage_cache import value_digest
+from .tunnel_objects import _tunnel_ways
 from .wall_class import WallComponent
 from .wall_geometry import _band_polygon, _straight_runs, farthest_ends
 from .wall_sides import sides_on_ground, upper_ground
@@ -289,16 +290,27 @@ def _read(law, path: str) -> "tuple | None":
             moving) if on.any() else None
 
 
-def _hollow(law, path: str) -> bool:
-    return _shell_candidate(_undersides.ground_model(path), law)
+def _hollow(law, path: str) -> "tuple[bool, np.ndarray] | None":
+    """May the file be a trench's shell, and the corners of its plan box; ``None``: it says
+    nothing of the ground."""
+    g = _undersides.ground_model(path)
+    if g is None or not len(g.vertices):
+        return None
+    (x0, _y, z0), (x1, _y1, z1) = g.vertices.min(axis=0), g.vertices.max(axis=0)
+    return _shell_candidate(g, law), np.array([(x0, z0), (x1, z0), (x1, z1), (x0, z1)])
 
 
 def _off_shells(ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, osm_ways, dem,
                 law) -> tuple[Ground, str]:
     """``(ground, log line)``: with the rows told that only stand in for a trench
-    (``object_floor.trench_shells``, owner RULINGS 2026-12-12m (1)).  Asked of the whole
-    pack where a file of it may be one."""
-    rows, objects = {}, []
+    (``object_floor.trench_shells``, owner RULINGS 2026-12-12m (1)).  Asked only where a
+    file that may be one stands at a mapped tunnel (``tunnel_objects.shell_corridor``
+    refuses every other), and then of what stands there and what is placed with it."""
+    bores = [shapely.LineString(w.points)
+             for w in _tunnel_ways(SimpleNamespace(osm_ways=osm_ways), law)]
+    if not bores:
+        return ground, ""
+    rows = {}
     for dsf, text in sorted(texts.items()):
         lines = text.splitlines()
         defs = [s.split(None, 1)[1].strip() for s in lines if s.startswith("OBJECT_DEF ")]
@@ -308,17 +320,36 @@ def _off_shells(ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, o
     paths = {f: os.path.join(root, *f.split("/")) for f in sorted({f for f, _t0 in rows.values()})}
     paths = {f: p for f, p in paths.items() if os.path.isfile(p)}
     with WorkPool(_law, (law,)) as pool:
-        if not any(pool.map(_hollow, list(paths.values()), law, chunk=8,
-                            what="authored ground: trench shells", unit="files")):
-            return ground, ""
-    for (dsf, r), (f, t) in rows.items():
-        if f in paths:
-            xy = tuple(map(float, anchor_at(to_xy, float(t[3]), float(t[2]))))
-            flat = t[0] == KIND_ON_GROUND
-            objects.append(PlacedObject(
-                f"{dsf}:{r}", f, paths[f], xy, float(t[4 if flat else 5]),
-                0.0 if flat or t[0] == KIND_MSL else float(t[4]), t[0],
-                float(dem.z(*xy)), *[None] * 6))
+        read = dict(zip(paths, pool.map(_hollow, list(paths.values()), law, chunk=8,
+                                        what="authored ground: trench shells", unit="files"),
+                        strict=True))
+    read = {f: got for f, got in read.items() if got is not None}
+
+    def stand(may_be: bool) -> tuple[list, np.ndarray]:
+        """The rows of the files read (``may_be``: that may be a shell), placed, and their boxes."""
+        at = [(k, f, t, tuple(map(float, anchor_at(to_xy, float(t[3]), float(t[2])))),
+               float(t[4 if t[0] == KIND_ON_GROUND else 5]))
+              for k, (f, t) in rows.items() if f in read and (read[f][0] or not may_be)]
+        return at, shapely.polygons(np.array([np.c_[place(xy, turn, *read[f][1].T)] for
+                                              _k, f, _t0, xy, turn in at]).reshape(-1, 4, 2))
+    ob = law.tables.structures.tunnel.object
+    _rows, may = stand(True)
+    may = may[shapely.STRtree(bores).query(
+        may, predicate="dwithin",
+        distance=ob.bore_end_tolerance_m + ob.wall_face_max_thickness_m)[0]]
+    if not len(may):
+        return ground, ""
+    at, boxes = stand(False)
+    near = np.unique(shapely.STRtree(boxes).query(
+        may, predicate="dwithin", distance=ob.author_ground_outer_m)[1])
+    xy = np.array([a[3] for a in at])
+    near = {i for got in cKDTree(xy).query_ball_point(xy[near], ob.cover_placement_tol_m)
+            for i in got}
+    objects = [PlacedObject(
+        f"{dsf}:{r}", f, paths[f], xy, turn,
+        0.0 if t[0] in (KIND_ON_GROUND, KIND_MSL) else float(t[4]), t[0],
+        float(dem.z(*xy)), *[None] * 6)
+        for (dsf, r), f, t, xy, turn in (at[i] for i in sorted(near))]
     shells = trench_shells(SimpleNamespace(
         dem=dem, osm_ways=osm_ways, dsf_objects=[SimpleNamespace(
             id=f"{dsf}:{r}", kind=KIND_MSL, y_offset_m=float(t[4]))

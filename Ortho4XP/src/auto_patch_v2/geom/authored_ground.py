@@ -26,6 +26,7 @@ from shapely.geometry import LineString, Polygon
 
 from .fixed_overlay import canonical_union
 from .exact import hypot_array
+from .line_walk import points_along
 from .parts import parts_met, polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 
@@ -548,8 +549,10 @@ class Ground:
     #: the pads that are ours, under models he shaped no ground for
     #: (``airport/underside_grid``)
     added: frozenset = frozenset()
-    #: those of them on a level a mapped road runs on, a storey down: a trench's
-    #: floor (``airport/underside_grid.among``)
+    #: those of them on a level a storey under the apron beside it, another floor of the
+    #: building: a mapped road runs on it (``airport/underside_grid.on_roads``), it is a
+    #: trench's floor (``among`` there), or the survey steps down across the building
+    #: (``planar/author_pads.at_steps``)
     roads: frozenset = frozenset()
     #: what of his ground and of our pads is on a level the complex gives the ground
     #: among its objects (``airport/underside_grid.among``), by number
@@ -1065,10 +1068,11 @@ def _round_a_hole(off: np.ndarray, ln, xy: np.ndarray, s: Shape, dem, own) -> np
 
 
 def _survey_round(area, dem, step: float, of: _t.Callable = np.nanmedian) -> float:
-    """``of`` the survey every ``step`` along the edge of ``area``."""
+    """``of`` the survey every ``step`` along the edge of ``area``, walked once (MEASURED
+    LOWS, a town drawn as one complex, 190,000 vertices: 460 s a call, 13 s so)."""
     rim = area.boundary
-    z = dem.z_many(*shapely.get_coordinates(rim.interpolate(
-        np.arange(0.0, rim.length, step))).T)
+    z = dem.z_many(*shapely.get_coordinates(points_along(
+        rim, np.arange(0.0, rim.length, step))).T)
     return float(of(z)) if np.isfinite(z).any() else math.nan
 
 

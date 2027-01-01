@@ -4758,7 +4758,7 @@ for _stage in ("planar", "solve", "late_cut", "late_solve"):
         "planar.author_pads classify.sources airport.authored_ground")}))
 for _stage in ("shapes", "constraints.object_floor", "constraints.assembly"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
-        "geom.authored_ground geom.exact geom.fixed_overlay geom.parts")}))
+        "geom.authored_ground geom.exact geom.fixed_overlay geom.line_walk geom.parts")}))
 CODE_MODULES["channels"] = tuple(sorted({*CODE_MODULES["channels"], *_mods("geom.fixed_overlay")}))
 for _stage in ("road_profile", "verify", "jetway_strip"):
     CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
@@ -4932,7 +4932,8 @@ for _stage in ("shapes", "constraints.zone_bands", "constraints.strip_transverse
 for _stage in ("road_ramp", "road_contact", "road_coverage_join", "wall_terrace",
                "landing_runout", "kerb_frontage_level"):
     _stage = f"constraints.{_stage}"
-    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods("geom.authored_ground")}))
+    CODE_MODULES[_stage] = tuple(sorted({*CODE_MODULES[_stage], *_mods(
+        "geom.authored_ground geom.line_walk")}))
 
 # shiftstamp (2026-12-31): a wall's two faces and the walls' own survey are leaves
 # (``geom/wall_faces``, ``geom/trend``), re-exported by the ``airport`` modules they left

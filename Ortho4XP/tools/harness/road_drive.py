@@ -35,10 +35,14 @@ import sys
 import typing as _t
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-if HERE not in sys.path:
-    sys.path.insert(0, HERE)
+sys.path[:0] = [p for p in (os.path.join(HERE, "..", "..", "src"), HERE) if p not in sys.path]
 
-import ground_loss as GL  # noqa: E402  (the engine's paths and the console's encoding too)
+# UTF-8 before anything prints (#171, #125; tests/test_console_encoding.py)
+import O4_Console_Encoding as _o4console  # noqa: E402
+
+_o4console.configure_console_streams()
+
+import ground_loss as GL  # noqa: E402  (the engine's paths too)
 import numpy as np  # noqa: E402
 import shapely  # noqa: E402
 

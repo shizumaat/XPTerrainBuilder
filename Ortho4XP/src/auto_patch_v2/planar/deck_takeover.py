@@ -215,7 +215,7 @@ def _trenches(objects, cache, airport, law) -> list:
                                ways + covered_candidates(airport.osm_ways))[0]
 
 
-def roads_under(bridges: _t.Sequence[DeckBridge], airport, law) -> list:
+def roads_under(bridges: _t.Sequence[DeckBridge], airport, law, ways=None) -> list:
     """The mapped roads under the pack ``bridges`` as covered roads of
     ``generated_decks``: each road / rail way passing under a bridge --
     crossing its midline inside its ring (``deck_bridge.mid_line``, the
@@ -223,14 +223,16 @@ def roads_under(bridges: _t.Sequence[DeckBridge], airport, law) -> list:
     to the ring (once per bridge), its mapped way its parent (the cover is
     read off the pavement over it, ``deck_generated._whole_cover``).  A way
     ending under the deck short of the midline (a 10 m link between two
-    bores) is not under it."""
+    bores) is not under it.  ``ways``: those asked for, else the ones a bore
+    may follow (``structure_underpass.bore_roads``: no mapped tunnel)."""
     from shapely.geometry import LineString
 
     from .deck_generated import _Road
     from .structure_approach import carriageway_width_m
     from .structure_underpass import bore_roads
     out = []
-    lines = [(w, LineString(w.points)) for w in bore_roads(airport, law, rail=True)]
+    lines = [(w, LineString(w.points)) for w in (
+        bore_roads(airport, law, rail=True) if ways is None else ways)]
     for db in bridges:
         p, (r, mid) = deck_polygon(db), mid_line(db)
         for w, ln in lines:

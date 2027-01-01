@@ -2667,7 +2667,7 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
         False, 0.0, "his level", 3),))
     models = AG.Models(g, str(tmp_path), {"a.dsf": dump}, lambda x, y: (x, y))
     way = [shapely.LineString([(20, -80), (20, 140)])]
-    got = AG.bridged(g, models, way, law)
+    got = AG.bridged(g, models, AG.deck_ends(models, way, law), law)
     assert sorted((round(min(y for _x, y in e.pts), 6), e.structure, min(e.z), max(e.z),
                    round(e.line.length)) for e in got.bridge_ends) == [
         (0.0, 3, 106.0, 106.0, 40), (60.0, 3, 106.0, 106.0, 40)]
@@ -2677,7 +2677,7 @@ def test_the_taxiway_meets_the_ends_of_a_bridge_he_drew_as_a_model(tmp_path):
     assert round(shapely.Polygon(deck.ring).area) == 40 * 60
     assert top - deck.feet[:, 2].min() == 2.0
     beside = [shapely.LineString([(60, -80), (60, 140)])]
-    assert AG.bridged(g, models, beside, law).bridge_ends == ()
+    assert AG.bridged(g, models, AG.deck_ends(models, beside, law), law).bridge_ends == ()
     # (a mapped road bridge with the road that goes on from it; never one under it)
     over, on, below = (N(id=k, tags=tags, points=pts) for k, tags, pts in (
         (1, {"highway": "service", "bridge": "yes"}, ((20, 10), (20, 50))),
@@ -2805,6 +2805,70 @@ def test_no_ground_of_his_holds_a_bridges_stand_in_pavement(world):
     assert any(FILL_MARK in f.ref and set(pm.ring_vertices(f.ring)) <= air
                for f in pm.faces.values())
     assert stage_one_entry(pm, cs, law, air) == (cs, [])
+
+
+def test_the_pavement_beside_a_bridge_he_drew_leaves_with_it(world):
+    """LGAV 37.931111,23.939154 (2026-12-31): the taxiway is painted 14 m wider than his
+    deck, and the strips beside it stood across the road and the railway under the bridge
+    (owner RULINGS 2026-11-19s (4) (c))."""
+    from auto_patch_v2.classify import Classification
+    from auto_patch_v2.classify.roles import Cell
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import airside_stage_roles
+    from auto_patch_v2.model.airport import OsmWay, TaxiEdge, TaxiNode
+    from auto_patch_v2.model.stage_one import from_full, stage_one
+    from auto_patch_v2.model.structures import GENERATED_WITNESS
+    from auto_patch_v2.planar.build import build as planar_build
+    from auto_patch_v2.planar.deck_carve import beside_decks
+    from auto_patch_v2.planar.deck_generated import author_decks
+    law = Law.for_airport(ICAO)
+    # (in a mapped tunnel, as LGAV's are)
+    road = OsmWay(1, "roads", ((-300.0, 40.0), (340.0, 40.0)), False,
+                  {"highway": "tertiary", "tunnel": "yes"})
+    ap = dataclasses.replace(_under_a_bridge(world), osm_ways=(road,))
+
+    def paved(*plans):
+        return Classification((*(
+            Cell(k, "primary_parallel", f"A{k}", q, (), 3, "D", "airside", "taxiway", {})
+            for k, q in enumerate(plans)), Cell(
+                9, "groundside_pavement", "lot", _box(-200, -60, -7, 120), (), None, None,
+                "groundside", "pavement", {})), (), {}, ())
+
+    def beside(ap, cl):
+        (was,), _notes = author_decks(ap, law)
+        (d,), notes = beside_decks(cl, (was,), ap, law)
+        return [shapely.Polygon(q) for q in d.approach[len(was.approach):]], notes, was
+    wide = paved(_box(-7, -60, 47, 120))
+    left, notes, was = beside(ap, wide)
+    assert [round(q.bounds[2] - q.bounds[0]) for q in left] == [7, 7]
+    assert all(q.intersects(shapely.LineString(road.points)) for q in left)
+    assert len(notes) == 1 and "2 part(s)" in notes[0] and notes[0].endswith("under it 1")
+    # a fillet with no road under it stays, and so does the strip a taxi route runs on
+    fillet = paved(_box(-7, -60, 40, 120), _box(40, 0, 47, 30))
+    assert [q.bounds[0] < 0 for q in beside(ap, fillet)[0]] == [True]
+    route = dataclasses.replace(ap, taxi_edges=(TaxiEdge(1, 2, "A", False, False, "D"),),
+                                taxi_nodes={k: TaxiNode(k, (43.0, y), "both")
+                                            for k, y in ((1, -50.0), (2, 110.0))})
+    got, notes, _was = beside(route, wide)
+    assert [q.bounds[0] < 0 for q in got] == [True]
+    assert sum("WARNING" in n for n in notes) == 1
+    # one of ours has them from where it is made (``deck_generated``)
+    ours = (dataclasses.replace(was, witness=GENERATED_WITNESS),)
+    assert beside_decks(wide, ours, ap, law) == (ours, [])
+    # no pavement is left across the road on the full map; the first solve has all of it
+    full, _stats = planar_build(ap, wide, law)
+    with from_full(full), stage_one():
+        first, _stats = planar_build(ap, wide, law)
+    air, strips = airside_stage_roles(law), shapely.union_all(left)
+
+    def across(pm, of):
+        return sum(shapely.Polygon([pm.vertices[v].xy for v in pm.ring_vertices(f.ring)])
+                   .intersection(strips).area for f in pm.faces.values() if of(f)) / strips.area
+    assert across(full, lambda f: f.role in air) < 0.01
+    # (the cut's floor, the ground under the ring and the road's own corridor)
+    assert across(full, lambda f: f.ref.startswith((
+        "deck_carve:author7.0.0:floor", "deck_ground:author7.0.0", "tunnel_"))) > 0.99
+    assert across(first, lambda f: f.role in air) > 0.99
 
 
 def _cut_under_a_bridge(world, *shapes, bridges=None):
@@ -3274,10 +3338,10 @@ NATIVE = "Earth nav data/+10+020/+10+020.dsf"
 
 
 def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float), ways=(),
-            ours=lambda at: [True] * len(at), own=None, **models):
+            ours=lambda at: [True] * len(at), own=None, routes=(), **models):
     """``(ground, warnings, log)`` of a pack of ``models`` (``name -> (slabs or text,
     (x, y))``), 1e-5 of a degree a metre, no file but the ``listed`` one, among the
-    mapped ``ways``; the survey is ``100 + rise``."""
+    mapped ``ways`` and taxi ``routes``; the survey is ``100 + rise``."""
     from auto_patch_v2.airport.authored_links import derived
     from auto_patch_v2.law import Law
     from test_underside_grid import model
@@ -3301,7 +3365,7 @@ def _native(tmp_path, listed=None, rise=lambda x, y: 0.0 * np.asarray(x, float),
     ground, warn = AG.modelled(str(tmp_path), {NATIVE: text}, to_xy, ours)
     dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(np.asarray(x, float), y))
     dem.z = lambda x, y: float(dem.z_many([x], [y])[0])
-    ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, ways, (), (),
+    ground, said = derived("TEST", ground, str(tmp_path), {NATIVE: text}, to_xy, ways, routes, (),
                            Law.for_airport(ICAO), dem, own=own)
     return ground, warn, said
 
@@ -3364,6 +3428,35 @@ def test_a_shell_that_stands_in_for_a_trench_says_nothing_of_the_ground(tmp_path
                      + [f"OBJECT {k} 0.0 0.0 0.0" for k in range(5)])
     assert dsf["hidden"] == [2, 3]
     assert {m.index for m in AG.row_seats(dsf, NATIVE, text) if m.why == HIDDEN} == {2, 3}
+
+
+def test_the_deck_of_a_bridge_is_no_pad(tmp_path):
+    """LGAV 37.931322,23.939407 (2026-12-31): a taxiway's bridge was read as a floor, and a
+    wall of ground stood across the railway under it.  With no taxi route over it the same
+    slab is a floor, on a mapped road bridge too (LFLL's terminals lost 243,450 m2 of pads)."""
+    from auto_patch_v2.model.airport import OsmWay
+    from test_hanging_objects1298 import _box, _write
+    # (piers down to what it passes over, 8 m under it)
+    _write(tmp_path / "b.obj", [_box(-30.0, -6.0, 60.0, 12.0, 1.5, -1.5),
+                                _box(-31.0, -6.0, 1.0, 12.0, 9.5, -9.5),
+                                _box(30.0, -6.0, 1.0, 12.0, 9.5, -9.5)], hard=(0,))
+    slab = (tmp_path / "b.obj").read_text(encoding="utf-8")
+    ways = [OsmWay(n, "roads", xy, False, {"highway": "primary", **tags}) for n, xy, tags in (
+        (1, ((-30.5, 0.0), (30.5, 0.0)), {"bridge": "yes", "layer": "1"}),
+        (2, ((-90.0, 0.0), (-30.5, 0.0)), {}), (3, ((30.5, 0.0), (90.0, 0.0)), {}))]
+    got = {}
+    for name, mapped, routes in (("taxi", (), [shapely.LineString([(-90, 0), (90, 0)])]),
+                                 ("road", tuple(ways), ()), ("none", (), ())):
+        (tmp_path / name).mkdir()
+        g, _w, said = _native(tmp_path / name / "p", ways=mapped, routes=routes,
+                              slab=(slab, (0.0, 0.0)))
+        assert [p.name for p in g.placed] == ["slab.obj"]
+        got[name] = g, sum(s.polygon.intersection(shapely.box(-25, -5, 25, 5)).area
+                           for s in g.ground()), said
+    assert got["none"][1] == got["road"][1] > 400.0 and got["taxi"][1] == 0.0
+    assert any("1 deck(s) of bridges are no floor" in q for q in got["taxi"][2])
+    ends = got["taxi"][0].bridge_ends
+    assert len(ends) == 2 and {e.structure for e in ends} <= {*got["taxi"][0].moving()}
 
 
 def test_a_model_nearer_another_airport_of_the_pack_is_left_to_that_one(tmp_path):
@@ -4037,7 +4130,7 @@ def test_only_what_touches_is_one_complex(tmp_path):
     hall = [shapely.box(x, 0, x + 40, 20) for x in (0, 90)]
     pads = [SimpleNamespace(polygon=q) for q in (*hall, shapely.box(40, 0, 90, 1))]
     of = [whose[tree.nearest([s.polygon for s in pads])].tolist() for n in (2, 3)
-          for whose, _held, tree in [_parted(np.array(hall), np.arange(2), pads[:n], 7, 1)]]
+          for whose, _held, tree in [_parted(np.array(hall), np.arange(2), pads[:n], 7, 1, n)]]
     assert sorted(of[0][:2]) == [1, 7] and of[1] == [1, 1, 1]
     # GEML 35.283867,-2.960566: which floor of a house on a hillside its ground is at, its
     # author's height says alone: it moves as the halls do, but where an apron meets it

@@ -4097,24 +4097,3 @@ def test_a_road_beside_the_houses_of_a_town_drawn_as_one_model_has_no_step(
     assert profiles
     steps, _rail = read_ways(profiles, law, w.airport.frame.transformers()[1])
     assert not steps
-
-
-@pytest.mark.parametrize("fall", [6.0, 0.0])
-def test_a_mapped_road_under_a_hall_keeps_its_own_ground(tmp_path, fall):
-    """HECA 30.111687,31.392762 (2026-12-31): four mapped roads under the foot of a ramp at
-    Terminal 3 stood 8.7 m up on its pad, laid on from floors far from them.  A road at
-    the floor's own level is left under it, and what the model draws stays."""
-    from auto_patch_v2.model.airport import OsmWay
-    # (a floor at the west end alone; the two walls enclose the rest, open to the east)
-    hall = [(0, 0, 120, 1, 8.0, "walls"), (0, 19, 120, 20, 8.0, "walls"),
-            (0, 0, 1, 20, 8.0, "walls"), (0, 0, 120, 20, 8.0), (0, 0, 20, 20, 0.0)]
-    road = OsmWay(-1, "airport_small_roads", ((80.0, -40.0), (80.0, 60.0)), False,
-                  {"highway": "service"})
-    ground, _warn, _said = _native(
-        tmp_path, ways=(road,), hall=(hall, (0.0, 0.0)),
-        rise=lambda x, y: np.where(np.abs(np.asarray(x, float) - 80.0) < 15.0, -fall, 0.0))
-    pads = shapely.union_all([s.polygon for s in ground.of("pad") if s.n in ground.added])
-    # (the strips the walls themselves stand on stay)
-    under = pads.intersection(shapely.LineString(road.points)).length
-    assert under < 7.0 if fall else under > 19.0
-    assert pads.contains(shapely.box(3, -17, 17, -3)) and pads.bounds[2] > 115.0

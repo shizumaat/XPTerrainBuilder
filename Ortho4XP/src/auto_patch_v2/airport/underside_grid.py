@@ -31,7 +31,7 @@ from shapely import ops
 
 from ..geom.authored_ground import Ground, Shape, ground_fit, on_triangles
 from ..geom.fixed_overlay import canonical_union, fixed_difference
-from ..geom.parts import areal_part, hole_free_parts, line_parts, parts_met, polygon_parts_with_area
+from ..geom.parts import areal_part, hole_free_parts, parts_met, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
 from ..law.tables import ground_fit_figures, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
@@ -1512,47 +1512,6 @@ def _cells(mask: np.ndarray, corner, window: tuple = np.s_[0:, 0:]):
     return shapely.union_all(shapely.box(x, y + CELL_M * a, x + CELL_M, y + CELL_M * b))
 
 
-def _less(pads: _t.Mapping[int, Shape], cut, n: int, ground: Ground, least: float
-          ) -> tuple[Ground, dict[int, list[Shape]]]:
-    """``ground`` with what the plan ``cut`` takes of the level ``pads`` gone, and what is
-    left of each it takes from, by its number: pieces of ``least`` m2, numbered on from ``n``."""
-    rest = {}
-    for k in sorted(k for k, s in pads.items() if s.polygon.intersection(cut).area > _SPECK_M2):
-        rest[k] = [q for q in _flat(pads[k].polygon.difference(cut), pads[k].structure, n,
-                                    pads[k].z[0]) if q.polygon.area >= least]
-        n = max([n, *(q.n for q in rest[k])])
-    return _dc.replace(
-        ground, shapes=tuple(q for s in ground.shapes for q in rest.get(s.n, (s,))),
-        pads=tuple({**p, "n": [m for k in p["n"] for m in (
-            [q.n for q in rest[k]] if k in rest else [k])]} for p in ground.pads),
-        added=(ground.added - rest.keys()).union(q.n for r in rest.values() for q in r)), rest
-
-
-def _off_roads(ground: Ground, roads: _t.Sequence[tuple], dem, law, level: float) -> Ground:
-    """``ground`` of models alone with its pads off the mapped low ``roads`` (``(line, half
-    its width)``) where they were only laid on to walls (:func:`_enclosed`; what a model draws,
-    :attr:`Ground.uncut`, stays) and the survey along the road is more than ``level`` off
-    them: a road keeps its own ground under a building.  MEASURED HECA 30.111687,31.392762:
-    a ramp 9 m wide between two walls, four roads under its foot 8.7 m up on its pad."""
-    pads = {s.n: s for s in ground.ground() if s.n in ground.added
-            and max(s.z) - min(s.z) <= ON_LEVEL_M}
-    tree, cut = shapely.STRtree([ln for ln, _half in roads]), []
-    fit, drawn = ground_fit(ground, dem, **ground_fit_figures(law)), {}
-    for s in ground.uncut:
-        drawn.setdefault(s.structure, []).append(s.polygon)
-    for s in pads.values():
-        z = s.z[0] + fit.get(s.structure, (0.0, 0.0))[0]
-        on = tree.query(s.polygon, predicate="intersects").tolist()
-        laid = s.polygon.difference(shapely.union_all(drawn.get(s.structure, []))) if on else None
-        for i in on:
-            for ln in line_parts(roads[i][0].intersection(laid)):
-                xy = shapely.get_coordinates(ln.segmentize(SMALL_M))
-                if abs(np.nanmedian(dem.z_many(*xy.T)) - z) > level:
-                    cut.append(ln.buffer(roads[i][1], cap_style="square").intersection(laid))
-    return _less(pads, canonical_union(cut), max((s.n for s in ground.shapes), default=-1),
-                 ground, _SPECK_M2)[0] if cut else ground
-
-
 def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
     """``ground`` with its pads of ours on a road level named (``Ground.roads``): one of
     the mapped low roads runs on them and the survey along most of their edge is a storey up
@@ -1563,11 +1522,8 @@ def on_roads(ground: Ground, osm_ways, dem, law) -> Ground:
     under the ends of the bridge it moves with: the way it spans."""
     storey = storey_m(law)
     level = float(law.tables.structures.tunnel.object.shell_rim_ground_m)
-    roads = low_roads(osm_ways, law)
-    if not ground.stated:
-        ground = _off_roads(ground, roads, dem, law, level)
     ours = [s for s in ground.ground() if s.n in ground.added]
-    tree = shapely.STRtree([ln for ln, _half in roads])
+    tree = shapely.STRtree([ln for ln, _half in low_roads(osm_ways, law)])
     down = [s for s in ours if len(tree.query(s.polygon, predicate="intersects")) and np.median(
         dem.z_many(*(xy := shapely.get_coordinates(s.polygon.exterior.segmentize(
             2.0 * SMALL_M))).T) - s.at(xy)) >= storey]
@@ -1662,10 +1618,16 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
             taken = canonical_union([taken, *(s.polygon for s in new)])
     if not new:
         return ground, ""
-    ground, rest = _less({k: pads[k] for k in gave}, canonical_union(
-        [s.polygon for s in new]), n, ground, LEAST_M2)
+    cut, rest = canonical_union([s.polygon for s in new]), {}
+    for k in sorted(k for k in gave if pads[k].polygon.intersection(cut).area > _SPECK_M2):
+        rest[k] = [q for q in _flat(pads[k].polygon.difference(cut), pads[k].structure, n,
+                                    pads[k].z[0]) if q.polygon.area >= LEAST_M2]
+        n = max([n, *(q.n for q in rest[k])])
     return _dc.replace(
-        ground, shapes=(*ground.shapes, *new),
+        ground, shapes=(*(q for s in ground.shapes for q in rest.get(s.n, (s,))), *new),
+        pads=tuple({**p, "n": [m for k in p["n"] for m in (
+            [q.n for q in rest[k]] if k in rest else [k])]} for p in ground.pads),
+        added=(ground.added - rest.keys()).union(q.n for r in rest.values() for q in r),
         railed=frozenset(s.n for s in (*new, *(q for r in rest.values() for q in r))),
         uncut=tuple(pads[k] for k in rest),
         between=ground.between.union(s.key for s in new)), (

@@ -345,6 +345,8 @@ def joined_surfaces(pages: _t.Sequence[Pavement], drawn: _t.Sequence[int], law: 
     for own in (q for q in areas.values() if len(q) > 1):
         big = max(own, key=lambda m: polys[m].area)
         one = shapely.union_all([polys[m] for m in own], grid_size=near)
+        if one.geom_type != "Polygon":        # a seam that closes only at points: as drawn
+            continue
         for m in own:
             out[m] = None
         out[big] = _dc.replace(pages[big], outer=tuple(one.exterior.coords)[:-1],

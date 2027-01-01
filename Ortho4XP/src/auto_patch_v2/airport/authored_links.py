@@ -30,6 +30,7 @@ import itertools
 import os
 import time
 import typing as _t
+from collections import Counter
 from types import SimpleNamespace
 
 import numpy as np
@@ -272,7 +273,7 @@ def _bins(d: np.ndarray) -> np.ndarray:
 
 # ── the pack, read once ──────────────────────────────────────────────────
 
-def _read(law, path: str) -> "tuple | None":
+def _read(law, path: "str | tuple") -> "tuple | None":
     """A file's solid parts drawn over the terrain and seen from near by:
     ``(corners (n, 3, 3), triangles per part, class, line-shaped, moving)``."""
     if (g := _undersides.ground_model(path)) is None:
@@ -285,7 +286,7 @@ def _read(law, path: str) -> "tuple | None":
     line = np.array([is_line_shaped(g, c, rules.line) for c in parts])
     n = np.array([len(t) for t in tris])
     on = n > 0
-    moving = np.full(int(on.sum()), has_motion(path))
+    moving = np.full(int(on.sum()), has_motion(g.path))
     return (g.vertices[np.concatenate(tris)].astype(np.float32), n[on], kind[on], line[on],
             moving) if on.any() else None
 
@@ -302,10 +303,11 @@ def _hollow(law, path: str) -> "tuple[bool, np.ndarray] | None":
 
 def _off_shells(ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, osm_ways, dem,
                 law) -> tuple[Ground, str]:
-    """``(ground, log line)``: with the rows told that only stand in for a trench
-    (``object_floor.trench_shells``, owner RULINGS 2026-12-12m (1)).  Asked only where a
-    file that may be one stands at a mapped tunnel (``tunnel_objects.shell_corridor``
-    refuses every other), and then of what stands there and what is placed with it."""
+    """``(ground, log line)``: with the rows told that only stand in for a trench, and the
+    parts of others (``object_floor.trench_shells``, owner RULINGS 2026-12-12m (1)).
+    Asked only where a file that may be one stands at a mapped tunnel
+    (``tunnel_objects.shell_corridor`` refuses every other), and then of what
+    stands there and what is placed with it."""
     bores = [shapely.LineString(w.points)
              for w in _tunnel_ways(SimpleNamespace(osm_ways=osm_ways), law)]
     if not bores:
@@ -350,7 +352,7 @@ def _off_shells(ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, o
         0.0 if t[0] in (KIND_ON_GROUND, KIND_MSL) else float(t[4]), t[0],
         float(dem.z(*xy)), *[None] * 6)
         for (dsf, r), f, t, xy, turn in (at[i] for i in sorted(near))]
-    shells = trench_shells(SimpleNamespace(
+    shells, sheets = trench_shells(SimpleNamespace(
         dem=dem, osm_ways=osm_ways, dsf_objects=[SimpleNamespace(
             id=f"{dsf}:{r}", kind=KIND_MSL, y_offset_m=float(t[4]))
             for (dsf, r), (_f, t) in rows.items() if t[0] == KIND_MSL]), objects, ResourceCache(
@@ -359,10 +361,18 @@ def _off_shells(ground: Ground, root: str, texts: _t.Mapping[str, str], to_xy, o
     for dsf, r in rows:
         if f"{dsf}:{r}" in shells:
             of.setdefault(dsf, []).append(r)
-    return _dc.replace(ground, objects={dsf: _dc.replace(d, shells=tuple(of.get(dsf, ())))
-                                        for dsf, d in ground.objects.items()}), "" if not of else (
+    # (a file is read once for all its rows: one placed twice is left whole)
+    once = Counter(f for f, _t0 in rows.values())
+    less: dict[str, list[tuple]] = {}
+    for (dsf, r), (f, _t0) in rows.items():
+        if once[f] == 1 and (q := sheets.get(f"{dsf}:{r}")):
+            less.setdefault(dsf, []).append((r, f, q))
+    return _dc.replace(ground, objects={dsf: _dc.replace(
+        d, shells=tuple(of.get(dsf, ())), sheets=tuple(less.get(dsf, ())))
+        for dsf, d in ground.objects.items()}), "" if not of else (
         f"{len(shells)} model(s) only stand in for a trench, are not drawn and say nothing of "
-        "the ground: " + ", ".join(rows[dsf, r][0] for dsf, rs in of.items() for r in rs))
+        "the ground: " + ", ".join([*(rows[dsf, r][0] for dsf, rs in of.items() for r in rs), *(
+            f"{len(q)} part(s) of {f}" for got in less.values() for _r, f, q in got)]))
 
 
 class _Pack:
@@ -408,7 +418,7 @@ class _Pack:
         self.xy = np.array([a[:2] for a in self.at], float).reshape(-1, 2)
         files = sorted({f for _d, _r, fs, *_ in self.rows for f in fs})
         with WorkPool(_law, (law,), workers=workers) as pool:
-            got = pool.map(_read, [os.path.join(root, *f.split("/")) for f in files], law,
+            got = pool.map(_read, [ground.file(root, f) for f in files], law,
                            chunk=8, what="authored ground: models", unit="files")
         self.of, tri, n, cls, line, moving, c = {}, [], [], [], [], [], 0
         for f, g in zip(files, got, strict=True):

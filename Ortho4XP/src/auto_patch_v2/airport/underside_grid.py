@@ -44,7 +44,7 @@ from ..geom.plane_groups import BEND_M, inside, plane_parts
 from ..law.tables import ground_fit_figures, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import ON_TERRAIN, placement_rows
-from .obj8 import ObjGeometry, parse_obj8, stand_in
+from .obj8 import ObjGeometry, parse_obj8, solid_components, stand_in
 from .pack_trees import flat_trees
 from .pool import map_files
 from .road_ways import low_roads, off_ground
@@ -157,12 +157,23 @@ def _at_rest(path: str) -> "ObjGeometry | None":
     return _dc.replace(g, vertices=np.ascontiguousarray(g.vertices))
 
 
-def ground_model(path: str, afar: bool = False) -> "ObjGeometry | None":
+def ground_model(path: "str | tuple[str, tuple[int, ...]]", afar: bool = False
+                 ) -> "ObjGeometry | None":
     """THE ONE DOOR by which a model of the pack may say anything of the ground: its
     geometry at rest; ``None`` for one that does not parse, a plant (``pack_trees.
     flat_trees``: it follows our ground, docs/SEATING-CONTRACT.md) and, but with
-    ``afar``, a stand-in drawn from afar alone.  MEASURED 3S7 45.6982,-123.9296: 868
+    ``afar``, a stand-in drawn from afar alone.  With the numbers of parts beside its path
+    (``Ground.file``) it is the model without those.  MEASURED 3S7 45.6982,-123.9296: 868
     rows of bushes had 880 pads of the 883."""
+    if not isinstance(path, str):
+        if (g := ground_model(path[0], afar)) is None:
+            return None
+        parts = solid_components(g)
+        on = np.ones(len(g.solid), bool)
+        on[np.concatenate([parts[k].idx for k in path[1]])] = False
+        return _dc.replace(g, solid=g.solid[on], **{
+            k: v[on] if len(v) else v for k in ("hardness", "animated", "under_terrain")
+            for v in [getattr(g, k)]})
     try:
         return None if not afar and _once(stand_in, path) else _once(_at_rest, path)
     except (OSError, ValueError, IndexError):
@@ -686,7 +697,7 @@ def undersides_of(pack_root: str, texts: _t.Mapping[str, str], ground: Ground, t
     # (of a pack that ships no ground what stands on floors of its own, for what of it
     # hangs over ours: a wall has its two sides, and the rest lies on the ground)
     his = own if ground.stated else None
-    pts, origins, of, held, line, row_of = _placed(pack_root, texts, his, to_xy, {
+    pts, origins, of, held, line, row_of = _placed(ground, pack_root, texts, his, to_xy, {
         (p.dsf, r): (p.z, p.group) for p in ground.placed if (
             ground.stated or p.over < np.inf) and (
             not p.fixed or p.group in alone) for r in p.rows}, thin)
@@ -1386,7 +1397,8 @@ def _clashes(new: list[Shape], pads: list[dict]) -> None:
             p["clash"] = max(p["clash"], round(abs(a.z[0] - b.z[0]), 3))
 
 
-def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping, thin: _t.Collection
+def _placed(ground: Ground, pack_root: str, texts, own, to_xy, group: _t.Mapping,
+            thin: _t.Collection
             ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, list]:
     """``(points, origins, of, held, line, rows)``: the points of the large models over
     ground of ours, east, north, over their origin's ground, their kind and how
@@ -1427,7 +1439,7 @@ def _placed(pack_root: str, texts, own, to_xy, group: _t.Mapping, thin: _t.Colle
         rows = [row for row, his in zip(rows, on_his, strict=True) if not his]
     files = sorted({name for name, *_row in rows})
     models = dict(zip(files, map_files(_points, [
-        os.path.join(pack_root, *f.split("/")) for f in files],
+        ground.file(pack_root, f) for f in files],
         what="authored ground: undersides"), strict=True))
     pts, origins, held, line, row_of = [], [], [], [], []
     drawn: dict = {}

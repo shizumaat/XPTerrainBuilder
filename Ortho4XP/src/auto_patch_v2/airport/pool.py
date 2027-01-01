@@ -868,7 +868,8 @@ def map_files(fn: _t.Callable, paths: _t.Sequence[str], *, what: str) -> list:
     most = len(paths) // FILES_PER_WORKER
     with WorkPool(most=most) as pool:
         return pool.map(fn, paths, None, what=what, unit="files", weights=[
-            os.path.getsize(p) if os.path.exists(p) else 0 for p in paths],
+            os.path.getsize(p) if os.path.exists(p) else 0
+            for p in (q if isinstance(q, str) else q[0] for q in paths)],
             chunk=max(1, len(paths) // (16 * max(1, min(most, os.cpu_count() or 1)))))
 
 

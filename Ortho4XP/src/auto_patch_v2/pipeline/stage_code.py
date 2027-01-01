@@ -4952,14 +4952,8 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
             "airport.trench_objects airport.tunnel_objects airport.tunnel_walls "
             "geom.deck_plan")}))
 
-# ltunnel (2026-12-31): a generated deck's publication reaches the floors' readers
-# (``planar/cut_runout`` names ``planar/object_floor_cells.lies_over``)
-CODE_MODULES["emit"] = tuple(sorted({*CODE_MODULES["emit"], *_mods(
-    "airport.below_zero airport.dem_production airport.dem_shared airport.door_wells "
-    "airport.grade_ledger airport.network_pages airport.old_dem_fill airport.plate_frame "
-    "airport.portal_floor airport.reader_work airport.sunken_roads airport.thin_plates "
-    "airport.wall_family airport.walled_trench airport.water_deck geom.collapsed_spike "
-    "model.water_deck planar.bank_cut planar.bore_walls planar.chords planar.deck_carve "
-    "planar.deck_trench_runout planar.floor_decks planar.object_floor_cells "
-    "planar.pack_deck_trench planar.pack_reads planar.reach_after_pads "
-    "planar.reach_under_covers planar.walled_cuts planar.water_deck")}))
+# ltunnel2 (2027-01-01): a trench's ramp goes on along the ways joined at its road's end
+# (``planar/deck_trench_runout`` names ``planar/road_bridge_clear.approaches``)
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.planar.deck_trench_runout" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("planar.road_bridge_clear")}))

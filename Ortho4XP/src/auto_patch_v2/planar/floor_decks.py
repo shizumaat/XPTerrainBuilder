@@ -313,8 +313,9 @@ def _row_riders(piece, d, zero: float, objects, msl, frame, cache, law) -> dict[
     support"), each with its zero in the frame: the separate ``OBJECT_MSL``
     placements whose anchor stands over ``piece`` (within
     :data:`RIDER_REACH_M`) and whose authored zero is the piece's authored
-    top there within ``[rebake] elevated_base_m`` (the deck-rider contact ``frame_riders`` reads), whose geometry the
-    pack carries (a stock row is ``placement_write.deck_riders_of_pack``'s).
+    top there within ``[rebake] elevated_base_m`` (the deck-rider contact
+    ``frame_riders`` reads), whose geometry the pack carries (a stock row is
+    ``placement_write.deck_riders_of_pack``'s).
     MEASURED YBBN: eight crash barriers along the plates' gap-facing
     edges, authored 4.50 against the plate top 4.59 under their anchors.
     And every row laid on the ground ON the piece: our ground there is the

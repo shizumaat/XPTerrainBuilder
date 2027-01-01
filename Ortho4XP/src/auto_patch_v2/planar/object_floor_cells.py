@@ -1093,7 +1093,11 @@ def deck_trenches(airport, objects, cache, law, classification, msl,
     """``(floors, notes)``: every pack-deck tunnel one trench over its full
     length (#2396, RULINGS 2026-12-08v, ``planar/pack_deck_trench``), each of its
     plates a deck of the floor, seated by its end lines (``planar/floor_decks``,
-    RULINGS 2026-12-08y).  ``msl``: the ``OBJECT_MSL`` rows' elevations."""
+    RULINGS 2026-12-08y).  ``msl``: the ``OBJECT_MSL`` rows' elevations.
+    None on stage 1's map: the airside is solved as if there were no tunnel
+    (RULINGS 2026-11-19s)."""
+    if deriving():
+        return [], []
     from .pack_deck_trench import pack_deck_trench_floors
     floors, notes = pack_deck_trench_floors(
         objects, cache, law, airport.dem.z, getattr(airport, "osm_ways", ()) or (), taken=taken,

@@ -50,8 +50,8 @@ seated at this floor (``object_floor_cells.floor_mouths``).  The trench is
 the portal witness of every bore end on it (``end_witness``).  THE RIM stands on
 its own ground all round but across an open end (``ObjectFloor.rim_tops``):
 past the plates the ground the ramps climb out to, beside the plates and the
-gaps the ground the slabs and the louvres rest on; a plate's end-line rows
-hold the pavement flush with it.
+gaps the ground the slabs and the louvres rest on.  The airside over it is
+solved as if there were no tunnel (RULINGS 2026-11-19s): the plates stand on it.
 
 Every number is a law-table value; nothing here names a pack or an airport.
 """

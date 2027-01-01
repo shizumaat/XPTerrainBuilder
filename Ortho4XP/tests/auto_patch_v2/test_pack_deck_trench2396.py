@@ -3,6 +3,7 @@ laid along a mapped bore -- is cut as ONE trench over its full length, the
 plates and the gaps between them (``planar/pack_deck_trench``)."""
 from __future__ import annotations
 
+import math
 import types
 
 import pytest
@@ -180,6 +181,36 @@ def test_a_ramp_follows_its_curving_road(tmp_path):
     assert maxy < 80.0 and minx < -30.0
 
 
+def test_a_ramp_keeps_its_grade_and_goes_on_past_its_ways_end():
+    """RULINGS 2026-11-19s (3a): straight up at the design grade where the ground
+    climbs too, on along every way joined at the end of the road's own (MEASURED
+    YBBN: the way ends 24 m short of the ground at a T of two others)."""
+    from auto_patch_v2.planar.deck_trench_runout import runouts
+    from shapely.geometry import LineString
+    g = float(LAW.tables.structures.tunnel.ramp_grade)
+    way = ("a", LineString([(0.0, -5.0), (0.0, 40.0)]), 3.0)
+    legs = [("b", LineString([(0.0, 40.0), (200.0, 40.0)]), 3.0),
+            ("c", LineString([(-200.0, 40.0), (0.0, 40.0)]), 3.0)]
+    axis = ((0.0, 0.0), (0.0, 1.0), -50.0, 0.0)
+
+    def run(roads, ground):
+        return runouts(_sbox(-9.0, -50.0, 9.0, 0.0), axis, 1.0, lambda _x, _y: -3.0, roads,
+                       ground, LAW)
+    for roads, ends in (([way, *legs], {(20.0, 40.0), (-20.0, 40.0)}), ([way], {(0.0, 60.0)})):
+        got = run(roads, lambda _x, _y: 0.0)
+        assert {tuple(round(c, -1) for c in r.line.coords[-1]) for r in got} == ends
+        assert all(r.residual <= 0.05 for r in got)
+        # (nor does a road's edge step where it turns off: just short of the corner
+        # and just past it)
+        for r in got if len(got) > 1 else ():
+            side = math.copysign(3.0, r.line.coords[-1][0])
+            assert abs(r.z_at(side, 36.5) - r.z_at(1.5 * side, 37.5)) < 4.0 * g
+    (r,) = run([way], lambda _x, y: 0.04 * y)      # (the old profile closed on it at 2 g)
+    assert r.residual <= 0.05 and max(
+        (z1 - z0) / (s1 - s0) for (s0, z0), (s1, z1) in zip(r.profile, r.profile[1:],
+                                                            strict=False)) <= g + 1e-9
+
+
 #: where the tunnel of the made-up airport stands, clear of its pavement, and the
 #: height its author gives the rows
 _AT, _Z = (20.0060, 9.9975), 97.0
@@ -233,6 +264,24 @@ def test_a_pack_read_off_its_models_gets_its_tunnel_cut_and_its_decks_seated(tmp
     cut = {v for q in w.pm.faces.values() if q.ref.split("#")[0] == f.id
            for v in w.pm.ring_vertices(q.ring)}
     assert cut and max(float(w.z[v]) for v in cut) < 100.584 - 5.0
+    # the airside is solved as if there were no tunnel (RULINGS 2026-11-19s): none on its
+    # map, and the plates state no row
+    from auto_patch_v2.constraints.edge_deck import edge_deck_rows
+    from auto_patch_v2.model.stage_one import stage_one
+    from auto_patch_v2.pipeline.trench_publication import clearances, short_lines
+    from auto_patch_v2.planar.object_floor_cells import author_deck_trenches
+    with stage_one():
+        assert author_deck_trenches(w.airport, None, LAW) == ([], [])
+    assert edge_deck_rows(w.pm, LAW, w.airport) == []
+    way = types.SimpleNamespace
+    x0, y0, x1, y1 = f.footprint.buffer(99.0).bounds
+    corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+    page = way(vertices={v: way(xy=q) for v, q in enumerate(corners)},
+               ring_vertices=tuple, faces={0: way(ring=(0, 1, 2, 3), holes=(), role="apron")})
+    flat = way(pm=page, cs=way(pins=()), solved=dict.fromkeys(range(4), f.floor_z + 6.5))
+    (r,) = clearances(w.pm, LAW, flat).values()
+    assert r == {"ends": 8, "clearance_m": pytest.approx(6.2), "short_m": 0.0}
+    assert short_lines({"a": {**r, "short_m": 0.2}}) and not short_lines({"a": r})
     plan = json.loads((w.out / "TEST.rebake.json").read_text(encoding="utf-8"))
     assert {r["id"]: (r["seat"], len(r[BANDS_KEY]["pieces"])) for r in plan["authored_seats"]} == {
         f"dsf:obj{i}": (FRAME_SEAT, 4) for i in (6, 7, 8)}

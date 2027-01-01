@@ -435,7 +435,8 @@ def _toes(edges, faces, xy_of, z_of, dem, law: Law, rings, slope: float, meet: f
         if left[e] is None and off[c].any():
             left[e] = "another skirt"
             out[e] = [_OVER if v else (float(x), float(y), float(z)) if w else None
-                      for x, y, z, v, w in zip(*toes[c].T, at[c], over[c], (off & ~slit)[c], strict=True)]
+                      for x, y, z, v, w in zip(*toes[c].T, at[c], over[c], (off & ~slit)[c],
+                                               strict=True)]
     return out
 
 

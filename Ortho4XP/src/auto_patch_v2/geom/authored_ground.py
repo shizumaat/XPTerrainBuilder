@@ -354,7 +354,8 @@ class DsfRows:
 
 def joined_rows(walls: _t.Sequence) -> tuple:
     """Of ``walls`` (``airport/wall_sides.WallSides``) one wall per row of them that goes on
-    from model to model, its ``poly`` and ``core`` the row's (between two models' own there is a slit)."""
+    from model to model, its ``poly`` and ``core`` the row's (between two models' own there is
+    a slit)."""
     plan = shapely.union_all([w.poly for w in walls]).buffer(
         0.5 * NEAR_M, join_style="mitre").buffer(-0.5 * NEAR_M, join_style="mitre")
     return tuple(_dc.replace(next(w for w in walls if w.poly.intersects(p)), poly=p,
@@ -972,8 +973,9 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, sto
                 if s.structure in dug:
                     off[-1] = _round_a_hole(off[-1], ln, xy, s, dem, dug[s.structure])
         return _middle(np.concatenate(off))
-    dug = {} if getattr(g, "stated", True) else {k: own for k, shapes in by.items() for own in [shapely.union_all(
-        [s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")])]
+    dug = {} if getattr(g, "stated", True) else {
+        k: own for k, shapes in by.items() for own in [shapely.union_all([
+            s.polygon for s in shapes if s.kind in ("pad", "floor", "deck")])]
         if own.area and _dug(own, dem, step, pad_floor)}
     for k, shapes in by.items():
         rim = shapely.MultiPolygon(polygon_parts_with_area(shapely.union_all(

@@ -2178,7 +2178,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
         laps.section("what stands where")
         with _Pack(ground, root, texts, to_xy, law).at_work() as pack:
             ground, lines_ = _from_models(ground, pack, dem, law, own, _authored.deck_faces(
-                models, (ends, roads)))
+                models, ends))
         said += lines_
     elif ground.outlines is None:
         ground = _authored.walled(ground, None, dem, law)

@@ -1133,12 +1133,13 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
         _dc.replace(s, n=n + k) for k, s in enumerate(limits, 1))))
 
 
-def deck_faces(models: "Models", ends: _t.Sequence[_t.Callable]) -> _t.Callable:
-    """Of a model as :func:`deck_ends` takes it: per deck that ``ends`` know of, one of a
-    taxiway or of a road, its outline and what is driven on there."""
+def deck_faces(models: "Models", ends: _t.Callable) -> _t.Callable:
+    """Of a model as :func:`deck_ends` (``ends``) takes it: per deck a taxi route runs over,
+    its outline and what is driven on there.  A road mapped as a bridge takes none out of the
+    pads (MEASURED LFLL: 243,450 m2 of them, its terminals')."""
     def faces(dsf: str, rows: _t.Sequence[int], xy, size: float) -> list:
         out = []
-        for ring in dict.fromkeys(e[3] for of in ends for e in of(dsf, rows, xy, size)):
+        for ring in dict.fromkeys(e[3] for e in ends(dsf, rows, xy, size)):
             for drawn in (False, True):
                 t = models.driven(dsf, rows, drawn=drawn)
                 t = t[shapely.contains_xy(shapely.Polygon(ring), t.mean(axis=1)[:, :2])]

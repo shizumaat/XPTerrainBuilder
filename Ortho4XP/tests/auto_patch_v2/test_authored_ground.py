@@ -4221,6 +4221,34 @@ def test_only_what_touches_is_one_complex(tmp_path):
         assert (fit[hall.structure][0], fit[slope][0]) == (0.0, off)
 
 
+def test_a_basin_in_a_complex_does_not_say_how_high_it_stands(tmp_path):
+    """LFLL 45.7037,5.0794: yards round two basins stand on their own ground, 12 m over the
+    zero of their model.  With the basins' floors read, the complex had floors a storey apart
+    and moved as the halls far off do: all of it, and our ground beside it, 10 m down."""
+    from auto_patch_v2.geom.authored_ground import ground_fit, is_sunken
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.law.tables import ground_fit_figures
+
+    def rise(x, y):
+        return np.where(np.asarray(x, float) > 30.0, 5.0, 0.0)
+    halls = [q for x in (-200, -160) for q in (
+        (x, 0, x + 40, 60, 8.0, "walls"), (x, 0, x + 40, 60, 0.0))]
+    yard = [(75, 0, 135, 15, 0.0), (75, 45, 135, 60, 0.0), (75, 15, 90, 45, 0.0),
+            (120, 15, 135, 45, 0.0)]
+    dem = SimpleNamespace(z_many=lambda x, y: 100.0 + rise(x, y))
+    for name, basin in ("a", []), ("b", [(90, 15, 120, 45, -10.0)]):
+        g, *_said = _native(tmp_path / name, rise=rise, site=([*halls, *yard, *basin], (0.0, 0.0)))
+        east = [s for s in g.shapes if s.kind == "pad" and s.polygon.bounds[0] > 0.0]
+        one, = {s.structure for s in east}
+        west, = {s.structure for s in g.shapes if s.polygon.bounds[2] < 0.0}
+        assert (min(min(s.z) for s in east) < 95.0) == bool(basin)
+        fit = ground_fit(g, dem, **ground_fit_figures(Law.for_airport(ICAO)))
+        assert fit[one][0] - fit[west][0] == pytest.approx(5.0, abs=0.1)
+    # (a floor the survey follows down is a level the complex stands on)
+    assert [is_sunken(-10.0, z, 3.0) for z in (0.0, -4.0, -6.0)] == [True, True, False]
+    assert not is_sunken(-2.0, 0.0, 3.0)
+
+
 def test_two_models_of_one_building_keep_their_authors_storey(tmp_path):
     """KLAX 33.94384,-118.40997, LFPG 49.0050,2.5900 (owner RULINGS 2026-12-24a): a
     terminal's road floor, a storey and more under its hall in another model, went up to the

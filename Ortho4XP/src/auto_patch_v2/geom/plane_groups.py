@@ -14,17 +14,24 @@ of one least-squares plane are one group — a floor whose feet wander a few
 centimetres (a walled trench's floor, read off its walls' feet station by
 station) is one plane, never a dozen slivers split at every station.
 
-``geom`` imports nothing of v2.
+A FLOOR HAS HEIGHTS ON ITS OUTLINE ALONE: where that comes up through the faces it lies
+under (:func:`inside`), a slope that bends the other way, one floor a plane
+(:func:`plane_parts`).
+
+``geom`` imports nothing of v2 but itself.
 """
 from __future__ import annotations
 
 import math
 
 import numpy as np
+import shapely
 
+from .authored_ground import STEP_M, Shape, on_triangles
+from .parts import hole_free_parts
 from .union_find import find_root
 
-__all__ = ["plane_fit_m", "plane_groups"]
+__all__ = ["BEND_M", "inside", "plan_of", "plane_fit_m", "plane_groups", "plane_parts"]
 
 #: plan coordinates are matched at this precision (a pack repeats a vertex
 #: per face; one POSITION is one vertex)
@@ -40,6 +47,36 @@ def plane_fit_m(faces: np.ndarray) -> float:
     a = np.c_[pts[:, 0] - pts[:, 0].mean(), pts[:, 1] - pts[:, 1].mean(), np.ones(len(pts))]
     coef, *_ = np.linalg.lstsq(a, pts[:, 2], rcond=None)
     return float(np.abs(a @ coef - pts[:, 2]).max())
+
+
+#: how closely a bend in his faces is read (m)
+BEND_M = 2.0
+
+
+def plan_of(t: np.ndarray):
+    """The plan of the faces ``t``, their seams closed."""
+    return shapely.union_all(shapely.buffer(shapely.polygons(t[:, :, :2]), STEP_M,
+                                            join_style="mitre"))
+
+
+def inside(floor: Shape, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The heights of ``floor`` and of the ``faces`` over it at the faces' edges,
+    :data:`BEND_M` apart: what its outline makes of a bend in them shows there."""
+    at = shapely.get_coordinates(shapely.segmentize(shapely.polygons(faces[:, :, :2]), BEND_M))
+    at = at[shapely.intersects_xy(floor.polygon, *at.T)]
+    return (floor.at(at), on_triangles(faces, at)) if len(at) else (at[:, 0], at[:, 0])
+
+
+def plane_parts(plan, faces: np.ndarray, crease_deg: float, fit_m: float,
+                least_m2: float) -> tuple[list, "shapely.Geometry"]:
+    """``plan`` in parts without a hole, each under one plane of ``faces``, and what of it
+    lies under none or in parts smaller than ``least_m2``."""
+    out = []
+    for one in plane_groups(faces, crease_deg, STEP_M, fit_m=fit_m):
+        face = plan_of(faces[one])
+        out += hole_free_parts(plan.intersection(face), least_m2)
+        plan = plan.difference(face)
+    return out, plan
 
 
 def plane_groups(faces: np.ndarray, crease_deg: float, step_m: float,

@@ -1965,7 +1965,8 @@ def _from_models(ground: Ground, pack: _Pack, dem, law, extent, decks: _t.Callab
                 floors, feet, seen = _undersides.floors_of(t, lambda q, k=k, to=to: np.asarray(
                     dem.z_many(*to(q).T), float) - zero[k], float(pad.low_level_min_step_m), float(
                         law.tables.common.roles["parking_lot"].longitudinal), thick,
-                    stands=-float(pack.over[k]))
+                    stands=-float(pack.over[k]), bank=float(
+                        law.tables.structures.channel.bank_slope))
             if not floors or sum(q.area for q, _h in floors) < _undersides.LEAST_M2 or min(
                     np.min(h if np.ndim(h) == 0 else h[..., 2]) for _q, h in floors
                     ) > _undersides.ON_LEVEL_M:
@@ -1975,10 +1976,11 @@ def _from_models(ground: Ground, pack: _Pack, dem, law, extent, decks: _t.Callab
             floors = [(shapely.transform(q, to), h if not np.ndim(h) else np.dstack(
                 [to(h[..., :2].reshape(-1, 2)).reshape(-1, 3, 2), h[..., 2]])) for q, h in floors]
             low = _undersides.drawn_low(floors, float(pad.low_level_min_step_m))
-            mine, was = (_undersides.floor_pads(q, np.c_[to(feet), feet[:, 2]], low, float(
-                law.tables.structures.basin.floor_clearance_m)) for q in (floors, [
-                    (shapely.transform(s, to), h) for s, (_q, h) in zip(
-                        seen, floors, strict=True)]))
+            mine, was = (_undersides.floor_pads(
+                q, np.c_[to(feet), feet[:, 2]], low,
+                float(law.tables.structures.basin.floor_clearance_m), float(tunnel.crease_deg))
+                for q in (floors, [(shapely.transform(s, to), h) for s, (_q, h) in zip(
+                    seen, floors, strict=True)]))
             drawn += [[k, q, h, k + 1]
                       for (q, h), deep in zip(floors, low, strict=True) if deep]
         else:

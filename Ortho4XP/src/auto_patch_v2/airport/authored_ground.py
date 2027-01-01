@@ -56,7 +56,7 @@ from ..geom.deck_plan import prolonged
 from ..geom.fixed_overlay import canonical_union, fixed_intersection
 from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
-from ..geom.plane_groups import plane_groups
+from ..geom.plane_groups import inside, plan_of, plane_parts
 from ..geom.rotated_rect import rectangle_axes
 from ..law.tables import (
     ground_fit_figures,
@@ -1352,7 +1352,7 @@ def _in_cuts(ground: Ground, ramps: _t.Sequence[np.ndarray], law
         return ground, []
     tree, floors, deep = shapely.STRtree([s.polygon for s in cuts]), {}, []
     for q in ramps:
-        plan = _plan_of(q)
+        plan = plan_of(q)
         for i in tree.query(plan, "intersects"):
             s = cuts[int(i)]
             both = plan.intersection(s.polygon).area
@@ -1414,7 +1414,7 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
         faces = _Faces(t[abs(up) > SQUARE], up[abs(up) > SQUARE])
         for q in _joined(t[(up > SQUARE) & (up < _EVEN)]):
             if np.ptp(q[..., 0]) * np.ptp(q[..., 1]) < _RAMP_M2 or not _is_bank(
-                    q, plan := _plan_of(q), faces, survey, level) or 2.0 * _plan_of(
+                    q, plan := plan_of(q), faces, survey, level) or 2.0 * plan_of(
                         q[abs(_normals(q)[:, 2]) >= gentle]).intersection(roads).area > plan.area:
                 continue
             # (his ground no farther in than a wall is wide runs on under its foot alone)
@@ -1427,19 +1427,10 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
                 if part.buffer(-0.5 * band).is_empty:
                     continue
                 bank = _on_faces(Shape("floor", p.group, 0, (), cls="bank"), part, q, law)
-                # (a floor has heights on its outline alone: where that comes up through his
-                # faces, a slope that bends the other way, one floor a plane)
-                at = shapely.get_coordinates(shapely.segmentize(shapely.polygons(
-                    q[:, :, :2]), 2.0))
-                at = at[shapely.intersects_xy(part, *at.T)]
-                if (bank.at(at) > on_triangles(q, at) - STEP_M).any():
-                    for one in plane_groups(q, float(ob.crease_deg), STEP_M, fit_m=STEP_M):
-                        face = _plan_of(q[one])
-                        new += [_on_faces(bank, piece, q, law)
-                                for piece in hole_free_parts(part.intersection(face), 1.0)]
-                        part = part.difference(face)
-                else:
-                    new.append(bank)
+                ours, his_ = inside(bank, q)
+                new += [_on_faces(bank, piece, q, law) for piece in plane_parts(
+                    part, q, float(ob.crease_deg), STEP_M, 1.0)[0]] if (
+                        ours > his_ - STEP_M).any() else [bank]
                 new += _foot_walls(bank, q, walls, own, survey, level, band)
             laid = canonical_union([laid, plan])
     if not new:
@@ -1513,7 +1504,7 @@ def _is_bank(q: np.ndarray, plan, faces: _Faces, survey: _t.Callable, level: flo
     faces, up = faces.t[near], faces.up[near]
     over = faces[:, :, 2].mean(1) - on_triangles(q, faces[:, :, :2].mean(1))
     hides = faces[(over > _EDGE_M) | (up < 0.0) & (over <= STEP_M)]
-    return bool(2.0 * _plan_of(hides).intersection(plan).area <= plan.area)
+    return bool(2.0 * plan_of(hides).intersection(plan).area <= plan.area)
 
 
 def _climbs(q: np.ndarray, xy: np.ndarray, way: np.ndarray) -> np.ndarray:
@@ -1571,12 +1562,12 @@ def _ramp_test(ground: Ground, models: "Models", law) -> _t.Callable:
     def good(q: np.ndarray) -> tuple:
         p = q.reshape(-1, 3)
         low = p[p[:, 2] < p[:, 2].min() + _EDGE_M]
-        if np.ptp(p[:, 2]) < storey_m(law) or _plan_of(q).area < _RAMP_M2:
+        if np.ptp(p[:, 2]) < storey_m(law) or plan_of(q).area < _RAMP_M2:
             return ()
         i, j = tree.query(shapely.points(low[:, :2]), "dwithin", distance=2.0 * reach)
         stands = any(abs(low[a, 2] - here[b].at(low[a, :2])[0]) <= level
                      for a, b in zip(i, j, strict=True))
-        at = shapely.get_coordinates(shapely.segmentize(_plan_of(q).boundary, reach))
+        at = shapely.get_coordinates(shapely.segmentize(plan_of(q).boundary, reach))
         z = p[cKDTree(p[:, :2]).query(at)[1], 2] - level
         i, j = lines.query(shapely.points(at), "dwithin", distance=reach)
         walled = len(np.unique(i[(walls[j, 5] >= z[i]) & (walls[j, 4] <= z[i])]))
@@ -1597,10 +1588,10 @@ def _double(a: np.ndarray, b: np.ndarray, flat: np.ndarray, roads, law) -> "tupl
     deck = flat[(np.abs(flat[:, :, 2] - top) <= _EDGE_M).all(axis=1)]
     deck = deck[shapely.intersects(land, shapely.polygons(deck[:, :, :2]))]
     below = flat[flat[:, :, 2].max(axis=1) < top - storey_m(law)]
-    if not land.area or _plan_of(deck).intersection(land).area < _COVER * land.area or \
-            _plan_of(below).intersection(land).area > (1.0 - _COVER) * land.area:
+    if not land.area or plan_of(deck).intersection(land).area < _COVER * land.area or \
+            plan_of(below).intersection(land).area > (1.0 - _COVER) * land.area:
         return None
-    plan = shapely.union_all([land, _plan_of(a), _plan_of(b)]).buffer(STEP_M).buffer(-STEP_M)
+    plan = shapely.union_all([land, plan_of(a), plan_of(b)]).buffer(STEP_M).buffer(-STEP_M)
     along, _long, wide = rectangle_axes(plan)
     for ln in roads:
         for q in shapely.get_parts(shapely.intersection(ln, plan)):
@@ -1638,12 +1629,6 @@ def _joined(t: np.ndarray) -> list[np.ndarray]:
         False)[1][k[:, 0]]
     order = np.argsort(of, kind="stable")
     return np.split(t[order], np.flatnonzero(np.diff(of[order])) + 1)
-
-
-def _plan_of(t: np.ndarray):
-    """The plan of the faces ``t``, their seams closed."""
-    return shapely.union_all(shapely.buffer(shapely.polygons(t[:, :, :2]), STEP_M,
-                                            join_style="mitre"))
 
 
 def _on_faces(s: Shape, plan, faces: np.ndarray, law) -> Shape:

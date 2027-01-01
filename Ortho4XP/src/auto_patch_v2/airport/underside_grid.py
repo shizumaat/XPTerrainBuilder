@@ -29,10 +29,18 @@ from scipy.spatial import cKDTree
 from scipy.spatial.distance import cdist
 from shapely import ops
 
-from ..geom.authored_ground import Ground, Shape, ground_fit, on_triangles
+from ..geom.authored_ground import (
+    STEP_M,
+    Ground,
+    Shape,
+    ground_fit,
+    is_sunken,
+    on_triangles,
+)
 from ..geom.fixed_overlay import canonical_union, fixed_difference
 from ..geom.parts import areal_part, hole_free_parts, parts_met, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
+from ..geom.plane_groups import BEND_M, inside, plane_parts
 from ..law.tables import ground_fit_figures, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import ON_TERRAIN, placement_rows
@@ -226,7 +234,7 @@ def _main_ways(e: np.ndarray, of: np.ndarray, n: int) -> np.ndarray:
 
 
 def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
-              wall: float = 0.0, stands: float = 0.0
+              wall: float = 0.0, stands: float = 0.0, bank: float = 0.0
               ) -> tuple[list[tuple[_t.Any, "float | np.ndarray"]], np.ndarray, list]:
     """``(floors, feet, drawn)`` of one model's solid triangles ``t`` over its own zero, in its
     own axes: the plans it stands on the ground with, each with its level, per cell
@@ -262,11 +270,15 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     33.638654,-84.417116: an apron's wall read as a floor, fitted to the survey 18 m up)."""
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     up = np.abs(n[:, 1]) / np.maximum(np.linalg.norm(n, axis=1), 1e-9)
-    flat = t[up >= _FLAT]
+    # (a slope no steeper than a ``bank`` is drawn from the zero down into a cut; over the
+    # zero it is a roof.  MEASURED LFLL 45.721434,5.075121: slopes of 21 to 45 % down to a
+    # railway were no floor, and filled level)
+    lies = (up >= _FLAT) | (up >= math.cos(math.atan(bank))) & (
+        t[:, :, 1].max(1) <= ON_LEVEL_M) & (t[:, :, 1].min(1) < -ON_LEVEL_M)
+    flat = t[lies]
     p = _spread(flat, _UP, np.arange(len(flat)))
     p, of_face = p[:, :3], p[:, 4].astype(int)
-    slopes = up[up >= _FLAT] < math.cos(math.atan(lot))
-    leans = slopes[of_face]
+    slopes = up[lies] < math.cos(math.atan(lot))
     e = t[up <= _LEVEL][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2, 3)
     reps = np.clip(np.ceil(2.0 * np.hypot(*(e[:, 1] - e[:, 0])[:, [0, 2]].T)).astype(int), 1, 2000)
     of = np.repeat(np.arange(len(e)), reps + 1)
@@ -285,9 +297,15 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         on = ((k >= 0) & (k < size)).all(1)
         np.minimum.at(z, tuple(k[on].T), q[on, 1])
         return z
-    floor, foot = lowest(p), lowest(w)
     #: per cell the highest face that is no wall
     cover = -lowest(_spread(t[up > _LEVEL] * (1, -1, 1), _UP))
+    # (a bank is open to the sky: what is steep under another face is the underside of a deck.
+    # MEASURED LOWS 47.8022,13.0425)
+    open_ = (up[lies] >= _FLAT)[of_face] | (p[:, 1] + _TERRACE_M >= cover[
+        tuple(((p[:, [0, 2]] - corner) / CELL_M).astype(int).T)])
+    p, of_face = p[open_], of_face[open_]
+    leans = slopes[of_face]
+    floor, foot = lowest(p), lowest(w)
     # ONLY A BUILDING HAS A FLOOR (owner 2026-12-31: most other objects just sit on the
     # graded pavement or terrain): of the things a model draws, none where it is narrow, for
     # one as low as a car, or no wider than a wall; a broad low one may be a hall's floor or a
@@ -311,12 +329,24 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         """The survey over the cells ``i, j``."""
         return float(np.nanmedian(survey(corner + CELL_M * (np.c_[i, j] + 0.5))))
 
+    def seen(i: np.ndarray, j: np.ndarray, h: np.ndarray) -> bool:
+        """Whether over half of the cells ``i, j`` has nothing of the model over its floor ``h``."""
+        return len(i) * CELL_M ** 2 >= _LANDING_M2 and 2 * (
+            cover[i, j] <= h + _TERRACE_M).sum() > len(i)
+
+    sky = np.zeros(size, bool)          # (the deep floors that are seen, each as one)
     if (deep := floor < -storey).any():
         lab, _k = ndimage.label(deep)
         higher = lowest(p[p[:, 1] >= -storey])
         for m, at_ in enumerate(ndimage.find_objects(lab), 1):
             i, j = (q + s.start for q, s in zip(np.nonzero(lab[at_] == m), at_, strict=True))
-            if not ground(i, j) < 0.5 * np.median(floor[i, j]):     # (the floor over a cellar)
+            # (the floor over a cellar: of what is not open to the sky, where it lies under
+            # another.  MEASURED LFLL 45.720696,5.076972: a road 5.5 m down through a forecourt
+            # and 45.720705,5.077781, its light well, were filled level with it)
+            sky[i, j] = seen(i, j, floor[i, j])
+            if not sky[i[0], j[0]] and is_sunken(np.median(floor[i, j]), ground(i, j), storey):
+                under = cover[i, j] > floor[i, j] + _TERRACE_M
+                i, j = i[under], j[under]
                 floor[i, j] = higher[i, j]
                 foot[i, j] = np.where(foot[i, j] < -storey, np.inf, foot[i, j])
 
@@ -384,12 +414,6 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     near = ndimage.distance_transform_edt(~mine, return_distances=False, return_indices=True)
     of_ = np.where(whole, lab[tuple(near)], -1)
 
-    def seen(k: int) -> bool:
-        """Whether over half of the plan of floor ``k`` has nothing of the model over it."""
-        plan = whole & (of_ == k)
-        return plan.sum() * CELL_M ** 2 >= _LANDING_M2 and 2 * (plan & (
-            cover <= np.where(lab == k, z, level[k]) + _TERRACE_M)).sum() > plan.sum()
-
     @functools.lru_cache(maxsize=None)
     def stood(k: int) -> bool:
         """Whether floor ``k`` is :func:`there`, a ramp where it is furthest from the zero;
@@ -402,7 +426,9 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         if there(h, at_ := ground(*ij)):
             return True
         if h < at_:
-            return h < stands and seen(k)
+            i, j = np.nonzero(whole & (of_ == k))
+            return h < stands and (2 * sky[tuple(ij)].sum() > len(q) or seen(
+                i, j, np.where(lab[i, j] == k, z[i, j], level[k])))
         plan = np.zeros(size, bool)
         plan[tuple(ij)] = True
         sides = (side_ground(_Survey(survey), q, h - at_) for q in
@@ -549,25 +575,78 @@ def _at_head(plan, h: np.ndarray) -> list:
             if (np.r_[q.representative_point().coords[0]] - front[0]) @ up < 0.0]
 
 
+def _ramp_pad(plan, h: np.ndarray, under: float, each: float = SMALL_M) -> Shape:
+    """Our ground at the ``plan``, ``under`` the ramp of the triangles ``h``, read along its
+    outline ``each`` so many metres."""
+    xy = shapely.get_coordinates(plan.exterior.segmentize(each))[:-1]
+    z = on_triangles(h, xy)
+    z = z - under * np.clip(-z / _SAME_M, 0.0, 1.0)
+    return Shape("floor", _NONE, 0, tuple(map(tuple, xy.tolist())),
+                 tuple(z.round(3).tolist()), meets="wall")
+
+
+def _under_bends(plan, h: np.ndarray, under: float, crease: float) -> list[Shape]:
+    """:func:`_ramp_pad`, and where that comes up through the ramp, its outline drawn over a
+    valley of it, one a plane (``geom/plane_groups.plane_parts``; MEASURED LFLL
+    45.702493,5.079625: a basin of 7 ha, 3.5 m over its bottom).  As few as do: the smallest
+    first, each goes on with the one it has most edge with where the two in one stay under
+    the ramp, and no further than twice what ours lies ``under`` it."""
+    def through(s: Shape) -> float:
+        ours, his = inside(s, h)
+        return float((ours - his).max(initial=-np.inf))
+    if through(whole := _ramp_pad(plan, h, under)) <= _SAME_M:
+        return [whole]
+    parts, rest = plane_parts(plan, h, crease, under, 0.0)
+    on = dict(enumerate([*parts, *polygon_parts_with_area(rest)]))
+    apart: set[tuple[int, int]] = set()
+
+    def as_one(a: int, b: int):
+        """The two in one piece (without a hole: it is cut in two again), if one does."""
+        q = canonical_union([on[a], on[b]])
+        if (a, b) in apart or q.geom_type != "Polygon" or q.interiors:
+            return None
+        s = _ramp_pad(q, h, under, BEND_M)
+        ours, his = inside(s, h)
+        if on[a].area > _SPECK_M2 and (
+                through(s) > _SAME_M or (ours < his - 2.0 * under).any()):
+            apart.update(((a, b), (b, a)))
+            return None
+        return q
+    more = True
+    while more:
+        more = False
+        for a in sorted(on, key=lambda k: on[k].area):
+            edge = {b: on[a].boundary.intersection(on[b].buffer(STEP_M)).length for b in on
+                    if b != a and on[b].dwithin(on[a], STEP_M)}
+            b, q = next(((b, q) for b in sorted(edge, key=edge.get, reverse=True)
+                         for q in [as_one(a, b)] if q is not None), (None, None))
+            if q is not None:
+                on[max(on) + 1] = q
+                del on[a], on[b]
+                more = True
+                break
+    # (every sliver stays: what none covers is a hole in the basin)
+    out = [_ramp_pad(p, h, under, BEND_M) for q in on.values() for p in hole_free_parts(q, 0.0)]
+    # (or it is no one surface that bends but faces over one another: MEASURED GEML)
+    return out if max(map(through, out)) <= _SAME_M else [whole]
+
+
 def floor_pads(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], feet: np.ndarray,
-               low: _t.Sequence[bool], under: float) -> list[Shape]:
+               low: _t.Sequence[bool], under: float, crease: float) -> list[Shape]:
     """The ``floors`` of :func:`floors_of`, laid out, as pads (of no structure yet): each
     at its level, and at its corners no lower than the ``feet`` ``(east, north, height)``;
     a ramp at the height of its own triangles, up to the walls beside it.  Our ground lies
     ``under`` one of ``low`` (:func:`drawn_low`), so nothing of the model is under it
     (owner 2026-12-29, MEASURED KMSO 46.919846,-114.084908: slab and ground at one height,
     each through the other); at a ramp's head it is at the zero, and goes down beneath the
-    slab's first metres."""
+    slab's first metres.  A ramp that bends (``crease``) is as many as it takes
+    (:func:`_under_bends`)."""
     out, beside = [], cKDTree(feet[:, :2]) if len(feet) else None
     for (plan, h), deep in zip(floors, low, strict=True):
         if np.ndim(h):
             for p in (p for q in (_at_head(plan, h) if deep else [plan])
                       for p in hole_free_parts(q, _SPECK_M2)):
-                xy = shapely.get_coordinates(p.exterior.segmentize(SMALL_M))[:-1]
-                z = on_triangles(h, xy)
-                z = z - deep * under * np.clip(-z / _SAME_M, 0.0, 1.0)
-                out.append(Shape("floor", _NONE, 0, tuple(map(tuple, xy.tolist())),
-                                 tuple(z.round(3).tolist()), meets="wall"))
+                out += _under_bends(p, h, under, crease) if deep else [_ramp_pad(p, h, 0.0)]
             continue
         h = h - deep * under
         down = np.c_[feet[:, :2], np.clip(feet[:, 2] - h, -_TERRACE_M, 0.0)]

@@ -96,7 +96,7 @@ def test_nothing_lost_passes(pair, monkeypatch):
     _his(monkeypatch)
     got = GL.compare(*pair(), [WALL], [_row(50.0, 23.0)], "a pack")
     assert [c.name for c in got if not c.ok] == []
-    assert len(got) == 9 and not any(c.differ for c in got)
+    assert len(got) == 10 and not any(c.differ for c in got)
 
 
 # -- 1, the places -------------------------------------------------------------
@@ -214,6 +214,22 @@ def test_new_steep_ground_is_lost_only_off_walls_and_models(tmp_path):
     assert late.ok and len(late.differ) == 1        # only the candidate has a wall there
 
 
+def test_a_road_lifted_off_the_survey_on_a_ramp_is_lost_and_a_pad_is_not(tmp_path):
+    """HECA 30.111687,31.392762 (2026-12-31): a road junction 8.7 m up with ramps down on
+    every side passed all seven checks."""
+    def survey(_x, y):
+        return np.where(np.asarray(y) < 20.5, 95.0, 100.0)
+    base = _product(tmp_path, "base", AIRPORT)
+    up = {**AIRPORT, "road": _moved("road", lambda e, n: 95.0 + 8.0 * max(1 - abs(e - 50) / 50, 0)),
+          "pad": _moved("pad", 109.0)}
+    c = GL.off_survey(base, _product(tmp_path, "new", up), survey)
+    assert len(c.lost) == 1 and _near(c.lost[0], 50.0, 10.0, 15.0)
+    assert c.lost[0]["what"].startswith("0.0 -> 7.") and "under buildings" in c.said[1]
+    assert GL.off_survey(_product(tmp_path, "b2", up), base, survey).ok     # back onto it
+    # (what could not be read is no pass)
+    assert not GL.off_survey(base, base, "no survey: cold").ok
+
+
 BOW_TIE = ("object_pad", "airside", None, 100.0, [(0, 60), (100, 90), (100, 60), (0, 90)])
 
 
@@ -249,7 +265,8 @@ def test_the_replay_says_the_defect_and_exits_non_zero(pair, capsys, monkeypatch
         assert R.bank_from(tmp_path / "s.pkl", tmp_path, None) == rc
 
 
-def test_the_command(tmp_path, capsys):
+def test_the_command(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(GL, "survey_of", lambda _base: lambda x, _y: np.full(len(x), 97.5))
     base = _product(tmp_path, "base", AIRPORT)
     new = _product(tmp_path, "new", {k: v for k, v in AIRPORT.items() if k != "road"})
     (tmp_path / "pack").mkdir()

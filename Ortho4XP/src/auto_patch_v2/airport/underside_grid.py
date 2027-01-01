@@ -2148,19 +2148,24 @@ def _stands(q: np.ndarray, z: float, tall: float, corner, size) -> np.ndarray:
 def _sight(floor: np.ndarray, thick: np.ndarray, shut: np.ndarray, far: float) -> np.ndarray:
     """The cells on a straight line of at most ``far`` metres (along the grid or its
     diagonals) from ``floor`` to one of ``thick``, the walls, or to more floor, across
-    no wall and nothing of ``shut`` (:func:`_in_sight`)."""
+    no wall and nothing of ``shut`` (:func:`_in_sight`).  A strip up to a wall no wider than
+    the wall's own end shows (two faces of it and :data:`CELL_M` each side as ``thick``) lies
+    before no wall: it is none (LGAV 37.934747,23.942090: two ditches from a platform's
+    end to the walls of a bridge)."""
     open_ = floor & ~thick
     seen = ndimage.binary_propagation(ndimage.binary_opening(open_, np.ones((3, 3))), mask=open_)
-    between = np.zeros(floor.shape, bool)
+    to_floor, to_wall = np.zeros((2, *floor.shape), bool)
     for turn in range(4):
-        a, b, c, d = (np.rot90(m, turn) for m in (
-            seen, thick | shut | floor & ~seen, floor | thick, shut))
+        a, b, c, d, e = (np.rot90(m, turn) for m in (
+            seen, thick | shut | floor & ~seen, open_, thick, shut))
         for aside in (0, 1):
             step = CELL_M * math.hypot(1.0, aside)
-            way = _since(a, b, aside, step) + _since(
-                c[::-1, ::-1], d[::-1, ::-1], aside, step)[::-1, ::-1]
-            between |= np.rot90(way <= far, -turn)
-    return between & ~shut
+            from_ = _since(a, b, aside, step)
+            for got, at, no in ((to_floor, c, d | e), (to_wall, d, c | e)):
+                way = from_ + _since(at[::-1, ::-1], no[::-1, ::-1], aside, step)[::-1, ::-1]
+                got |= np.rot90(way <= far, -turn)
+    to_wall &= ndimage.binary_opening(to_floor | to_wall | floor | thick | shut, np.ones((5, 5)))
+    return (to_floor | to_wall) & ~shut
 
 
 def _since(source: np.ndarray, block: np.ndarray, aside: int, step: float) -> np.ndarray:

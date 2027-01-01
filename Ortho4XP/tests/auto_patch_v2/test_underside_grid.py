@@ -571,6 +571,26 @@ def test_the_ground_between_the_walls_of_a_trench_is_its_floor(tmp_path):
     assert sum(s.polygon.area for s in g.ground()) == pytest.approx(floor.area, rel=1e-3)
 
 
+def test_a_wall_seen_on_its_end_draws_no_ditch_from_a_platform(tmp_path):
+    """LGAV 37.934747,23.942090: past the mouth of a trench the walls of a bridge run on in line
+    with its platform, and two ditches were dug from the platform's end to theirs, 40 m of
+    level ground each.  A wall across the way still ends the floor, and a gap between two
+    platforms of one level is floor, however narrow they are."""
+    def floor(*shapes, **more):
+        return shapely.union_all([s.polygon for s in _trench(
+            tmp_path, *shapes, ways=[ALONG], **more)[0].ground()])
+    plain, past = floor(), shapely.box(105.0, -40.0, 124.0, 40.0)
+    bridge = floor(more=[("wall", 230.0, 4.0), ("wall", 230.0, -4.0)])
+    assert bridge.intersection(past).area == plain.intersection(past).area == 0.0
+    assert bridge.symmetric_difference(plain).area < 20.0       # (the rest of the trench stays)
+    across = floor(more=[("spur", 125.0, 60.0), ("spur", 125.0, 0.0)])
+    assert across.covers(shapely.box(105.0, -4.0, 123.0, 4.0))
+    ends = np.zeros((60, 20), bool)
+    ends[5:20, 8:12] = ends[40:55, 8:12] = True
+    none = np.zeros_like(ends)
+    assert UG._sight(ends, none, none, 48.0)[20:40, 8:12].all()
+
+
 def test_a_face_of_no_width_in_plan_is_no_wall(tmp_path):
     """LSGL 1.0.651: a needle of a model came to two equal ends once placed, and GEOS
     refused it as a line: the airport had no patch."""
@@ -1098,6 +1118,19 @@ def test_a_cellar_s_rim_is_no_light_well():
         return sum(q.area for q, h in floors if np.min(h) < -8.0)
     assert deep((0, 1.5, 38.5, 58.5)) == 0.0        # (flush with one wall: the rim is no ring)
     assert deep((1.5, 1.5, 38.5, 20), (1.5, 40, 38.5, 58.5)) == pytest.approx(37 * 20, rel=0.2)
+
+
+@pytest.mark.parametrize("grade", [0.08, 0.13, 0.19])
+def test_the_low_end_of_a_slope_under_a_roof_is_no_cellar_s_rim(grade):
+    """CYYZ 43.687095,-79.614257, KATL 33.640984,-84.424890: the slope down into a cellar lies
+    a strip wider than the roof over both.  With its low end filled as a cellar's rim is, what
+    is left of it was a ramp down to nothing, a pit 3 m deep: it is filled with its slope."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+    deep, end = -5.0, 20 + 5.0 / grade
+    t = _slab(0, 0, 40, 20, 0, 0) + _slab(10, 20, 20, end, 0, deep)
+    t += _slab(10, end, 20, end + 20, deep, deep) + _slab(11.5, 20, 20, end + 20, 4, 4)
+    floors = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)[0]
+    assert [h for _q, h in floors if np.ndim(h)] == [] and 0.0 in [h for _q, h in floors]
 
 
 def test_a_ramp_is_the_lowest_of_the_decks_over_it():

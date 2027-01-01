@@ -83,7 +83,10 @@ Each cell raster is read decimated (nearest) to a posting P = 2 m.
    a moved shore rebuilds the tile's patches and a re-derivation with the
    same geometry keeps them.
 5. **Polygonise, simplify.** `to_sea` / `to_land` are polygonised (GDAL),
-   simplified to 2.0 m (the posting) and parts below 4 P² dropped.
+   simplified to 2.0 m (the posting), parts and holes below 4 P² dropped.
+   Each is polygonised two cells on past OSM's line and then cut 0.1 m past
+   it (v5), so the smoothed staircase never ends short of the line: that
+   left hairlines of the old ground along it (PHPA mesh: 9 islands, now 0).
    **Surface models set no shore** (RULINGS 2026-11-30a, product v3): a
    cell whose provider's definition declares `surface_model_building_masking`
    or `stereo_surface_model` is skipped before it is read, in both

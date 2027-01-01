@@ -168,12 +168,14 @@ def test_polygons_are_the_true_cells_simplified():
     grid = numpy.zeros((50, 50), dtype=bool)
     grid[10:20, 5:45] = True            # a 20 x 80 m strip
     grid[30, 30] = True                 # one 4 m2 speck: below 4 P^2, dropped
+    grid[15, 20] = False                # a hole as small: filled
     step = P / LS.GEO.lat_to_m
     polygons = LS._polygons(grid, (0.0, step, 0.0, 0.0, 0.0, -step),
                             LS.GEO.lat_to_m ** 2, P)
     areas = sorted(p.area * LS.GEO.lat_to_m ** 2 for p in polygons.geoms)
     # corners rounded off by the stair smoothing: a few % of a small strip
     assert len(areas) == 1 and abs(areas[0] - 1600.0) < 100.0
+    assert not polygons.geoms[0].interiors
 
 
 def test_a_diagonal_shore_is_a_line_not_stairs():
@@ -279,6 +281,44 @@ def test_the_shipped_surface_models_are_excluded():
            if not LS._sets_the_shore("cell_00_00_%s_x.tif" % code.lower(),
                                      INSETS.elevation_providers_dict)}
     assert out == {"ARCTICDEM2M", "COPERNICUSGLO30"}
+
+
+@pytest.mark.parametrize("seaward", (-6, 6))
+def test_no_strip_of_the_old_ground_stays_along_the_old_line(
+        tmp_path, seaward):
+    """PHPA: OSM's line crosses the cells at a slant; the lidar's shore lies
+    6 cells inland of it, or seaward.  Between the two nothing stays."""
+    pytest.importorskip("osgeo")
+    from osgeo import gdal
+    from shapely import affinity, geometry
+
+    n, step = 200, P / LS.GEO.lat_to_m
+    rows, cols = numpy.mgrid[0:n, 0:n] + 0.5
+    line = lambda x: 60.0 + 0.37 * x + 4.0 * numpy.sin(x / 9.0)  # noqa: E731
+    valid = rows > line(cols) - seaward
+    path = str(tmp_path / "inset.tif")
+    raster = gdal.GetDriverByName("GTiff").Create(path, n, n, 1,
+                                                  gdal.GDT_Float32)
+    raster.SetGeoTransform((0.0, step, 0.0, 0.0, 0.0, -step))
+    band = raster.GetRasterBand(1)
+    band.SetNoDataValue(-32768.0)
+    band.WriteArray(numpy.where(valid, 1.2, -32768.0))
+    band = raster = None
+    shore = [(x * step, -y * step)
+             for x in numpy.arange(-2.0, n + 3.0) for y in [line(x)]]
+    frame = geometry.box(*(step * numpy.array(
+        (10, 10 - n, n - 10, -10))))           # clear of the raster's corners
+    sea = geometry.Polygon(shore + [(shore[-1][0], 0.0), (shore[0][0], 0.0)])
+    near = geometry.LineString(shore).buffer(LS.REACH_M / LS.GEO.lat_to_m)
+    to_sea, to_land = LS._cell(path, sea.wkt, near.wkt)
+    new = LS._merged_sea(sea, to_sea, to_land)
+    for part in (new.intersection(frame), frame.difference(new)):
+        metres = affinity.scale(part, *[LS.GEO.lat_to_m] * 2, origin=(0, 0))
+        assert metres.geom_type == "Polygon" and not metres.interiors
+        strips = metres.difference(metres.buffer(-1.0).buffer(1.1))
+        assert strips.area < 2.0
+    assert abs((to_sea if seaward < 0 else to_land).area
+               / (abs(seaward) * n * step * step) - 1.0) < 0.5
 
 
 def _band_of(tmp_path, monkeypatch, names, insets=()):

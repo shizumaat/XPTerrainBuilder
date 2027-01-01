@@ -601,6 +601,26 @@ def test_a_street_up_to_his_wall_beside_a_ramp_does_not_open_it(tmp_path, walled
     assert (shapely.LineString(got.points).intersection(ramp.polygon).length > 0.5) is not walled
 
 
+@pytest.mark.parametrize("kind", ["floor", "pad"])
+def test_a_road_mapped_along_a_sloped_floor_of_a_trench_is_not_on_it(tmp_path, kind):
+    """LFLL 45.70053,5.07270: a railway's floor climbs out of its trench, and a farm track
+    mapped beside it took 200 m of it away.  (A level of ours beside a trench is none of it.)"""
+    from auto_patch_v2.model.airport import OsmWay
+    g, _ways, _line = _trench(tmp_path, ways=[ALONG])
+    x0, y0, x1, y1 = shapely.union_all([s.polygon for s in g.ground() if s.n in g.levels]).bounds
+    low = min(s.z[0] for s in g.ground() if s.n in g.levels)
+    up = Shape(kind, 1, 900, ((x1, y0), (x1 + 60.0, y0), (x1 + 60.0, y1), (x1, y1)),
+               (low, low + 4.0, low + 4.0, low) if kind == "floor" else (low + 2.0,) * 4)
+    g = dataclasses.replace(g, shapes=(*g.shapes, up), added=g.added | {900},
+                            roads=g.roads | {900})
+    y = 0.5 * (y0 + y1)
+    road = OsmWay(-9, "airport_small_roads", ((x1 + 5.0, y), (x1 + 120.0, y)), False,
+                  {"highway": "track"})
+    on_it = sum(shapely.LineString(w.points).intersection(up.polygon).length
+                for w in ways_off(g, (road,)))
+    assert (on_it < 1.5) is (kind == "floor")
+
+
 def test_a_slab_of_his_past_the_wall_of_a_trench_is_no_limit_for_the_ground_there(tmp_path):
     """KPHX 33.434733,-112.007094: the foot of a garage's bridge deck, past the wall, drew
     the apron down 3.6 m; a slope of his past a wall that climbs a storey keeps its own."""

@@ -1918,7 +1918,8 @@ def ways_off(ground: Ground, osm_ways) -> tuple:
     """INSIDE A COMPLEX THE OBJECTS ALONE GIVE THE LEVELS (owner RULINGS 2026-12-24b): the
     ``osm_ways`` ended (``road_ways.off_ground``) at the levels a complex gives
     (``Ground.levels``), his ramps, roads and cuts that touch one, and his ramps
-    between walls (``Ground.between``).  Away from those the street beside, and the
+    between walls (``Ground.between``); a sloped floor of ours as well (MEASURED LFLL
+    45.70053,5.07270: a farm track cut 200 m of a railway's floor away).  Away from those the street beside, and the
     one over his ground at the survey, keeps the ground (``planar/author_pads``).
     MEASURED KPHX: a kilometre of flat floor between the terminals' walls, seven
     mapped roads in it from 1.5 m under to 4.7 m over it; 33.434605,-112.006138, the
@@ -1927,8 +1928,8 @@ def ways_off(ground: Ground, osm_ways) -> tuple:
     floors = shapely.union_all([s.polygon for s in here if s.n in ground.levels])
     shapely.prepare(floors)
     return off_ground(osm_ways, shapely.union_all([floors, *(
-        s.polygon for s in here if s.key in ground.between or s.n not in ground.added
-        and ground.on_road(s) and floors.dwithin(s.polygon, 0.5 * CELL_M))]),
+        s.polygon for s in here if s.key in ground.between
+        or (s.kind == "floor" or s.n not in ground.added) and ground.on_road(s) and floors.dwithin(s.polygon, 0.5 * CELL_M))]),
         shapely.union_all([ground.shut, *(s.line for s in ground.of("wall"))]))
 
 

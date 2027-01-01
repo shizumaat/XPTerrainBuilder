@@ -23,7 +23,7 @@ pytest.importorskip("PySide6")
 import O4_Qt_GUI as GUI  # noqa: E402
 import O4_Qt_Pack_Adjust as QTADJ  # noqa: E402
 from o4_engine import events as EV  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 ITEMS = [{"key": "trees", "count": 3, "uses": 9, "automatic": False},
          {"key": "drapes", "count": 12, "uses": 40, "automatic": False},
@@ -159,6 +159,9 @@ def test_the_copy_matches_the_mac_app():
         == QTADJ.REBUILD_NOTE
     assert joined("static let adjustHelp", "public static func rebuildLater") \
         == QTADJ.ADJUST_HELP
+    assert '"%s"' % QTADJ.CLEAR_HEADING in text
+    for key, line in QTADJ.CLEAR_TEXTS.items():
+        assert '"%s": "%s"' % (key, line) in text
     for key in QTADJ.ITEM_TITLES:
         assert '"%s": "%s"' % (key, QTADJ.ITEM_TITLES[key]) in text
     got: dict = {}
@@ -253,6 +256,24 @@ def test_adjust_opens_as_the_pack_is_with_its_optimise_steps(qapp):
     assert box.answer_extra("change") == {
         "shown": ["drapes", "terrain"], "items": ["terrain"],
         "steps": ["dedupe", "textures"]}
+
+
+def test_the_checks_with_nothing_to_change_are_listed(qapp):
+    """#2372: the window says what was checked, also when nothing at all
+    can be changed (then Apply is greyed)."""
+    clear = [{"key": "trees", "count": 7}, {"key": "drapes", "count": 0},
+             {"key": "later", "count": 0}]
+    event = _event(state="adjust", items=[], clear=clear)
+    assert QTADJ.has_choice(event)
+    assert not QTADJ.has_choice(_event(items=[], clear=clear))
+    box, _ = QTADJ.pack_adjust_box(event)
+    words = [w.text() for w in box.findChildren(QLabel)]
+    assert QTADJ.CLEAR_HEADING in words
+    assert ("Trees: 7 forests, none to update to X-Plane 12 3D trees.\n"
+            "Draped orthophotos: none found.") in words
+    assert not box.apply.isEnabled()
+    box, _ = QTADJ.pack_adjust_box(_edit(clear=clear[:1]))
+    assert box.apply.isEnabled()
 
 
 def test_adjust_asks_every_time_and_apply_sends_change(window, monkeypatch):

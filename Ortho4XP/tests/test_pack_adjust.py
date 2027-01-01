@@ -264,7 +264,7 @@ def test_the_wire_name_fields_and_flag():
     assert [f.name for f in dataclasses.fields(EV.PackAdjust)
             if f.name not in ("seq", "ts")] == [
         "pack", "pack_root", "lat", "lon", "items", "files", "state", "error",
-        "steps", "rebuild"]
+        "steps", "rebuild", "clear"]
     assert "pack_adjust" in EV.CAPABILITIES
     assert "pack_adjust_edit" in EV.CAPABILITIES
 

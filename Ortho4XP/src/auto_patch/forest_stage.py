@@ -69,6 +69,7 @@ class PackForests(_t.NamedTuple):
     upgraded: dict             # the recorded renames, {} = none
     version: int = 0           # the rules the recorded one was written under
     climate: _t.Any = None     # ``pack_climate.Climate`` of the tile (#1965)
+    forests: int = 0           # every forest the DSF declares (#2372)
 
     @property
     def renames(self) -> dict:
@@ -91,6 +92,7 @@ def check(pack_root: str, lat: int, lon: int, *,
     from auto_patch_v2.airport import backup_state as _bs
     from auto_patch_v2.airport import pack_forests as _pf
     from auto_patch_v2.airport.file_hash import sha256_file
+    from auto_patch_v2.airport.pack_art import declared_definitions
 
     from . import agp_reader as _agp
     from .object_stage import pack_dump
@@ -125,7 +127,9 @@ def check(pack_root: str, lat: int, lon: int, *,
         upgraded = _pf.recorded(entry, sha256_file(pd.pristine))
         version = _pf.recorded_version(entry) if upgraded else 0
     return PackForests(pd.pack_name, pd.dsf_path, tuple(old), upgraded,
-                       version, asked[0] if asked else None)
+                       version, asked[0] if asked else None,
+                       sum(p.lower().endswith(".for") for p in
+                           declared_definitions(pd.dump_path)["polygon"]))
 
 
 def _announce(pf: PackForests, pack_root: str, lat: int, lon: int,

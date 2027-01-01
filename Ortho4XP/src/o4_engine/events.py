@@ -937,7 +937,10 @@ class PackAdjust(EngineEvent):
       ``applied`` (the live file carries it) and ``rebuild`` (the tile's
       mesh reads it: ``terrain``); ``steps`` the "Optimise pack" steps
       with work (``PackOptimise.steps`` rows plus ``checked``: the live
-      recipe carries it).  **Apply** sends ``pack_adjust`` with
+      recipe carries it); ``clear`` the checks that found nothing to
+      change (#2372), one ``{"key", "count"}`` each (``"optimise"`` and
+      the keys above; ``count`` the forests read, for ``trees``), listed
+      so the window says what was looked at.  **Apply** sends ``pack_adjust`` with
       ``action="change"``, ``items`` the rows left checked, ``shown``
       every row shown and ``steps`` the steps left checked; only what
       differs is written (``auto_patch.adjust_edit``).  The ``terrain``
@@ -978,6 +981,7 @@ class PackAdjust(EngineEvent):
     error: str = ""
     steps: list = field(default_factory=list)
     rebuild: bool = False
+    clear: list = field(default_factory=list)
 
 
 @dataclass(frozen=True)

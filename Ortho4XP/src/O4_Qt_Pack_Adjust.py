@@ -26,7 +26,9 @@ the last build recognised, each ticked when the row hides it -- the
 per-object override of #2272, path -> hidden; RULINGS 2026-11-25l: the
 row ``terrain_all`` hides them all -- its tick ticks ``terrain``, an
 untick of ``terrain`` unticks it, and while it is ticked the per-object
-boxes are not the user's to move); **Cancel** sends nothing.
+boxes are not the user's to move); **Cancel** sends nothing.  Under
+:data:`CLEAR_HEADING` it lists every check that found nothing to change
+(``clear``, #2372); with nothing at all to change Apply is greyed.
 A row the tile's mesh reads (``rebuild``: the terrain objects) says so (:data:`REBUILD_NOTE`), and
 while its tick differs from how the pack is, Apply reads
 :data:`APPLY_REBUILD_BUTTON` — the window rebuilds the tile when the
@@ -97,6 +99,15 @@ EDIT_TITLE = "Adjust “{pack}”"
 EDIT_BODY = ("Change what the app does to this airport package. Only what "
              "you change is written again, from the original files.")
 OPTIMISE_HEADING = "Optimise pack:"
+CLEAR_HEADING = "Checked, nothing to change:"
+CLEAR_TEXTS = {
+    "trees": "Trees: {n} forests, none to update to X-Plane 12 3D trees.",
+    "drapes": "Draped orthophotos: none found.",
+    "ground": "Large ground textures: none found.",
+    "terrain": "Terrain objects: none found when the tile was last built.",
+    "generic": "Generic X-Plane ground textures: none found.",
+    "optimise": "Optimise pack: nothing to optimise.",
+}
 REBUILD_NOTE = ("Changing this also rebuilds the tile: the ground under "
                 "these objects is shaped to them while they are shown.")
 APPLY_REBUILD_BUTTON = "Apply and rebuild tile"
@@ -154,10 +165,17 @@ def question_key(event) -> tuple:
 
 
 def has_choice(event) -> bool:
-    """Whether the event names a row the user chooses (or, Adjust…, an
-    Optimise step)."""
+    """Whether the event has something to show: a row the user chooses
+    or, Adjust…, an Optimise step or a check with nothing to change."""
     return (any(not r.get("automatic") for r in _rows(event))
-            or (_editing(event) and bool(_steps(event))))
+            or (_editing(event) and bool(_steps(event) or _clear(event))))
+
+
+def _clear(event) -> list[str]:
+    """The line of each check that found nothing to change (#2372)."""
+    return [CLEAR_TEXTS[r["key"]].format(n=int(r.get("count", 0)))
+            for r in (getattr(event, "clear", None) or ())
+            if r.get("key") in CLEAR_TEXTS]
 
 
 def _steps(event) -> list[dict]:
@@ -214,6 +232,13 @@ class _PackAdjustBox(ChoiceDialog):
             box.setChecked(bool(row.get("checked")))
             self.step_boxes[row["key"]] = box
             self._add(lay, box, QTOPT.step_detail(row))
+        clear = _clear(event) if self.edit else []
+        if clear:
+            lay.addWidget(QLabel(CLEAR_HEADING))
+            lines = QLabel("\n".join(clear))
+            lines.setWordWrap(True)
+            lines.setContentsMargins(*THEME.margins("indent", 0, 0, "related"))
+            lay.addWidget(lines)
         note = QLabel(DETAIL)
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -226,6 +251,7 @@ class _PackAdjustBox(ChoiceDialog):
             CANCEL_BUTTON if self.edit else NOT_NOW_BUTTON,
             QDialogButtonBox.RejectRole)
         self.apply.setDefault(True)
+        self.apply.setEnabled(bool(self.item_boxes or self.step_boxes))
         self._buttons.clicked.connect(self._on_clicked)
         lay.addWidget(self._buttons)
         self._couple_terrain()

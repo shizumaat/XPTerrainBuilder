@@ -345,21 +345,32 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         return len(i) * CELL_M ** 2 >= _LANDING_M2 and 2 * (
             cover[i, j] <= h + _TERRACE_M).sum() > len(i)
 
+    # (deep: under where the pack stands it, not its zero.  MEASURED KMCI 39.299808,-94.718064,
+    # a model hung 8.5 m up: the foundation of a ramp was dug out 4 m, as seen as its deck)
     sky = np.zeros(size, bool)          # (the deep floors that are seen, each as one)
-    if (deep := floor < -storey).any():
+    if (deep := floor < stands - storey).any():
         lab, _k = ndimage.label(deep)
-        higher = lowest(p[p[:, 1] >= -storey])
+        higher = lowest(p[p[:, 1] >= stands - storey])
         for m, at_ in enumerate(ndimage.find_objects(lab), 1):
             i, j = (q + s.start for q, s in zip(np.nonzero(lab[at_] == m), at_, strict=True))
             # (the floor over a cellar: of what is not open to the sky, where it lies under
             # another.  MEASURED LFLL 45.720696,5.076972: a road 5.5 m down through a forecourt
             # and 45.720705,5.077781, its light well, were filled level with it)
             sky[i, j] = seen(i, j, floor[i, j])
-            if not sky[i[0], j[0]] and is_sunken(np.median(floor[i, j]), ground(i, j), storey):
-                under = cover[i, j] > floor[i, j] + _TERRACE_M
-                i, j = i[under], j[under]
+            if not sky[i[0], j[0]] and is_sunken(
+                    np.median(floor[i, j]) - stands, ground(i, j) - stands, storey):
+                # (and its rim, a cell or two that the roof inside the walls leaves open.  MEASURED
+                # KSEA 47.448439,-122.302288: a concourse's cellar was dug out 9 m by its rim)
+                well = np.zeros(lab[at_].shape, bool)
+                well[i - at_[0].start, j - at_[1].start] = cover[i, j] <= floor[i, j] + _TERRACE_M
+                # (not the low end of a slope up out of it, which then is a ramp down to nothing.
+                # MEASURED CYYZ 43.687095,-79.614257, KATL 33.640984,-84.424890: pits, 3 m)
+                if floor[i, j].max() < stands - storey - _TERRACE_M:
+                    well = ndimage.binary_opening(well, np.ones((3, 3)))
+                i, j = (q + s.start for q, s in zip(
+                    np.nonzero((lab[at_] == m) & ~well), at_, strict=True))
                 floor[i, j] = higher[i, j]
-                foot[i, j] = np.where(foot[i, j] < -storey, np.inf, foot[i, j])
+                foot[i, j] = np.where(foot[i, j] < stands - storey, np.inf, foot[i, j])
 
     def there(h: float, at_: float) -> bool:
         """Whether the ground, the survey ``at_`` there, is at the height ``h`` of the model."""
@@ -372,6 +383,8 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     leaning = np.zeros(size, bool)
     for of_it in (True, False):         # (a level floor in the cell is the ground there)
         leaning[tuple(q[here & (leans == of_it)] for q in cell)] = of_it
+    banks = np.zeros(size, bool)
+    banks[tuple(q[here & (up[lies] < _FLAT)[of_face]] for q in cell)] = True
     ramps, steep = ndimage.label(leaning)
     for m, at_ in enumerate(ndimage.find_objects(ramps), 1):
         on_it = ramps[at_] == m
@@ -401,6 +414,7 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
     pairs = np.concatenate([np.c_[q[d:].ravel(), q[:-d].ravel()]
                             for q in (lab, lab.T) for d in (1, 2, 3)])
     pairs = np.unique(np.sort(pairs[(pairs >= 0).all(1) & (pairs[:, 0] != pairs[:, 1])]), axis=0)
+    next_to = pairs
     pairs = pairs[np.abs(level[pairs[:, 0]] - level[pairs[:, 1]]) <= _TERRACE_M]
     at_known, on_ramp = np.nonzero(known), ramps[known]
 
@@ -414,6 +428,8 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
         return on
     drawn = reached(lambda k: True)
     # (each scan of the grid is made once for all floors: LOWS has thousands on 4 km2)
+    #: which floors are drawn, no feet of walls alone
+    faced = 2 * np.bincount(lab[(lab >= 0) & (floor <= foot + _TERRACE_M)], minlength=_n) > count
     first = np.zeros(_n + 1, int)       # (the last: no floor)
     first[lab.ravel()[::-1]] = np.arange(lab.size)[::-1]
     mine = np.isin(lab, list(drawn))
@@ -434,6 +450,12 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
             h = high[q][np.argmax(np.abs(high[q] - stands))]
             q = q[np.abs(high[q] - h) <= _TERRACE_M]
         ij = [i[q] for i in at_known]
+        # (a bank leads down to a floor; with none as low beside it, it is the skirt of a yard,
+        # drawn into the ground.  MEASURED KMCI 39.293682,-94.692479: a ditch 3 m deep round it)
+        if 2 * banks[tuple(ij)].sum() > len(q) and not any(
+                b != k and faced[b] and level[b] <= h + _TERRACE_M
+                for b in next_to[(next_to == k).any(1)].ravel()):
+            return False
         if there(h, at_ := ground(*ij)):
             return True
         if h < at_:
@@ -468,14 +490,29 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
             lowered.add(k)
     # (one that climbs a storey, however gently, has no one level: off its middle's it is a
     # ramp too.  MEASURED LFLL 45.69644,5.07201: a railway at 0.8 %, 4.6 m over ours)
-    gentle = np.zeros(size, bool)
+    # Where it climbs off the ground under a deck or a roof of the model it is the underside of
+    # a bridge, and no ground is there.  MEASURED CYYZ 43.686323,-79.613164 and KMCI
+    # 39.310552,-94.703344: a garage's footbridge and a road up to a bridge stood on mounds of
+    # ours up to 6 m high.  One open to the sky has nothing else under it: LFLL
+    # 45.736718,5.078120, a railway 5 m up)
+    gentle, off = np.zeros(size, bool), np.zeros(size, bool)
     for k in on - ramp.keys() - lowered:
         if np.ptp(high[q := cells[k]]) > storey:
             q = q[np.abs(high[q] - level[k]) > ON_LEVEL_M]
-            gentle[tuple(i[q] for i in at_known)] = True
-    parts, _ = ndimage.label(gentle)
-    parts[np.bincount(parts.ravel())[parts] * CELL_M ** 2 < _LANDING_M2] = 0
+            ij = tuple(i[q] for i in at_known)
+            gentle[ij] = True
+            off[ij] = (cover[ij] > high[q] + _TERRACE_M) & (high[q] > np.maximum(
+                level[k], survey(corner + CELL_M * (np.transpose(ij) + 0.5)) + _TERRACE_M))
+
+    def parts_of(q: np.ndarray) -> np.ndarray:
+        """The parts of the cells ``q``, numbered, each as large as a landing."""
+        parts, _ = ndimage.label(q)
+        return np.where(np.bincount(parts.ravel())[parts] * CELL_M ** 2 < _LANDING_M2, 0, parts)
+    off = parts_of(off) > 0
+    parts = parts_of(gentle & ~off)
     ramps = np.where(parts > 0, parts + steep, ramps)
+    off = whole & off[tuple(near)]
+    whole &= ~off
     parts = np.where(whole, parts[tuple(near)], 0)
     # (one floor however many rooms it is drawn as: the largest first)
     levels: list[float] = []
@@ -515,7 +552,8 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
             for h in np.unique(level_[flat_on[at_] & one_]):
                 inside[at_] |= (level_ == h) & _enclosed(
                     one_ & (foot[at_] <= h + _TERRACE_M), one_ & roofed[at_], turn[m])
-        more = ndimage.binary_fill_holes(flat_on | inside) & ~whole & (inside | ~roofed)
+        more = ndimage.binary_fill_holes(flat_on | inside) & ~(whole | off | banks) & (
+            inside | ~roofed)
         # (on from a floor, never one of its own: MEASURED HECA 30.129184,31.400886, between
         # the two walls of a ramp's foot, the road at it 11 m up)
         on_from, _ = ndimage.label(flat_on | more)

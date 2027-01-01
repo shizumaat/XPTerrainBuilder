@@ -1206,7 +1206,10 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
     the ground there, and the road meets them; the ground between them stays under the
     deck of one alone, as under the drivable ones of a model at a height of the file, which
     ``airport/underside_grid`` leaves out (:func:`_under_deck`; ``osm_ways``: and under
-    the rest of a mapped bridge that is drivable in one part, :func:`_drawn_on`)."""
+    the rest of a mapped bridge that is drivable in one part, :func:`_drawn_on`).  A road's
+    bridge that its ends seat is under the survey no more: what was laid there as its
+    underside (:func:`_unseated`), over half of it in its plan, goes for that
+    (KPHX BridgeEast5: the pad at its end was held under the deck it no longer has)."""
     n, new, decks, driven = max((s.n for s in ground.shapes), default=-1), [], [], []
     for p in ground.placed:
         met: dict[tuple, list[Shape]] = {}
@@ -1221,7 +1224,7 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
             new.append(Shape("bridge end", int(ground.parts_of(p.group, xy[:1])[0]), n, tuple(
                 map(tuple, xy.tolist())), tuple((p.z + z).tolist()), low=low, meets="road"))
             rings.add(ring)
-        if p.group >= 0 and not met and (p.fixed or len(new) > first):
+        if p.group >= 0 and not met and (p.fixed or p.how == "its ends" or len(new) > first):
             driven.append((p, new[first:], rings))
         for ring, at in met.items():
             a, b = max(itertools.combinations(at, 2),
@@ -1233,9 +1236,14 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
     his = [s.polygon for s in ground.ground() if s.n not in ground.added]
     tree = shapely.STRtree(his)
     spans = shapely.STRtree(road_bridges(osm_ways))
-    limits = []
+    limits, unseated = [], _unseated(ground)
     for p, at, rings in driven:
-        if not (p.fixed or p.group in ground.bridges):
+        was = [s for s in unseated if p.how == "its ends" or p.group in ground.bridges]
+        if was:
+            plan = plan_of(models.driven(p.dsf, p.rows, drawn=True))
+            was = [s for s in was if 2.0 * s.polygon.intersection(plan).area > s.polygon.area]
+            unseated = [s for s in unseated if s not in was]
+        if not (p.fixed or was or p.group in ground.bridges):
             continue
         places = [*map(shapely.Polygon, rings), *_drawn_on(models, p, spans.geometries[spans.query(
             shapely.Point(p.xy), "dwithin", distance=p.size)], law)]
@@ -1245,8 +1253,18 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
             ground, p, t[np.sort(np.unique(t, axis=0, return_index=True)[1])], at,
             lambda q: shapely.union_all([his[i] for i in tree.query(
                 q, predicate="intersects")]), law)
-    return _dc.replace(ground, shapes=(*ground.shapes, *(
+    gone = {s.n for s in _unseated(ground)} - {s.n for s in unseated}
+    return _dc.replace(ground, shapes=(*(s for s in ground.shapes if s.n not in gone), *(
         _dc.replace(s, n=n + k) for k, s in enumerate(limits, 1))))
+
+
+def _unseated(ground: Ground) -> list[Shape]:
+    """The undersides of models that have a height, laid without it: one that stands on no
+    patch is read where the survey at its origin puts it, and moves with no structure
+    (``airport/underside_grid.with_pads``).  Not those of a model that has none, which does
+    stand there (:attr:`Ground.assumed`)."""
+    there = {n for *_m, limits in ground.assumed for n in limits}
+    return [s for s in ground.limits() if s.structure < 0 and s.n not in there]
 
 
 def deck_faces(models: "Models", ends: _t.Callable) -> _t.Callable:

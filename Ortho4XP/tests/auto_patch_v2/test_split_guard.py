@@ -14,6 +14,7 @@ from auto_patch_v2.airport import backup_state as B
 from auto_patch_v2.airport import dsf_write as W
 from auto_patch_v2.airport import split_guard as SG
 from auto_patch_v2.model import placement as PM
+from conftest import needs_unprivileged_user
 
 DUMP = ("PROPERTY sim/west 51\nPROPERTY sim/east 52\n"
         "PROPERTY sim/south 25\nPROPERTY sim/north 26\n"
@@ -101,8 +102,7 @@ def test_an_unplaceable_split_is_written_whole(pack, tmp_path, monkeypatch,
     assert not (root / "objects/b__b0.obj").exists(), "orphan body removed"
 
 
-@pytest.mark.skipif(sys.platform == "win32",
-                    reason="POSIX folder modes (a read-only vendor folder)")
+@needs_unprivileged_user
 def test_a_split_into_a_read_only_folder_is_written_whole(tmp_path, monkeypatch):
     """RED ON BASE (KLAX 1.0.464): ``write_files`` raised EACCES on a
     read-only pack folder AFTER the restore had removed the previous

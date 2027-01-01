@@ -1028,7 +1028,8 @@ def _own_ends(t: np.ndarray, spans: _t.Sequence, under: _t.Sequence, rails: _t.S
     outline (of all it draws flat, ``t``) is longer behind than they are wide, between two
     corners that stand out (``[]``: no such model; decks that go round a hole are a net of
     roads).  That it is a bridge the map says: one of the mapped ``spans`` lies on it, or a
-    road (``under``) runs below it from side to side and none of the ``rails`` along it.  MEASURED KPHX: no way is mapped over
+    road (``under``) runs below it from side to side and none of the ``rails`` along it.
+    MEASURED KPHX: no way is mapped over
     33.436166,-111.983526, and the one over 33.437226,-111.984596 ends 50 m short of the
     deck."""
     obj = law.tables.structures.tunnel.object

@@ -1092,8 +1092,9 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     asked = np.unique([k for q in votes for k in q]).astype(int)
     heights = _Heights(pack, ground, dem, votes, np.where(known, z, np.nan), here, ends, roads,
                        np.unique(parts.owner[big & ~known[parts.owner]]), driven, free,
-                       storey_m(law), stand.plans.keys() - free.keys() - {[*stand.plans][i] for i in bridge_plans(
-                           [*stand.plans.values()], rails)})
+                       storey_m(law), stand.plans.keys() - free.keys() - {
+                           [*stand.plans][i] for i in bridge_plans(
+                               [*stand.plans.values()], rails)})
     z, how, loops = heights.found()
     # (from here on a fixed one that was read again stands where it was found)
     pack.over = np.where(pack.fixed & np.isfinite(z), z, pack.over)
@@ -1354,7 +1355,8 @@ def _bends(ground: Ground, pack: _Pack, stand: _Stand, group: np.ndarray,
 
 
 def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pad,
-              storey: float, spans: _t.Sequence = (), track: _t.Mapping[int, _t.Collection[int]] = {},
+              storey: float, spans: _t.Sequence = (),
+              track: _t.Mapping[int, _t.Collection[int]] = {},
               ended: _t.Mapping[int, list] = {}, open_: _t.Container[int] = ()
               ) -> tuple[np.ndarray, dict[int, int], int, set[int], dict[int, float], set[int]]:
     """``(per model its complex, -1: none; per piece of his ground its; how many
@@ -1374,10 +1376,11 @@ def _numbered(ground: Ground, pack: _Pack, stand: _Stand, stands: np.ndarray, pa
     Any other model is of what it touches, or
     of the piece it stands on, as a bridge that its ends seat is of the one it ends on, at
     its height (``ended``: per such bridge its ends, :class:`_Heights`; two that differ by
-    a ``storey``: :func:`seat_of`), with what stands on it, else a structure alone, which its two ends
-    seat (``geom/authored_ground.ground_fit``).  MEASURED KDFW 32.873452,-97.041172: seven
+    a ``storey``: :func:`seat_of`), with what stands on it, else a structure alone, which its two
+    ends seat (``geom/authored_ground.ground_fit``).  MEASURED KDFW 32.873452,-97.041172: seven
     bridges stood on the street under their middle, up to 3 m off the roads they join; KPHX
-    33.437661,-112.030216: one 3.8 m over both the ramps he drew to it.  Past that a fixed one is alone, and one placed over the ground stays on it, as does a model
+    33.437661,-112.030216: one 3.8 m over both the ramps he drew to it.  Past that a fixed
+    one is alone, and one placed over the ground stays on it, as does a model
     nothing else is with."""
     ids = [k for k in stand.plans if (pack.fixed[k] or stands[k]) and k not in ended]
     plans = np.array([stand.plans[k] for k in ids], object)

@@ -485,6 +485,9 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # heights the pavement cannot join within grade -- the same path
     from ..constraints.group_seat import warnings_of as _seat_warnings
     report["warnings"] += _seat_warnings((design_rep.reach_seed or {}).get("group_seat"))
+    from .trench_publication import REPORT_KEY as _TR
+    from .trench_publication import short_lines
+    report["warnings"] += short_lines((design_rep.reach_seed or {}).get(_TR))
     from ..solve.design_stage import refused_lines
     report["warnings"] += refused_lines((design_rep.levels or {}).get("refused", ()),
                                         airport.frame.transformers()[1])
@@ -678,8 +681,15 @@ def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFil
                          (authored or {}).get("tracks", ()), (authored or {}).get("assumed", ()))
         n = sum(b - a + 1 for d in rows["dsfs"].values() for a, b, _s in d["runs"]
                 ) + sum(len(d["joined"]) for d in rows["dsfs"].values())
+        # ... but a tunnel's decks and what rides them: each on its end-line ground
+        # (``airport/trench_rows``)
+        from ..airport.object_floor import seat_records
+        from ..airport.rebake_plan import origin_tile
+        seats = seat_records(pm.object_floors, airport.frame.transformers()[1])
         plan = RebakePlan(icao, airport.pack.name, airport.pack.pack_root, (), (),
-                          {"authored_rows": n}, authored_ground=rows)
+                          {"authored_rows": n, **({"tunnel_rows": len(seats)} if seats else {})},
+                          authored_ground=rows, authored_seats=tuple(seats),
+                          origin_tile=origin_tile(airport) if seats else None)
         s = wall["rebake_plan"] = time.perf_counter() - t
         return Rebaked("plan", f"{icao}.rebake.json", plan.to_json(),
                        {"counts": dict(plan.counts), "skipped": 0},

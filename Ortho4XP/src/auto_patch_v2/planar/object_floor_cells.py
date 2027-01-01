@@ -1082,15 +1082,48 @@ def _plane_cells(fl: ObjectFloor, foot, groups) -> list:
     return out + [(q, None) for q in rest]
 
 
-def _bores(airport, law) -> list:
-    """The mapped bores' axes (``deck_signature.is_tunnel_way`` under
-    ``[tunnel] admitted_values``) as frame ``LineString``s."""
-    from shapely.geometry import LineString
+def bore_lines(airport, law) -> list:
+    """The mapped bores' axes (``deck_signature.tunnel_lines``)."""
+    from ..airport.deck_signature import tunnel_lines
+    return [ln for _w, ln in tunnel_lines(getattr(airport, "osm_ways", ()), law)]
 
-    from ..airport.deck_signature import is_tunnel_way
-    adm = law.tables.structures.tunnel.admitted_values
-    return [LineString(w.points) for w in getattr(airport, "osm_ways", ()) or ()
-            if len(w.points) >= 2 and is_tunnel_way(w.tags, adm)]
+
+def deck_trenches(airport, objects, cache, law, classification, msl,
+                  taken: _t.AbstractSet[str] = frozenset()) -> tuple[list, list[str]]:
+    """``(floors, notes)``: every pack-deck tunnel one trench over its full
+    length (#2396, RULINGS 2026-12-08v, ``planar/pack_deck_trench``), each of its
+    plates a deck of the floor, seated by its end lines (``planar/floor_decks``,
+    RULINGS 2026-12-08y).  ``msl``: the ``OBJECT_MSL`` rows' elevations.
+    None on stage 1's map: the airside is solved as if there were no tunnel
+    (RULINGS 2026-11-19s)."""
+    if deriving():
+        return [], []
+    from .pack_deck_trench import pack_deck_trench_floors
+    floors, notes = pack_deck_trench_floors(
+        objects, cache, law, airport.dem.z, getattr(airport, "osm_ways", ()) or (), taken=taken,
+        msl=msl, airport=airport, classification=classification)
+    floors, deck_notes = floor_decks(floors, objects, cache, classification, airport, law, msl=msl)
+    return floors, [*notes, *(f"object floor {n}" for n in deck_notes)]
+
+
+def author_deck_trenches(airport, classification, law) -> tuple[list, list[str]]:
+    """:func:`deck_trenches` of a pack whose ground is read off its models: of the
+    rows kept for it (``Ground.tunnel_rows``) alone.  No other reader of a pack's
+    objects is given them."""
+    rows = airport.authored_ground.tunnel_rows
+    if not rows:
+        return [], []
+    from ..airport.basin_witness import read_objects
+    from ..airport.frame_entry import quantum
+    from ..airport.obj8 import ResourceCache
+    own = _dc.replace(airport, dsf_objects=rows)
+    cache = ResourceCache(law.tables.structures.basin.min_solid_thickness_m, quantum(law))
+    objects, _rep = read_objects(own, law, cache)
+    return deck_trenches(own, objects, cache, law, classification, _msl_of(own))
+
+
+def _msl_of(airport) -> dict[str, float]:
+    return {o.id: o.y_offset_m for o in airport.dsf_objects if o.kind == "OBJECT_MSL"}
 
 
 def object_floor_stage(airport, objects, cache, law, corridors, tstats,
@@ -1103,7 +1136,7 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
     updated in place).  A hidden shell standing in for a trench states no
     cut (owner RULINGS 2026-12-12m (1)).  ``planar.build.build`` and the
     ``--stage structures`` replay share it."""
-    msl = {o.id: o.y_offset_m for o in airport.dsf_objects if o.kind == "OBJECT_MSL"}
+    msl = _msl_of(airport)
     cover_of = dict(getattr(tstats, "shell_covers", ()) or ())
     shells = {o: (cover_of[c.id], _between_walls(c, law)) for c in corridors
               if c.id.startswith("object-cut:") and c.id in cover_of for o in c.objects}
@@ -1116,7 +1149,7 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
                               lambda: read_object_floors(
                                   objects, cache, law, msl, shells=shells,
                                   ground=lambda xs, ys: dem_z_many(airport.dem, xs, ys),
-                                  bores=_bores(airport, law)))
+                                  bores=bore_lines(airport, law)))
     floors, notes = list(floors), list(notes)
     floors, deck_notes = floor_decks(floors, objects, cache, classification, airport, law)
     notes.extend(f"object floor {n}" for n in deck_notes)
@@ -1147,19 +1180,9 @@ def object_floor_stage(airport, objects, cache, law, corridors, tstats,
                                          ways=getattr(airport, "osm_ways", ()) or ())
     floors = floors + more
     notes.extend(w_notes)
-    # #2396 (RULINGS 2026-12-08v): a pack-deck tunnel is one trench over its
-    # full length (``planar/pack_deck_trench``)
-    from .pack_deck_trench import pack_deck_trench_floors
-    more, t_notes = pack_deck_trench_floors(objects, cache, law, airport.dem.z,
-                                            getattr(airport, "osm_ways", ()) or (),
-                                            taken={pid for f in floors for pid, _r, _z in f.seats},
-                                            msl=msl, airport=airport,
-                                            classification=classification)
+    more, t_notes = deck_trenches(airport, objects, cache, law, classification, msl,
+                                  {pid for f in floors for pid, _r, _z in f.seats})
     notes.extend(t_notes)
-    # ... each of its plates a deck of the floor, seated by its end lines
-    # (``planar/floor_decks``, RULINGS 2026-12-08y)
-    more, deck_notes = floor_decks(more, objects, cache, classification, airport, law, msl=msl)
-    notes.extend(f"object floor {n}" for n in deck_notes)
     floors = floors + more
     floor_ids = {i for f in floors for i in (f.object_id, *f.covers)}
     # #1918: an object cut stated by a placement the terrain reading hides

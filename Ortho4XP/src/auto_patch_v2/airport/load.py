@@ -32,6 +32,7 @@ from ..model.frame import XY, Frame
 from ..model import clocks as _clocks
 from ..model import helipad as _helipad
 from . import approach as _approach
+from . import basin_witness as _rows
 from . import apt_dat as _apt
 from . import authored_ground as _authored
 from . import authored_links as _links
@@ -695,6 +696,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
     place_at = frame.placer(to_xy)
     polys = _DsfPolygons(to_xy, own_extent)
     dumps = []                  # (mark, dump) of every tile with objects
+    read_off = []               # ... of a pack with its own ground
     for _t1, mark, dp, pp in reads:
         if split and _is(pp):
             polys.read(pp, sel.pages_root, index, pages=True, rest=False, mark=mark)
@@ -702,8 +704,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
             got = polys.read(dp, sel.root, index, pages=not split,
                              rest=ground is None or not ground.stated,
                              mark=mark)
-            if ground is None:
-                dumps.append((mark, got))
+            (dumps if ground is None else read_off).append((mark, got))
     buildings.extend(polys.buildings)
     dsf_pavements, pol_sheets = polys.pavements, polys.sheets
     n_fac, n_lot, n_far = polys.n_fac, polys.n_lot, polys.n_far
@@ -731,15 +732,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
                                                                sel.root)
                     if restored:
                         rep.objects_restored_for_read += 1
-            # the AGL offset, or the MSL elevation (``kind`` says which;
-            # the tunnel-object floor law reads an MSL seat as absolute)
-            agl = float(pl.elevation) if pl.kind in ("OBJECT_AGL", "OBJECT_MSL") \
-                and pl.elevation is not None else 0.0
-            # hardness / deck top / below-grade solids are read by the
-            # structure pass from ``resolved_path`` (``airport/obj8.py``)
-            dsf_objects.append(DsfObject(
-                _dsf.on_tile(f"dsf:obj{i}", mark), pl.def_path, place_at(pl.lon, pl.lat),
-                pl.heading_deg, None, False, None, agl, resolved, pl.kind))
+            dsf_objects.append(_rows.placed_row(i, pl, mark, place_at, resolved))
             # ── .agp point-placed HANGARS are buildings (issue #263) ──
             # v1 ``dsf_reader.read_dsf_buildings``'s second source
             # (``AGP_BUILDINGS``, user 2026-06-17): a stock-library hangar
@@ -937,6 +930,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
         osm_ways = _undersides.ways_off(ground, osm_ways)
         buildings = _authored.buildings(ground, buildings)
         if not ground.stated:
+            ground = _dc.replace(ground, tunnel_rows=_rows.rows_at_tunnels(
+                read_off, sel.root, place_at, ours, osm_ways, law))
             own = law.tables.structures.tunnel.object
             pavements = _sides.short_of_walls(ground.stood, pavements, _dem.on_survey(
                 _types.SimpleNamespace(dem=dem)).dem, float(own.shell_rim_ground_m),

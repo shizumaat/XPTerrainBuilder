@@ -890,11 +890,32 @@ def _plan_half(plan_, law, mesh_sample, tile, patch_dir: str,
                     getattr(mesh_sample, "bounds", None))
 
 
-def _authored_half(plan_, tile) -> "_PlanHalf | None":
+def _tunnel_half(plan_, records, dump_path: str, law, mesh_path: str, pack_root: str):
+    """The rows of a pack with its own ground that a tunnel's trench seats (``records``
+    of ``RebakePlan.authored_seats``: its decks and what rides them), each on its
+    end-line ground of the built mesh (``airport/trench_rows``, RULINGS 2026-12-09f).
+    The mesh is read for these alone."""
+    import O4_UI_Utils as UI
+    from auto_patch_v2.airport import dsf as _dsf2
+    from auto_patch_v2.airport.trench_rows import stations_box, trench_rows
+    got = trench_rows(_dsf2.read_dump(dump_path), records, _placement_surface(
+        mesh_placement_sampler(mesh_path, stations_box(records))), pack_root,
+        law.tables.structures.placement.rigid_reach_m)
+    off = {k: n for k, n in got.counts.items()
+           if n and k.endswith(("unseated", "whole", "refused"))}
+    UI.vprint(0 if off or len(got.rows) != len(records) else 1,
+              f"  [v2 placement] {plan_.icao}: {len(got.rows)} of {len(records)} row(s) of a "
+              "tunnel's decks seated on their end-line ground"
+              + (f", WARNING {off}" if off else ""))
+    return got
+
+
+def _authored_half(plan_, tile, law=None, mesh_path: str = "") -> "_PlanHalf | None":
     """The reading half of a pack that ships its authored ground
     (``auto_patch_v2/airport/authored_ground``, owner 2026-12-20): the rows
     of this tile that move with its structures, from the pack's own DSF; no
-    mesh is read, and of its objects the rail tracks that tilt alone.  They stand on the
+    mesh is read but under the decks of a tunnel (:func:`_tunnel_half`), and of its
+    objects the rail tracks that tilt alone.  They stand on the
     shifts of the plan, which are those this tile's patch and mesh were built on:
     another build of the airport on others since (its record, ``airport/
     authored_ground.SHIFT_RECORD``) makes this tile's patch stale for its next build
@@ -918,7 +939,9 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
     name = os.path.relpath(dsf_path, target_root).replace(os.sep, "/")
     dsfs = plan_.authored_ground["dsfs"]
     dsf = dsfs.get(name)
-    if dsf is None or not (dsf["runs"] or dsf.get("joined") or dsf.get("hidden")):
+    from auto_patch_v2.airport.tile_rows import for_tile
+    tunnel = for_tile(plan_, (), (tile.lat, tile.lon))[0].authored_seats
+    if dsf is None or not (dsf["runs"] or dsf.get("joined") or dsf.get("hidden") or tunnel):
         return None
     cache = _dsf2.mod_cache_dir(FNAMES.airport_mod_cache_root(), pack_name)
 
@@ -965,6 +988,11 @@ def _authored_half(plan_, tile) -> "_PlanHalf | None":
         UI.vprint(0, f"  [v2 placement] {plan_.icao}: WARNING authored_track_stiff: {len(stiff)} "
                      f"model(s) whose parts stand at heights of their own cannot be bent and stand "
                      f"as one: {stiff[:8]}")
+    if tunnel:
+        got = _tunnel_half(plan_, tunnel, _DSFR.ensure_dsf_text_path(
+            pristine_dsf_path(dsf_path), cache), law, mesh_path, target_root)
+        seats = (*(m for m in seats if m.index not in got.rows), *got.msl)
+        splits, files = (*splits, *got.splits), (*files, *got.files)
     digest = str(law_tables_digest().get("sha256") or "")
     plan = _pl.PlacementPlan(
         plan_.icao, pack_name, target_root, dsf_path, dsf_path + _pl.BACKUP_SUFFIX,
@@ -1964,7 +1992,7 @@ def _object_stage(tile, only: "frozenset[str] | None" = None,
                 def _compute(plan_=plan_, law=law, omit=omit, key=key,
                              foreign=foreign, plan_path=plan_path):
                     if plan_.authored_ground:
-                        half = _authored_half(plan_, tile)
+                        half = _authored_half(plan_, tile, law, mesh_path)
                         return {} if half is None else _write_half(
                             half, law, tile, patch_dir, write_enabled, measure_only,
                             omit=omit, plan_key=key, mesh_path=mesh_path)

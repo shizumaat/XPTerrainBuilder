@@ -3447,6 +3447,14 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
             except ImportError:                   # a tree that predates it
                 pass
             try:
+                from auto_patch_v2.pipeline import trench_publication as _tp
+                if (_clear := _tp.clearances(pm, law, prob.get("stage1"))):
+                    rep2[_tp.REPORT_KEY] = _clear
+                    print(f"[{icao}] clearance of the road under the decks (RULINGS "
+                          f"2026-11-19s): {_clear}")
+            except AttributeError:                # a tree that predates it
+                pass
+            try:
                 # RULINGS 2026-12-04a/b: the build's group seat (``pipeline/build``)
                 from auto_patch_v2.airport.group_floor import floor_reads
                 from auto_patch_v2.constraints import group_seat as _gs

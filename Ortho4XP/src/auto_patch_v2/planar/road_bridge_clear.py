@@ -61,7 +61,7 @@ from ..model.road_clearance import deck_at
 from .structure_approach import carriageway_width_m, design_clearance_m
 
 __all__ = ["ClearancePlan", "clearance_plan", "deck_at", "witnessed",
-           "span_cuts"]
+           "span_cuts", "approaches"]
 
 #: the spacing of the approach probe (metres)
 _PROBE_STEP_M = 2.0
@@ -100,7 +100,7 @@ def _outward(ln: LineString, end) -> LineString:
         else LineString(ln.coords[::-1])
 
 
-def _approaches(line: LineString, k: int, roads, reach: float) -> list[LineString]:
+def approaches(line: LineString, k: int, roads, reach: float) -> list[LineString]:
     """The roads leaving end ``k`` (0 or -1) of ``line`` -- each mapped
     road whose end meets it, its first ``reach`` metres -- or, with none,
     the bridge's own axis run on ``reach`` past it."""
@@ -243,7 +243,7 @@ def clearance_plan(airport, law, w, line: LineString, lower) -> "ClearancePlan |
         raw = _dem(dem, *line.coords[k])
         if raw is None:
             return None
-        aps = _approaches(line, k, roads, float(rg.approach_probe_m))
+        aps = approaches(line, k, roads, float(rg.approach_probe_m))
         level, ap, knee = _end_level(dem, aps, cap)
         if ap is None or level - raw > clear:
             # a rise past the clearance it would serve is no embankment: a

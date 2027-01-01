@@ -931,7 +931,8 @@ def way_profiles(pm, z, airport, law) -> _t.Iterator[tuple]:
 
     from ..geom.triangulate import surface_at
     from ..planar.grade_separation import graded_ways
-    ways = graded_ways(airport, law, getattr(pm, "authored_ground", None))
+    ways = graded_ways(airport, law, getattr(pm, "authored_ground", None),
+                       getattr(pm, "object_floors", ()))
     if not ways:
         return
     zs = surface_at(pm, z, *np.concatenate([xy for _k, _w, xy, *_on in ways]).T)[0]

@@ -600,6 +600,10 @@ class Ground:
     ours: _t.Any = None
     #: the models that move with a structure (``airport/authored_links``)
     placed: tuple[Placed, ...] = ()
+    #: the pack's rows the trench reader is given (``model.airport.DsfObject``): the
+    #: frames whose decks roof a mapped tunnel and what stands on them
+    #: (``airport/basin_witness.rows_at_tunnels``)
+    tunnel_rows: tuple[_t.Any, ...] = ()
     #: the contacts corrected, ``(its number, ((x, y, metres), ...))``: how far off
     #: his height each lies along its line (``constraints/authored_ground.shifts``)
     corrected: tuple[tuple[int, tuple[tuple[float, float, float], ...]], ...] = ()

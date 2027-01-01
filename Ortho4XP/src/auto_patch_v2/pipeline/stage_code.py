@@ -4951,3 +4951,9 @@ for _stage, _mods_of in list(CODE_MODULES.items()):
             "airport.portal_objects airport.split_level airport.split_level_wings "
             "airport.trench_objects airport.tunnel_objects airport.tunnel_walls "
             "geom.deck_plan")}))
+
+# ltunnel2 (2027-01-01): a trench's ramp goes on along the ways joined at its road's end
+# (``planar/deck_trench_runout`` names ``planar/road_bridge_clear.approaches``)
+for _stage, _mods_of in list(CODE_MODULES.items()):
+    if "auto_patch_v2.planar.deck_trench_runout" in _mods_of:
+        CODE_MODULES[_stage] = tuple(sorted({*_mods_of, *_mods("planar.road_bridge_clear")}))

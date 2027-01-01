@@ -202,7 +202,8 @@ def connected_pavement_rewrite(pm, law: Law, airport, cs: ConstraintSet,
     cs, lot_z, rep = join_pavement(pm, law, airport, cs, levels, seats)
     to_ll = airport.frame.transformers()[1]
     cs, gave = way_rows(pm, law, graded_ways(
-        airport, law, getattr(pm, "authored_ground", None)), cs, levels)
+        airport, law, getattr(pm, "authored_ground", None),
+        getattr(pm, "object_floors", ())), cs, levels)
     for line in (*_lines(pm, rep, to_ll, storey_m(law)), *_way_lines(gave, to_ll)):
         out(line)
     return cs, lot_z, {

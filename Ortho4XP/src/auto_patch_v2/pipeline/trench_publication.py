@@ -3,7 +3,7 @@ the sidecar half of ``planar/floor_decks._trench_decks``.
 
 * ``deck_anchors`` (:func:`anchor_records`): every end line of every plate
   (``ObjectFloor.decks`` of a :data:`DECK_TRENCH` floor), its stations the
-  seat vertices the solve held flush (``constraints/deck_lines.
+  seat vertices beside them (``constraints/deck_lines.
   floor_end_lines``), its top the deck's authored top there, its plate the
   piece's index; a GRADED plate (``FloorDeck.grade_cap``) one zero per end
   line (``verify/deck_flush``: the key carries the end).
@@ -25,7 +25,10 @@ import typing as _t
 
 from ..airport.object_floor import DECK_TRENCH
 
-__all__ = ["anchor_records", "floor_keys"]
+__all__ = ["REPORT_KEY", "anchor_records", "clearances", "floor_keys", "short_lines"]
+
+#: the stage-2 report's key (``DesignReport.reach_seed[REPORT_KEY]``)
+REPORT_KEY = "trench_clearance"
 
 
 def _trench_lines(planar, law) -> dict:
@@ -55,6 +58,44 @@ def anchor_records(planar, law) -> list[dict]:
                         **({"graded": True} if e.deck.grade_cap is not None else {}),
                         "stations": [_ll(planar, v) for v, _w in e.terms]})
     return out
+
+
+def clearances(planar, law, stage1) -> dict[str, dict]:
+    """Per deck-trench floor the clearance under its plates, READ: the lowest
+    end line's mean on ``stage1``'s surface less the slab less the floor --
+    nothing holds the airside to it (RULINGS 2026-11-19s) -- and what it is
+    SHORT of ``[tunnel] clearance_m`` less the flush tolerance (0: none),
+    which stops a harness build (``strict``) and is warned of on any other."""
+    from ..geom.triangulate import stage_surface
+    st = law.tables.structures
+    out = {}
+    for f in getattr(planar, "object_floors", ()) or ():
+        if f.kind != DECK_TRENCH or not f.decks or stage1 is None:
+            continue
+        got = []
+        for d in f.decks:
+            for line in (d.seats_a, d.seats_b):
+                z = [h for h in stage_surface(stage1, line) if h == h]
+                if z:
+                    got.append(float(sum(z) / len(z)) - float(d.thickness_m) - float(f.floor_z))
+        if not got:     # (no pavement over it: the survey its floor was sized on)
+            continue
+        low = min(got)
+        need = float(st.tunnel.clearance_m) - float(st.bridge.deck_flush_m)
+        out[f.id] = {"ends": len(got), "clearance_m": round(low, 3),
+                     "short_m": round(max(0.0, need - low), 3)}
+    from O4_Unpatched_Airports import strict
+    if strict() and (said := short_lines(out)):
+        raise ValueError("; ".join(said))
+    return out
+
+
+def short_lines(report: _t.Mapping[str, _t.Mapping] | None) -> list[str]:
+    """The floors of :func:`clearances` under their clearance, in the one line
+    each the user is warned with."""
+    return [f"the road under {fid} has {r['clearance_m']:.2f} m under the lowest deck, "
+            f"{r['short_m']:.2f} m short" for fid, r in sorted((report or {}).items())
+            if r["short_m"] > 0.0]
 
 
 def _line_z(e, z) -> float:

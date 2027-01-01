@@ -383,7 +383,7 @@ def plan(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
                                   else tuple(v.to_dict() for v in part.connectors)),
                       adapted_frame_pids=tuple(sorted(
                           getattr(part, "adapted_frame_pids", ()) or ())),
-                      origin_tile=_origin_tile(airport),
+                      origin_tile=origin_tile(airport),
                       perimeters=tuple(dict(r) for r in perimeters),
                       footprint_groups=groups,
                       footprint_chains=tuple(getattr(fv, "chains", None) or ()),
@@ -396,7 +396,7 @@ def _witness(pack_root: "str | None", airport) -> _t.Callable[..., "str | None"]
     2026-11-18f (1), ``pack_patch_witness.deck_note``), its pads read on
     first use; ``None`` for a pack that ships no patch for the tile."""
     from . import pack_patch_witness as _ppw
-    tile = _origin_tile(airport)
+    tile = origin_tile(airport)
     memo: list = []
 
     def note(plane, ring) -> "str | None":
@@ -410,7 +410,7 @@ def _z(z: "float | None") -> str:
     return "none" if z is None else f"{float(z):.2f}"
 
 
-def _origin_tile(airport) -> tuple[int, int] | None:
+def origin_tile(airport) -> tuple[int, int] | None:
     """The tile of the airport's reference point (#1645, ``RebakePlan.
     origin_tile``); ``None`` for a site with no frame."""
     o = getattr(getattr(airport, "frame", None), "origin", None)

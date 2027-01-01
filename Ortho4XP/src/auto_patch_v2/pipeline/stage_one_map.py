@@ -40,6 +40,7 @@ import contextlib
 import dataclasses as _dc
 import typing as _t
 
+from ..airport.object_floor import DECK_TRENCH
 from ..model.constraints import (Band, ConstraintSet, Diff, Flat, Linear,
                                  Offset, Pin)
 
@@ -374,14 +375,16 @@ def stage_one_classification(cl, full=None) -> tuple | None:
     (main's pad set, :func:`base_pad_map`, then no ribbon,
     :func:`ribbon_free`) and the two steps' own results, or ``None`` when
     ``cl`` carries no ribbon and no 19w pad -- unless ``full`` (the full
-    map) carries a GENERATED deck: stage 1 is then the no-bridge airside
-    on ``cl`` itself (RULINGS 2026-11-19s (1), ``planar/deck_airside``)."""
+    map) carries a GENERATED deck or a tunnel under the pack's decks: stage 1
+    is then the no-bridge airside on ``cl`` itself (RULINGS 2026-11-19s (1),
+    ``planar/deck_airside``, ``planar/object_floor_cells.deck_trenches``)."""
     cl_b = base_pad_map(cl)
     cl_r = ribbon_free(cl_b if cl_b is not None else cl)
     cl0 = cl_r if cl_r is not None else cl_b
     if cl0 is None and full is not None:
         from ..model.structures import is_carved
-        if any(is_carved(d) for d in getattr(full, "decks", ()) or ()):
+        if any(is_carved(d) for d in getattr(full, "decks", ()) or ()) or any(
+                f.kind == DECK_TRENCH for f in getattr(full, "object_floors", ()) or ()):
             return (cl, None, None)
     return None if cl0 is None else (cl0, cl_b, cl_r)
 

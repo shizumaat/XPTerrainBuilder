@@ -873,6 +873,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     from ..solve.design_stage import stage_two_levels
     from .connected_pavement import REPORT_KEY as _CP
     from .connected_pavement import connected_pavement_rewrite, with_released_roads
+    from .trench_publication import REPORT_KEY as _TR
+    from .trench_publication import clearances
 
     def _stage2_rewrite(lv):
         cs2, rep = reach_seed_rewrite(pm, law, cs, lv)
@@ -884,6 +886,10 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
         if s2.report["fixed"] or s2.report["pins"] or s2.tops:
             _say(f"[{icao}] generated decks take the no-bridge airside (RULINGS "
                  f"2026-11-19s): {s2.report}", out)
+        if (clear := clearances(pm, law, _s1)):
+            rep[_TR] = clear
+            _say(f"[{icao}] clearance of the road under the decks (RULINGS 2026-11-19s): "
+                 f"{clear}", out)
         # RULINGS 2026-12-04a/b/c/d: every object group seated ONCE on
         # stage 1's airside, its pads pinned at z0 + y_k (``constraints/group_seat``)
         cs2, rep[_GS] = group_seat_rewrite(pm, law, airport, cs2, lv,

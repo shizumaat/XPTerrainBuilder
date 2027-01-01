@@ -1068,8 +1068,7 @@ def _round_a_hole(off: np.ndarray, ln, xy: np.ndarray, s: Shape, dem, own) -> np
 
 
 def _survey_round(area, dem, step: float, of: _t.Callable = np.nanmedian) -> float:
-    """``of`` the survey every ``step`` along the edge of ``area``, walked once (MEASURED
-    LOWS, a town drawn as one complex, 190,000 vertices: 460 s a call, 13 s so)."""
+    """``of`` the survey every ``step`` along the edge of ``area``."""
     rim = area.boundary
     z = dem.z_many(*shapely.get_coordinates(points_along(
         rim, np.arange(0.0, rim.length, step))).T)
@@ -1081,7 +1080,8 @@ def _dug(own, dem, step: float, deep: float) -> bool:
     ground ``own`` it lies ``deep`` or more under the lowest of it all round,
     :data:`_ROUND_M` outside (a slope never does).  MEASURED KMSO 46.919209,-114.084322:
     4,700 m2 dug 4.7 m deep in 2019 put the terminal, and the apron at it, 0.5 m under
-    the ground round it."""
+    the ground round it.  The rim is walked once (MEASURED LOWS, a town drawn as one
+    complex, 190,000 vertices: 460 s a call, 13 s so)."""
     return _survey_round(own, dem, step, np.nanmin) <= _survey_round(
         own.buffer(_ROUND_M), dem, step, np.nanmin) - deep
 

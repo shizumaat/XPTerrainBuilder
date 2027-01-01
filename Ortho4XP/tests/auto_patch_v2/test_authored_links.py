@@ -12,6 +12,7 @@ from auto_patch_v2.airport import authored_links as AL
 from auto_patch_v2.airport.authored_ground import (
     bent_splits,
     bridged,
+    deck_ends,
     landed,
     row_seats,
     seat_rows,
@@ -213,8 +214,8 @@ def test_a_road_bridge_placed_on_the_road_under_it_is_seated_by_its_two_ends(tmp
     a, b, c, d = (-1.0, 5.0, 8.0), (61.0, 5.0, 8.0), (61.0, 10.0, 8.0), (-1.0, 10.0, 8.0)
     top = np.array([(a, b, c), (a, c, d)]) + (100.0, 200.0, 0.0)
     got = bridged(got, SimpleNamespace(
-        driven=lambda _dsf, rows: top if rows == deck.rows else top[:0]), (), LAW, landed(
-            lambda *m: roads(*m), got, (), dem, LAW))
+        driven=lambda _dsf, rows: top if rows == deck.rows else top[:0]),
+        lambda *_model: (), LAW, landed(lambda *m: roads(*m), got, (), dem, LAW))
     fit = ground_fit(got, dem, **ground_fit_figures(LAW))
     under, = got.limits()
     assert min(under.z2) == max(under.z2) == pytest.approx(105.0 - 0.05, abs=0.03)
@@ -226,21 +227,24 @@ def test_a_road_bridge_placed_on_the_road_under_it_is_seated_by_its_two_ends(tmp
 def test_our_ground_stays_under_the_drivable_deck_of_a_viaduct_at_a_height_of_the_file():
     """KDFW 32.904373,-97.041383: a viaduct of 2.6 km at a height of the file, one with the
     terminals: the survey ran on through 23,000 m2 of its deck.  Each surface at its own
-    heights; none where a taxi route runs over it, nor under what nobody drives on."""
+    heights; none on his own ground, where a taxi route runs over it, nor under what nobody
+    drives on."""
     deck = np.array([((0, 0, 8), (60, 0, 8), (60, 8, 9)), ((0, 0, 8), (60, 8, 9), (0, 8, 9)),
                      ((0, 30, 2), (60, 30, 2), (60, 38, 2))], float)
     placed = Placed("a", (0,), "deck.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 0.0, 60.0, (0.0, 0.0),
                     0.0, True, 0.0, "fixed", 0)
 
-    def limits(hard, routes=()):
-        g = Ground("", "", "", (), {}, outlines=(), placed=(placed,))
+    def limits(hard, routes=(), his=()):
+        g = Ground("", "", "", his, {}, outlines=(), placed=(placed,))
+        models = SimpleNamespace(driven=lambda *_rows, **_all: deck[:hard], faces=lambda *_row: (
+            np.zeros((0, 3)), np.zeros((0, 3), int)))
         return [(s.structure, round(s.polygon.area), min(s.z2), max(s.z2)) for s in bridged(
-            g, SimpleNamespace(driven=lambda *_rows, **_all: deck[:hard], faces=lambda *_row: (
-                np.zeros((0, 3)), np.zeros((0, 3), int))), routes, LAW).limits()]
+            g, models, deck_ends(models, routes, LAW), LAW).limits()]
     got = limits(3)
     assert [q[:2] for q in got] == [(0, 246), (0, 487)]       # (5 cm over the edges)
     assert got[0][2] == pytest.approx(102.0, abs=0.1) and got[1][2:] == pytest.approx(
         (108.0, 109.0), abs=0.1)
+    assert [q[1] for q in limits(3, his=(pad(1, 0.0, 100.0),))] == [136, 165]
     assert limits(0) == limits(2, [shapely.LineString([(-9, 4), (69, 4)])]) == []
 
 

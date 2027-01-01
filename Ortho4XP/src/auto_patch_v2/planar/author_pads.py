@@ -36,18 +36,20 @@ from ..classify.rules import load_rules
 from ..classify.sources import taxi_routes
 from ..geom.authored_ground import NEAR_M, SQUARE, Shape, outward
 from ..geom.carve_profile import merged
+from ..geom.exact import hypot_array
 from ..geom.parts import areal_part, hole_free_parts, line_parts, polygon_parts_with_area
 from ..geom.rotated_rect import rectangle_axes
 from ..geom.union_find import find_root
 from ..geom.valid_area import valid_area
 from ..law import Law
-from ..law.tables import family, groundside_ramp_max, is_rigid_role, role_side, storey_m
+from ..law.tables import (family, groundside_ramp_max, is_rigid_role, role_cap, role_side,
+                          storey_m)
 from ..model.planar import ROAD_ROLES
 from ..model.wall_reach import wall_reach_m
-from .object_floor_cells import aircraft_pavement, lies_over
+from .object_floor_cells import _lines, aircraft_pavement, lies_over
 from .reach_after_pads import cut_off_at_decks
 
-__all__ = ["at_objects"]
+__all__ = ["at_objects", "at_steps"]
 
 #: two lines this near are one line (the file's own rounding)
 _SAME_M = 0.1
@@ -453,6 +455,67 @@ def _street_margins(g, airport, law: Law, notes: list[str]):
                                  f"on {s.kind} {s.n} of structure {s.structure} at {at[0]:.6f},"
                                  f"{at[1]:.6f}, {up:.2f} m under it")
     return unary_union(out)
+
+
+def at_steps(g, airport, law: Law, notes: list[str]):
+    """``g``, its contacts and what moves as what settled, with the levels of our pads at
+    the foot of a step of the ground named (``Ground.roads``): along their edge with
+    aircraft pavement the survey is a storey over them and over where it lies along the
+    rest of their edge, a storey more than an apron at its legal slope comes down.  A building
+    between a low road and a high apron is a wall (owner RULINGS 2026-12-29a/30a (9)),
+    whether or not a mapped road runs on its floor (MEASURED KLAX 33.942477,-118.409113:
+    the apron came 5.1 m down to a terminal's road side over 180 m).  With no step across
+    it a pier's pad is a floor under the apron alone, which comes down to it (KPHX pier
+    B2; HECA 30.111262,31.404224, a concourse 400 m along a hillside; RJTT
+    35.529694,139.809055, a few metres of a pad's edge over the water).  The survey alone
+    decides, never ground we solved."""
+    storey, step = storey_m(law), float(law.tables.structures.tunnel.object.wall_sample_m)
+    slope = role_cap(law, "apron").longitudinal
+    roads, lies, of, met = set(g.roads), None, {}, {}
+    for s in g.ground():
+        if s.n in g.added:
+            of.setdefault(s.structure, []).append(s)
+    for c in g.of("contact"):
+        if c.meets in ("airside", "pad"):
+            met.setdefault(c.structure, []).append(c.line)
+    for k in of.keys() & met.keys():
+        air = shapely.STRtree(met[k])
+        for on in _on_one_level([s.polygon for s in of[k]],
+                                [float(np.mean(s.z)) for s in of[k]], storey):
+            level = [of[k][i] for i in on]
+            if roads.issuperset(s.n for s in level):
+                continue
+            plan = unary_union([s.polygon.buffer(NEAR_M) for s in level])
+            edge, rows = plan.boundary, []      # (x, y, survey, its height over them) along it
+            shapely.prepare(edge)
+            for s in level:
+                xy = shapely.get_coordinates([p.interpolate(at) for p in _lines(s.polygon.boundary)
+                                              for at in np.arange(0.5 * step, p.length, step)])
+                xy = xy[shapely.dwithin(edge, shapely.points(xy), 2.0 * NEAR_M)]
+                z = airport.dem.z_many(*xy.T)
+                rows.append(np.c_[xy, z, z - s.at(xy)])
+            rows = np.concatenate(rows)
+            at_air = np.zeros(len(rows), bool)
+            at_air[air.query(shapely.points(rows[:, :2]), "dwithin", distance=_SAME_M)[0]] = True
+            front, rest = rows[at_air], rows[~at_air]
+            if not (len(front) and len(rest)):
+                continue
+            high, low = float(np.median(front[:, 3])), float(np.median(rest[:, 3]))
+            if high - low < storey:
+                continue
+            off = hypot_array(*(front[:, None, :2] - rest[None, :, :2]).transpose(2, 0, 1))
+            drop = float(np.median((front[:, None, 2] - rest[None, :, 2] - slope * off).max(1)))
+            if drop < storey:
+                continue
+            lies = lies_over(airport, g, law) if lies is None else lies    # (slow)
+            up = high - lies.get(k, 0.0)
+            if up >= storey:
+                roads.update(s.n for s in level)
+                c = airport.frame.transformers()[1](*plan.representative_point().coords[0])
+                notes.append(f"authored_pad_at_step: {plan.area:.0f} m2 of our pads of structure "
+                             f"{k} at {c[0]:.6f},{c[1]:.6f}, {up:.2f} m under the apron beside "
+                             f"them, {drop:.2f} m more across them than its slope takes")
+    return _dc.replace(g, roads=frozenset(roads))
 
 
 def at_objects(airport, cells, law: Law, notes: list[str]):

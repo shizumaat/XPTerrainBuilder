@@ -26,6 +26,7 @@ from shapely.geometry import LineString, Polygon
 
 from .fixed_overlay import canonical_union
 from .exact import hypot_array
+from .line_walk import points_along
 from .parts import parts_met, polygon_parts_with_area
 from .rotated_rect import rectangle_axes
 
@@ -329,7 +330,9 @@ class DsfRows:
     ``(first, last)`` of rows that move with it; ``joined`` its rows over the
     ground that do, ``(row, his height of its origin)``; ``over`` the fixed rows he
     placed over his ground, and how far: the file worked their heights out; ``others`` the
-    rows of another airport the pack serves (``airport/object_window``), which its build reads."""
+    rows of another airport the pack serves (``airport/object_window``), which its build
+    reads; ``shells`` those that only stand in for a trench (owner RULINGS 2026-12-12m):
+    they say nothing of the ground and are left out of the written DSF."""
 
     sha256: str
     rows: int
@@ -338,6 +341,12 @@ class DsfRows:
     joined: _t.Mapping[int, tuple[tuple[int, float], ...]] = _dc.field(default_factory=dict)
     over: _t.Mapping[int, float] = _dc.field(default_factory=dict)
     others: tuple[int, ...] = ()
+    shells: tuple[int, ...] = ()
+
+    @property
+    def unread(self) -> frozenset[int]:
+        """The rows no reader of the ground takes in."""
+        return frozenset((*self.others, *self.shells))
 
 
 def joined_rows(walls: _t.Sequence) -> tuple:
@@ -540,8 +549,10 @@ class Ground:
     #: the pads that are ours, under models he shaped no ground for
     #: (``airport/underside_grid``)
     added: frozenset = frozenset()
-    #: those of them on a level a mapped road runs on, a storey down: a trench's
-    #: floor (``airport/underside_grid.among``)
+    #: those of them on a level a storey under the apron beside it, another floor of the
+    #: building: a mapped road runs on it (``airport/underside_grid.on_roads``), it is a
+    #: trench's floor (``among`` there), or the survey steps down across the building
+    #: (``planar/author_pads.at_steps``)
     roads: frozenset = frozenset()
     #: what of his ground and of our pads is on a level the complex gives the ground
     #: among its objects (``airport/underside_grid.among``), by number
@@ -786,9 +797,12 @@ class Ground:
         return frozenset(s.n for s in own if of.get(s.key) == {"cut"})
 
     def moving(self) -> tuple[int, ...]:
-        """The structures with a height: each has one shift."""
+        """The structures with a height: each has one shift, a complex that is the deck of a
+        bridge alone too (it has no ground)."""
         return tuple(sorted({s.structure for s in self.shapes if s.z and not s.derived}
-                            | {p.group for p in self.placed}))
+                            | {p.group for p in self.placed}
+                            | {k for b in self.tracks if b.parts is not None
+                               for k in np.unique(b.parts).tolist()}))
 
     def parts_of(self, k: int, xy) -> np.ndarray:
         """Per point the structure what a model of the structure ``k`` has there moves
@@ -893,6 +907,12 @@ _ROUND_M = 10.0
 RAISED = "raised"
 
 
+def is_sunken(floor: float, survey: float, storey: float) -> bool:
+    """Whether a model's ``floor`` lies under the terrain on purpose: over a ``storey`` under
+    its zero, the ``survey`` there, over the same zero, not half as deep."""
+    return floor < -storey and not survey < 0.5 * floor
+
+
 def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, storey: float
                ) -> dict[int, tuple[float, float]]:
     """Per structure ``(median, spread p10 to p90)`` of DEM minus authored
@@ -912,7 +932,9 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, sto
     A complex of a parted model (:attr:`Bend.parts`) of several floors, a ``storey`` apart,
     that no airside meets moves as the model's largest: which floor its ground is at, its
     author's height says alone (MEASURED GEML 35.283867,-2.960566: a building on a hillside
-    went 6 m into the ground, its upper floor laid on it).
+    went 6 m into the ground, its upper floor laid on it).  A sunken one (:func:`is_sunken`)
+    follows its complex and is none of them (MEASURED LFLL 45.7037,5.0794: two basins in a
+    complex put it 10 m into the ground).
     The spread is infinite where nothing could be read.  The figures are the law's
     (``law.tables.ground_fit_figures``).  Where a pack states no heights, a building in a
     pit of the survey (:func:`_dug`) is read outside it."""
@@ -970,8 +992,11 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, sto
         out[k] = read(lines)
     met = {s.structure for s in g.of("contact") if s.meets == "airside"}
     for b in (b for b in g.tracks if b.parts is not None):
+        zero = g.placed[b.model].z
         for k in {*np.unique(b.parts).tolist()} & by.keys() - met:
-            if np.ptp([min(s.z) for s in by[k] if s.kind == "pad"] or [0.0]) >= storey:
+            if np.ptp([min(s.z) for s in by[k] if s.kind == "pad" and not is_sunken(
+                    min(s.z) - zero, _survey_round(s.polygon, dem, step) - zero, storey)]
+                    or [0.0]) >= storey:
                 out[k] = out[b.structure]
     feet: dict[int, list] = {}
     for p in g.placed:
@@ -1042,18 +1067,23 @@ def _round_a_hole(off: np.ndarray, ln, xy: np.ndarray, s: Shape, dem, own) -> np
     return out
 
 
+def _survey_round(area, dem, step: float, of: _t.Callable = np.nanmedian) -> float:
+    """``of`` the survey every ``step`` along the edge of ``area``."""
+    rim = area.boundary
+    z = dem.z_many(*shapely.get_coordinates(points_along(
+        rim, np.arange(0.0, rim.length, step))).T)
+    return float(of(z)) if np.isfinite(z).any() else math.nan
+
+
 def _dug(own, dem, step: float, deep: float) -> bool:
     """Whether the survey was flown over the pit a building stands in: at the edge of his
     ground ``own`` it lies ``deep`` or more under the lowest of it all round,
     :data:`_ROUND_M` outside (a slope never does).  MEASURED KMSO 46.919209,-114.084322:
     4,700 m2 dug 4.7 m deep in 2019 put the terminal, and the apron at it, 0.5 m under
-    the ground round it."""
-    def low(area) -> float:
-        rim = area.boundary
-        z = dem.z_many(*shapely.get_coordinates(rim.interpolate(
-            np.arange(0.0, rim.length, step))).T)
-        return float(np.nanmin(z)) if np.isfinite(z).any() else math.nan
-    return low(own) <= low(own.buffer(_ROUND_M)) - deep
+    the ground round it.  The rim is walked once (MEASURED LOWS, a town drawn as one
+    complex, 190,000 vertices: 460 s a call, 13 s so)."""
+    return _survey_round(own, dem, step, np.nanmin) <= _survey_round(
+        own.buffer(_ROUND_M), dem, step, np.nanmin) - deep
 
 
 def survey_off(g: Ground, s: Shape, xy: np.ndarray, dem, cap: float) -> np.ndarray:

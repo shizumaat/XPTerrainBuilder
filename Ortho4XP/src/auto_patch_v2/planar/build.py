@@ -70,7 +70,7 @@ from .deck_bridge import deck_bridges, deck_ground, full_map, with_cuts
 from .survey_deck_cut import cut_pavement, region_union, survey_deck_cuts
 from .grade_separation import road_crossings
 from ..geom.parts import polygon_parts_with_area
-from .deck_carve import deck_carve
+from .deck_carve import beside_decks, deck_carve
 from .deck_generated import author_decks, carried_off
 from .deck_ring_cut import ring_cut
 from .deck_pack_cover import hidden_cells_off
@@ -83,7 +83,7 @@ from .storey_pad import pit_skip, read_storey_shells, shells_key, storey_pads
 from .free_bridge import admitted as free_admitted, plated as free_plated
 from .free_bridge import planar_stacks as free_planar_stacks
 from ..model.deck_stack import live_stacks
-from .author_pads import at_objects
+from .author_pads import at_objects, at_steps
 from .overpass_deck import road_overpasses
 from .road_shadow import road_shadow
 from .road_wall_witness import road_witness
@@ -369,6 +369,7 @@ def _author_floors(airport: Airport, classification: Classification, law: Law, b
         ground = _dc.replace(ground, led=tied)
         notes.append("one_building_one_change: " + "; ".join(
             f"structure {k} moves as {a}" for k, a in tied))
+    ground = at_steps(ground, airport, law, notes)
     airport = _dc.replace(airport, authored_ground=ground)
     airport = _dc.replace(airport, retaining_walls=(
         () if deriving() else airport.authored_ground.retaining))
@@ -549,11 +550,13 @@ def _pack_cuts(airport: Airport, classification: Classification, law: Law, objec
         decks = tuple(d for d in decks if d.object_id not in _held)
         classification, fill_notes = fill_rings(classification, held_back, law, airport)
         deck_notes = [*deck_notes, *fill_notes]
+    # ... and the pavement beside an author's deck, over its cut, leaves with it
+    decks, beside_notes = beside_decks(classification, decks, airport, law)
     # a generated deck carries its airside pavement on the full map (A3)
     classification, cut_notes = carried_off(classification, decks, law)
     # the pads and walls read off the pack placements it hides are no ground
     classification, hid_notes = hidden_cells_off(classification, (*decks, *held_back))
-    deck_notes = list(deck_notes) + cut_notes + hid_notes
+    deck_notes = [*deck_notes, *beside_notes, *cut_notes, *hid_notes]
     # #2099 R3 D6: a deck mouth's group walls plan its ramps -- the groups
     # of the deck mouths are formed here, before the structure pass
     decks, group_notes = group_walled(decks, airport, objects, cache, law)

@@ -21,7 +21,7 @@ from auto_patch_v2.airport.underside_grid import (
     with_pads,
 )
 from auto_patch_v2.classify.pad_cut_corridor import trim_cut_corridors
-from auto_patch_v2.geom.authored_ground import Bend, Ground, Placed, Shape
+from auto_patch_v2.geom.authored_ground import Bend, Ground, Placed, Shape, on_triangles
 
 
 def model(path, *slabs, lod=None):
@@ -93,6 +93,18 @@ def test_a_hall_stands_on_a_pad_and_a_deck_joins_nothing(tmp_path):
             return np.where((np.asarray(x) > 65.0) & (np.asarray(y) < 20.0), 107.0, 100.0)
     low = min(s.z2[0] for s in with_pads(g, got, Hill(), 3.0, 20.0).limits())
     assert low == pytest.approx(106.0)
+
+
+def test_a_roof_that_reaches_past_floors_and_walls_changes_no_floor():
+    """KLAX, CYYZ, YBBN: a sloping roof 12 m out past all its floors and walls left the grid
+    they lay (``IndexError``), and the airport got no ground."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+
+    def read(*more):
+        t = np.array(_slab(0, 0, 40, 30, 0, 0) + sum(more, []), float)
+        return [(q.area, h) for q, h in floors_of(t, lambda q: np.zeros(len(q)), 3.0, 0.05, 2.0)[0]]
+    roof = _slab(-12, -12, 52, 15, 4, 17.5), _slab(-12, 15, 52, 42, 17.5, 4)
+    assert read(*roof) == read() == [(pytest.approx(1200.0, rel=0.1), 0.0)]
 
 
 def test_a_sunken_road_is_kept_clear_and_a_cellar_under_a_floor_is_not_dug(tmp_path):
@@ -920,7 +932,7 @@ def test_a_ramp_between_its_walls_is_a_floor_of_its_own_down_to_its_yard():
     # level where the slab begins; and level with it where the model stands on us)
     low = drawn_low(floors, 3.0)
     assert sorted(np.min(h) for (_q, h), deep in zip(floors, low, strict=True) if not deep) == [0.0]
-    pads = floor_pads(floors, feet, low, 0.5)
+    pads = floor_pads(floors, feet, low, 0.5, 0.5)
     head, rest = sorted((s for s in pads if s.kind == "floor"), key=lambda s: s.polygon.area)
     run = np.array([(x, y) for x in (1.5, 5.0, 9.5) for y in np.arange(22.0, 71.5, 0.5)])
     assert rest.at(run) == pytest.approx((20.0 - run[:, 1]) * 4.0 / 53.0 - 0.5, abs=0.01)
@@ -936,6 +948,39 @@ def _slab(x0, z0, x1, z1, near, far):
     return [(a, b, c), (a, c, d)]
 
 
+def test_ground_follows_a_basin_down_into_its_valley():
+    """LFLL 45.702493,5.079625: a basin's banks drawn round its bottom are one floor, and
+    with heights along its outline alone our ground lay 3.5 m over the bottom.  Each plane is
+    a floor of its own, none through the model, no step between them and no ground missing.
+    One that is under the model as it is stays one."""
+    from auto_patch_v2.airport.underside_grid import floor_pads
+    from auto_patch_v2.geom.plane_groups import inside
+    from shapely.geometry import box
+
+    def laid(deep, rim=-3.0):
+        o = [(0, 0, rim), (60, 0, rim), (60, 60, rim), (0, 60, rim)]
+        m = [(20, 20, deep), (40, 20, deep), (40, 40, deep), (20, 40, deep)]
+        h = [(m[0], m[1], m[2]), (m[0], m[2], m[3])]
+        for a in range(4):
+            b = (a + 1) % 4
+            h += [(o[a], o[b], m[b]), (o[a], m[b], m[a])]
+        h = np.array(h, float)
+        return h, [s for s in floor_pads([(box(0, 0, 60, 60), h)], np.empty((0, 3)), [True],
+                                         0.5, 0.5) if s.kind == "floor"]
+    h, pads = laid(-8.0)
+    assert 1 < len(pads) <= 5 and sum(s.polygon.area for s in pads) == pytest.approx(3600.0)
+    for s in pads:
+        ours, his = inside(s, h)
+        assert len(ours) and (ours - his).max() < 0.1 and (ours - his).min() > -1.05
+    for a in pads:
+        for b in pads:
+            seam = shapely.get_coordinates(shapely.segmentize(
+                a.polygon.boundary.intersection(b.polygon.boundary), 1.0))
+            if a is not b and len(seam):
+                assert a.at(seam) == pytest.approx(b.at(seam), abs=0.3)
+    assert len(laid(-3.3)[1]) == 1
+
+
 def test_a_ramp_is_the_lowest_of_the_decks_over_it():
     """KATL 33.641512,-84.415051: a garage's sloping decks lie one over the other, and the
     ground under the lowest went up to any of them.  The deck over it may reach past it."""
@@ -947,7 +992,7 @@ def test_a_ramp_is_the_lowest_of_the_decks_over_it():
     floors, feet, _seen = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)
     (ramp,), (want,) = ([h for _q, h in f if np.ndim(h)] for f in (floors, alone))
     assert np.array_equal(ramp, want) and ramp[..., 2].max() == 2.2
-    assert max(z for s in floor_pads(floors, feet, [False] * len(floors), 0.5)
+    assert max(z for s in floor_pads(floors, feet, [False] * len(floors), 0.5, 0.5)
                for z in s.z) <= 2.2
 
 
@@ -988,6 +1033,56 @@ def test_a_height_a_storey_off_is_ground_where_the_survey_is_there(model, ground
     floors, *_feet = floors_of(np.array(model, float), lambda q: ground(np.asarray(q)[:, 1]) if (
         callable(ground)) else np.full(len(q), ground), 3.0, 0.05, 2.0, stands)
     assert sorted(h for _q, h in floors) == want
+
+
+#: a forecourt at the zero, open over a road down through it (not where it runs under the
+#: forecourt, 10 m) and over a light well; under it a cellar
+_FORECOURT = (
+    _slab(0, 0, 20, 60, 0, 0) + _slab(30, 0, 50, 60, 0, 0) + _slab(50, 0, 60, 20, 0, 0)
+    + _slab(50, 30, 60, 60, 0, 0) + _slab(60, 0, 90, 60, 0, 0) + _slab(20, 25, 30, 35, 0, 0)
+    + _slab(20, 0, 30, 25, 0, -5) + _slab(20, 25, 30, 35, -5, -5) + _slab(20, 35, 30, 60, -5, 0)
+    + _walls(50, 20, 60, 30, -12, 0) + _slab(50, 20, 60, 30, -12, -12)
+    + _walls(65, 30, 85, 55, -4, 0) + _slab(65, 30, 85, 55, -4, -4))
+
+
+@pytest.mark.parametrize("ground, side", [(0.5, 1), (-1.4, 1), (0.5, -1)])
+def test_a_floor_deep_under_the_survey_is_ground_where_the_sky_sees_it(ground, side):
+    """LFLL 45.720696,5.076972: a road 5.5 m down through a forecourt and the light wells
+    beside it, 12 m, were read as cellars, for the survey knows nothing of them, and filled
+    level with the forecourt.  The road stays low where it passes under the forecourt; the
+    cellar there, under its floor alone, is not dug, whichever ``side`` its faces show."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+    floors = floors_of(np.array(_FORECOURT, float)[:, ::side], lambda q: np.full(len(q), ground),
+                       3.0, 0.05, 2.0)[0]
+
+    def at(x, z):
+        (h,), p = [h for q, h in floors if q.contains(shapely.Point(x, z))], np.array([[x, z]])
+        return float(on_triangles(h, p)[0]) if np.ndim(h) else h
+    assert at(10, 30) == at(40, 50) == at(75, 42) == 0.0        # (the last: over the cellar)
+    assert [at(25, 12), at(25, 30), at(25, 50)] == pytest.approx([-2.4, -5.0, -2.0], abs=0.01)
+    assert at(55, 25) == -12.0
+
+
+@pytest.mark.parametrize("down, over, bank, deck, want", [
+    (-6.0, 0.0, 0.5, False, True),      # (40 %, a bank down to a railway)
+    (-12.0, 0.0, 0.5, False, False),    # (80 %: stairs, a hopper)
+    (-6.0, 6.0, 0.5, False, False),     # (a roof's slope, all of it over the zero)
+    (-6.0, 0.0, 0.5, True, False),      # (the underside of a deck, LOWS 47.8022,13.0425)
+    (-6.0, 0.0, 0.0, False, False)])
+def test_a_bank_drawn_down_from_the_zero_is_a_floor_a_roof_s_slope_is_none(
+        down, over, bank, deck, want):
+    """LFLL 45.721434,5.075121: the slopes beside a station, 21 to 45 %, were neither floor
+    nor wall, and our ground lay level over them, up to 10 m."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+    t = _slab(0, 0, 40, 30, over, over) + _slab(0, 30, 40, 45, over, down + over) + _slab(
+        0, 45, 40, 60, down, down) + _slab(0, -20, 40, 0, 0, 0) + _slab(
+            0, 30, 40, 45, 1.5, down + 1.5) * deck
+    floors = floors_of(np.array(t, float), lambda q: np.where(
+        np.asarray(q)[:, 1] > 40, down, 0.0), 3.0, 0.05, 2.0, bank=bank)[0]
+    leans = [h for _q, h in floors if np.ndim(h)]
+    assert bool(leans) == want
+    if want:
+        assert on_triangles(leans[0], np.array([[20.0, 37.5]]))[0] == pytest.approx(down / 2)
 
 
 @pytest.mark.parametrize("spread, level", [(900, None), (0, 95.0)])

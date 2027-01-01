@@ -943,6 +943,7 @@ _SHARED: tuple[str, ...] = (
     "auto_patch_v2.geom.union_find",
     "auto_patch_v2.geom.valid_area",
     "auto_patch_v2.geom.vector",
+    "auto_patch_v2.geom.wall_faces",
     "auto_patch_v2.geom.wall_lines",
     "auto_patch_v2.geom.walled_trench",
     "auto_patch_v2.geom.water_level",

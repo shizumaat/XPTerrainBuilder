@@ -56,7 +56,7 @@ from ..geom.deck_plan import prolonged
 from ..geom.fixed_overlay import canonical_union, fixed_intersection
 from ..geom.parts import areal_part, hole_free_parts, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
-from ..geom.plane_groups import plane_groups
+from ..geom.plane_groups import inside, plan_of, plane_parts
 from ..geom.rotated_rect import rectangle_axes
 from ..law.tables import (
     ground_fit_figures,
@@ -67,6 +67,7 @@ from ..law.tables import (
 )
 from ..model.airport import Building
 from ..model.placement import (
+    HIDDEN,
     KIND_MSL,
     KIND_ON_GROUND,
     Anchor,
@@ -552,7 +553,7 @@ def outlined(ground: Ground, models: "Models") -> Ground:
     own = []
     for name in sorted(ground.objects):
         alone: dict[tuple, list[int]] = {}      # (the converter split a model's file)
-        others = frozenset(ground.objects[name].others)
+        others = ground.objects[name].unread
         for r, t in models.rows(name).items():
             if t[0] == KIND_MSL and r not in others and (name, r) not in has:
                 alone.setdefault(tuple(t[2:]), []).append(r)
@@ -1087,12 +1088,13 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
     return of
 
 
-def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law,
+def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
             roads: _t.Callable = lambda *_model: ()) -> Ground:
     """``ground`` with the ends of the bridges he drew as MODELS (contract C4;
     :attr:`Ground.bridge_ends`): the surface of a model that moves with a
-    structure, made hard to drive on, that a taxi route (``routes``) runs over
-    from one side to another.  Per side it leaves by the whole edge, corner to
+    structure, made hard to drive on, that a taxi route runs over
+    from one side to another (``ends``: :func:`deck_ends`).  Per side it leaves by the whole
+    edge, corner to
     corner (``geom/deck_end_edge``), at the height of the surface there.  The file
     states no deck nor contact for one, so the pavement at its ends stood where
     the survey or the pad under it took it (MEASURED KPHX: 0.6 to 5.4 m off
@@ -1105,7 +1107,6 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law,
     deck of one alone, as under the drivable ones of a model at a height of the file, which
     ``airport/underside_grid`` leaves out (:func:`_under_deck`)."""
     n, new, decks, driven = max((s.n for s in ground.shapes), default=-1), [], [], []
-    ends = deck_ends(models, routes, law)
     for p in ground.placed:
         met: dict[tuple, list[Shape]] = {}
         for low, xy, z, ring in ends(p.dsf, p.rows, p.xy, p.size) if p.group >= 0 else ():
@@ -1139,6 +1140,23 @@ def bridged(ground: Ground, models: "Models", routes: _t.Iterable, law,
         _dc.replace(s, n=n + k) for k, s in enumerate(limits, 1))))
 
 
+def deck_faces(models: "Models", ends: _t.Callable) -> _t.Callable:
+    """Of a model as :func:`deck_ends` (``ends``) takes it: per deck a taxi route runs over,
+    its outline and what is driven on there.  A road mapped as a bridge takes none out of the
+    pads (MEASURED LFLL: 243,450 m2 of them, its terminals')."""
+    def faces(dsf: str, rows: _t.Sequence[int], xy, size: float) -> list:
+        out = []
+        for ring in dict.fromkeys(e[3] for e in ends(dsf, rows, xy, size)):
+            for drawn in (False, True):
+                t = models.driven(dsf, rows, drawn=drawn)
+                t = t[shapely.contains_xy(shapely.Polygon(ring), t.mean(axis=1)[:, :2])]
+                if len(t):
+                    out.append((shapely.Polygon(ring), t))
+                    break
+        return out
+    return faces
+
+
 def _deck_faces(models: "Models", p, rings: _t.Iterable) -> np.ndarray:
     """What of the model ``p`` is driven on, over its zero: what its author made hard, and
     where he made nothing so, the highest of the surfaces he drew over ``rings``, its
@@ -1164,7 +1182,7 @@ def _under_deck(ground: Ground, p, faces: np.ndarray, ends: _t.Sequence[Shape],
     off = shapely.union_all([e.line.buffer(thick) for e in ends])
     out = []
     for t in _joined(faces + (0.0, 0.0, p.z)):
-        plan = _plan_of(t)
+        plan = plan_of(t)
         for q in hole_free_parts(plan.difference(off).difference(his(plan)), _SPECK_M2):
             s = _on_faces(Shape("deck", int(ground.parts_of(p.group, q.exterior.coords[:1])[0]),
                                 -1, (), (), derived=True), q, t, law)
@@ -1355,7 +1373,7 @@ def _in_cuts(ground: Ground, ramps: _t.Sequence[np.ndarray], law
         return ground, []
     tree, floors, deep = shapely.STRtree([s.polygon for s in cuts]), {}, []
     for q in ramps:
-        plan = _plan_of(q)
+        plan = plan_of(q)
         for i in tree.query(plan, "intersects"):
             s = cuts[int(i)]
             both = plan.intersection(s.polygon).area
@@ -1417,7 +1435,7 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
         faces = _Faces(t[abs(up) > SQUARE], up[abs(up) > SQUARE])
         for q in _joined(t[(up > SQUARE) & (up < _EVEN)]):
             if np.ptp(q[..., 0]) * np.ptp(q[..., 1]) < _RAMP_M2 or not _is_bank(
-                    q, plan := _plan_of(q), faces, survey, level) or 2.0 * _plan_of(
+                    q, plan := plan_of(q), faces, survey, level) or 2.0 * plan_of(
                         q[abs(_normals(q)[:, 2]) >= gentle]).intersection(roads).area > plan.area:
                 continue
             # (his ground no farther in than a wall is wide runs on under its foot alone)
@@ -1430,19 +1448,10 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
                 if part.buffer(-0.5 * band).is_empty:
                     continue
                 bank = _on_faces(Shape("floor", p.group, 0, (), cls="bank"), part, q, law)
-                # (a floor has heights on its outline alone: where that comes up through his
-                # faces, a slope that bends the other way, one floor a plane)
-                at = shapely.get_coordinates(shapely.segmentize(shapely.polygons(
-                    q[:, :, :2]), 2.0))
-                at = at[shapely.intersects_xy(part, *at.T)]
-                if (bank.at(at) > on_triangles(q, at) - STEP_M).any():
-                    for one in plane_groups(q, float(ob.crease_deg), STEP_M, fit_m=STEP_M):
-                        face = _plan_of(q[one])
-                        new += [_on_faces(bank, piece, q, law)
-                                for piece in hole_free_parts(part.intersection(face), 1.0)]
-                        part = part.difference(face)
-                else:
-                    new.append(bank)
+                ours, his_ = inside(bank, q)
+                new += [_on_faces(bank, piece, q, law) for piece in plane_parts(
+                    part, q, float(ob.crease_deg), STEP_M, 1.0)[0]] if (
+                        ours > his_ - STEP_M).any() else [bank]
                 new += _foot_walls(bank, q, walls, own, survey, level, band)
             laid = canonical_union([laid, plan])
     if not new:
@@ -1516,7 +1525,7 @@ def _is_bank(q: np.ndarray, plan, faces: _Faces, survey: _t.Callable, level: flo
     faces, up = faces.t[near], faces.up[near]
     over = faces[:, :, 2].mean(1) - on_triangles(q, faces[:, :, :2].mean(1))
     hides = faces[(over > _EDGE_M) | (up < 0.0) & (over <= STEP_M)]
-    return bool(2.0 * _plan_of(hides).intersection(plan).area <= plan.area)
+    return bool(2.0 * plan_of(hides).intersection(plan).area <= plan.area)
 
 
 def _climbs(q: np.ndarray, xy: np.ndarray, way: np.ndarray) -> np.ndarray:
@@ -1574,12 +1583,12 @@ def _ramp_test(ground: Ground, models: "Models", law) -> _t.Callable:
     def good(q: np.ndarray) -> tuple:
         p = q.reshape(-1, 3)
         low = p[p[:, 2] < p[:, 2].min() + _EDGE_M]
-        if np.ptp(p[:, 2]) < storey_m(law) or _plan_of(q).area < _RAMP_M2:
+        if np.ptp(p[:, 2]) < storey_m(law) or plan_of(q).area < _RAMP_M2:
             return ()
         i, j = tree.query(shapely.points(low[:, :2]), "dwithin", distance=2.0 * reach)
         stands = any(abs(low[a, 2] - here[b].at(low[a, :2])[0]) <= level
                      for a, b in zip(i, j, strict=True))
-        at = shapely.get_coordinates(shapely.segmentize(_plan_of(q).boundary, reach))
+        at = shapely.get_coordinates(shapely.segmentize(plan_of(q).boundary, reach))
         z = p[cKDTree(p[:, :2]).query(at)[1], 2] - level
         i, j = lines.query(shapely.points(at), "dwithin", distance=reach)
         walled = len(np.unique(i[(walls[j, 5] >= z[i]) & (walls[j, 4] <= z[i])]))
@@ -1600,10 +1609,10 @@ def _double(a: np.ndarray, b: np.ndarray, flat: np.ndarray, roads, law) -> "tupl
     deck = flat[(np.abs(flat[:, :, 2] - top) <= _EDGE_M).all(axis=1)]
     deck = deck[shapely.intersects(land, shapely.polygons(deck[:, :, :2]))]
     below = flat[flat[:, :, 2].max(axis=1) < top - storey_m(law)]
-    if not land.area or _plan_of(deck).intersection(land).area < _COVER * land.area or \
-            _plan_of(below).intersection(land).area > (1.0 - _COVER) * land.area:
+    if not land.area or plan_of(deck).intersection(land).area < _COVER * land.area or \
+            plan_of(below).intersection(land).area > (1.0 - _COVER) * land.area:
         return None
-    plan = shapely.union_all([land, _plan_of(a), _plan_of(b)]).buffer(STEP_M).buffer(-STEP_M)
+    plan = shapely.union_all([land, plan_of(a), plan_of(b)]).buffer(STEP_M).buffer(-STEP_M)
     along, _long, wide = rectangle_axes(plan)
     for ln in roads:
         for q in shapely.get_parts(shapely.intersection(ln, plan)):
@@ -1641,12 +1650,6 @@ def _joined(t: np.ndarray) -> list[np.ndarray]:
         False)[1][k[:, 0]]
     order = np.argsort(of, kind="stable")
     return np.split(t[order], np.flatnonzero(np.diff(of[order])) + 1)
-
-
-def _plan_of(t: np.ndarray):
-    """The plan of the faces ``t``, their seams closed."""
-    return shapely.union_all(shapely.buffer(shapely.polygons(t[:, :, :2]), STEP_M,
-                                            join_style="mitre"))
 
 
 def _on_faces(s: Shape, plan, faces: np.ndarray, law) -> Shape:
@@ -1777,6 +1780,7 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
                "runs": sorted(q for k, rs in d.fixed.items() for a, b in rs
                               for q in runs(name, k, a, b)),
                "joined": [[r, h] for r, h, _move in joined(name, d)],
+               **({"hidden": list(d.shells)} if d.shells else {}),
                **({"moves": [[r, move] for r, _h, move in joined(name, d)]} if tracks else {}),
                **({"bends": bends[name]} if name in bends else {})}
         for name, d in sorted(ground.objects.items())}}
@@ -1832,7 +1836,8 @@ def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSe
     with a structure: the fixed ones each at its authored elevation plus its
     structure's shift, those over the ground, and a fixed one whose height was found
     anew (``authored_links``, (6)), at the height stated for them
-    (``dsf``: its entry of :func:`seat_rows`).  Raises :class:`AuthoredGroundError` where the dump
+    (``dsf``: its entry of :func:`seat_rows`), and its ``hidden`` ones, which the writer
+    leaves out.  Raises :class:`AuthoredGroundError` where the dump
     is not the one the file numbers."""
     lines = text.splitlines()
     rows = [toks for _o, _i, toks in placement_rows(lines)]
@@ -1853,8 +1858,10 @@ def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSe
         k = 4 if t[0] == KIND_ON_GROUND else 5
         return float(t[k]) if len(t) > k else 0.0
     return tuple(MslSeat(i, defs[int(rows[i][1])], float(rows[i][2]), float(rows[i][3]),
-                         heading(rows[i]), round(h, 4), "authored ground")
-                 for i, h in (*at.items(), *over.items()))
+                         heading(rows[i]), round(h, 4), why)
+                 for i, h, why in (
+                     *((i, h, "authored ground") for i, h in (*at.items(), *over.items())),
+                     *((int(i), 0.0, HIDDEN) for i in dsf.get("hidden", ()))))
 
 
 def shapes_line(ground: Ground) -> str:

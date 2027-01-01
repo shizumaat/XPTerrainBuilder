@@ -162,6 +162,21 @@ def test_a_deck_of_long_sloping_faces_has_both_its_ends():
                   for _low, xy, z, _ring in got) == [(-55, 0), (55, 4)]
 
 
+@pytest.mark.parametrize("how, ends", [
+    ("his level", 2),           # KPHX 33.436270,-111.978931: its ends seat it, 7 m lower
+    ("our ground", 0),          # KLAX 33.944346,-118.402268: a railway on columns over roads
+])
+def test_a_deck_in_the_air_of_a_model_without_a_height_has_no_ends(how, ends):
+    ring = ((-5.0, -30.0), (5.0, -30.0), (5.0, 30.0), (-5.0, 30.0))
+    got = [(low, np.array([(-5.0, y), (5.0, y)]), np.full(2, 15.0), ring)
+           for low, y in (("left", -30.0), ("right", 30.0))]
+    p = Placed("a", (0,), "m.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 0.0, 62.0, (0.0, 0.0), 0.0,
+               False, 0.0, how, 4)
+    dem = N(z_many=lambda x, _y: np.full(np.shape(x), 100.0))
+    assert len(AG.landed(lambda *_model: got, Ground("", "", "", (), {}, placed=(p,)), (), dem,
+                         LAW)(p)) == ends
+
+
 @pytest.mark.parametrize("off, ends", [
     ((-2.3, -3.1), 2),          # KDFW 32.916237,-97.041374: less than a storey in the middle
     ((-3.2, -4.6), 0),          # KPHX's employee garage, 33.437129,-112.013832

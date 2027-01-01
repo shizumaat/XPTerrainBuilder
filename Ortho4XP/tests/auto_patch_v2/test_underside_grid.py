@@ -932,7 +932,7 @@ def test_a_ramp_between_its_walls_is_a_floor_of_its_own_down_to_its_yard():
     # level where the slab begins; and level with it where the model stands on us)
     low = drawn_low(floors, 3.0)
     assert sorted(np.min(h) for (_q, h), deep in zip(floors, low, strict=True) if not deep) == [0.0]
-    pads = floor_pads(floors, feet, low, 0.5)
+    pads = floor_pads(floors, feet, low, 0.5, 0.5)
     head, rest = sorted((s for s in pads if s.kind == "floor"), key=lambda s: s.polygon.area)
     run = np.array([(x, y) for x in (1.5, 5.0, 9.5) for y in np.arange(22.0, 71.5, 0.5)])
     assert rest.at(run) == pytest.approx((20.0 - run[:, 1]) * 4.0 / 53.0 - 0.5, abs=0.01)
@@ -948,6 +948,39 @@ def _slab(x0, z0, x1, z1, near, far):
     return [(a, b, c), (a, c, d)]
 
 
+def test_ground_follows_a_basin_down_into_its_valley():
+    """LFLL 45.702493,5.079625: a basin's banks drawn round its bottom are one floor, and
+    with heights along its outline alone our ground lay 3.5 m over the bottom.  Each plane is
+    a floor of its own, none through the model, no step between them and no ground missing.
+    One that is under the model as it is stays one."""
+    from auto_patch_v2.airport.underside_grid import floor_pads
+    from auto_patch_v2.geom.plane_groups import inside
+    from shapely.geometry import box
+
+    def laid(deep, rim=-3.0):
+        o = [(0, 0, rim), (60, 0, rim), (60, 60, rim), (0, 60, rim)]
+        m = [(20, 20, deep), (40, 20, deep), (40, 40, deep), (20, 40, deep)]
+        h = [(m[0], m[1], m[2]), (m[0], m[2], m[3])]
+        for a in range(4):
+            b = (a + 1) % 4
+            h += [(o[a], o[b], m[b]), (o[a], m[b], m[a])]
+        h = np.array(h, float)
+        return h, [s for s in floor_pads([(box(0, 0, 60, 60), h)], np.empty((0, 3)), [True],
+                                         0.5, 0.5) if s.kind == "floor"]
+    h, pads = laid(-8.0)
+    assert 1 < len(pads) <= 5 and sum(s.polygon.area for s in pads) == pytest.approx(3600.0)
+    for s in pads:
+        ours, his = inside(s, h)
+        assert len(ours) and (ours - his).max() < 0.1 and (ours - his).min() > -1.05
+    for a in pads:
+        for b in pads:
+            seam = shapely.get_coordinates(shapely.segmentize(
+                a.polygon.boundary.intersection(b.polygon.boundary), 1.0))
+            if a is not b and len(seam):
+                assert a.at(seam) == pytest.approx(b.at(seam), abs=0.3)
+    assert len(laid(-3.3)[1]) == 1
+
+
 def test_a_ramp_is_the_lowest_of_the_decks_over_it():
     """KATL 33.641512,-84.415051: a garage's sloping decks lie one over the other, and the
     ground under the lowest went up to any of them.  The deck over it may reach past it."""
@@ -959,7 +992,7 @@ def test_a_ramp_is_the_lowest_of_the_decks_over_it():
     floors, feet, _seen = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0, 0.05)
     (ramp,), (want,) = ([h for _q, h in f if np.ndim(h)] for f in (floors, alone))
     assert np.array_equal(ramp, want) and ramp[..., 2].max() == 2.2
-    assert max(z for s in floor_pads(floors, feet, [False] * len(floors), 0.5)
+    assert max(z for s in floor_pads(floors, feet, [False] * len(floors), 0.5, 0.5)
                for z in s.z) <= 2.2
 
 

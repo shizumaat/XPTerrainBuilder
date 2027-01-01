@@ -29,10 +29,18 @@ from scipy.spatial import cKDTree
 from scipy.spatial.distance import cdist
 from shapely import ops
 
-from ..geom.authored_ground import Ground, Shape, ground_fit, is_sunken, on_triangles
+from ..geom.authored_ground import (
+    STEP_M,
+    Ground,
+    Shape,
+    ground_fit,
+    is_sunken,
+    on_triangles,
+)
 from ..geom.fixed_overlay import canonical_union, fixed_difference
 from ..geom.parts import areal_part, hole_free_parts, parts_met, polygon_parts_with_area
 from ..geom.place_matrix import anchor_at, place
+from ..geom.plane_groups import BEND_M, inside, plane_parts
 from ..law.tables import ground_fit_figures, storey_m
 from ..model.placement import KIND_MSL, KIND_ON_GROUND
 from .dsf_rows import ON_TERRAIN, placement_rows
@@ -567,25 +575,78 @@ def _at_head(plan, h: np.ndarray) -> list:
             if (np.r_[q.representative_point().coords[0]] - front[0]) @ up < 0.0]
 
 
+def _ramp_pad(plan, h: np.ndarray, under: float, each: float = SMALL_M) -> Shape:
+    """Our ground at the ``plan``, ``under`` the ramp of the triangles ``h``, read along its
+    outline ``each`` so many metres."""
+    xy = shapely.get_coordinates(plan.exterior.segmentize(each))[:-1]
+    z = on_triangles(h, xy)
+    z = z - under * np.clip(-z / _SAME_M, 0.0, 1.0)
+    return Shape("floor", _NONE, 0, tuple(map(tuple, xy.tolist())),
+                 tuple(z.round(3).tolist()), meets="wall")
+
+
+def _under_bends(plan, h: np.ndarray, under: float, crease: float) -> list[Shape]:
+    """:func:`_ramp_pad`, and where that comes up through the ramp, its outline drawn over a
+    valley of it, one a plane (``geom/plane_groups.plane_parts``; MEASURED LFLL
+    45.702493,5.079625: a basin of 7 ha, 3.5 m over its bottom).  As few as do: the smallest
+    first, each goes on with the one it has most edge with where the two in one stay under
+    the ramp, and no further than twice what ours lies ``under`` it."""
+    def through(s: Shape) -> float:
+        ours, his = inside(s, h)
+        return float((ours - his).max(initial=-np.inf))
+    if through(whole := _ramp_pad(plan, h, under)) <= _SAME_M:
+        return [whole]
+    parts, rest = plane_parts(plan, h, crease, under, 0.0)
+    on = dict(enumerate([*parts, *polygon_parts_with_area(rest)]))
+    apart: set[tuple[int, int]] = set()
+
+    def as_one(a: int, b: int):
+        """The two in one piece (without a hole: it is cut in two again), if one does."""
+        q = canonical_union([on[a], on[b]])
+        if (a, b) in apart or q.geom_type != "Polygon" or q.interiors:
+            return None
+        s = _ramp_pad(q, h, under, BEND_M)
+        ours, his = inside(s, h)
+        if on[a].area > _SPECK_M2 and (
+                through(s) > _SAME_M or (ours < his - 2.0 * under).any()):
+            apart.update(((a, b), (b, a)))
+            return None
+        return q
+    more = True
+    while more:
+        more = False
+        for a in sorted(on, key=lambda k: on[k].area):
+            edge = {b: on[a].boundary.intersection(on[b].buffer(STEP_M)).length for b in on
+                    if b != a and on[b].dwithin(on[a], STEP_M)}
+            b, q = next(((b, q) for b in sorted(edge, key=edge.get, reverse=True)
+                         for q in [as_one(a, b)] if q is not None), (None, None))
+            if q is not None:
+                on[max(on) + 1] = q
+                del on[a], on[b]
+                more = True
+                break
+    # (every sliver stays: what none covers is a hole in the basin)
+    out = [_ramp_pad(p, h, under, BEND_M) for q in on.values() for p in hole_free_parts(q, 0.0)]
+    # (or it is no one surface that bends but faces over one another: MEASURED GEML)
+    return out if max(map(through, out)) <= _SAME_M else [whole]
+
+
 def floor_pads(floors: _t.Sequence[tuple[_t.Any, "float | np.ndarray"]], feet: np.ndarray,
-               low: _t.Sequence[bool], under: float) -> list[Shape]:
+               low: _t.Sequence[bool], under: float, crease: float) -> list[Shape]:
     """The ``floors`` of :func:`floors_of`, laid out, as pads (of no structure yet): each
     at its level, and at its corners no lower than the ``feet`` ``(east, north, height)``;
     a ramp at the height of its own triangles, up to the walls beside it.  Our ground lies
     ``under`` one of ``low`` (:func:`drawn_low`), so nothing of the model is under it
     (owner 2026-12-29, MEASURED KMSO 46.919846,-114.084908: slab and ground at one height,
     each through the other); at a ramp's head it is at the zero, and goes down beneath the
-    slab's first metres."""
+    slab's first metres.  A ramp that bends (``crease``) is as many as it takes
+    (:func:`_under_bends`)."""
     out, beside = [], cKDTree(feet[:, :2]) if len(feet) else None
     for (plan, h), deep in zip(floors, low, strict=True):
         if np.ndim(h):
             for p in (p for q in (_at_head(plan, h) if deep else [plan])
                       for p in hole_free_parts(q, _SPECK_M2)):
-                xy = shapely.get_coordinates(p.exterior.segmentize(SMALL_M))[:-1]
-                z = on_triangles(h, xy)
-                z = z - deep * under * np.clip(-z / _SAME_M, 0.0, 1.0)
-                out.append(Shape("floor", _NONE, 0, tuple(map(tuple, xy.tolist())),
-                                 tuple(z.round(3).tolist()), meets="wall"))
+                out += _under_bends(p, h, under, crease) if deep else [_ramp_pad(p, h, 0.0)]
             continue
         h = h - deep * under
         down = np.c_[feet[:, :2], np.clip(feet[:, 2] - h, -_TERRACE_M, 0.0)]

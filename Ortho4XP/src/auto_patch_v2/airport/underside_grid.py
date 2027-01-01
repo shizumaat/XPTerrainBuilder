@@ -359,8 +359,16 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
             sky[i, j] = seen(i, j, floor[i, j])
             if not sky[i[0], j[0]] and is_sunken(
                     np.median(floor[i, j]) - stands, ground(i, j) - stands, storey):
-                under = cover[i, j] > floor[i, j] + _TERRACE_M
-                i, j = i[under], j[under]
+                # (and its rim, a cell or two that the roof inside the walls leaves open.  MEASURED
+                # KSEA 47.448439,-122.302288: a concourse's cellar was dug out 9 m by its rim)
+                well = np.zeros(lab[at_].shape, bool)
+                well[i - at_[0].start, j - at_[1].start] = cover[i, j] <= floor[i, j] + _TERRACE_M
+                # (not the low end of a slope up out of it, which then is a ramp down to nothing.
+                # MEASURED CYYZ 43.687095,-79.614257, KATL 33.640984,-84.424890: pits, 3 m)
+                if floor[i, j].max() < stands - storey - _TERRACE_M:
+                    well = ndimage.binary_opening(well, np.ones((3, 3)))
+                i, j = (q + s.start for q, s in zip(
+                    np.nonzero((lab[at_] == m) & ~well), at_, strict=True))
                 floor[i, j] = higher[i, j]
                 foot[i, j] = np.where(foot[i, j] < stands - storey, np.inf, foot[i, j])
 

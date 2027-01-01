@@ -1064,6 +1064,23 @@ def test_a_bank_with_no_floor_at_its_foot_is_a_skirt_in_the_ground():
     assert not laid(_walls(41, 0, 45, 52, -9.0, 9.0))   # (a foundation beside it is no floor)
 
 
+def test_a_cellar_s_rim_is_no_light_well():
+    """KSEA 47.448439,-122.302288: a concourse is a closed box drawn 9 m down in a level apron,
+    its roof a step inside its walls, and our ground was dug out by what the roof left open.
+    A light well through the roof stays open (LFLL 45.720705,5.077781)."""
+    from auto_patch_v2.airport.underside_grid import floors_of
+
+    def deep(*roof) -> float:
+        """The area of our ground that is down at the cellar's floor."""
+        t = _walls(0, 0, 40, 60, -9.0, 13.0) + _slab(0, 0, 40, 60, -9.0, -9.0) + [
+            q for r in roof for q in _slab(*r, 12.0, 12.0)]
+        floors, _feet, _seen = floors_of(np.array(t, float), lambda q: np.zeros(len(q)), 3.0,
+                                         0.05)
+        return sum(q.area for q, h in floors if np.min(h) < -8.0)
+    assert deep((0, 1.5, 38.5, 58.5)) == 0.0        # (flush with one wall: the rim is no ring)
+    assert deep((1.5, 1.5, 38.5, 20), (1.5, 40, 38.5, 58.5)) == pytest.approx(37 * 20, rel=0.2)
+
+
 def test_a_ramp_is_the_lowest_of_the_decks_over_it():
     """KATL 33.641512,-84.415051: a garage's sloping decks lie one over the other, and the
     ground under the lowest went up to any of them.  The deck over it may reach past it."""

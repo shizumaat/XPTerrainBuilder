@@ -142,7 +142,7 @@ def test_the_end_of_a_piece_of_a_longer_bridge_stays_in_the_air():
     ring = ((-5.0, -30.0), (5.0, -30.0), (5.0, 30.0), (-5.0, 30.0))
     ends = [(low, np.array([(-5.0, y), (5.0, y)]), np.full(2, 6.0), ring)
             for low, y in (("left", -30.0), ("right", 30.0))]
-    model_ = N(dsf="", rows=(0,), xy=(0.0, 0.0), size=62.0, z=100.0, group=0)
+    model_ = N(dsf="", rows=(0,), xy=(0.0, 0.0), size=62.0, z=100.0, group=0, how="fixed")
     dem = N(z_many=lambda x, y: 100.0 + _rise((-0.2, -2.1))(x, y))
 
     def got(beyond):
@@ -162,19 +162,21 @@ def test_a_deck_of_long_sloping_faces_has_both_its_ends():
                   for _low, xy, z, _ring in got) == [(-55, 0), (55, 4)]
 
 
-@pytest.mark.parametrize("how, ends", [
-    ("his level", 2),           # KPHX 33.436270,-111.978931: its ends seat it, 7 m lower
-    ("our ground", 0),          # KLAX 33.944346,-118.402268: a railway on columns over roads
+@pytest.mark.parametrize("how, mapped, ends", [
+    ("his level", False, 2),    # KPHX 33.436270,-111.978931: its ends seat it, 7 m lower
+    ("our ground", False, 0),   # KLAX 33.944346,-118.402268: a people mover's guideway
+    ("our ground", True, 2),
 ])
-def test_a_deck_in_the_air_of_a_model_without_a_height_has_no_ends(how, ends):
-    ring = ((-5.0, -30.0), (5.0, -30.0), (5.0, 30.0), (-5.0, 30.0))
-    got = [(low, np.array([(-5.0, y), (5.0, y)]), np.full(2, 15.0), ring)
-           for low, y in (("left", -30.0), ("right", 30.0))]
+def test_a_bridge_without_a_height_is_a_roads_where_one_is_mapped_on_it(how, mapped, ends):
+    """A deck on columns 15 m up, a road under it from side to side."""
+    a, b, c, d = (-5, -30, 15), (5, -30, 15), (5, 30, 15), (-5, 30, 15)
+    models = N(driven=lambda *_model, drawn=False: np.array([(a, b, c), (a, c, d)], float))
+    ways = tuple(w for w in _ways() if mapped or w.id == -13)
     p = Placed("a", (0,), "m.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 0.0, 62.0, (0.0, 0.0), 0.0,
                False, 0.0, how, 4)
     dem = N(z_many=lambda x, _y: np.full(np.shape(x), 100.0))
-    assert len(AG.landed(lambda *_model: got, Ground("", "", "", (), {}, placed=(p,)), (), dem,
-                         LAW)(p)) == ends
+    assert len(AG.landed(AG.road_ends(models, ways, LAW), Ground(
+        "", "", "", (), {}, placed=(p,)), ways, dem, LAW)(p)) == ends
 
 
 @pytest.mark.parametrize("off, ends", [

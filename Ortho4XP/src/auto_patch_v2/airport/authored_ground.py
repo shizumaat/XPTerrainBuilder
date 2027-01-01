@@ -1169,15 +1169,15 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
     over none of his ground, that ends at one of them has them all: they seat it
     (``geom/authored_ground.ground_fit``), wherever its height puts it now (MEASURED KPHX
     33.435988,-111.986669 and 33.436270,-111.978931: 5.8 m under the one end, 7 m over
-    both, so they had none).  Not one the pack states no height for: it stands on the ground
-    as placed, and what is up in the air there stays (MEASURED KLAX 33.944346,-118.402268:
-    3 km of track on columns, over roads, had three ends 14 to 20 m up)."""
+    both, so they had none).  One the pack states no height for stands on the ground as
+    placed, and is a road's only where a road bridge is mapped on its deck: a road below says
+    as much of a railway (MEASURED KLAX 33.944346,-118.402268: 3 km of people mover on columns
+    had three ends 14 to 20 m up)."""
     onward = road_onward(drawn, osm_ways, dem, law)
     spans = shapely.STRtree(road_bridges(osm_ways))
     landing = float(law.tables.structures.deck_gen.end_landing_m)
     of_models = Counter(p.group for p in drawn.placed)
     free = {k for k, n in of_models.items() if n == 1} - {s.structure for s in drawn.ground()}
-    free -= {p.group for p in drawn.placed if p.how == "our ground"}
 
     def last(low: str, xy) -> bool:
         return not len(spans.query(shapely.LineString(
@@ -1187,6 +1187,10 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
         decks: dict[tuple, list] = {}
         for e in ends(p.dsf, p.rows, p.xy, p.size):
             decks.setdefault(e[3], []).append(e)
+        if decks and p.how == "our ground":
+            at, rings = [*map(shapely.Polygon, decks)], [*decks]
+            decks = {rings[k]: decks[rings[k]] for k in sorted(bridge_plans(
+                at, spans.geometries[np.unique(spans.query(at, "intersects")[1])]))}
         return [e for got in decks.values() for e in (
             got if p.group in free and len(got) > 1 and any(last(*e[:2]) for e in got) else
             _landed(got, p.z, drawn, dem, law, onward, last))]

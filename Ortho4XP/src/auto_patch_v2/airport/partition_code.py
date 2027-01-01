@@ -235,6 +235,7 @@ CODE_MODULES: tuple[str, ...] = (
     "auto_patch_v2.geom.base_slab",
     "auto_patch_v2.geom.centreline",
     "auto_patch_v2.geom.cluster_outline",
+    "auto_patch_v2.geom.deck_plan",
     "auto_patch_v2.geom.deg_metres",
     "auto_patch_v2.geom.diameter",
     "auto_patch_v2.geom.dsf_cell",
@@ -345,17 +346,27 @@ ENTRY_MODULES: tuple[str, ...] = (
 #: build kept is SERVED, never what it is — the reading's own modules are
 #: keyed here, and the store keys each reading on them itself.
 PLUMBING_MODULES: tuple[str, ...] = (
+    "auto_patch_v2.airport.cover_rim",
     "auto_patch_v2.airport.dem_witness",
+    "auto_patch_v2.airport.entrance_front",
     "auto_patch_v2.airport.extension_cache",
     "auto_patch_v2.airport.file_readings",
     "auto_patch_v2.airport.file_readings_code",
+    "auto_patch_v2.airport.footed_portal",
+    "auto_patch_v2.airport.hung_face",
     "auto_patch_v2.airport.part_readings",
     "auto_patch_v2.airport.partition_cache",
     "auto_patch_v2.airport.partition_code",
     "auto_patch_v2.airport.pool",
     "auto_patch_v2.airport.pool_memory",
     "auto_patch_v2.airport.pool_slots",
+    "auto_patch_v2.airport.portal_objects",
+    "auto_patch_v2.airport.split_level",
+    "auto_patch_v2.airport.split_level_wings",
     "auto_patch_v2.airport.topology_cache",
+    "auto_patch_v2.airport.trench_objects",
+    "auto_patch_v2.airport.tunnel_objects",
+    "auto_patch_v2.airport.tunnel_walls",
     "auto_patch_v2.law.witness",
 )
 

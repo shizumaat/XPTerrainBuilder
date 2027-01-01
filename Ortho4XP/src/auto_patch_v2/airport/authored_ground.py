@@ -67,6 +67,7 @@ from ..law.tables import (
 )
 from ..model.airport import Building
 from ..model.placement import (
+    HIDDEN,
     KIND_MSL,
     KIND_ON_GROUND,
     Anchor,
@@ -552,7 +553,7 @@ def outlined(ground: Ground, models: "Models") -> Ground:
     own = []
     for name in sorted(ground.objects):
         alone: dict[tuple, list[int]] = {}      # (the converter split a model's file)
-        others = frozenset(ground.objects[name].others)
+        others = ground.objects[name].unread
         for r, t in models.rows(name).items():
             if t[0] == KIND_MSL and r not in others and (name, r) not in has:
                 alone.setdefault(tuple(t[2:]), []).append(r)
@@ -1756,6 +1757,7 @@ def seat_rows(ground: Ground, shifts: _t.Mapping[int, float],
                "runs": sorted(q for k, rs in d.fixed.items() for a, b in rs
                               for q in runs(name, k, a, b)),
                "joined": [[r, h] for r, h, _move in joined(name, d)],
+               **({"hidden": list(d.shells)} if d.shells else {}),
                **({"moves": [[r, move] for r, _h, move in joined(name, d)]} if tracks else {}),
                **({"bends": bends[name]} if name in bends else {})}
         for name, d in sorted(ground.objects.items())}}
@@ -1811,7 +1813,8 @@ def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSe
     with a structure: the fixed ones each at its authored elevation plus its
     structure's shift, those over the ground, and a fixed one whose height was found
     anew (``authored_links``, (6)), at the height stated for them
-    (``dsf``: its entry of :func:`seat_rows`).  Raises :class:`AuthoredGroundError` where the dump
+    (``dsf``: its entry of :func:`seat_rows`), and its ``hidden`` ones, which the writer
+    leaves out.  Raises :class:`AuthoredGroundError` where the dump
     is not the one the file numbers."""
     lines = text.splitlines()
     rows = [toks for _o, _i, toks in placement_rows(lines)]
@@ -1832,8 +1835,10 @@ def row_seats(dsf: _t.Mapping[str, _t.Any], name: str, text: str) -> tuple[MslSe
         k = 4 if t[0] == KIND_ON_GROUND else 5
         return float(t[k]) if len(t) > k else 0.0
     return tuple(MslSeat(i, defs[int(rows[i][1])], float(rows[i][2]), float(rows[i][3]),
-                         heading(rows[i]), round(h, 4), "authored ground")
-                 for i, h in (*at.items(), *over.items()))
+                         heading(rows[i]), round(h, 4), why)
+                 for i, h, why in (
+                     *((i, h, "authored ground") for i, h in (*at.items(), *over.items())),
+                     *((int(i), 0.0, HIDDEN) for i in dsf.get("hidden", ()))))
 
 
 def shapes_line(ground: Ground) -> str:

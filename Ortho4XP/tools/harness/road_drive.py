@@ -17,7 +17,7 @@ jumps and the fewest low places, on through the next way that goes straight on. 
 30 m the worst:
 
 - ``step``: the road jumps by ``STEP_M`` or more;
-- ``low``: less than ``FREE_M`` free above it;
+- ``low``: less than ``FREE_M`` free above it, and ``CAR_M`` or more;
 - ``steep``: over ``STEEP`` for 20 m, with no step in it.
 
 ``--all`` drives the minor roads too; ``--against`` an earlier ``--json`` names what is new and
@@ -48,6 +48,8 @@ import shapely  # noqa: E402
 
 #: between two samples; a jump; a car's room; a slope, over so many samples
 SAMPLE_M, STEP_M, FREE_M, STEEP, STEEP_RUN = 2.0, 0.5, 3.5, 0.10, 10
+#: no car goes under what is lower than this: it goes over it, and the lip is a step
+CAR_M = 1.5
 #: two faces nearer than this are one surface (a road's shade, a kerb)
 ONE_M = 0.35
 #: the flattest a face is that a car stands on (its normal's upright part)
@@ -74,14 +76,17 @@ class At(_t.NamedTuple):
 
 def surfaces(ground: float, faces: _t.Iterable[tuple[float, str]]) -> list[At]:
     """What a car can stand on at a sample: our ``ground`` and the model ``faces``
-    (height, name) not under it, each with the room up to the next."""
+    (height, name) not under it, each with the room up to the next: none with less than a
+    car's height (the end of a deck 0.45 m over the road before it is no low bridge:
+    KDFW 32.883396,-97.041092)."""
     every = sorted([(float(ground), GROUND), *faces])
     z = np.array([h for h, _n in every])
     out = []
     for h, name in every:
         over = z[z > h + ONE_M]
-        if name == GROUND or h >= ground - ONE_M:
-            out.append(At(h, name, float(over.min() - h) if len(over) else float("inf")))
+        free = float(over.min() - h) if len(over) else float("inf")
+        if free >= CAR_M and h >= ground - ONE_M:
+            out.append(At(h, name, free))
     return out
 
 

@@ -743,6 +743,26 @@ def test_a_steps_own_abort_is_a_failure_not_a_stop(monkeypatch, tmp_path):
             run_done.cancelled) == (1, 1, False)
 
 
+def test_an_uncatalogued_exception_says_where_it_was_raised():
+    """#2517: "OverflowError: Python int too large to convert to C long"
+    was all a user's report said; the detail names the line too."""
+    import array
+
+    def writes_a_point():
+        array.array("H").append(1 << 70)
+    session = EngineSession()
+    try:
+        writes_a_point()
+    except OverflowError as exc:
+        session.tile_failure("scenery_file_failed", exc=exc)
+    detail = session._tile_failures[-1]["detail"]
+    assert detail.startswith("OverflowError: ")
+    assert "(raised at test_tile_failures.py:" in detail
+    assert "in writes_a_point" in detail
+    session.tile_failure("scenery_file_failed", exc=OSError("never raised"))
+    assert session._tile_failures[-1]["detail"] == "OSError: never raised"
+
+
 def test_a_user_stop_is_still_a_stop(monkeypatch, tmp_path):
     session = EngineSession()
 

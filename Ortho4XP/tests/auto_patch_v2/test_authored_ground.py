@@ -3072,6 +3072,27 @@ def test_a_pad_that_only_touches_the_pavement_at_a_bridge_end_takes_none_of_it()
     assert got.at_ends == []
 
 
+def test_no_pad_stands_in_the_openings_of_a_bridge_drawn_askew():
+    """CYYZ 43.669867,-79.626012: the taxiway is drawn wider than its bridge, and what of it
+    stood behind an end's line, past the deck's side, was a pad across the road there."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Deck, Ground, Shape
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import _abutments
+    ends = tuple(Shape("bridge end", 7, n, ((x, y), (x + 40.0, y)), (56.0, 56.0), low=low)
+                 for n, x, y, low in ((90, 0.0, 0.0, "left"), (91, 10.0, 30.0, "right")))
+    ring = ((0.0, 0.0), (40.0, 0.0), (50.0, 30.0), (10.0, 30.0))
+    got = _abutments(
+        Ground("", "g", "", (), {}, outlines=(), bridge_ends=ends,
+               decks=(Deck((90, 91), ring, np.zeros((0, 3))),)),
+        N(osm_ways=(), dem=None), shapely.box(-20, -60, 70, 90), None, Law.for_airport(ICAO), [])
+    pads = shapely.union_all([s.polygon for s in got.ground()])
+    openings = shapely.box(-20, 2, 70, 28).difference(shapely.Polygon(ring))
+    assert pads.intersection(shapely.Polygon(ring)).area > 1000.0
+    assert pads.intersection(openings).area < 0.1
+
+
 @pytest.mark.parametrize("wide, open_", [(4.0, False), (10.0, True)])
 def test_the_ground_at_the_ends_of_a_small_bridge_takes_its_deck(wide, open_):
     """KPHX 33.434638,-112.006162: at one end of a road's deck a scrap that touches the

@@ -722,7 +722,9 @@ def _abutments(g, airport, aircraft, roads, law: Law, notes: list[str]):
     under the deck, so our pavement meets the deck there as it meets any ground
     of his: the ``aircraft`` pavement, or the ``roads`` where a road alone runs over.
     It takes what of the aircraft's runs on under the deck over no pad of ours (the face at
-    the end keeps that one's level behind it), of a road nothing, as that is the way the
+    the end keeps that one's level behind it; never beside the deck: MEASURED CYYZ
+    43.669867,-79.626012, a taxiway drawn 1 to 3 m wider than its bridge, and a strip of it
+    5.7 m up across both roads at each opening), of a road nothing, as that is the way the
     bridge passes over (MEASURED KDFW 32.883217,-97.015894: the street under it stood
     5.4 m up), and outside it a gap to the pavement no wider than the object pad.  His own
     ground there stays (its height against the deck's is noted).  Where the road goes on to
@@ -740,8 +742,12 @@ def _abutments(g, airport, aircraft, roads, law: Law, notes: list[str]):
     n, new, flat = max([s.n for s in (*g.shapes, *g.bridge_ends)], default=-1), [], set()
     for e in g.bridge_ends:
         face, out, paving = _below(e, deep), _below(e, -reach), kinds[e.meets]
+        under, decks = _below(e, _LAP_M), [d.ring for d in g.decks if e.n in d.ends]
+        if decks:
+            under = under.intersection(unary_union(shapely.polygons(
+                [shapely.linearrings(q) for q in decks])))
         over = areal_part(None if e.meets == "road" else paving).intersection(
-            _below(e, _LAP_M)).difference(ours)
+            under).difference(ours)
         inside = unary_union([face, *(
             q for q in polygon_parts_with_area(over) if q.dwithin(face, _SAME_M))])
         gap = unary_union([face, paving.intersection(e.line.buffer(2.0 * reach))])

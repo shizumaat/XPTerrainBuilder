@@ -13,7 +13,7 @@ import pytest
 import shapely
 from auto_patch_v2.airport import authored_ground as AG
 from auto_patch_v2.airport import underside_grid as UG
-from auto_patch_v2.geom.authored_ground import Ground, Placed
+from auto_patch_v2.geom.authored_ground import Ground, Placed, Shape
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import OsmWay
 from test_authored_ground import _native
@@ -152,7 +152,8 @@ def test_a_building_drawn_with_its_ramp_is_no_bridge(over, bridge):
     got = [("left", np.array([(-5.0, y), (5.0, y)]), np.array([0.0, z]), ()) for y, z in (
         (-30.0, 0.0), (30.0, 6.0))]
     top = np.array([[(-40, 0, 6 + over), (-20, 0, 6 + over), (-20, 20, 6 + over)]], float)
-    ends = AG.of_bridges(N(driven=lambda _dsf, _rows, drawn=False: top[:len(top) * drawn]), lambda *_model: got, LAW)
+    ends = AG.of_bridges(N(driven=lambda _dsf, _rows, drawn=False: top[:len(top) * drawn]),
+                         lambda *_model: got, LAW)
     assert ends("", (0,), (0.0, 0.0), 60.0) == (got if bridge else [])
 
 
@@ -162,7 +163,8 @@ def _strip(*line, wide=10.0):
     d = np.gradient(p[:, :2], axis=0)
     n = np.c_[-d[:, 1], d[:, 0], 0.0 * d[:, 0]] / np.hypot(*d.T)[:, None] * wide / 2
     a, b = p + n, p - n
-    return [t for k in range(len(p) - 1) for t in ((a[k], b[k], b[k + 1]), (a[k], b[k + 1], a[k + 1]))]
+    return [t for k in range(len(p) - 1)
+            for t in ((a[k], b[k], b[k + 1]), (a[k], b[k + 1], a[k + 1]))]
 
 
 #: 200 m of a turn that climbs 9 m to its middle and comes down again
@@ -198,3 +200,35 @@ def test_a_bridge_alone_has_its_ends_in_its_own_deck(deck, hard, bridge, road, e
         assert all(z < 0.3 for _q, z in got)
     else:
         assert not AG._own_ends(t, [shapely.LineString(bridge)], [], [], LAW)
+
+
+@pytest.mark.parametrize("how, his, twice", [
+    ("its ends", False, False),     # KPHX BridgeEast5: seated 4 m over where the survey put it
+    ("fixed", False, False),        # (alone: it moves as its two ends ask)
+    ("its ends", True, False),      # (one with a complex)
+    ("his level", True, True),      # (no bridge seated by its ends: as it was)
+])
+def test_a_bridge_seated_by_its_ends_is_no_more_where_the_survey_put_it(
+        tmp_path, how, his, twice):
+    """A deck on no patch is read where the survey at its origin puts it, of no structure:
+    with its seat there were two, and the pad beside it was held under the lower.  What
+    lies on the road below has no height but the survey's, and keeps it."""
+    model(tmp_path / "deck.obj", DECK)
+    model(tmp_path / "crate.obj", (-5, -6, 5, 6, 0.5))
+    text = "OBJECT_DEF deck.obj\nOBJECT_DEF crate.obj\nOBJECT 0 0 0 0\nOBJECT 1 0 0 0"
+    dem = N(z_many=lambda x, y: 100.0 + _rise((4.0, 4.0))(x, y))
+    far = Shape("pad", 9, 0, ((200, 0), (240, 0), (240, 40), (200, 40)), (104.0,) * 4)
+    g = Ground("", "", "", (far,) * his, {}, outlines=(), placed=(Placed(
+        "a", (0,), "deck.obj", 0.0, 0.0, (0.0, 0.0), 104.0, 5.0, 62.0, (0.0, 0.0), 4.0,
+        how == "fixed", 0.0, how, 9),))
+
+    def to_xy(lon, lat):
+        return lon, lat
+    g = UG.with_pads(g, UG.undersides_of(str(tmp_path), {"a": text}, g, to_xy, 5.0, 3.0),
+                     dem, 3.0, 20.0)
+    models, ways = AG.Models(g, str(tmp_path), {"a": text}, to_xy), tuple(_ways())
+    got = AG.bridged(g, models, lambda *_model: (), LAW, AG.landed(
+        AG.road_ends(models, ways, LAW), g, ways, dem, LAW), ways)
+    assert [(s.structure, round(s.z2[0], 1)) for s in got.limits()] == [
+        (-1, 100.5), *([(-1, 106.0)] if twice else [(9, 110.0)])]
+    assert len({s.n for s in got.shapes}) == len(got.shapes)

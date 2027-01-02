@@ -1,0 +1,12 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py b/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
+index 2cae79325..a2275063e 100644
+--- a/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
++++ b/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
+@@ -1719,6 +1719,7 @@ def under_tracks(ground: Ground, models, dem, law, paved: _t.Iterable = ()
+     stands, comes down into one, the cut takes its place, and runs on to where the
+     track's floor is over the pad (MEASURED KPHX 33.431400,-112.036650: the pad the track
+     stands on where it is level, held flat over 10 m of it on its way down)."""
++    return ground, ""        # SWITCH-OFF 12-model-track-bends, for the comparison only
+     tracks = [b for b in ground.tracks if b.parts is None]
+     if not tracks:
+         return ground, ""

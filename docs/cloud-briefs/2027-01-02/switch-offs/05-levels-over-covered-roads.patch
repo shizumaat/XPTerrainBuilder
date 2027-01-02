@@ -1,0 +1,20 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/covered_cut.py b/Ortho4XP/src/auto_patch_v2/planar/covered_cut.py
+index 571b8069c..74bd8f271 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/covered_cut.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/covered_cut.py
+@@ -89,6 +89,7 @@ def covered_corridors(airport, law, widen: float = 0.0):
+     """The union of the mapped COVERED cutting corridors in the frame
+     (``widen`` carriageway widths either side), or ``None``
+     (``classify/pad_cut_corridor``, the one reading)."""
++    return None        # SWITCH-OFF 05-levels-over-covered-roads, for the comparison only
+     from ..classify.pad_cut_corridor import cutting_corridors
+     C = cutting_corridors(airport, law, covered=True, widen=widen)
+     return None if C is None or C.is_empty else valid_area(C)
+@@ -109,6 +110,7 @@ def station_corridors(airport, law, widen: float = 0.0, open_only: bool = False)
+     MEASURED ENGM: OSM maps the station's tracks as plain ``railway=rail``
+     and ``tunnel=yes layer=-2`` pieces, so no cutting tag ever reached the
+     station under the terminal pad."""
++    return None        # SWITCH-OFF 05-levels-over-covered-roads, for the comparison only
+     from ..airport.deck_signature import is_bridge_way, is_tunnel_way
+     from ..airport.road_ways import mapped_width_m
+     tn = law.tables.structures.tunnel

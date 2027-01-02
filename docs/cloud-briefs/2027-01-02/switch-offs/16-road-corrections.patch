@@ -1,0 +1,52 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/constraints/cut_kerb.py b/Ortho4XP/src/auto_patch_v2/constraints/cut_kerb.py
+index e019f93a3..761a36cf3 100644
+--- a/Ortho4XP/src/auto_patch_v2/constraints/cut_kerb.py
++++ b/Ortho4XP/src/auto_patch_v2/constraints/cut_kerb.py
+@@ -43,6 +43,7 @@ def cut_kerb_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
+     """``(cs, report)``: every cut-kerb vertex's §37 (6) target lowered to
+     the band's ceiling where the ceiling stands under it (module
+     docstring)."""
++    return cs, {}        # SWITCH-OFF 16-road-corrections, for the comparison only
+     from .road_ramp import GEN, RULING, _cut_kerb
+     cut = _cut_kerb(planar, law)
+     rep: dict[str, _t.Any] = {"vertices": len(cut), "capped": 0, "max_cap_m": 0.0}
+diff --git a/Ortho4XP/src/auto_patch_v2/constraints/frontage_ramp.py b/Ortho4XP/src/auto_patch_v2/constraints/frontage_ramp.py
+index ad19918b7..0e682abbc 100644
+--- a/Ortho4XP/src/auto_patch_v2/constraints/frontage_ramp.py
++++ b/Ortho4XP/src/auto_patch_v2/constraints/frontage_ramp.py
+@@ -217,6 +217,7 @@ def frontage_ramp_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
+     stands beyond it, and the governed vertices' contact rows on the wall
+     leave.  Returns the set and the report (``seeded``, ``raised``,
+     ``lowered``, ``max_move_m``, ``unlevelled``, ``contacts_withdrawn``)."""
++    return cs, {}        # SWITCH-OFF 16-road-corrections, for the comparison only
+     seeds = _band_seeds(planar, law)
+     rep: dict[str, _t.Any] = {"seeded": len(seeds), "raised": 0, "lowered": 0,
+                               "max_move_m": 0.0, "unlevelled": 0,
+diff --git a/Ortho4XP/src/auto_patch_v2/constraints/road_ramp.py b/Ortho4XP/src/auto_patch_v2/constraints/road_ramp.py
+index bb2975c3c..2c6769c5f 100644
+--- a/Ortho4XP/src/auto_patch_v2/constraints/road_ramp.py
++++ b/Ortho4XP/src/auto_patch_v2/constraints/road_ramp.py
+@@ -1562,6 +1562,7 @@ def terrace_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
+     the profile) and the ceiling ``profile + [cockpit] visual_m`` — the
+     ceiling FOLLOWS the target down into the cut, so the terrain is cut to
+     the road and the road is never held up the hill by its old ceiling."""
++    return cs, {}        # SWITCH-OFF 16-road-corrections, for the comparison only
+     terr = getattr(planar, "road_terrace", None) or {}
+     if not terr or not terr.get("station") or not levels:
+         return cs, {"governed": 0}
+@@ -1938,6 +1939,7 @@ def between_levels_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
+       pavement's edge, which would lift it above the road.
+ 
+     The taxiways are stage 1's constants here: nothing airside moves."""
++    return cs, {}        # SWITCH-OFF 16-road-corrections, for the comparison only
+     bl = getattr(planar, "road_between_levels", None) or {}
+     rep: dict[str, _t.Any] = {"road": 0, "applied": 0, "strip_high": 0,
+                               "strip_low": 0,
+@@ -2065,6 +2067,7 @@ def strip_to_road_rewrite(planar: PlanarMap, law: Law, cs: ConstraintSet,
+     :func:`between_levels_rewrite`, whose lowered targets it reads and whose
+     low-side ceiling it replaces.  MEASURED KPHX (33.427213, -112.020240): 3 m of
+     strip held down from an apron, 0.72 m under the road on its other side."""
++    return cs, {}        # SWITCH-OFF 16-road-corrections, for the comparison only
+     from .groundside import groundside_face_roles
+     rep: dict[str, _t.Any] = {"strip": 0, "unlevelled": 0, "bank_over_slope": 0,
+                               "max_bank_slope": 0.0}

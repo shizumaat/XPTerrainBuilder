@@ -1,0 +1,12 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/channel.py b/Ortho4XP/src/auto_patch_v2/planar/channel.py
+index 749daaf42..ffbb1e496 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/channel.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/channel.py
+@@ -304,6 +304,7 @@ def identify_channels(airport: Airport, classification, law: Law,
+     dropped before the terrain is shaped (owner RULINGS 2026-12-12m (1); the
+     station's pad and the grade back to terrain make the trench).
+     """
++    return [], ChannelStats()        # SWITCH-OFF 02-open-channels, for the comparison only
+     stats = ChannelStats()
+     ch = law.tables.structures.channel
+     union = _pavement_union(airport)

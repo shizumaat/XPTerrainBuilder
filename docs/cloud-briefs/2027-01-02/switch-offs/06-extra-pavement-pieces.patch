@@ -1,0 +1,56 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/classify/edge_line_mint.py b/Ortho4XP/src/auto_patch_v2/classify/edge_line_mint.py
+index 9cbc6de8e..7cda1bde3 100644
+--- a/Ortho4XP/src/auto_patch_v2/classify/edge_line_mint.py
++++ b/Ortho4XP/src/auto_patch_v2/classify/edge_line_mint.py
+@@ -209,6 +209,7 @@ def standing_keep_off(cells: list, law: Law):
+ def mint_edge_strips(airport, cells: list, law: Law, rules: Rules, add) -> dict[str, _t.Any]:
+     """Mint the edge strips onto ``cells`` through ``add`` (the
+     classifier's own cell constructor); returns the counts."""
++    return {}        # SWITCH-OFF 06-extra-pavement-pieces, for the comparison only
+     stats: dict[str, _t.Any] = {"edge_lines": 0, "edge_lines_on_top": 0,
+                                 "edge_strips": 0, "edge_strip_m2": 0.0}
+     # a unit's own fence is read by ``classify/fence_yard`` only (#2068 Q4)
+@@ -282,6 +283,7 @@ def grow_feet_to_walls(airport, cells: list, law: Law, rules: Rules) -> dict[str
+     identity snap's margin), the upper band and every other cell.  The wall
+     record is the witness; no DEM is read.  An airside cell never grows.
+     ``cells`` is changed in place; returns the counts."""
++    return {}        # SWITCH-OFF 06-extra-pavement-pieces, for the comparison only
+     from ..law.tables import road_family_roles
+     walls = [w for w in (getattr(airport, "retaining_walls", ()) or ())
+              if getattr(w, "lower_face", None) is not None]
+diff --git a/Ortho4XP/src/auto_patch_v2/classify/facade_mint.py b/Ortho4XP/src/auto_patch_v2/classify/facade_mint.py
+index 4370d4051..5b64f7cc1 100644
+--- a/Ortho4XP/src/auto_patch_v2/classify/facade_mint.py
++++ b/Ortho4XP/src/auto_patch_v2/classify/facade_mint.py
+@@ -121,6 +121,7 @@ def mint_facade_cells(airport: Airport, cells: list, law: Law, rules: Rules,
+                       add) -> dict[str, float]:
+     """Mint the §52 strips and lots onto ``cells`` through ``add`` (the
+     classifier's own cell constructor); returns the counts."""
++    return {}        # SWITCH-OFF 06-extra-pavement-pieces, for the comparison only
+     stats = {"facade_strips": 0, "facade_strip_m2": 0.0, "facade_lots": 0,
+              "facade_lot_m2": 0.0, "facade_strip_no_host": 0,
+              "facade_edges_undecided": 0}
+diff --git a/Ortho4XP/src/auto_patch_v2/classify/fence_yard.py b/Ortho4XP/src/auto_patch_v2/classify/fence_yard.py
+index 36b1fd466..f037facb1 100644
+--- a/Ortho4XP/src/auto_patch_v2/classify/fence_yard.py
++++ b/Ortho4XP/src/auto_patch_v2/classify/fence_yard.py
+@@ -114,6 +114,7 @@ def mint_fence_yards(airport, cells: list, law: Law, rules: Rules, add) -> dict[
+     """Mint the fence yards onto ``cells`` through ``add`` (the
+     classifier's cell constructor) -- an upper pad's (this module) and a
+     floor's (``classify/floor_yard``); returns the counts."""
++    return {}        # SWITCH-OFF 06-extra-pavement-pieces, for the comparison only
+     from .floor_yard import mint_floor_yards
+     from .storey_edge import UPPER_AIR_Z_KEY, UPPER_FLOOR_KEY, UPPER_UNIT_KEY, UPPER_Y_KEY
+     stats: dict[str, _t.Any] = {"fence_yards": 0, "fence_yard_m2": 0.0}
+diff --git a/Ortho4XP/src/auto_patch_v2/classify/floor_yard.py b/Ortho4XP/src/auto_patch_v2/classify/floor_yard.py
+index 0135a2221..6ca88aab1 100644
+--- a/Ortho4XP/src/auto_patch_v2/classify/floor_yard.py
++++ b/Ortho4XP/src/auto_patch_v2/classify/floor_yard.py
+@@ -98,6 +98,7 @@ def floor_yard_reads(cells) -> dict[str, dict[str, _t.Any]]:
+     """``{floor pad ref: its yard record}`` (``yard_plane``, ``yard_hull``,
+     ``y_p`` = the floor ``t``) for every pad a floor yard was read beside;
+     the planar stage stores it on the pad's held block record."""
++    return {}        # SWITCH-OFF 06-extra-pavement-pieces, for the comparison only
+     from .fence_yard import yard_record_of
+     out = {}
+     for c in cells:

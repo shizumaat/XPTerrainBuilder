@@ -1,0 +1,12 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py b/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
+index 2cae79325..3793e2400 100644
+--- a/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
++++ b/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
+@@ -1804,6 +1804,7 @@ def on_columns(ground: Ground, models, osm_ways, law, paved: _t.Iterable = ()
+ 
+     Never where a mapped road runs between the columns, on the airport's paving (the piers
+     of its terminals: the apron runs on under them), or beside ground he shaped himself."""
++    return ground, ""        # SWITCH-OFF 08-model-columns, for the comparison only
+     ours = [s for s in ground.ground() if s.n in ground.added and s.z
+             and max(s.z) - min(s.z) <= ON_LEVEL_M]
+     if not ours:

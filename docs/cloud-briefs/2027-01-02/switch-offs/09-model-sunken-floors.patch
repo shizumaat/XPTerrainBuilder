@@ -1,0 +1,12 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py b/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
+index 2cae79325..925c48a5d 100644
+--- a/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
++++ b/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
+@@ -2001,6 +2001,7 @@ def among(ground: Ground, models, dem, law) -> tuple[Ground, str]:
+     over it, the ground between his objects is graded to them as any other (KMRY:
+     every level of its terminal, 1.3 m at most; KPHX: the piers on the apron's own
+     level, and the station at 24th Street 8 m up: owner RULINGS 2026-12-24c)."""
++    return ground, ""        # SWITCH-OFF 09-model-sunken-floors, for the comparison only
+     if not (floors := _floors(ground, dem, law)):
+         return ground, ""
+     n, shut, hidden = max(s.n for s in ground.shapes), [], set()

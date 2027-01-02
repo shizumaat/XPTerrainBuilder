@@ -1,0 +1,12 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/airport/authored_ground.py b/Ortho4XP/src/auto_patch_v2/airport/authored_ground.py
+index b2f3ba6db..ae994e896 100644
+--- a/Ortho4XP/src/auto_patch_v2/airport/authored_ground.py
++++ b/Ortho4XP/src/auto_patch_v2/airport/authored_ground.py
+@@ -1645,6 +1645,7 @@ def on_ramps(ground: Ground, models: "Models", osm_ways, law) -> tuple[Ground, s
+     drew a storey under its landing.  A ramp up to a storey over a road has no such
+     landing and stays a limit (:meth:`Ground.limits`).  ONE ramp that lies whole in a cut
+     he dug for it is that cut's floor (:func:`_in_cuts`)."""
++    return ground, ""        # SWITCH-OFF 11-model-ramps, for the comparison only
+     models.read((p.dsf, p.rows) for p in ground.placed)
+     doubles: list[tuple] = []
+     alone: list[np.ndarray] = []

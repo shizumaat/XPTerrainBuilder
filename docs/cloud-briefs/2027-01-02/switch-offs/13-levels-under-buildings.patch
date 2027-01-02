@@ -1,0 +1,12 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/low_level.py b/Ortho4XP/src/auto_patch_v2/planar/low_level.py
+index 6f055170e..4f8290f3a 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/low_level.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/low_level.py
+@@ -527,6 +527,7 @@ def low_level_split(out: list, air_polys: _t.Sequence[Polygon], airport,
+     base, its two-floor record, the group's trench pads, the station's own
+     pad, the frame's airside floor and its extents, the level seeds and the
+     storey shells' storeys) are removed, not kept alongside."""
++    return out        # SWITCH-OFF 13-levels-under-buildings, for the comparison only
+     if (airport is None or getattr(airport, "frame", None) is None
+             or not air_polys):
+         return out

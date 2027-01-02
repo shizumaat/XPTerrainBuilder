@@ -1,0 +1,12 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/platform.py b/Ortho4XP/src/auto_patch_v2/planar/platform.py
+index fe70b6358..61c8c3b42 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/platform.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/platform.py
+@@ -264,6 +264,7 @@ def platform_split(base_regions, pad_regions, law: Law,
+     shell's pad is HELD, non-conforming, ONE block (never partitioned at
+     its necks) and split at its storeys by ``low_level_split``; ``upper``
+     the pads under a unit's upper storey (``planar/group_up``, #2068)."""
++    return list(pad_regions), {}        # SWITCH-OFF 14-pads-in-one-piece, for the comparison only
+     platforms, held = reg.platforms, reg.held
+     platforms.clear()
+     held.clear()

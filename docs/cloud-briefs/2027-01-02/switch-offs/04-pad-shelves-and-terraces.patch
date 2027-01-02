@@ -1,0 +1,24 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/apron_shelf.py b/Ortho4XP/src/auto_patch_v2/planar/apron_shelf.py
+index 8402b430f..8a2a5d1da 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/apron_shelf.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/apron_shelf.py
+@@ -205,6 +205,7 @@ def shelf_regions(base_regions: _t.Sequence, pad_regions: _t.Sequence,
+     §52 facade cells, §53 gap pieces): they hold their ground too (MEASURED,
+     KATL replay: a shelf over a gap piece's ground re-welded the gap to the
+     apron rim at four new pav4 vertices)."""
++    return []        # SWITCH-OFF 04-pad-shelves-and-terraces, for the comparison only
+     import dataclasses as _dc
+     SHELVES.clear()
+     st = law.tables.structures.placement
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/pad_terrace.py b/Ortho4XP/src/auto_patch_v2/planar/pad_terrace.py
+index 0497e7db7..3208110be 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/pad_terrace.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/pad_terrace.py
+@@ -114,6 +114,7 @@ def pad_terrace_split(base_regions, pad_regions, law, dem, *,
+     """THE SPLIT (module docstring).  Returns ``(base_regions,
+     pad_regions, counts)``; a no-op without a DEM.  The terraces are
+     minted into ``reg.terraces``."""
++    return list(base_regions), list(pad_regions), {}        # SWITCH-OFF 04-pad-shelves-and-terraces, for the comparison only
+     from ..law.tables import design as design_law, pavement_roles
+     terraces = reg.terraces
+     terraces.clear()

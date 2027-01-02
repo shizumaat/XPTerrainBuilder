@@ -1,0 +1,12 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/airport/authored_ground.py b/Ortho4XP/src/auto_patch_v2/airport/authored_ground.py
+index b2f3ba6db..05c4944d7 100644
+--- a/Ortho4XP/src/auto_patch_v2/airport/authored_ground.py
++++ b/Ortho4XP/src/auto_patch_v2/airport/authored_ground.py
+@@ -1750,6 +1750,7 @@ def on_banks(ground: Ground, models: "Models", dem, law) -> tuple[Ground, str]:
+     west of the east bridge was one, our ground up to 2 m over it). MEASURED KPHX
+     33.435580,-112.026070: with no ground of his under it, the lot ran down over the bank
+     to the road in the trench, 3.26 m under it."""
++    return ground, ""        # SWITCH-OFF 10-model-banks, for the comparison only
+     his = [s for s in ground.ground() if s.n not in ground.added]
+     fit = {k: d for k, (d, spread) in ground_fit(ground, dem, **ground_fit_figures(
+         law)).items() if k in {s.structure for s in his} and np.isfinite(spread)}

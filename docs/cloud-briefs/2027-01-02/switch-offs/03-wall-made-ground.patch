@@ -1,0 +1,48 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/foot_kerb.py b/Ortho4XP/src/auto_patch_v2/planar/foot_kerb.py
+index fe4471e6b..10e2a4bb2 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/foot_kerb.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/foot_kerb.py
+@@ -54,6 +54,7 @@ def foot_kerbs(base_regions: list, pad_regions: list, airport, law, grid: float,
+     """``(base_regions, pad_regions)`` with every foot lot's kerb along a
+     pad it meets cut out of the lot and minted beside the pads (module
+     docstring)."""
++    return base_regions, pad_regions        # SWITCH-OFF 03-wall-made-ground, for the comparison only
+     from ..airport.foot_lot import lots_at_foot
+     from .landing import LOT_ROLES
+     lots = {i: r.polygon for i, r in enumerate(base_regions)
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/road_shadow.py b/Ortho4XP/src/auto_patch_v2/planar/road_shadow.py
+index 976db2a7f..9b019e744 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/road_shadow.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/road_shadow.py
+@@ -63,6 +63,7 @@ def road_shadow(dem, law: Law, yields: _t.Sequence, band_vertices: _t.Iterable[i
+     """``zs`` with every vertex of ``band_vertices`` within a yield's probe
+     that ``witness`` (``road_wall_witness.RoadWitness``) walls substituted
+     by the DEM at the probe (module docstring)."""
++    return zs, RoadShadow()        # SWITCH-OFF 03-wall-made-ground, for the comparison only
+     rep = RoadShadow(yields=len(yields))
+     band_vertices = sorted(band_vertices)
+     if dem is None or not yields or not band_vertices:
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/wall_slope.py b/Ortho4XP/src/auto_patch_v2/planar/wall_slope.py
+index 539699214..a87b005a2 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/wall_slope.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/wall_slope.py
+@@ -90,6 +90,7 @@ def wall_slopes(walls: _t.Sequence, taken: _t.Sequence, apart: _t.Sequence,
+     A wall read by the ground beside it (``ON_GROUND``: every cell there is cut
+     at the wall) has its bands WELDED to that ground: it goes on to the face; off an
+     airside cell across the wall they stand ``step_m``."""
++    return []        # SWITCH-OFF 03-wall-made-ground, for the comparison only
+     live = [(w, band, other) for w in walls for band, other, read in
+             ((getattr(w, "retained", None) or w.upper, getattr(w, "lower", None),
+               getattr(w, "top_profile", None)),
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/walled_cut.py b/Ortho4XP/src/auto_patch_v2/planar/walled_cut.py
+index c610a051a..9a01a7acb 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/walled_cut.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/walled_cut.py
+@@ -38,6 +38,7 @@ def walled_cut(base_regions: list, law: Law, airport: _t.Any, grid: float = 0.0
+                ) -> tuple[list, dict]:
+     """``(regions, counts)``: ``base_regions`` with every gated pocket cut
+     out of the airside regions it covers (module doc)."""
++    return base_regions, {}        # SWITCH-OFF 03-wall-made-ground, for the comparison only
+     from ..airport.walled_apron import rising_aprons
+     counts: dict[str, _t.Any] = {"walled_pockets": 0, "walled_pieces": 0,
+                                  "walled_m2": 0.0}

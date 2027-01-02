@@ -1,0 +1,48 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/classify/frontage_road.py b/Ortho4XP/src/auto_patch_v2/classify/frontage_road.py
+index 3be576f78..0fd8b8c5d 100644
+--- a/Ortho4XP/src/auto_patch_v2/classify/frontage_road.py
++++ b/Ortho4XP/src/auto_patch_v2/classify/frontage_road.py
+@@ -139,6 +139,7 @@ def mint_frontage_roads(airport: Airport, cells: list, law: Law, rules: Rules,
+                         add: _t.Callable) -> dict[str, float]:
+     """Mint every frontage road stretch and its kerbside (module doc) with
+     ``add`` (``roles.classify``'s); returns the stats."""
++    return {}        # SWITCH-OFF 07-kerbs-and-frontages, for the comparison only
+     stats = {"frontage_roads": 0, "frontage_road_m2": 0.0, "kerbsides": 0,
+              "kerbside_m2": 0.0}
+     reach = float(law.tables.emit.road_contact.contact_reach_m)
+diff --git a/Ortho4XP/src/auto_patch_v2/classify/frontage_wall.py b/Ortho4XP/src/auto_patch_v2/classify/frontage_wall.py
+index 0d22b639a..ca4c071bd 100644
+--- a/Ortho4XP/src/auto_patch_v2/classify/frontage_wall.py
++++ b/Ortho4XP/src/auto_patch_v2/classify/frontage_wall.py
+@@ -35,6 +35,7 @@ def frontage_walls(airport, law, cells: _t.Sequence) -> dict[str, _t.Any]:
+     """``{pad ref: the landside face}`` of every pad cell under a HELD
+     two-floor unit (a quarter of the smaller plan or more), but a unit a
+     storey landside lot already meets (module docstring)."""
++    return {}        # SWITCH-OFF 07-kerbs-and-frontages, for the comparison only
+     if airport is None or getattr(airport, "partition", None) is None:
+         return {}
+     from ..airport.unit_storey import carried_by, frontage_held, unit_levels
+diff --git a/Ortho4XP/src/auto_patch_v2/classify/storey_edge.py b/Ortho4XP/src/auto_patch_v2/classify/storey_edge.py
+index 7e39e20e9..5b93537a6 100644
+--- a/Ortho4XP/src/auto_patch_v2/classify/storey_edge.py
++++ b/Ortho4XP/src/auto_patch_v2/classify/storey_edge.py
+@@ -126,6 +126,7 @@ def storey_band(airport, law: Law, cells, final, service=None) -> "StoreyBand |
+     """THE STOREY BAND (module docstring), or ``None`` where no unit
+     standing at airside pavement carries an upper storey.  ``service``: the
+     ``[service]`` rules the units' retaining walls are read with."""
++    return None        # SWITCH-OFF 07-kerbs-and-frontages, for the comparison only
+     if airport is None:
+         return None
+     from ..airport.level_wall import level_wall
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/kerb_frontage.py b/Ortho4XP/src/auto_patch_v2/planar/kerb_frontage.py
+index 6e6f2161e..38aed0298 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/kerb_frontage.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/kerb_frontage.py
+@@ -95,6 +95,7 @@ def publish_kerbs(cells, pad_regions: _t.Sequence, reg, airport, counts: dict,
+     """Put each landside lot's kerb record on its unit block's ``held``
+     entry (module docstring); returns the lots published, the refused
+     counted into ``counts`` (``kerb_frontage_refused``)."""
++    return 0        # SWITCH-OFF 07-kerbs-and-frontages, for the comparison only
+     plans = _landside_plans(cells)
+     if airport is None or getattr(airport, "frame", None) is None:
+         return 0

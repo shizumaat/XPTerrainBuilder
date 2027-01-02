@@ -1,0 +1,12 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/planar/viaduct_road.py b/Ortho4XP/src/auto_patch_v2/planar/viaduct_road.py
+index b8e6df1b6..c6db712ef 100644
+--- a/Ortho4XP/src/auto_patch_v2/planar/viaduct_road.py
++++ b/Ortho4XP/src/auto_patch_v2/planar/viaduct_road.py
+@@ -373,6 +373,7 @@ def viaduct_road_groups(airport, law: Law, cells, polys, seeds: _t.Sequence = ()
+     (:func:`passage_roads`), and one whose level the pack's ground states:
+     the depth below the apron is for a road no author gave a level
+     (docs/SEATING-CONTRACT.md, "Depth of a cut")."""
++    return [], [], []        # SWITCH-OFF 15-viaduct-roads, for the comparison only
+     from ..law.tables import design as design_law
+     tn = law.tables.structures.tunnel
+     near = float(design_law(law).pad_frontage_m)

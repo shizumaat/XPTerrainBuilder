@@ -4,6 +4,7 @@ from math import ceil, sqrt, atan2
 import numpy
 from shapely import geometry, affinity
 from shapely import ops
+from shapely.prepared import prep
 from rtree import core as rtree_core
 from rtree import index
 import O4_UI_Utils as UI
@@ -1075,6 +1076,64 @@ class Vector_Map:
                         self.create_edge(p, q, marker)
                 total += len(hits)
         return total
+
+    def drop_outside_tile(self, coverage=None, digits=9):
+        """Drop what lies beyond the tile's unit square; return the number
+        of edges dropped.
+
+        The patch of an airport on two tiles carries both halves, and
+        Triangle4XP clamps every vertex it writes to the square: a ring
+        beyond the edge came out as zero-area triangles lying on it
+        (107,976 on one tile).  Run once the tile's own edges are in
+        (every ring that crosses them has its node there), just before
+        :meth:`snap_to_grid`; ``digits`` is that grid's.  Nothing inside
+        or on the edge moves.
+
+        ``coverage`` (the patch area) closes the rings so cut: the tile's
+        edge inside it carries INTERP_ALT, as it does for a road or a
+        water polygon that ``cut_to_tile`` cut."""
+        beyond, strictly_in = set(), set()
+        for nid, (x, y) in self.nodes_dico.items():
+            (x, y) = (round(x, digits), round(y, digits))
+            if not (0 <= x <= 1 and 0 <= y <= 1):
+                beyond.add(nid)
+            elif 0 < x < 1 and 0 < y < 1:
+                strictly_in.add(nid)
+        if not beyond:
+            return 0
+        dropped, held = 0, set()
+        for ends, edge_id in list(self.dico_edges.items()):
+            if beyond.isdisjoint(ends):
+                continue
+            if not strictly_in.isdisjoint(ends):    # not noded at the edge
+                held.update(ends)
+                continue
+            del self.dico_edges[ends]
+            del self.edges_dico[edge_id]
+            del self.data_edges[edge_id]
+            dropped += 1
+        for nid in beyond - held:
+            del self.dico_nodes[self.nodes_dico.pop(nid)]
+            del self.data_nodes[nid]
+        square = geometry.box(0, 0, 1, 1)
+        for key in list(self.seeds):
+            self.seeds[key] = [
+                seed for seed in self.seeds[key]
+                if square.covers(geometry.Point(seed[0], seed[1]))]
+            if not self.seeds[key]:
+                del self.seeds[key]
+        if coverage is not None and not square.covers(coverage):
+            covered = prep(coverage)
+            for edge_id, (id0, id1) in self.edges_dico.items():
+                if id0 in strictly_in or id1 in strictly_in:
+                    continue
+                middle = (numpy.array(self.nodes_dico[id0])
+                          + self.nodes_dico[id1]) / 2
+                if (numpy.isin(numpy.round(middle, digits), (0, 1)).any()
+                        and covered.contains(geometry.Point(middle))):
+                    self.data_edges[edge_id] |= (
+                        self.dico_attributes["INTERP_ALT"])
+        return dropped
 
     def snap_to_grid(self, digits):
         next_node_id = 1

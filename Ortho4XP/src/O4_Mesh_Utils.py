@@ -2256,6 +2256,15 @@ def post_process_nodes_altitudes(tile, fitted=()):
                 for (tri_idx, attr_text, v1) in degenerate_attr_sample
             ),
         )
+    (a, b, c) = (vertices.reshape(-1, 6)[corners[:, k], :2] for k in range(3))
+    flat = numpy.flatnonzero((b - a)[:, 0] * (c - a)[:, 1]
+                             == (b - a)[:, 1] * (c - a)[:, 0])
+    if len(flat):
+        (x, y) = a[flat[0]]
+        UI.lvprint(
+            1, "WARNING:", len(flat), "triangle(s) of the mesh have no area "
+            "(ground beyond the tile's edge, or points on one line). First "
+            "one at ({:.9f}, {:.9f})".format(x + tile.lon, y + tile.lat))
     # The two smoothing passes update altitudes one at a time, in the
     # sets' order: on a list of the same floats, several times faster
     # than numpy element reads and writes (#1264), written back after.

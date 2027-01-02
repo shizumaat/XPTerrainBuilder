@@ -1560,6 +1560,11 @@ def build_poly_file(tile):
         UI.exit_message_and_bottom_line()
         return 0
     UI.vprint(0, "-> Transcription to the files ", poly_file, "and .node")
+    beyond = vector_map.drop_outside_tile(
+        getattr(vector_map, "interp_alt_patches_area", None))
+    if beyond:
+        UI.vprint(1, f"   Beyond the tile's edge: {beyond} constrained "
+                     "edge(s) dropped; the neighbour tile draws them.")
     if not vector_map.seeds:
         if tile.dem.alt_dem.max() >= 1:
             vector_map.seeds["SEA"] = [numpy.array([1000, 1000])]
@@ -3992,6 +3997,15 @@ def _pole_of_inaccessibility(face):
         return (None, 0.0)
 
 
+def _tile_edge_cut(coverage):
+    """The tile's edge as one more line cutting the patch faces, when
+    ``coverage`` runs beyond it: the part of a face inside the tile then
+    has a seed of its own (``Vector_Map.drop_outside_tile`` drops the
+    rest).  Nothing for a patch that stays inside."""
+    square = geometry.box(0, 0, 1, 1)
+    return [] if square.covers(coverage) else [square.boundary]
+
+
 ################################################################################
 def size_bank_annulus_regions(vector_map, tile):
     """Give every seed inside a BANK ANNULUS a Triangle regional AREA
@@ -4084,7 +4098,8 @@ def seed_interp_alt_subcells(vector_map):
         # coverage — the ribbons that will block the flood inside it.
         # The rtree query is a bbox prefilter; faces outside the
         # coverage are dropped by the ``covered`` test below anyway.
-        cutters = [pol.boundary for pol in patch_polygons]
+        cutters = ([pol.boundary for pol in patch_polygons]
+                   + _tile_edge_cut(patches_area))
         for edge_id in vector_map.ebbox.intersection(patches_area.bounds):
             if not (vector_map.data_edges.get(edge_id, 0) & interp_alt_bit):
                 continue
@@ -4711,6 +4726,7 @@ def include_patches(vector_map, tile):
                 ops.unary_union(
                     [pol.boundary for pol in
                      interp_alt_patch_polygons + hole_polygons]
+                    + _tile_edge_cut(patches_area)
                 )
             ):
                 # A face with no room holds no mesh vertex and cannot be

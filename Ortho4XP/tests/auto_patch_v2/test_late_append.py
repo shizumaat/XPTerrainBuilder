@@ -5,6 +5,7 @@ standing moves."""
 from __future__ import annotations
 
 import dataclasses as dc
+import inspect
 
 import pytest
 from auto_patch_v2.classify.roles import Cell
@@ -139,7 +140,7 @@ def late(world, law):
     road = {v for f in pm0.faces.values() if f.ref == "small_roads:-1"
             for v in pm0.ring_vertices(f.ring)}
     z = [703.0 if v in road else 700.0 for v in sorted(pm0.vertices)]
-    base = {"pm": pm0, "z": z, "cs": generate(pm0, law, airport)[0],
+    base = {"pm": dc.replace(pm0, authored_shift={4: -0.5}), "z": z, "cs": generate(pm0, law, airport)[0],
             "road_profiles": core_profiles(airport, pm0, law, None, 5.0)[0]}
     lines: list[str] = []
     pm, sol, rep = run_last_stages(cl, airport, law, base, options=Options(), out=lines.append)
@@ -158,6 +159,9 @@ def test_nothing_standing_moves(late):
     assert set(base["pm"].vertices) <= set(pm.vertices)
     assert [sol.z[v] for v in base["pm"].vertices] == base["z"]
     assert any("none moved" in ln for ln in lines) and rep["join"]["banks_led"] == []
+    # (KLAX: about 45 buildings went down twice, 0.1 to 0.6 m into the ground they stood on)
+    from auto_patch_v2.pipeline.build import _build
+    assert pm.authored_shift == {4: -0.5} and inspect.getsource(_build).count("= restood(") == 1
     assert len(rep["cs_full"].rows()) > len(rep["cs"].rows())
 
 

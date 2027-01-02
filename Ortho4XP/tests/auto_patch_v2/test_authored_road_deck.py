@@ -142,7 +142,7 @@ def test_the_end_of_a_piece_of_a_longer_bridge_stays_in_the_air():
     ring = ((-5.0, -30.0), (5.0, -30.0), (5.0, 30.0), (-5.0, 30.0))
     ends = [(low, np.array([(-5.0, y), (5.0, y)]), np.full(2, 6.0), ring)
             for low, y in (("left", -30.0), ("right", 30.0))]
-    model_ = N(dsf="", rows=(0,), xy=(0.0, 0.0), size=62.0, z=100.0, group=0)
+    model_ = N(dsf="", rows=(0,), xy=(0.0, 0.0), size=62.0, z=100.0, group=0, how="fixed")
     dem = N(z_many=lambda x, y: 100.0 + _rise((-0.2, -2.1))(x, y))
 
     def got(beyond):
@@ -160,6 +160,23 @@ def test_a_deck_of_long_sloping_faces_has_both_its_ends():
                         shapely.LineString([(0, -80), (0, 80)]), LAW, 1)
     assert sorted((round(float(xy[:, 1].mean())), round(float(np.median(z))))
                   for _low, xy, z, _ring in got) == [(-55, 0), (55, 4)]
+
+
+@pytest.mark.parametrize("how, mapped, ends", [
+    ("his level", False, 2),    # KPHX 33.436270,-111.978931: its ends seat it, 7 m lower
+    ("our ground", False, 0),   # KLAX 33.944346,-118.402268: a people mover's guideway
+    ("our ground", True, 2),
+])
+def test_a_bridge_without_a_height_is_a_roads_where_one_is_mapped_on_it(how, mapped, ends):
+    """A deck on columns 15 m up, a road under it from side to side."""
+    a, b, c, d = (-5, -30, 15), (5, -30, 15), (5, 30, 15), (-5, 30, 15)
+    models = N(driven=lambda *_model, drawn=False: np.array([(a, b, c), (a, c, d)], float))
+    ways = tuple(w for w in _ways() if mapped or w.id == -13)
+    p = Placed("a", (0,), "m.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 0.0, 62.0, (0.0, 0.0), 0.0,
+               False, 0.0, how, 4)
+    dem = N(z_many=lambda x, _y: np.full(np.shape(x), 100.0))
+    assert len(AG.landed(AG.road_ends(models, ways, LAW), Ground(
+        "", "", "", (), {}, placed=(p,)), ways, dem, LAW)(p)) == ends
 
 
 @pytest.mark.parametrize("off, ends", [
@@ -193,10 +210,11 @@ WAY_IN, FALLS = ([(a, b, c) for a, b, c in (((-5, 0, z), (5, 0, z), (5, 50, 6.0)
     ({"tip": -5, "hard": False}, 6.0),      # ... and past it
     ({"apart": True}, 6.0),                 # a model of its own, against the hall
     ({"apart": True, "hard": False}, 6.0),
+    ({"sill": True, "tip": -3}, 6.0),       # set back on a sill 1.2 m lower, mapped to its edge
     ({"survey": 2.5}, None),                # a viaduct's end in the air
     ({"road": False}, None),                # nobody drives on from it
-    ({"on": True}, None),                   # the next bridge does
     ({"his": True}, None),                  # on ground he drew
+    ({"his": True, "ours": True}, None),    # over our floor: a deck inside the terminal
     ({"stand": True}, None),                # a building in front of it
     ({"alone": True, "apart": True}, None),  # no building: its two ends seat it
 ])
@@ -205,10 +223,15 @@ def test_the_ground_comes_to_the_free_end_of_a_roadway_joined_to_a_building(case
     the road on from it dipped 1.4 m there.  Owner RULINGS 2027-01-01a: the building keeps
     its height, the ground comes to the end."""
     c = {"deck": WAY_IN, "hard": True, "tip": 0, "apart": False, "survey": 4.6, "road": True,
-         "on": False, "his": False, "stand": False, "alone": False, "roof": False, **case}
+         "his": False, "stand": False, "alone": False, "roof": False,
+         "sill": False, "ours": False, **case}
     drawn = {0: np.array(c["deck"] + HOUSE * (not c["apart"]), float), 1: np.array(HOUSE, float)}
     if c["roof"]:
         drawn[0] = np.concatenate([drawn[0], np.array(HOUSE, float) + (0.0, 0.0, 3.0)])
+    if c["sill"]:
+        drawn[0] = np.concatenate([drawn[0], np.array([
+            ((-5, -2.5, 4.8), (5, -2.5, 4.8), (5, 0, 4.8)),
+            ((-5, -2.5, 4.8), (5, 0, 4.8), (-5, 0, 4.8))])])
     models = N(driven=lambda _dsf, rows, drawn_=drawn, drawn=False: drawn_[rows[0]] if (
         drawn or c["hard"]) else drawn_[0][:0])
     tags = {"highway": "service"}
@@ -216,8 +239,6 @@ def test_the_ground_comes_to_the_free_end_of_a_roadway_joined_to_a_building(case
     ways = [OsmWay(-1, "airport_small_roads", ((0, 70), (0, c["tip"])), False, bridge)]
     if c["road"]:
         ways.append(OsmWay(-2, "airport_small_roads", ((0, c["tip"]), (0, -90)), False, tags))
-    if c["on"]:
-        ways.append(OsmWay(-3, "airport_small_roads", ((-60, -2), (60, -2)), False, bridge))
     box = {"his": (-20, -20, 20, 8), "stand": (-9, -9, 9, -0.5)}
     hall = shapely.box(-60, 50, 60, 80)
     shapes = (Shape("pad", 3, 0, tuple(shapely.box(*box["his"]).exterior.coords)[:-1],
@@ -225,7 +246,9 @@ def test_the_ground_comes_to_the_free_end_of_a_roadway_joined_to_a_building(case
     model_ = [Placed("a", (k,), "m.obj", 0.0, 0.0, (0.0, 40.0), 100.0, 0.0, 90.0, (0.0, 0.0), 0.0,
                      True, 0.0, "fixed", 3) for k in range(1 if c["alone"] else 2)]
     g = Ground("", "", "", shapes, {}, placed=tuple(model_), outlines=(
-        () if c["alone"] else (hall,)) + ((shapely.box(*box["stand"]),) if c["stand"] else ()))
+        () if c["alone"] else (hall,)) + ((shapely.box(-5, -2.5, 5, 50),) if c["sill"] else ()
+                                          ) + ((shapely.box(*box["stand"]),) if c["stand"] else ()))
+    g = dc.replace(g, added=frozenset({0} if c["ours"] else ()))
     dem = N(z_many=lambda _x, y: np.where(y < 20.0, 100.0 + c["survey"], 100.0))
     # (neither end is a road bridge's: it seats nothing)
     assert AG.bridged(g, N(driven=models.driven, faces=None), lambda *_m: (), LAW, AG.landed(
@@ -332,3 +355,15 @@ def test_a_bridge_seated_by_its_ends_is_no_more_where_the_survey_put_it(
     assert [(s.structure, round(s.z2[0], 1)) for s in got.limits()] == [
         (-1, 100.5), *([(-1, 106.0)] if twice else [(9, 110.0)])]
     assert len({s.n for s in got.shapes}) == len(got.shapes)
+
+
+def test_a_bridge_stands_at_its_ends_and_not_on_the_road_under_its_feet(monkeypatch):
+    """KPHX 33.435988,-111.986669: the plan took a deck 1.2 m off its seat to the ground
+    under its feet, as it does any model with no ground of its own."""
+    from auto_patch_v2.constraints import authored_ground as CG
+    monkeypatch.setattr(CG, "_ours", lambda _pm, _z, xy, _dem: np.full(len(xy), 31.5))
+    deck = Placed("a", (1,), "m.obj", 0.0, 0.0, (0.0, 0.0), 33.2, -5.6, 90.0, (0.0, 0.0), -5.6,
+                  False, 0.0, "our ground", 3)
+    for bridges, alone in ((frozenset({3}), {}), (frozenset(), {"3": -1.7})):
+        g = N(placed=(deck,), ground=lambda: (), bridges=bridges, stated=True)
+        assert CG._models(None, g, {3: 0.4}, [], LAW, lambda x, y: (x, y), None)["alone"] == alone

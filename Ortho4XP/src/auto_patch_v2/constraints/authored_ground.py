@@ -879,14 +879,15 @@ def _models(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
     how far that stood over his ground, OUR ground under it and at its zero.
     ``alone``: the shift that stands a structure of models with no ground of his
     on our solved ground, the median of those that stood on the ground, within a
-    storey of the survey's."""
+    storey of the survey's.  A bridge is at its ends whatever its feet stand on (RULINGS
+    2027-01-01a; MEASURED KPHX 33.435988,-111.986669: 1.2 m over its seat)."""
     p = g.placed
     at = np.array([[*m.foot_xy, *m.xy] for m in p], float).reshape(-1, 4)
     ours = [_ours(pm, z, xy, dem) for xy in (at[:, :2], at[:, 2:])]
 
     def m(v: float) -> "float | None":
         return round(float(v), 3) if math.isfinite(v) else None
-    land = {s.structure for s in g.ground()}
+    land = {s.structure for s in g.ground()} | g.bridges
     floor, stood = float(law.tables.emit.terrace.pad_terrace_floor_m), {}
     for q, h in zip(p, ours[0], strict=True):
         if q.group not in land and not q.over > floor and math.isfinite(h):

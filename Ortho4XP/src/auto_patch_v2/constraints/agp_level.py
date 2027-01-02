@@ -176,7 +176,9 @@ def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, f
     wall band takes the step, so no contact says it; where the ground runs to the
     building's own edge it goes down with it, and nothing hangs.  One of several floors (of one
     model, or of those that move as one: ``Ground.led``) keeps its height, the ground
-    shaped to it (owner RULINGS 2026-12-24a).  MEASURED KRDM
+    shaped to it (owner RULINGS 2026-12-24a).  Nor does a bridge: the ground at its ends
+    holds it (RULINGS 2027-01-01a; MEASURED LFPG: 22 taxiway and runway bridges 0.3 to 5.9 m
+    under their pavement, hung over the road they cross).  MEASURED KRDM
     44.259545,-121.146648: 1.4 m of a taxiway's strip under a side wall."""
     if (g := getattr(pm, "authored_ground", None)) is None or g.stated:
         return {}
@@ -192,7 +194,7 @@ def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, f
     d, most = law.tables.emit.design, float(law.tables.structures.building_pad.native_hang_m)
     floors: dict[int, list] = {}
     for s in g.ground():
-        if s.n in g.added and s.z:
+        if s.n in g.added and s.z and s.structure not in g.bridges:
             floors.setdefault(led.get(s.structure, s.structure), []).append(s)
     out = {}
     for k, own in sorted(floors.items()):

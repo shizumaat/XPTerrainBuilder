@@ -1169,7 +1169,10 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
     over none of his ground, that ends at one of them has them all: they seat it
     (``geom/authored_ground.ground_fit``), wherever its height puts it now (MEASURED KPHX
     33.435988,-111.986669 and 33.436270,-111.978931: 5.8 m under the one end, 7 m over
-    both, so they had none)."""
+    both, so they had none).  One the pack states no height for stands on the ground as
+    placed, and is a road's only where a road bridge is mapped on its deck: a road below says
+    as much of a railway (MEASURED KLAX 33.944346,-118.402268: 3 km of people mover on columns
+    had three ends 14 to 20 m up)."""
     onward = road_onward(drawn, osm_ways, dem, law)
     spans = shapely.STRtree(road_bridges(osm_ways))
     landing = float(law.tables.structures.deck_gen.end_landing_m)
@@ -1184,6 +1187,10 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
         decks: dict[tuple, list] = {}
         for e in ends(p.dsf, p.rows, p.xy, p.size):
             decks.setdefault(e[3], []).append(e)
+        if decks and p.how == "our ground":
+            at, rings = [*map(shapely.Polygon, decks)], [*decks]
+            decks = {rings[k]: decks[rings[k]] for k in sorted(bridge_plans(
+                at, spans.geometries[np.unique(spans.query(at, "intersects")[1])]))}
         return [e for got in decks.values() for e in (
             got if p.group in free and len(got) > 1 and any(last(*e[:2]) for e in got) else
             _landed(got, p.z, drawn, dem, law, onward, last))]
@@ -1199,12 +1206,12 @@ def _as_far_as_level(t: np.ndarray, ln, tip, law) -> "shapely.LineString | None"
     # (its end may be mapped on the very edge of the deck)
     xy = shapely.get_coordinates(shapely.LineString(prolonged(ln.coords, float(
         obj.wall_face_max_thickness_m))).segmentize(float(obj.wall_sample_m)))
-    z = _tops(t, xy)
-    a = int(np.isfinite(z).argmax())
-    even = np.abs(np.diff(z[a:])) <= STEP_M + groundside_ramp_max(law) * np.hypot(
-        *np.diff(xy[a:], axis=0).T)
-    b = a + (len(even) if even.all() else int(even.argmin()))
-    return shapely.LineString(xy[:b + 1]) if b > a else None
+    z, far = _tops(t, xy), np.r_[0.0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
+    even = np.abs(np.diff(z)) <= STEP_M + groundside_ramp_max(law) * np.diff(far)
+    for run in np.split(np.arange(len(z)), np.flatnonzero(~even) + 1):
+        if len(run) > 1:
+            return shapely.LineString(xy[:run[-1] + 1])
+    return None
 
 
 def roadways(ground: Ground, models: "Models", osm_ways, dem, law) -> tuple[Ground, str]:
@@ -1214,8 +1221,9 @@ def roadways(ground: Ground, models: "Models", osm_ways, dem, law) -> tuple[Grou
     to a road bridge's.  The bridge mapped there leads into the building, so one end of it
     is no end of the deck (:func:`road_ends` has none) or not on the ground (:func:`landed`
     has neither).  An end is where the deck stands out (:func:`_stands_out`) and a road goes
-    on, with no other bridge and no standing object in its landing, none of his ground
-    under it and the survey less than a storey off: a viaduct's in the air is none.
+    on, with no standing object and no ground of his or of ours in its landing and the survey less than a storey off: a viaduct's in the air is none, nor a
+    deck's between two floors of a terminal (MEASURED KPHX: five of them, 2 to 7 m over the
+    pads of Terminals 3 and 4).
 
     They seat nothing, and come after what tells the floors of a building by the ends of a
     bridge (``airport/underside_grid.on_roads``)."""
@@ -1223,22 +1231,29 @@ def roadways(ground: Ground, models: "Models", osm_ways, dem, law) -> tuple[Grou
     landing = float(law.tables.structures.deck_gen.end_landing_m)
     spans = shapely.STRtree(road_bridges(osm_ways))
     roads = shapely.STRtree([ln for _w, ln in road_ways(osm_ways)])
-    things = shapely.STRtree(list(ground.outlines or ()))
+    things = shapely.STRtree([*(ground.outlines or ()), *(s.polygon for s in ground.ground())])
     of_models, own = Counter(p.group for p in ground.placed), {
         s.structure for s in ground.ground()}
     have, new = [e.line for e in ground.bridge_ends], []
     n = max((s.n for s in (*ground.shapes, *ground.bridge_ends)), default=-1)
 
-    def free(ln, low: str, xy: np.ndarray, zero: np.ndarray, ring) -> bool:
+    def sill(t: np.ndarray, before, z: float):
+        # (what a deck is set back on is its own model's, lower, and open to the sky)
+        plans = shapely.polygons(t[:, :, :2])
+        near = shapely.intersects(plans, before)
+        up = t[near][:, :, 2].max(axis=1) >= z - STEP_M
+        return shapely.union_all(plans[near][~up]).difference(shapely.union_all(plans[near][up]))
+
+    def free(low: str, xy: np.ndarray, zero: np.ndarray, ring, t: np.ndarray,
+             z: float) -> bool:
         edge, deck = shapely.LineString(xy), shapely.Polygon(ring).simplify(0.5 * thick)
         before = shapely.Polygon([*xy, *(xy + landing * outward(xy, low))[::-1]])
         return not any(edge.dwithin(q, thick) for q in have) and _stands_out(
             shapely.get_coordinates(shapely.orient_polygons(deck).exterior)[:-1],
-            xy if low == "left" else xy[::-1], deck, thick) and not any(
-            not q.equals(ln) for q in spans.geometries[spans.query(before, "intersects")]) and (
+            xy if low == "left" else xy[::-1], deck, thick) and (
             2.0 * shapely.union_all(things.geometries[things.query(before, "intersects")]
-                                    ).intersection(before).area < before.area) and (
-            np.isfinite(ground.height(xy)).mean() <= 0.5) and abs(
+                                    ).intersection(before).difference(
+                sill(t, before, z)).area < before.area) and abs(
             np.median(dem.z_many(*xy.T) - zero)) < storey_m(law)
 
     # (one model lies on many bridges: read once for all of them)
@@ -1264,7 +1279,7 @@ def roadways(ground: Ground, models: "Models", osm_ways, dem, law) -> tuple[Grou
                 low, xy, z, ring = min(met, key=lambda e, q=tip: q.distance(
                     shapely.LineString(e[1])), default=("", (), (), ()))
                 if ring and 2.0 * tip.distance(shapely.LineString(xy)) <= ln.length and free(
-                        ln, low, xy, p.z + z, ring):
+                        low, xy, p.z + z, ring, t, float(np.mean(z))):
                     n += 1
                     new.append(Shape(ROADWAY_END, int(ground.parts_of(p.group, xy[:1])[0]), n,
                                      tuple(map(tuple, xy.tolist())), tuple((p.z + z).tolist()),

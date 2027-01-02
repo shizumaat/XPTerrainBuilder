@@ -914,7 +914,9 @@ def carve_levels(pm, decks, tops: _t.Mapping[str, _t.Any], air: _t.AbstractSet[i
             _r, top, fl = ring_of
             fl = max(fl, float(under[i]))
             sp, tp = top.st(*vx.xy)
-            run = min(sp, 1.0 - sp) * _hyp(top.u)
+            # (none past an end line, where the ring runs on past the deck's top: MEASURED
+            # KRDU 35.871100,-78.799500, a bank 100 m up into the air)
+            run = max(0.0, min(sp, 1.0 - sp)) * _hyp(top.u)
             ab = top.z_st(0.0 if sp < 0.5 else 1.0, min(1.0, max(0.0, tp))) - bank * run
             if v in walled and shipped:
                 ab = max(ab, min(g, top.z_st(min(1.0, max(0.0, sp)), min(1.0, max(0.0, tp)))

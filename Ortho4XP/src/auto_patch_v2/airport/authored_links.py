@@ -2282,6 +2282,8 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
             ground, areas, dem, float(pad.low_level_min_step_m),
             float(pad.complex_apart_m)), models, ends, law,
                                    _authored.landed(roads, ground, osm_ways, dem, law), osm_ways)
+        ground, line_ = _authored.grounded(ground, dem, law)
+        said.append(line_)
         at = [p for p in ground.pads if p["level"] is not None]
         bad = [sum(p["own_shift"] for p in at),
                sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),

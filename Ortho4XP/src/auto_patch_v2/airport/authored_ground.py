@@ -47,6 +47,7 @@ from ..geom.authored_ground import (
     DsfRows,
     Ground,
     Shape,
+    end_asks,
     ground_fit,
     on_triangles,
     outward,
@@ -1359,6 +1360,31 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
     gone = {s.n for s in _unseated(ground)} - {s.n for s in unseated}
     return _dc.replace(ground, shapes=(*(s for s in ground.shapes if s.n not in gone), *(
         _dc.replace(s, n=n + k) for k, s in enumerate(limits, 1))))
+
+
+def grounded(ground: Ground, dem, law) -> tuple[Ground, str]:
+    """``(ground, its log line)`` with the ends of the decks aircraft cross that the one
+    height of their model leaves a storey or more off the ground there no ends at all
+    (:attr:`Ground.aloft`), as a road's are none (:func:`landed`, :func:`roadways`): airside
+    is solved first, and an end holds the pavement as a threshold does.  Of the ends of one
+    rigid model that cannot all be met the one farther from the survey is wrong (owner
+    RULINGS 2026-12-23n); the taxiway there keeps its ground, and nothing is cut under it
+    (``planar/deck_generated.author_decks``).  MEASURED KRDU 35.867962,-78.795524: one model
+    of two bridges 700 m apart where the ground differs by 9 m; seated by the one, it took
+    the taxiway at the other 8.5 m down."""
+    fit, cap = ground_fit(ground, dem, **(q := ground_fit_figures(law))), q["cap"]
+    off = {e.n: d for e in ground.bridge_ends
+           if e.meets != "road" and e.structure in ground.bridges
+           for d in [fit[e.structure][0] - end_asks(e, dem, cap)] if abs(d) >= q["storey"]}
+    if not off:
+        return ground, ""
+    return _dc.replace(
+        ground, bridge_ends=tuple(e for e in ground.bridge_ends if e.n not in off),
+        aloft=tuple(e for e in ground.bridge_ends if e.n in off)), (
+        f"authored_bridge_end_off: {len(off)} end(s) of decks aircraft cross stand off "
+        "the ground there at their model's one height, so hold no pavement and get no cut: "
+        + "; ".join(f"{d:+.2f} m at {e.line.centroid.x:.0f},{e.line.centroid.y:.0f}"
+                    for e in ground.bridge_ends for d in [off.get(e.n)] if d is not None))
 
 
 def _unseated(ground: Ground) -> list[Shape]:

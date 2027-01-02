@@ -2812,6 +2812,55 @@ def _box(x0, y0, x1, y1):
     return ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
 
 
+def test_an_end_its_model_cannot_bring_to_the_ground_holds_no_taxiway(tmp_path):
+    """KRDU 35.867962,-78.795524: one model of bridges 700 m apart, the ground 9 m higher
+    at the last.  Its one height meets the others; held by the last one's ends, the
+    taxiway there went 8.5 m down, and its ground was cut.  The deck there has no ends, no
+    contact holds the pavement, nothing is cut; the others keep theirs, and where the
+    ground is level all do."""
+    from types import SimpleNamespace as N
+
+    from auto_patch_v2.geom.authored_ground import Ground, Placed
+    from auto_patch_v2.law import Law
+    from auto_patch_v2.planar.author_pads import at_objects
+    from auto_patch_v2.planar.deck_generated import author_decks
+    law, at = Law.for_airport(ICAO), (0.0, 350.0, 700.0)
+    v = [(x, h, -y - d) for y in at for h in (4.0, 6.0)
+         for x, d in ((0, 0), (40, 0), (40, 60), (0, 60))]
+    box_ = (0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1)
+    _write_obj(tmp_path / "decks.obj", v, [8 * k + i for k in range(len(at)) for i in box_])
+    text = (tmp_path / "decks.obj").read_text(encoding="utf-8")
+    (tmp_path / "decks.obj").write_text(text.replace("TRIS", "ATTR_hard concrete\nTRIS"),
+                                        encoding="utf-8", newline="\n")
+    g = Ground("", "", "", (), {}, outlines=(), stated=False, placed=(Placed(
+        "a.dsf", (0,), "decks.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 4.0, 800.0, (0.0, 0.0), 0.0,
+        False, 0.0, "our ground", 3),))
+    models = AG.Models(g, str(tmp_path), {"a.dsf": "OBJECT_DEF decks.obj\nOBJECT 0 0 0 0\n"},
+                       lambda x, y: (x, y))
+    way = [shapely.LineString([(20, -80), (20, 900)])]
+    drawn = AG.bridged(g, models, AG.deck_ends(models, way, law), law)
+    assert (len(drawn.decks), len(drawn.bridge_ends)) == (3, 6)
+    for higher, held in ((0.0, 3), (9.0, 2)):
+        def z(x, y, h=higher):
+            return 106.0 + h * (np.asarray(y) > 600.0)
+        dem = N(z=z, z_many=z)
+        got, said = AG.grounded(drawn, dem, law)
+        assert (len(got.bridge_ends), len(got.aloft), bool(said)) == (
+            2 * held, 6 - 2 * held, held < 3)
+        cells = [N(id=k, role="junction", ref=f"t{k}", holes=(), ring=_box(-10, y0, 50, y1))
+                 for k, (y0, y1) in enumerate(((-80, 0.4), (59.6, 350.4), (409.6, 700.4),
+                                               (759.6, 900)))]
+        field = N(authored_ground=got, pavements=(), osm_ways=(), taxi_nodes={}, taxi_edges=(),
+                  runways=(), dem=dem, openings=(), aeroways=(), startups=tuple(
+                      N(xy=(0.0, y)) for y in (-50.0, 200.0, 550.0, 800.0)))
+        met = [s for s in at_objects(field, cells, law, []).of("contact")
+               if s.meets == "airside"]
+        ends = [(y, y + 60.0) for y in at]
+        assert [any(min(abs(s.line.centroid.y - y) for y in e) < 1.0 for s in met)
+                for e in ends] == [True, True, held == 3]
+        assert len(author_decks(field, law)[0]) == held
+
+
 def _under_a_bridge(world, *shapes, ours=()):
     """``world``'s airport with ``shapes`` for its ground, 50 m in level ground, and a
     taxiway's bridge its author drew over it, 40 m by 60 m, its deck at 56."""

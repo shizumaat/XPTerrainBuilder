@@ -65,6 +65,7 @@ from shapely.strtree import STRtree
 
 from ..airport.airside_deck_seat import facing_contacts
 from ..classify.roles import TAXI_FAMILY
+from ..geom.authored_ground import NEAR_M
 from ..law.tables import role_cap
 from ..model.deck_bank import deck_bank_slope
 from ..model.structures import (
@@ -728,7 +729,8 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
     ours is, so the one carve cuts under both (owner 2026-12-23T13:54Z).  Its
     ends are his; where the ground comes up to it between two spans
     (``deck_span_cut.spans_of``) it stands on that ground, and each is a deck of
-    its own.  Its floor: the foot of
+    its own; one at an end that is none (``Ground.aloft``) carries no aircraft, and the
+    ground under it is never cut.  Its floor: the foot of
     what stands under it, where that reaches a road's clearance down; else ours
     (:func:`_depth_m`).  Heights are his, over the mean of the two ends.
     The cut follows the roads under it: with none but mapped tunnels, those, where one
@@ -741,7 +743,8 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
     from .deck_span_cut import spans_of
     from .deck_takeover import roads_under
     g, out, notes = getattr(airport, "authored_ground", None), [], []
-    end = {e.n: e for e in getattr(g, "bridge_ends", ())}
+    aloft = tuple(getattr(g, "aloft", ()))
+    end = {e.n: e for e in (*getattr(g, "bridge_ends", ()), *aloft)}
     clear = float(law.tables.structures.tunnel.clearance_m)
     margin = float(law.tables.structures.building_pad.author_object_pad_m)
     for k, d in enumerate(getattr(g, "decks", ())):
@@ -757,6 +760,8 @@ def author_decks(airport, law) -> tuple[tuple[DeckBridge, ...], list[str]]:
             at[0], at[-1] = 0.0, cut.length
             cut = _dc.replace(cut, spans=tuple(zip(at[::2], at[1::2], strict=True)))
         for i, piece in enumerate([whole] if cut is None else span_pieces(whole, cut)):
+            if any(e.structure == a.structure and piece.dwithin(e.line, NEAR_M) for e in aloft):
+                continue
             ring = tuple(piece.exterior.coords)[:-1]
             met = sorted((way.project(Point(q)), q) for q in _points(
                 piece.exterior.intersection(way)))

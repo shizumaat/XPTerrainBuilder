@@ -4339,7 +4339,9 @@ def main() -> int:
     # before it loads anything (O4_Machine_Jobs; one line a minute while
     # it waits, released at exit however it exits).
     import O4_Machine_Jobs as _jobs
-    with _jobs.admit(*_job_of(a)):
+    from auto_patch_v2.geom import geos_memo
+    # (as in the app's build: a union GEOS refuses is asked once more; LGAV's capture)
+    with _jobs.admit(*_job_of(a)), geos_memo.scope():
         return _dispatch(a, ap)
 
 

@@ -42,3 +42,25 @@ def test_the_trace_names_what_ran_in_every_process(tmp_path):
     assert len(list(out.glob("*.tsv"))) == 2
     assert sorted(rows) == sorted([["traced.py", "<module>"]] * 2 + [
         ["traced.py", "here"], ["traced.py", "in_worker"]])
+
+
+def test_the_census_says_at_how_many_airports_a_rule_acts(tmp_path, monkeypatch):
+    """A rule asked at both airports and acting at one: its acting line counts one."""
+    src = tmp_path / "src"
+    (src / "auto_patch_v2").mkdir(parents=True)
+    (src / "auto_patch_v2" / "rule.py").write_text(
+        "def rule(n):\n    if n:\n        return 1\n    return 0\n\n\n"
+        "def never():\n    return 2\n", encoding="utf-8", newline="\n")
+    env = {k: v for k, v in os.environ.items() if k != "O4_TRACE_CODE_DIR"}
+    env["O4_TRACE_CODE_LINES"] = "1"
+    for icao, n in (("AAAA", 0), ("BBBB", 1)):
+        code = ("import sys; sys.path[:0] = [%r, %r]; import code_trace as c; "
+                "c.start(%r, %r); from auto_patch_v2.rule import rule; rule(%d)" % (
+                    str(HARNESS), str(src), str(tmp_path / "out" / icao), str(src), n))
+        subprocess.run([sys.executable, "-c", code], check=True, env=env)
+    monkeypatch.syspath_prepend(str(HARNESS))
+    import code_trace
+    rule, never = code_trace.census(str(tmp_path / "out"), str(src))
+    assert (rule["name"], rule["ran_at"], rule["airports"]) == (
+        "rule", [2, 1, 1], ["AAAA", "BBBB"])
+    assert (never["name"], never["ran_at"]) == ("never", [0])

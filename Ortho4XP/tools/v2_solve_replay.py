@@ -100,6 +100,12 @@ ROOT = Path(__file__).resolve().parents[1]
 #: the process's start (``--judge`` prints its total from it)
 _T_START = time.perf_counter()
 sys.path.insert(0, str(ROOT / "src"))
+if os.environ.get("O4_TRACE_CODE_DIR") and __name__ in ("__main__", "__mp_main__"):
+    # the rule census: this run and its workers say which code they run
+    sys.path.insert(0, str(ROOT / "tools" / "harness"))
+    import code_trace
+
+    code_trace.start_from_env(str(ROOT / "src"))
 
 #: THE LANE-LOCAL DATA OVERLAY (issue #156).  Two provider lanes
 #: (``las130``, ``cwcb154``) needed a capture on an inset a provider had

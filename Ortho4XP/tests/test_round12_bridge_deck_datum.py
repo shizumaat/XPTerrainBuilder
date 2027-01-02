@@ -261,21 +261,6 @@ class _Harness:
             water_bits_z_band_m=water_bits_z_band_m)
         return mesh_path
 
-    def rebake(self, dsf_path, mesh_path, pack_root, candidates, **kwargs):
-        from auto_patch import post_mesh
-
-        return post_mesh.discover_and_rebake_airport(
-            str(dsf_path), str(mesh_path), str(pack_root), None,
-            excluded_resources={
-                (str(pack_root), resource)
-                for candidate in candidates
-                for resource in candidate.object_resources
-            },
-            bridge_abutment_seat_candidates=candidates,
-            **kwargs,
-        )
-
-
 @pytest.fixture(autouse=True)
 def _sandbox(tmp_path, monkeypatch):
     monkeypatch.setenv("ORTHO4XP_DATA_ROOT", str(tmp_path / "o4root"))
@@ -355,36 +340,6 @@ class TestTheAgreeingCoalitionSeatsTheAssembly:
                    1.349, -0.247, -0.780, -2.835]
 
 
-    def test_the_coalition_is_pure_arithmetic_over_the_deltas(self):
-        """The finder itself, away from any mesh: it returns the largest
-        agreeing group, the outliers in delta order, and a reason only
-        when no group may seat."""
-        from auto_patch import post_mesh
-
-        def _entries(deltas):
-            return [{"member": f"m{index}", "delta_m": delta}
-                    for index, delta in enumerate(deltas)]
-
-        coalition, outliers, refusal = post_mesh.agreeing_coalition(
-            _entries(self.OTHH_SHAPED), 0.25)
-        assert refusal is None
-        assert [entry["delta_m"] for entry in coalition] == [
-            0.946, 0.957, 0.959, 0.996]
-        assert [entry["delta_m"] for entry in outliers] == [
-            -2.835, -0.780, -0.247, 1.349]
-
-        # A lone member cannot corroborate itself.
-        _coalition, _outliers, refusal = post_mesh.agreeing_coalition(
-            _entries([1.0]), 0.25)
-        assert refusal and "nothing corroborates" in refusal
-
-        # The window is inclusive at exactly the tolerance.
-        coalition, _outliers, refusal = post_mesh.agreeing_coalition(
-            _entries([0.0, 0.25, 9.0]), 0.25)
-        assert refusal is None
-        assert len(coalition) == 2
-
-
 # ── 4. the frame-split finding (R12-3) ───────────────────────────────
 
 
@@ -396,48 +351,6 @@ class TestRefusalRecordsCarryTheDeck:
     know where the deck is are two different acts.  ``_classify_bridge``
     measures the axis, the abutment lines and the crest BEFORE the
     viaduct guard fires; the refusal record now carries them."""
-
-    def test_a_refusal_with_merged_lines_but_no_members_is_unmeasurable(
-        self,
-    ):
-        """AMENDMENT 3 retires the merged min-rect: a refusal carrying
-        ONLY the whole-component chords has nothing the seat may use."""
-        refusal = features.RefusedStructure(
-            object_resources=[DECK_RESOURCE],
-            reason="piered viaduct",
-            deck_object_resources=[DECK_RESOURCE],
-            anchor_longitude_latitude=(ANCHOR_LONGITUDE, ANCHOR_LATITUDE),
-            frame_origin_longitude_latitude=(
-                ANCHOR_LONGITUDE, ANCHOR_LATITUDE),
-            abutment_lines=_bridge().abutment_lines,
-            deck_top_y_m=RAISED_DECK_TOP_Y_M,
-        )
-        assert refusal.has_measurable_deck is False
-
-    def test_a_refusal_without_deck_data_has_no_measurable_deck(self):
-        refusal = features.RefusedStructure(
-            object_resources=[DECK_RESOURCE], reason="island deck")
-        assert refusal.has_measurable_deck is False
-
-    def test_a_refusal_with_deck_data_has_a_measurable_deck(self):
-        refusal = features.RefusedStructure(
-            object_resources=[DECK_RESOURCE],
-            reason="piered viaduct",
-            deck_object_resources=[DECK_RESOURCE],
-            anchor_longitude_latitude=(ANCHOR_LONGITUDE, ANCHOR_LATITUDE),
-            frame_origin_longitude_latitude=(
-                ANCHOR_LONGITUDE, ANCHOR_LATITUDE),
-            abutment_lines=_bridge().abutment_lines,
-            deck_top_y_m=RAISED_DECK_TOP_Y_M,
-            deck_members=(
-                features.RefusedDeckMember(
-                    resource_path=DECK_RESOURCE,
-                    abutment_lines=_bridge().abutment_lines,
-                    deck_top_y_m=RAISED_DECK_TOP_Y_M,
-                ),
-            ),
-        )
-        assert refusal.has_measurable_deck is True
 
     def test_widening_keeps_the_measurements_and_takes_the_component(self):
         refusal = features.RefusedStructure(

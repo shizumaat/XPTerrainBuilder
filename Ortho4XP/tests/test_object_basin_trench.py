@@ -505,51 +505,6 @@ class TestCarvePredicate:
 # ruling R13 — which carved basins may cut pavement (the NARROWER predicate)
 # ---------------------------------------------------------------------------
 
-class TestOpenPitPredicate:
-    """Owner ruling 2026-07-30: "for below grade drainage objects, cut a
-    trench in the pavement".  Removing taxiable pavement is only right
-    where the hole is open to the sky, so R13 keys on the bowl rule's own
-    open-pit limb — not on the wider carve predicate."""
-
-    def test_open_pit_cuts_pavement(self):
-        assert otf.is_open_pit_interface(
-            _interface(above_grade_area_fraction=0.0))
-
-    def test_bowl_with_something_standing_over_it_keeps_r2(self):
-        """The amendment-A7 limb (LFPG Terminal 1's drum over its sunken
-        floor): the pack's own structure is the visible surface, so
-        pavement still wins."""
-        assert not otf.is_open_pit_interface(
-            _interface(above_grade_area_fraction=0.35))
-
-    def test_trench_spine_keeps_r2_even_with_nothing_above(self):
-        """LFPG Terminal 2 / the OTHH Dewatering pits: halls at grade over
-        one continuous below-grade level.  Carved, never pavement-cut."""
-        interface = _interface(
-            interface_class=otf.INTERFACE_TRENCH_SPINE,
-            above_grade_area_fraction=0.0)
-        assert otf.is_carved_basin_interface(interface)
-        assert not otf.is_open_pit_interface(interface)
-
-    def test_uncarved_interfaces_never_cut(self):
-        for interface in (
-            _interface(interface_class=otf.INTERFACE_FLAT_CONFIRMED),
-            _interface(interface_class=otf.INTERFACE_INTERIOR_CUTOUT),
-            _interface(floor_y_m=None),
-            _interface(floor_y_m=0.0),
-        ):
-            assert not otf.is_open_pit_interface(interface)
-
-    def test_the_gate_is_exactly_the_bowl_rules_own_limb(self):
-        """Keyed on the classifier's constant, not a second threshold that
-        could drift away from it."""
-        limb = otf.BOWL_MAX_ABOVE_GRADE_AREA_FRACTION
-        assert otf.is_open_pit_interface(
-            _interface(above_grade_area_fraction=limb))
-        assert not otf.is_open_pit_interface(
-            _interface(above_grade_area_fraction=limb * 2.0))
-
-
 # ---------------------------------------------------------------------------
 # the adapter (feature-C interface -> feature-A trench record)
 # ---------------------------------------------------------------------------
@@ -667,25 +622,6 @@ class TestBasinExclusionCoverage:
         # inside the test sandbox and switch it off so each arm computes.
         monkeypatch.setenv("ORTHO4XP_DATA_ROOT", str(tmp_path / "o4root"))
         monkeypatch.setenv("O4_OBJECT_EXCLUSION_CACHE", "0")
-
-
-    def test_the_basin_gate_salts_the_rebake_run_fingerprint(
-        self, monkeypatch
-    ):
-        """A recorded Phase 2 run must never short-circuit past a changed
-        decision.  The basin gate now DECIDES exclusion membership, so it
-        joins the digested set exactly like the three gates beside it —
-        otherwise a run recorded with basins on would be replayed with
-        them off and every basin member would silently bake."""
-        from auto_patch import object_rebake
-
-        monkeypatch.setenv("O4_OBJECT_BASIN_TRENCH", "1")
-        digest_on = object_rebake._gate_digest(0.25)
-        monkeypatch.setenv("O4_OBJECT_BASIN_TRENCH", "0")
-        digest_off = object_rebake._gate_digest(0.25)
-        assert digest_on != digest_off
-        assert ("O4_OBJECT_BASIN_TRENCH"
-                in object_rebake._GATE_ENVIRONMENT_NAMES)
 
 
 # ---------------------------------------------------------------------------
@@ -847,23 +783,6 @@ class TestBasinRimFlushSeat:
         return mesh_path
 
 
-    def _rebake(self, dsf_path, mesh_path, pack_root, facilities, **kwargs):
-        from auto_patch import post_mesh
-
-        return post_mesh.discover_and_rebake_airport(
-            str(dsf_path),
-            str(mesh_path),
-            str(pack_root),
-            None,
-            excluded_resources={
-                (str(pack_root), resource)
-                for facility in facilities
-                for resource in facility.object_resources
-            },
-            basin_rim_flush_facilities=facilities,
-            **kwargs,
-        )
-
     # -- item 5: the seat -------------------------------------------------
 
 
@@ -878,22 +797,6 @@ class TestBasinRimFlushSeat:
 
     # -- item 8: idempotence ---------------------------------------------
 
-
-    def test_the_basin_law_constants_salt_the_rebake_gate_digest(
-        self, monkeypatch
-    ):
-        from auto_patch import object_rebake
-
-        baseline = object_rebake._gate_digest(0.25)
-        monkeypatch.setattr(
-            config, "TUNNEL_BASIN_FLOOR_SEAT_MARGIN_M",
-            config.TUNNEL_BASIN_FLOOR_SEAT_MARGIN_M + 1.0)
-        assert object_rebake._gate_digest(0.25) != baseline
-        monkeypatch.undo()
-        monkeypatch.setattr(
-            config, "TUNNEL_FLOOR_BELOW_OBJECT_DECK_M",
-            config.TUNNEL_FLOOR_BELOW_OBJECT_DECK_M + 1.0)
-        assert object_rebake._gate_digest(0.25) != baseline
 
     # -- the reseat threshold is a different law (regression pin) --------
 
@@ -1834,73 +1737,6 @@ class TestBasinPadAuthorityCarve:
                     _mock.patch.object(
                         config, "BASIN_PAD_AUTHORITY_CARVE", carve):
                 assert config.basin_ramp_corridor_carried() is expected
-
-
-class TestBasinCarveGInstrumentScope:
-    """§4 — THE G INSTRUMENT IS SCOPED, NEVER RE-BASELINED.
-
-    ``R_mesh`` is defined as "the first terrain OUTSIDE OUR OWN PLATES",
-    and the carve lays a floor plate in the ramp corridor, which lies
-    beside the body and therefore under that band (measured at LEMD: 8
-    of 70 stations).  Unscoped, the instrument would median our own
-    587.75 m plate and call it the surrounding grade.
-
-    What is lawful is dropping those stations.  What is NOT lawful is
-    moving the ring, its offset or its step — so that is what these
-    twins pin."""
-
-    RING = (((-0.0005, -0.0005), (0.0005, -0.0005),
-             (0.0005, 0.0005), (-0.0005, 0.0005), (-0.0005, -0.0005)),)
-    #: A box over the ring's whole +x side, well outside the body — the
-    #: corridor in miniature, in the same longitude/latitude spelling.
-    EXCLUSION = (((0.0004, -0.0006), (0.0009, -0.0006),
-                  (0.0009, 0.0006), (0.0004, 0.0006),
-                  (0.0004, -0.0006)),)
-
-    def _stations(self, exclusion=None):
-        from auto_patch import post_mesh
-
-        points, _parts = post_mesh._basin_facility_rim_sample_ring(
-            self.RING, 0.0, 0.0, exclusion)
-        return points
-
-    def test_no_exclusion_is_the_instrument_it_was(self):
-        """The default path is byte-identical to the unscoped read —
-        both spellings of "nothing to exclude"."""
-        assert self._stations() == self._stations(())
-        assert self._stations() == self._stations(None)
-        assert len(self._stations()) > 8
-
-    def test_the_excluded_stations_are_dropped_and_no_others(self):
-        """SCOPE, and only scope: the survivors are the unscoped
-        stations minus the excluded ones, in the same order."""
-        from shapely.geometry import Point, Polygon as _Polygon
-
-        unscoped = self._stations()
-        scoped = self._stations(self.EXCLUSION)
-        assert len(scoped) < len(unscoped)
-        assert scoped == [p for p in unscoped if p in scoped]
-        box = _Polygon(self.EXCLUSION[0])
-        dropped = [p for p in unscoped if p not in scoped]
-        assert dropped, "the fixture excludes nothing"
-        for latitude, longitude in dropped:
-            assert box.covers(Point(longitude, latitude))
-        for latitude, longitude in scoped:
-            assert not box.covers(Point(longitude, latitude))
-
-    def test_the_ring_itself_never_moves(self):
-        """The body parts the band is offset from are the same object
-        either way — the instrument is scoped at the STATION, never by
-        re-deriving the ring."""
-        from auto_patch import post_mesh
-
-        _points, bare = post_mesh._basin_facility_rim_sample_ring(
-            self.RING, 0.0, 0.0)
-        _points2, scoped = post_mesh._basin_facility_rim_sample_ring(
-            self.RING, 0.0, 0.0, self.EXCLUSION)
-        assert len(bare) == len(scoped)
-        for before, after in zip(bare, scoped):
-            assert before.equals(after)
 
 
 class TestBasinRegionFootprintGate:

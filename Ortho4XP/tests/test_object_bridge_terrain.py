@@ -28,12 +28,9 @@ if _HERE not in sys.path:
 from shapely.geometry import Polygon  # noqa: E402
 
 from auto_patch import config  # noqa: E402
-from auto_patch.obj8_reader import local_offset_to_lonlat  # noqa: E402
 from auto_patch.object_terrain_features import (
     BridgeStructure,
     DECK_CARRIED,
-    TERRAIN_CARRIED,
-    PROFILE_CARRIED,
     DECK_HARDNESS_HARD_DECK,
 )
 
@@ -177,103 +174,6 @@ class _Classification:
 # ---------------------------------------------------------------------------
 # ruling R4 — Phase 2 y-bake exclusion wiring
 # ---------------------------------------------------------------------------
-
-_BRIDGE_RESOURCE = "Objects/Bridges/taxiway_L.obj"
-_OTHER_RESOURCE = "Objects/Other/shed.obj"
-
-_SYNTHETIC_DSF_LINES = [
-    f"OBJECT_DEF {_BRIDGE_RESOURCE}",
-    f"OBJECT_DEF {_OTHER_RESOURCE}",
-    "OBJECT 0 -86.678000 36.124000 108.0",
-    "OBJECT 1 -86.679000 36.125000 0.0",
-]
-
-_R4_REASON_FRAGMENT = "excluded from the Phase 2 y-bake (ruling R4)"
-
-
-class TestExclusionWiringR4:
-    def _run_discover(self, tmp_path, monkeypatch, excluded_resources):
-        """Drive ``discover_and_rebake_airport`` against a synthetic DSF
-        dump (loader monkeypatched; resources unresolvable on purpose, so
-        discovery ends after the R4 filter — exactly the surface under
-        test)."""
-        from auto_patch import post_mesh
-        from auto_patch import dsf_reader
-
-        monkeypatch.setattr(
-            dsf_reader, "_load_dsf_text",
-            lambda _path: list(_SYNTHETIC_DSF_LINES),
-        )
-        pack_root = str(tmp_path / "SomePack")
-        os.makedirs(pack_root, exist_ok=True)
-        result = post_mesh.discover_and_rebake_airport(
-            str(tmp_path / "fake.dsf"),
-            str(tmp_path / "fake_mesh.mesh"),
-            pack_root,
-            None,
-            excluded_resources=excluded_resources,
-        )
-        return result, pack_root
-
-    def test_excluded_resource_dropped_and_reported(
-        self, tmp_path, monkeypatch
-    ):
-        pack_root = str(tmp_path / "SomePack")
-        result, pack_root = self._run_discover(
-            tmp_path, monkeypatch,
-            excluded_resources={(pack_root, _BRIDGE_RESOURCE)},
-        )
-        r4_skips = [
-            (resource, reason)
-            for resource, reason in result["skipped"]
-            if _R4_REASON_FRAGMENT in reason
-        ]
-        assert len(r4_skips) == 1, (
-            f"expected exactly one R4 skip, got {result['skipped']}"
-        )
-        assert r4_skips[0][0] == _BRIDGE_RESOURCE
-        # The non-excluded resource was NOT R4-skipped (it proceeds into
-        # discovery; here it silently fails resolution, which produces no
-        # skip entry) and nothing was baked.
-        assert all(
-            resource != _OTHER_RESOURCE for resource, _ in result["skipped"]
-        )
-        assert result["structures_baked"] == 0
-        assert result["objects_written"] == []
-
-    def test_all_placements_excluded_returns_early_with_reports(
-        self, tmp_path, monkeypatch
-    ):
-        pack_root = str(tmp_path / "SomePack")
-        result, pack_root = self._run_discover(
-            tmp_path, monkeypatch,
-            excluded_resources={
-                (pack_root, _BRIDGE_RESOURCE),
-                (pack_root, _OTHER_RESOURCE),
-            },
-        )
-        r4_skipped_resources = sorted(
-            resource
-            for resource, reason in result["skipped"]
-            if _R4_REASON_FRAGMENT in reason
-        )
-        assert r4_skipped_resources == sorted(
-            [_BRIDGE_RESOURCE, _OTHER_RESOURCE]
-        )
-        assert result["objects_written"] == []
-        assert result["structures_baked"] == 0
-
-    def test_no_exclusions_is_the_pre_change_behaviour(
-        self, tmp_path, monkeypatch
-    ):
-        result, _pack_root = self._run_discover(
-            tmp_path, monkeypatch, excluded_resources=None
-        )
-        assert not any(
-            _R4_REASON_FRAGMENT in reason
-            for _resource, reason in result["skipped"]
-        )
-
 
 # ---------------------------------------------------------------------------
 # classification reads AUTHORED geometry (ruling R1 parity)
@@ -424,87 +324,6 @@ class TestBridgeRampFillLaw:
 # (docs/specs/round6-othh-residuals-spec.md, owner in-sim residual)
 # ---------------------------------------------------------------------------
 
-# The mesh under the synthetic bridge: a square of WATER around the
-# anchor (OTHH Bridge_01 samples 0.00 m at its anchor and at every deck
-# station) with LAND everywhere outside it — the ground the certified
-# abutments actually stand on.
-_SEAT_MESH_EXTENT_M = 200.0
-_SEAT_MESH_STEP_M = 10.0
-_SEAT_WATER_HALF_SPAN_M = 50.0
-_SEAT_WATER_ELEVATION_M = 0.0
-_SEAT_LAND_ELEVATION_M = 3.96
-
-_SEAT_RESOURCE = "Objects/Bridges/bridge_01.obj"
-
-# The seat tests read the BAKED y values back, and the rewriter preserves
-# each token's authored decimal precision verbatim (invariant I-16), so a
-# ``0.0`` source would quantize a 3.96 m seat to 4.0.  Six decimals here:
-# the arithmetic under test must be visible, not rounded away.
-_SEAT_BOX_OBJ_TEXT = "\n".join([
-    "A",
-    "800",
-    "OBJ",
-    "",
-    "POINT_COUNTS 8 0 0 12",
-    "VT -20.000000 0.000000 -20.000000 0 1 0 0 0",
-    "VT 20.000000 0.000000 -20.000000 0 1 0 0 0",
-    "VT 20.000000 0.000000 20.000000 0 1 0 0 0",
-    "VT -20.000000 0.000000 20.000000 0 1 0 0 0",
-    "VT -20.000000 3.000000 -20.000000 0 1 0 0 0",
-    "VT 20.000000 3.000000 -20.000000 0 1 0 0 0",
-    "VT 20.000000 3.000000 20.000000 0 1 0 0 0",
-    "VT -20.000000 3.000000 20.000000 0 1 0 0 0",
-    "IDX10 0 1 2 0 2 3 4 5 6 4",
-    "IDX 6",
-    "IDX 7",
-    "TRIS 0 12",
-]) + "\n"
-
-
-def _write_two_level_mesh(mesh_path, *, water_half_span_m,
-                          water_elevation_m, land_elevation_m) -> None:
-    """A built-mesh dump: ``water_elevation_m`` inside a square of
-    ``water_half_span_m`` about the anchor, ``land_elevation_m`` outside.
-
-    Same writer shape as the basin suite's trench mesh — the sampler
-    reads a MeshVersionFormatted dump whose z is in 100 km units.
-    """
-    steps = int(2 * _SEAT_MESH_EXTENT_M / _SEAT_MESH_STEP_M) + 1
-    coordinates = [
-        -_SEAT_MESH_EXTENT_M + index * _SEAT_MESH_STEP_M
-        for index in range(steps)
-    ]
-    vertices = []
-    for east in coordinates:
-        for south in coordinates:
-            latitude, longitude = local_offset_to_lonlat(
-                ANCHOR_LATITUDE, ANCHOR_LONGITUDE, 0.0, east, south)
-            inside = (abs(east) <= water_half_span_m
-                      and abs(south) <= water_half_span_m)
-            vertices.append((
-                longitude, latitude,
-                water_elevation_m if inside else land_elevation_m,
-            ))
-    triangles = []
-    for i in range(steps - 1):
-        for j in range(steps - 1):
-            a = i * steps + j
-            b = (i + 1) * steps + j
-            c = (i + 1) * steps + j + 1
-            d = i * steps + j + 1
-            triangles.append((a + 1, b + 1, c + 1))
-            triangles.append((a + 1, c + 1, d + 1))
-    lines = ["MeshVersionFormatted 2", "Dimension 3", "", "Vertices",
-             str(len(vertices))]
-    for longitude, latitude, elevation in vertices:
-        lines.append(
-            f"{longitude:.15f} {latitude:.15f} {elevation / 100000.0:.15f} 0")
-    lines += ["", "Normals", "0", "", "Triangles", str(len(triangles))]
-    for first, second, third in triangles:
-        lines.append(f"{first} {second} {third} 0")
-    mesh_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="")
-
-
 class TestBridgeAbutmentSeat:
     """R6-3, post-mesh side.  OTHH ``Bridge_01`` is a cosmetic flush deck
     classified TERRAIN_CARRIED: its resources are R4-EXCLUDED from the
@@ -521,58 +340,3 @@ class TestBridgeAbutmentSeat:
         monkeypatch.setenv("O4_OBJECT_EXCLUSION_CACHE", "0")
         monkeypatch.setenv("O4_OBJECT_PARTITION_CACHE", "0")
         monkeypatch.setenv("O4_REANCHOR_SHORT_CIRCUIT", "0")
-
-    def _pack(self, tmp_path, monkeypatch):
-        from auto_patch import dsf_reader
-
-        pack_root = tmp_path / "OTHH-TEST Pack"
-        (pack_root / _SEAT_RESOURCE).parent.mkdir(parents=True,
-                                                  exist_ok=True)
-        (pack_root / _SEAT_RESOURCE).write_text(_SEAT_BOX_OBJ_TEXT, encoding="utf-8", newline="")
-        dsf_path = pack_root / "overlay.dsf"
-        dsf_path.write_bytes(b"")
-        monkeypatch.setattr(
-            dsf_reader, "_load_dsf_text",
-            lambda _path: [
-                f"OBJECT_DEF {_SEAT_RESOURCE}",
-                f"OBJECT 0 {ANCHOR_LONGITUDE} {ANCHOR_LATITUDE} 0.0",
-            ])
-        return dsf_path, pack_root
-
-
-    def _mesh(self, tmp_path, *, water=True):
-        mesh_path = tmp_path / "Data+36-087.mesh"
-        _write_two_level_mesh(
-            mesh_path,
-            # -1 m: NO vertex is inside, so the whole mesh is land.
-            # (0.0 would still put the anchor vertex itself in the water.)
-            water_half_span_m=(_SEAT_WATER_HALF_SPAN_M if water else -1.0),
-            water_elevation_m=_SEAT_WATER_ELEVATION_M,
-            land_elevation_m=_SEAT_LAND_ELEVATION_M,
-        )
-        return mesh_path
-
-    def _rebake(self, dsf_path, mesh_path, pack_root, candidates, **kwargs):
-        from auto_patch import post_mesh
-
-        return post_mesh.discover_and_rebake_airport(
-            str(dsf_path), str(mesh_path), str(pack_root), None,
-            excluded_resources={
-                (str(pack_root), resource)
-                for candidate in candidates
-                for resource in candidate.object_resources
-            },
-            bridge_abutment_seat_candidates=candidates,
-            **kwargs,
-        )
-
-
-    def test_no_candidates_leaves_the_pass_unchanged(
-        self, tmp_path, monkeypatch
-    ):
-        """The degeneracy gate: with no candidate the result carries an
-        empty record list and nothing else differs."""
-        dsf_path, pack_root = self._pack(tmp_path, monkeypatch)
-        mesh_path = self._mesh(tmp_path)
-        result = self._rebake(dsf_path, mesh_path, pack_root, [])
-        assert result["bridge_abutment_seat"] == []

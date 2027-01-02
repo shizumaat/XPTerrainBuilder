@@ -26,9 +26,9 @@ Package layout
 * flat-site DEM prep — ``flat_site_mode`` (asks the v2 detector, issue #932)
 * the object stage (post-mesh) — ``object_stage`` (``rebake_after_mesh``,
   the placement writes), ``post_mesh``, ``object_rebake``,
-  ``object_anchor``, ``object_frame``, ``object_clusters``,
+  ``object_anchor``,
   ``object_footprints``, ``object_terrain_features``,
-  ``object_terrain_kinds``, ``obj8_partition``, ``mesh_sampler``
+  ``obj8_partition``, ``mesh_sampler``
 * shared support — ``build_support`` (apt.dat selection, the airports OSM
   prefetch and its fetch predicate, the local-metre frame), ``config``
   (the constants still read), ``geom_safe``

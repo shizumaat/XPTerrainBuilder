@@ -22,13 +22,11 @@ milliseconds and needs no build.
 
 THE KEEP SET IS DECLARED HERE, in one place, and a module joining or leaving
 it is a visible edit to this file.  It is the 23 modules of 13aw plus the
-three this round minted:
+two this round minted:
 
   * `build_support` — the helpers the driver and the flat-site detector used
     to reach into `layout` / `osm_load` / `elevation` / `object_pads` /
     `pavement.runway_geometry` for (seams S1 + S2)
-  * `object_terrain_kinds` — the decision kinds and sampling steps `post_mesh`
-    read out of `object_terrain_assembly` (seam S3)
   * `flat_site` — the flat-site DETECTOR: 13aw reached it only THROUGH S1 and
     so never judged it, but `flat_site_mode` (production DEM prep) IS its
     caller, and copying ~250 lines of detector law into a second spelling is
@@ -71,9 +69,7 @@ KEEP = frozenset({
     "auto_patch.obj8_partition",
     "auto_patch.obj8_reader",
     "auto_patch.object_anchor",
-    "auto_patch.object_clusters",
     "auto_patch.object_footprints",
-    "auto_patch.object_frame",
     "auto_patch.object_rebake",
     # ... and its 3D trees offer beside the missing-art check (#1360)
     "auto_patch.adjust_edit",
@@ -111,7 +107,6 @@ KEEP = frozenset({
     # ... and the overlay packs' deck chains seated as OBJECT_MSL rows (#2144 P1)
     "auto_patch.chain_stage",
     "auto_patch.object_terrain_features",
-    "auto_patch.object_terrain_kinds",
     "auto_patch.post_mesh",
     # the drivers and the shared support
     "auto_patch.build_support",

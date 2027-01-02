@@ -36,7 +36,7 @@ block of `STATUS.md` (~90k tokens of append-only history; never load it whole).
   DEM prep's caller).
 - **Object stage (post-mesh).** `object_stage.py` (`rebake_after_mesh`, the v2
   placement writes, the pack journal; the mesh step's half of the old `engine_v2`), `post_mesh.py`, `object_rebake.py`, `object_anchor.py`,
-  `object_frame.py`, `object_clusters.py`, `object_footprints.py`,
+  `object_footprints.py`,
   `object_terrain_features.py`, `object_terrain_kinds.py`, `obj8_partition.py`,
   `mesh_sampler.py`. It re-seats scenery-pack objects onto the built mesh. Parts of
   `post_mesh` still accept v1-shaped facility records nothing constructs any more;

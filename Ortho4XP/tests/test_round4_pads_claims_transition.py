@@ -14,99 +14,12 @@ from __future__ import annotations
 import math
 
 
-from auto_patch import driver, object_anchor, post_mesh
+from auto_patch import driver, post_mesh
 
 
 # ──────────────────────────────────────────────────────────────────
 # R1 — a part with no contact-band geometry raises no pad request
 # ──────────────────────────────────────────────────────────────────
-
-_ANCHOR_LATITUDE = 25.26
-_ANCHOR_LONGITUDE = 51.61
-
-
-def _frame(vertices, resource="pack/deck.obj"):
-    return object_anchor._PoolFrame(
-        origin_latitude=_ANCHOR_LATITUDE,
-        origin_longitude=_ANCHOR_LONGITUDE,
-        shared_vertices=list(vertices),
-        base_offset_by_resource={resource: 0},
-        resource_of_shared_vertex=[resource] * len(vertices),
-        included_resources=[resource],
-        excluded_resources=[],
-    )
-
-
-def _measurement(triangles, base_y, plan_box, resource="pack/deck.obj"):
-    return object_anchor._PartMeasurement(
-        key=0,
-        triangles=list(triangles),
-        base_y=base_y,
-        base_resource=resource,
-        is_ground=True,
-        plan_box=plan_box,
-    )
-
-
-def test_a_part_with_no_contact_band_triangle_raises_nothing():
-    """THE R1 LAW.  The measured offender: a pier-supported viaduct deck
-    welded into one mega-part, ZERO triangles in the 0.5 m band, whose
-    plan box was 564.8 x 534.3 m.  It must not fall back to that box."""
-    # One triangle 9 m up — an elevated deck over a part based at 0.
-    vertices = [(0.0, 0.0, 0.0), (300.0, 9.0, 0.0), (300.0, 9.0, 300.0)]
-    result = object_anchor._contact_band_triangles_lonlat(
-        _frame(vertices), _measurement([(0, 1, 2)], 0.0,
-                                       (0.0, 564.8, 0.0, 534.3)), 0.5)
-    assert result is None
-
-
-def test_the_degenerate_small_fallback_survives():
-    """A part standing IN the contact band whose triangulation simply has
-    no triangle wholly inside it keeps the plan box — while it is small
-    enough to be trustworthy."""
-    vertices = [(0.0, 0.0, 0.0), (10.0, 3.0, 0.0), (10.0, 3.0, 10.0)]
-    result = object_anchor._contact_band_triangles_lonlat(
-        _frame(vertices),
-        _measurement([(0, 1, 2)], 0.0, (0.0, 20.0, 0.0, 20.0)),
-        0.5,
-    )
-    assert result is not None and len(result) == 1
-    assert len(result[0]) == 4              # the four plan-box corners
-
-
-def test_a_big_fallback_is_dropped_and_named(monkeypatch):
-    """Over the cap the request is dropped, with a verbosity-1 line
-    naming the resource — never a silent loss."""
-    import O4_UI_Utils as UI
-
-    lines: list[str] = []
-    monkeypatch.setattr(
-        UI, "vprint",
-        lambda level, *parts: lines.append(" ".join(str(p) for p in parts)))
-    vertices = [(0.0, 0.0, 0.0), (10.0, 3.0, 0.0), (10.0, 3.0, 10.0)]
-    result = object_anchor._contact_band_triangles_lonlat(
-        _frame(vertices),
-        _measurement([(0, 1, 2)], 0.0, (0.0, 100.0, 0.0, 100.0)),
-        0.5,
-    )
-    assert result is None
-    assert any("pack/deck.obj" in line for line in lines)
-
-
-def test_the_fallback_cap_is_the_config_constant(monkeypatch):
-    """The window is a config constant, not a call-site number."""
-    from auto_patch import config
-
-    assert config.DSF_OBJECT_PAD_PLAN_BOX_FALLBACK_MAX_M2 == 2000.0
-    vertices = [(0.0, 0.0, 0.0), (10.0, 3.0, 0.0), (10.0, 3.0, 10.0)]
-    monkeypatch.setattr(
-        config, "DSF_OBJECT_PAD_PLAN_BOX_FALLBACK_MAX_M2", 100.0)
-    assert object_anchor._contact_band_triangles_lonlat(
-        _frame(vertices),
-        _measurement([(0, 1, 2)], 0.0, (0.0, 20.0, 0.0, 20.0)),
-        0.5,
-    ) is None
-
 
 # ──────────────────────────────────────────────────────────────────
 # R2 — objects claim their CONTAINING airport
@@ -204,19 +117,6 @@ def test_a_sole_entry_and_an_unknown_dsf_report_their_mode():
     assert assign("/p/other.dsf", 40.0, -70.0) is None
     assert post_mesh.worklist_claim_assigner(
         [{"icao": "X"}])("/p/a.dsf", 0.0, 0.0) is None    # no dsf_path
-
-
-def test_the_run_fingerprint_is_keyed_by_the_claiming_airport():
-    """Without this the second airport's run matches the FIRST one's
-    record, short-circuits, and inherits its pad requests wholesale."""
-    from auto_patch import object_rebake
-
-    otbd = object_rebake._run_key("/t/+25+051.mes", "/p/a.dsf", "OTBD")
-    othh = object_rebake._run_key("/t/+25+051.mes", "/p/a.dsf", "OTHH")
-    assert otbd != othh
-    # The historic two-part key still exists for the CLI / tests.
-    assert object_rebake._run_key("/t/+25+051.mes", "/p/a.dsf") not in (
-        otbd, othh)
 
 
 # ──────────────────────────────────────────────────────────────────

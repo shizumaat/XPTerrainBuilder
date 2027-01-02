@@ -458,28 +458,6 @@ OBJECT_ANCHOR_SIGNATURES = [
         "partition_structures",
         ["pool", "geometry_by_resource", "epsilon_metres"],
     ),
-    (
-        "structure_deltas",
-        [
-            "pool",
-            "geometry_by_resource",
-            "structures",
-            "sampler",
-            # Reseat threshold (docs/specs/object-reseat-threshold-
-            # spec.md section 2.3): keyword-only, defaults False, and
-            # carries the tile's ``modify_custom_airports`` switch —
-            # the pass runs, routes every unit as below-threshold and
-            # writes nothing to the pack.
-            "measure_only",
-            # THE OBJECT PAD FRAME (RULINGS "OBJECT PADS: EMISSION-TIME
-            # RELATIVE", owner 2026-08-14; Fable's R3 step 2):
-            # keyword-only, defaults None, and carries the build's ONE
-            # mesh-free frame so this function consumes the welding
-            # instead of repeating it.  ``None`` is the pre-frame
-            # behaviour byte for byte — it welds for itself.
-            "pad_frame",
-        ],
-    ),
 ]
 
 

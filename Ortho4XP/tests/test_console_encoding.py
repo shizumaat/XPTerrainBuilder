@@ -572,7 +572,7 @@ def test_every_tool_help_renders_on_a_cp1252_console(tool: Path,
     """The in-fact half.  RED before this landed for 15 of these tools:
     arm_site_read, band_clamp_attrib, harness/build_airport, harness/oracle,
     jetway_rider_census, mesh_region_tris, obj8_split_report,
-    object_pad_evidence_report, object_seating_report,
+    object_pad_evidence_report,
     pad_frontage_step, patch_proximity_diff, patch_water_audit,
     trace_reach_route, tunnel_portal_acceptance, undulation.
 

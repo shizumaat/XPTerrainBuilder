@@ -19,7 +19,6 @@ form: ``delta = (centroid_longitude - anchor_longitude) * SLOPE``.
 from __future__ import annotations
 
 import json
-import math
 import os
 import sys
 import types
@@ -28,11 +27,9 @@ import pytest
 
 import O4_File_Names as FNAMES
 import O4_Mesh_Utils
-import O4_UI_Utils as UI
-from auto_patch import config
 from auto_patch import driver
 from auto_patch import dsf_reader as D
-from auto_patch import obj8_reader, object_rebake, post_mesh
+from auto_patch import post_mesh
 
 TILE_LATITUDE = 35
 TILE_LONGITUDE = -81
@@ -40,43 +37,6 @@ TILE_NAME = "+35-081"
 
 ANCHOR_LATITUDE = 35.21
 ANCHOR_LONGITUDE = -80.93
-
-# The synthetic mesh: one square split into two triangles, elevation a
-# linear function of the longitude alone (barycentric interpolation of a
-# linear function is exact, so the sampler reproduces the plane).
-MESH_WEST_LONGITUDE = ANCHOR_LONGITUDE - 0.002
-MESH_EAST_LONGITUDE = ANCHOR_LONGITUDE + 0.002
-MESH_SOUTH_LATITUDE = ANCHOR_LATITUDE - 0.002
-MESH_NORTH_LATITUDE = ANCHOR_LATITUDE + 0.002
-ELEVATION_SLOPE_PER_DEGREE = 10000.0
-BASE_ELEVATION = 100.0
-
-
-def _plane_elevation(longitude: float) -> float:
-    return BASE_ELEVATION + (
-        longitude - MESH_WEST_LONGITUDE
-    ) * ELEVATION_SLOPE_PER_DEGREE
-
-
-def _write_synthetic_mesh(mesh_path: str) -> None:
-    corner_positions = [
-        (MESH_WEST_LONGITUDE, MESH_SOUTH_LATITUDE),
-        (MESH_EAST_LONGITUDE, MESH_SOUTH_LATITUDE),
-        (MESH_EAST_LONGITUDE, MESH_NORTH_LATITUDE),
-        (MESH_WEST_LONGITUDE, MESH_NORTH_LATITUDE),
-    ]
-    lines = ["MeshVersionFormatted 2", "Dimension 3", "", "Vertices", "4"]
-    for longitude, latitude in corner_positions:
-        scaled_elevation = _plane_elevation(longitude) / 100000.0
-        lines.append(
-            f"{longitude:.15f} {latitude:.15f} {scaled_elevation:.15f} 0"
-        )
-    lines += ["", "Normals", "0", "", "Triangles", "2",
-              "1 2 3 0", "1 3 4 0"]
-    os.makedirs(os.path.dirname(mesh_path), exist_ok=True)
-    with open(mesh_path, "w", encoding="utf-8", newline="") as handle:
-        handle.write("\n".join(lines) + "\n")
-
 
 # A 10 x 10 metre slab whose geometry sits 30..40 m east and south of
 # its anchor (solid reach ~56.6 m, past the 25 m detector floor), at
@@ -94,26 +54,6 @@ OFFSET_SLAB_OBJECT = "\n".join([
     "IDX10 0 1 2 0 2 3",
     "TRIS 0 6",
 ]) + "\n"
-
-# The slab's local centroid — used to compute the expected offset.
-SLAB_LOCAL_CENTROID_EAST = 35.0
-SLAB_LOCAL_CENTROID_SOUTH = 35.0
-
-
-def _expected_slab_offset() -> float:
-    _centroid_latitude, centroid_longitude = (
-        obj8_reader.local_offset_to_lonlat(
-            ANCHOR_LATITUDE,
-            ANCHOR_LONGITUDE,
-            0.0,
-            SLAB_LOCAL_CENTROID_EAST,
-            SLAB_LOCAL_CENTROID_SOUTH,
-        )
-    )
-    return (
-        centroid_longitude - ANCHOR_LONGITUDE
-    ) * ELEVATION_SLOPE_PER_DEGREE
-
 
 def _make_pack(base_directory, pack_name: str, dsf_body: str,
                objects_by_resource: dict) -> tuple[str, str]:
@@ -136,53 +76,10 @@ def _make_pack(base_directory, pack_name: str, dsf_body: str,
     return str(dsf), str(pack_root)
 
 
-def _vertex_y_values(object_path: str) -> list[float]:
-    values = []
-    with open(object_path, encoding="utf-8") as handle:
-        for line in handle:
-            tokens = line.split()
-            if tokens and tokens[0] == "VT":
-                values.append(float(tokens[2]))
-    return values
-
-
 SINGLE_PLACEMENT_DSF_BODY = "\n".join([
     "OBJECT_DEF objects/offset_bake.obj",
     f"OBJECT 0 {ANCHOR_LONGITUDE:.9f} {ANCHOR_LATITUDE:.9f} 0.000000",
 ]) + "\n"
-
-# A two-foot gantry with an author-BAKED vertical offset (multi-ground-
-# cluster re-anchor, project memory kbna-gantry-pond-multi-foot-objects):
-# two vertical foot quads (authored bases +6.5 and +7.7) joined by a
-# 40 m deck along the EAST axis — across the synthetic plane's slope,
-# so no rigid offset can seat both feet and the west foot must raise a
-# terrain-pad request.
-def _two_foot_gantry_object(span_metres: float) -> str:
-    east_far = span_metres
-    east_foot_b = span_metres - 2.0
-    return "\n".join([
-        "A",
-        "800",
-        "OBJ",
-        "",
-        "POINT_COUNTS 12 0 0 18",
-        "VT 0.000000 6.500000 0.000000 0.0 1.0 0.0 0.0 0.0",
-        "VT 2.000000 6.500000 0.000000 0.0 1.0 0.0 0.0 0.0",
-        "VT 2.000000 9.200000 0.000000 0.0 1.0 0.0 0.0 0.0",
-        "VT 0.000000 9.200000 0.000000 0.0 1.0 0.0 0.0 0.0",
-        "VT 0.000000 9.200000 0.000000 0.0 1.0 0.0 0.0 0.0",
-        f"VT {east_far:.6f} 9.200000 0.000000 0.0 1.0 0.0 0.0 0.0",
-        f"VT {east_far:.6f} 9.200000 2.000000 0.0 1.0 0.0 0.0 0.0",
-        "VT 0.000000 9.200000 2.000000 0.0 1.0 0.0 0.0 0.0",
-        f"VT {east_foot_b:.6f} 7.700000 0.000000 0.0 1.0 0.0 0.0 0.0",
-        f"VT {east_far:.6f} 7.700000 0.000000 0.0 1.0 0.0 0.0 0.0",
-        f"VT {east_far:.6f} 9.200000 0.000000 0.0 1.0 0.0 0.0 0.0",
-        f"VT {east_foot_b:.6f} 9.200000 0.000000 0.0 1.0 0.0 0.0 0.0",
-        "IDX10 0 1 2 0 2 3 4 5 6 4",
-        "IDX10 6 7 8 9 10 8 10 11",
-        "TRIS 0 18",
-    ]) + "\n"
-
 
 class Harness:
     pass
@@ -197,63 +94,6 @@ def sandbox_ortho4xp_data_root(tmp_path, monkeypatch):
     as test_dsf_object_buildings.py)."""
     monkeypatch.setenv(
         "ORTHO4XP_DATA_ROOT", str(tmp_path / "o4_data_root"))
-
-
-@pytest.fixture()
-def phase_two_harness(tmp_path, monkeypatch):
-    """A fake tile, a synthetic mesh at ``FNAMES.mesh_file(...)``, a
-    Patches directory redirected into ``tmp_path``, the DSFTool
-    monkeypatch, and the re-anchor flag ON."""
-    monkeypatch.setattr(D, "_dsftool_path", lambda: "/bin/true")
-    monkeypatch.setattr(config, "DSF_OBJECT_REANCHOR", True)
-
-    patches_directory = tmp_path / "Patches" / TILE_NAME
-    patches_directory.mkdir(parents=True)
-    monkeypatch.setattr(
-        FNAMES, "patch_dir",
-        lambda latitude, longitude: str(patches_directory))
-
-    build_directory = tmp_path / "Tiles" / ("zOrtho4XP_" + TILE_NAME)
-    build_directory.mkdir(parents=True)
-    tile = types.SimpleNamespace(
-        lat=TILE_LATITUDE, lon=TILE_LONGITUDE,
-        build_dir=str(build_directory))
-    mesh_path = FNAMES.mesh_file(tile.build_dir, tile.lat, tile.lon)
-    _write_synthetic_mesh(mesh_path)
-
-    harness = Harness()
-    harness.tmp_path = tmp_path
-    harness.tile = tile
-    harness.mesh_path = mesh_path
-    harness.patches_directory = patches_directory
-    harness.worklist_path = patches_directory / (
-        post_mesh.OBJECT_ANCHOR_WORKLIST_FILENAME)
-
-    def write_worklist(airports):
-        payload = {
-            "version": post_mesh.OBJECT_ANCHOR_WORKLIST_VERSION,
-            "tile": TILE_NAME,
-            "xplane_root": None,
-            "airports": airports,
-        }
-        harness.worklist_path.write_text(
-            json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="")
-
-    harness.write_worklist = write_worklist
-
-    def worklist_entry(icao, dsf_path, pack_root, dsf_mtime=None):
-        return {
-            "icao": icao,
-            "dsf_path": dsf_path,
-            "dsf_mtime": (
-                dsf_mtime if dsf_mtime is not None
-                else os.path.getmtime(dsf_path)),
-            "pack_root": pack_root,
-            "xplane_root": None,
-        }
-
-    harness.worklist_entry = worklist_entry
-    return harness
 
 
 # ── flag gating and worklist presence ────────────────────────────────
@@ -271,102 +111,7 @@ def phase_two_harness(tmp_path, monkeypatch):
 # ── multi-ground-cluster foot pads (sidecar) ─────────────────────────
 
 
-REACH_FLOOR_DSF_BODY = "\n".join([
-    "OBJECT_DEF objects/short_gantry.obj",
-    "OBJECT_DEF objects/small_slab.obj",
-    f"OBJECT 0 {ANCHOR_LONGITUDE:.9f} {ANCHOR_LATITUDE:.9f} 0.000000",
-    f"OBJECT 1 {ANCHOR_LONGITUDE:.9f} {ANCHOR_LATITUDE + 0.001:.9f} "
-    "0.000000",
-]) + "\n"
-
-# A compact base-0 slab (reach ~21 m): correctly anchored, X-Plane's
-# business — must stay below the standard 25 m discovery floor.
-SMALL_SLAB_OBJECT = "\n".join([
-    "A",
-    "800",
-    "OBJ",
-    "",
-    "POINT_COUNTS 4 0 0 6",
-    "VT 5.000000 0.000000 5.000000 0.0 1.0 0.0 0.0 0.0",
-    "VT 15.000000 0.000000 5.000000 0.0 1.0 0.0 0.0 0.0",
-    "VT 15.000000 0.000000 15.000000 0.0 1.0 0.0 0.0 0.0",
-    "VT 5.000000 0.000000 15.000000 0.0 1.0 0.0 0.0 0.0",
-    "IDX10 0 1 2 0 2 3",
-    "TRIS 0 6",
-]) + "\n"
-
-
-def test_baked_offset_geometry_admitted_at_reduced_reach_floor(
-        phase_two_harness):
-    """The KBNA gap: the stairs reach 24.3 / 20.6 m — under the 25 m
-    discovery floor — so Phase 2 never saw them.  Baked-offset geometry
-    (lowest solid vertex above the elevated threshold) is admitted at
-    the reduced DSF_OBJECT_FOOT_MIN_REACH_M floor; compact base-0
-    geometry keeps the standard floor."""
-    harness = phase_two_harness
-    dsf_path, pack_root = _make_pack(
-        harness.tmp_path, "Short Gantry Pack", REACH_FLOOR_DSF_BODY,
-        {
-            # Reach ~20 m: over the 15 m foot floor, under the 25 m one.
-            "objects/short_gantry.obj": _two_foot_gantry_object(20.0),
-            "objects/small_slab.obj": SMALL_SLAB_OBJECT,
-        })
-
-    result = post_mesh.discover_and_rebake_airport(
-        dsf_path, harness.mesh_path, pack_root, None)
-
-    assert result["objects_written"] == ["objects/short_gantry.obj"]
-    assert result["structures_baked"] == 1
-    # Two feet, both kept: over 18 m the plane's slope (~2.1 m) less
-    # the 1.2 m base difference is within the contact tolerance.
-    ((_pool, decision),) = result["decisions"]
-    (feet,) = decision.foot_clusters_by_structure_index.values()
-    assert len(feet) == 2
-    assert all(foot.kept_for_fit for foot in feet)
-
-
 # ── invariant I-4 (enforced at Phase 2 discovery, amendment A13) ─────
-
-I4_DSF_BODY = "\n".join([
-    "OBJECT_DEF objects/offset_bake.obj",
-    "OBJECT_DEF objects/double_bake.obj",
-    f"OBJECT 0 {ANCHOR_LONGITUDE:.9f} {ANCHOR_LATITUDE:.9f} 0.000000",
-    f"OBJECT 1 {ANCHOR_LONGITUDE + 0.001:.9f} {ANCHOR_LATITUDE:.9f} "
-    "0.000000",
-    f"OBJECT 1 {ANCHOR_LONGITUDE - 0.001:.9f} {ANCHOR_LATITUDE:.9f} "
-    "0.000000",
-]) + "\n"
-
-
-def test_multi_placement_resource_excluded_single_sibling_baked(
-        phase_two_harness):
-    harness = phase_two_harness
-    dsf_path, pack_root = _make_pack(
-        harness.tmp_path, "Fake Pack", I4_DSF_BODY,
-        {
-            "objects/offset_bake.obj": OFFSET_SLAB_OBJECT,
-            "objects/double_bake.obj": OFFSET_SLAB_OBJECT,
-        })
-
-    result = post_mesh.discover_and_rebake_airport(
-        dsf_path, harness.mesh_path, pack_root, None)
-
-    assert result["objects_written"] == ["objects/offset_bake.obj"]
-    skipped_by_resource = dict(result["skipped"])
-    assert "objects/double_bake.obj" in skipped_by_resource
-    assert "invariant I-4" in skipped_by_resource[
-        "objects/double_bake.obj"]
-
-    # The excluded file is untouched: no rewrite, no backup.
-    double_path = os.path.join(pack_root, "objects", "double_bake.obj")
-    with open(double_path, encoding="utf-8") as handle:
-        assert handle.read() == OFFSET_SLAB_OBJECT
-    assert not os.path.isfile(double_path + ".anchor_bak")
-
-    single_path = os.path.join(pack_root, "objects", "offset_bake.obj")
-    assert _vertex_y_values(single_path)[0] == pytest.approx(
-        _expected_slab_offset(), abs=1e-4)
-
 
 # ── worklist staleness (amendment A5: identification only) ───────────
 
@@ -791,71 +536,6 @@ def test_mesh_hook_is_wired_into_build_mesh_and_sort_mesh():
 # reach floor, and only an unwritable directory stopped a base-sim write)
 # ---------------------------------------------------------------------------
 
-def test_protected_scenery_root_is_never_rebaked(phase_two_harness):
-    harness = phase_two_harness
-    global_scenery = harness.tmp_path / "Global Scenery"
-    global_scenery.mkdir()
-    dsf_path, pack_root = _make_pack(
-        global_scenery, "Global Airports", SINGLE_PLACEMENT_DSF_BODY,
-        {"objects/offset_bake.obj": OFFSET_SLAB_OBJECT})
-
-    result = post_mesh.discover_and_rebake_airport(
-        dsf_path, harness.mesh_path, pack_root, None)
-
-    assert result["objects_written"] == []
-    assert result["structures_baked"] == 0
-    assert any("never rebaked" in reason for _, reason in result["skipped"])
-    live_path = os.path.join(pack_root, "objects", "offset_bake.obj")
-    assert not os.path.isfile(live_path + ".anchor_bak")
-    with open(live_path, encoding="utf-8") as handle:
-        assert handle.read() == OFFSET_SLAB_OBJECT
-
-
-def test_library_resolved_resource_outside_the_pack_is_skipped(
-        phase_two_harness, monkeypatch):
-    harness = phase_two_harness
-    dsf_body = "\n".join([
-        "OBJECT_DEF objects/offset_bake.obj",
-        "OBJECT_DEF lib/airport/shared_hangar.obj",
-        f"OBJECT 0 {ANCHOR_LONGITUDE:.9f} {ANCHOR_LATITUDE:.9f} 0.000000",
-        f"OBJECT 1 {ANCHOR_LONGITUDE:.9f} {ANCHOR_LATITUDE:.9f} 0.000000",
-    ]) + "\n"
-    dsf_path, pack_root = _make_pack(
-        harness.tmp_path, "Fake Pack", dsf_body,
-        {"objects/offset_bake.obj": OFFSET_SLAB_OBJECT})
-    # The shared library object lives in ANOTHER pack entirely.
-    library_pack = harness.tmp_path / "Library Pack"
-    library_object = library_pack / "shared_hangar.obj"
-    library_object.parent.mkdir(parents=True)
-    library_object.write_text(OFFSET_SLAB_OBJECT, encoding="utf-8", newline="")
-
-    real_resolve = post_mesh.obj8_reader.resolve_object_resource
-
-    def resolving_through_a_library(resource_path, pack, xplane):
-        if resource_path == "lib/airport/shared_hangar.obj":
-            return str(library_object)
-        return real_resolve(resource_path, pack, xplane)
-
-    monkeypatch.setattr(
-        post_mesh.obj8_reader, "resolve_object_resource",
-        resolving_through_a_library)
-
-    result = post_mesh.discover_and_rebake_airport(
-        dsf_path, harness.mesh_path, pack_root, None)
-
-    # The library resource is skipped with the A15 reason...
-    assert any(
-        resource == "lib/airport/shared_hangar.obj"
-        and "library.txt outside the pack" in reason
-        for resource, reason in result["skipped"])
-    # ...its file is untouched...
-    assert not os.path.isfile(str(library_object) + ".anchor_bak")
-    with open(library_object, encoding="utf-8") as handle:
-        assert handle.read() == OFFSET_SLAB_OBJECT
-    # ...and the pack-local sibling still bakes.
-    assert result["objects_written"] == ["objects/offset_bake.obj"]
-
-
 # ── Phase 2 short-circuit (O4_REANCHOR_SHORT_CIRCUIT) ────────────────
 #
 # The re-anchor re-derived every structure on every mesh build (10,607
@@ -868,93 +548,3 @@ def test_library_resolved_resource_outside_the_pack_is_skipped(
 
 
 # ── object_rebake run-record unit cases (synthetic sidecar) ──────────
-
-def test_matching_run_record_reports_each_miss_reason(tmp_path):
-    """Every rejection path returns a human reason and never raises."""
-    pack_root = tmp_path / "pack"
-    pack_root.mkdir()
-    mesh_path = tmp_path / ("Data" + TILE_NAME + ".mesh")
-    mesh_path.write_text("mesh", encoding="utf-8", newline="")
-    dsf_path = tmp_path / (TILE_NAME + ".dsf")
-    dsf_path.write_text("dsf", encoding="utf-8", newline="")
-
-    def check():
-        return object_rebake.matching_run_record(
-            str(pack_root), str(dsf_path), str(mesh_path),
-            epsilon_metres=0.25, excluded_resources=None,
-            resolve_resource=lambda resource_path: None)
-
-    record, reason = check()
-    assert record is None and "no provenance sidecar" in reason
-
-    record = object_rebake.build_run_record(
-        str(pack_root), str(dsf_path), str(mesh_path),
-        epsilon_metres=0.25, excluded_resources=None,
-        referenced_resources=[], resolve_resource=lambda path: None,
-        structures_baked=7, structures_needing_pad=0, foot_pad_requests=[])
-    object_rebake.store_run_record(
-        str(pack_root), str(dsf_path), str(mesh_path), record)
-
-    hit, reason = check()
-    assert hit is not None and hit["structures_baked"] == 7
-
-    # a different epsilon is a different decision
-    miss, reason = object_rebake.matching_run_record(
-        str(pack_root), str(dsf_path), str(mesh_path),
-        epsilon_metres=0.5, excluded_resources=None,
-        resolve_resource=lambda resource_path: None)
-    assert miss is None and "configuration gate" in reason
-
-    # a different exclusion set is a different decision
-    miss, reason = object_rebake.matching_run_record(
-        str(pack_root), str(dsf_path), str(mesh_path),
-        epsilon_metres=0.25,
-        excluded_resources={(str(pack_root), "objects/a.obj")},
-        resolve_resource=lambda resource_path: None)
-    assert miss is None and "exclusion set" in reason
-
-    # a stale record version never serves new code
-    provenance_path = os.path.join(
-        str(pack_root), ".o4_reanchor_provenance.json")
-    with open(provenance_path, encoding="utf-8") as handle:
-        provenance = json.load(handle)
-    for stored in provenance[object_rebake.RUN_RECORDS_KEY].values():
-        stored["record_version"] = object_rebake.RUN_RECORD_VERSION - 1
-    with open(provenance_path, "w", encoding="utf-8", newline="") as handle:
-        json.dump(provenance, handle)
-    miss, reason = check()
-    assert miss is None and "older code" in reason
-
-
-def test_matching_run_record_misses_when_a_resource_moves(tmp_path):
-    """Resolution is fingerprinted, not just content: a resource that now
-    resolves to a different physical file is a new input."""
-    pack_root = tmp_path / "pack"
-    (pack_root / "objects").mkdir(parents=True)
-    live_path = pack_root / "objects" / "thing.obj"
-    live_path.write_text(OFFSET_SLAB_OBJECT, encoding="utf-8", newline="")
-    mesh_path = tmp_path / ("Data" + TILE_NAME + ".mesh")
-    mesh_path.write_text("mesh", encoding="utf-8", newline="")
-    dsf_path = tmp_path / (TILE_NAME + ".dsf")
-    dsf_path.write_text("dsf", encoding="utf-8", newline="")
-
-    record = object_rebake.build_run_record(
-        str(pack_root), str(dsf_path), str(mesh_path),
-        epsilon_metres=0.25, excluded_resources=None,
-        referenced_resources=["objects/thing.obj"],
-        resolve_resource=lambda path: str(live_path),
-        structures_baked=1, structures_needing_pad=0, foot_pad_requests=[])
-    object_rebake.store_run_record(
-        str(pack_root), str(dsf_path), str(mesh_path), record)
-
-    hit, _reason = object_rebake.matching_run_record(
-        str(pack_root), str(dsf_path), str(mesh_path),
-        epsilon_metres=0.25, excluded_resources=None,
-        resolve_resource=lambda path: str(live_path))
-    assert hit is not None
-
-    miss, reason = object_rebake.matching_run_record(
-        str(pack_root), str(dsf_path), str(mesh_path),
-        epsilon_metres=0.25, excluded_resources=None,
-        resolve_resource=lambda path: "/elsewhere/thing.obj")
-    assert miss is None and "resolves elsewhere" in reason

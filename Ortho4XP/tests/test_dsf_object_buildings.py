@@ -2003,31 +2003,6 @@ class TestReaderStampsTheEvidenceRole:
                         else D.OBJECT_BUILDING_UNVOUCHED_ROLE))
             assert out[0][2] == expected, height
 
-    def test_real_reader_stamps_unvouched_for_a_flat_pack_ring(
-            self, tmp_path, monkeypatch):
-        # End to end through the real reader: a 40 m box only 3 m tall
-        # is a slab, and comes back UNVOUCHED even though it is a ring.
-        monkeypatch.setattr(config, "DSF_OBJECT_MIN_BUILDING_HEIGHT_M", 0.0)
-        monkeypatch.setattr(config, "DSF_OBJECT_MIN_TALL_BASE_FILL", 0.0)
-        body = "\n".join([
-            "OBJECT_DEF Objects/slab.obj",
-            "OBJECT 0 -80.930000 35.210000 0.000000",
-        ]) + "\n"
-        dsf_path, pack_root = _write_fake_dsf(tmp_path, body)
-        physical = os.path.join(pack_root, "Objects", "slab.obj")
-        os.makedirs(os.path.dirname(physical), exist_ok=True)
-        with open(physical, "w", encoding="utf-8", newline="") as handle:
-            handle.write(_REAL_BOX_OBJ)
-        buildings, evidence = D.read_dsf_object_building_evidence(
-            dsf_path, xplane_root=None)
-        assert len(buildings) == 1
-        assert buildings[0][2] == D.OBJECT_BUILDING_UNVOUCHED_ROLE
-        # The evidence record is populated for every structure the
-        # reader considered — that is what the population table reads.
-        assert evidence and evidence[0]["verdict"] == "ring"
-        assert evidence[0]["vertical_evidence"] is False
-
-
 class TestPendingDefencesStayOffByMeasurement:
     """Both pending defences were RULED BY MEASUREMENT in this round
     (spec R18-2, "MEASURE what each would have caught ... then arm at

@@ -65,59 +65,6 @@ class FakeDEM:
         return float(self.alt_dem[i, j])
 
 
-def pad_frame(layout, hulls_m, *, target_m=None, base_y=None, agl=0.0,
-              key: int = 1, structure_index: int = 0, resource=None,
-              anchor_m=None):
-    """One ``object_frame.ObjectPadFrame`` — the emitter's real input.
-
-    ``hulls_m`` are CONTACT HULLS in local metres (one per ground part);
-    the ring law dilates each by ``DSF_OBJECT_FOOT_PAD_MARGIN_M`` and
-    unions them, so a hull of half-size H yields a ring of half-size
-    H + 2 m and, after the erosion, a core back at H.
-
-    THE RENDER DATUM defaults to a point inside the layout's first shape
-    — the apron — because the ruling's coupling reads the PATCH there and
-    an unhosted datum is by design not padable (its own twin below).  Its
-    ground is therefore the apron's own solved value, and ``base_y`` is
-    derived from ``target_m`` against it: ``target = apron + AGL +
-    base_y`` is the whole arithmetic, spelled here so a test can state
-    either end of it.
-    """
-    from auto_patch.object_frame import ObjectPadFrame, PadAnchor, PadPart
-
-    resource = resource or f"Buildings/pad{key}.obj"
-    if anchor_m is None:
-        point = layout.shapes[0].polygon.representative_point()
-        anchor_m = (point.x, point.y)
-    anchor_latitude, anchor_longitude = layout.m_to_ll(*anchor_m)
-    host_alt = float(layout.shapes[0].node_altitudes[0])
-    if base_y is None:
-        base_y = float(target_m) - host_alt - float(agl)
-
-    parts = []
-    for ordinal, hull in enumerate(hulls_m):
-        hull_ll = tuple(
-            (lon, lat) for lat, lon in
-            (layout.m_to_ll(x, y) for x, y in hull))
-        cx = sum(x for x, _y in hull) / len(hull)
-        cy = sum(y for _x, y in hull) / len(hull)
-        latitude, longitude = layout.m_to_ll(cx, cy)
-        parts.append(PadPart(
-            structure_index=structure_index,
-            part_key=key * 100 + ordinal,
-            base_resource=resource,
-            base_y=float(base_y),
-            latitude=latitude,
-            longitude=longitude,
-            contact_parts_lonlat=(hull_ll,)))
-    return ObjectPadFrame(
-        parts=tuple(parts),
-        anchor_by_resource={resource: PadAnchor(
-            latitude=anchor_latitude,
-            longitude=anchor_longitude,
-            above_ground_level_metres=float(agl))})
-
-
 def kinds(findings):
     return {f[0] for f in findings}
 

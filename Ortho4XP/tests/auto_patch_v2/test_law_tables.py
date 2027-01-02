@@ -27,7 +27,7 @@ from auto_patch import config as v1  # noqa: E402
 # something come from where they live now — ``auto_patch.config`` (a KEEP
 # module) as ``v1`` below, the harness's own law copy
 # (``harness.law_support``, which the census reads and
-# tests/test_law_support.py pins), ``object_terrain_kinds`` and
+# tests/test_law_support.py pins), and
 # ``object_terrain_features`` (KEEP).  Two comparisons retire with their
 # only other copy — see the notes at their sites.
 
@@ -335,7 +335,6 @@ def _structures_emit_checks(c: Checks, t) -> None:
     c.eq("lateral_contiguity.min_member_m", v1_lc.MIN_MEMBER_M,
          e.lateral_contiguity.min_member_m)
     # M4b: the basin law (RULINGS 2026-08-26) and the object reader gates
-    from auto_patch import object_terrain_kinds as v1_ota
     from auto_patch import object_terrain_features as v1_otf
     c.eq("basin.min_solid_thickness_m", v1.MIN_SOLID_PART_THICKNESS_M,
          s.basin.min_solid_thickness_m)
@@ -343,7 +342,6 @@ def _structures_emit_checks(c: Checks, t) -> None:
     c.eq("basin.contact_band_m", v1_otf.GROUND_CONTACT_BAND_HALF_WIDTH_M, s.basin.contact_band_m)
     c.eq("basin.footprint_close_m", v1_otf.AT_GRADE_FOOTPRINT_CLOSE_M, s.basin.footprint_close_m)
     c.eq("basin.min_area_m2", v1_otf.TRENCH_SPINE_MIN_FOOTPRINT_AREA_M2, s.basin.min_area_m2)
-    c.eq("basin.rim_sample_step_m", v1_ota._BASIN_RIM_SAMPLE_STEP_M, s.basin.rim_sample_step_m)
     c.eq("basin.floor_disagreement_m", v1.BASIN_FLOOR_DISAGREEMENT_M,
          s.basin.floor_disagreement_m)
     c.eq("basin.max_covered_fraction", v1_otf.BOWL_MAX_ABOVE_GRADE_AREA_FRACTION,
@@ -389,7 +387,6 @@ def _structures_emit_checks(c: Checks, t) -> None:
     assert s.rebake.flat_site_anchor_datum is True and s.rebake.flat_site_ground_datum is True
     # RULINGS 2026-09-06g (lane v2seatclusters): THE CONTACT-CLUSTER LAW — v1's
     # pools / structures / clusters as data, every number cited to its v1 constant
-    from auto_patch import object_anchor as v1_oa
     rb = s.rebake
     assert rb.ground_datum == "cluster" and rb.one_anchor_one_seat is False
     c.eq("rebake.pool_overlap_m", v1.DSF_OBJECT_CONTACT_EPSILON_M, rb.pool_overlap_m)
@@ -403,9 +400,6 @@ def _structures_emit_checks(c: Checks, t) -> None:
          rb.cluster_residual_pad_m)
     c.eq("rebake.nobake_pad_floor_m", v1.DSF_OBJECT_NOBAKE_PAD_FLOOR_M, rb.nobake_pad_floor_m)
     c.eq("rebake.pad_max_relief_m", v1.DSF_OBJECT_PAD_MAX_RELIEF_M, rb.pad_max_relief_m)
-    c.eq("rebake.a3_guard_max_diameter_m", v1_oa.A3_GUARD_MAXIMUM_DIAMETER_METRES,
-         rb.a3_guard_max_diameter_m)
-    c.eq("rebake.a3_tolerance_m", v1_oa.RESIDUAL_COMPARISON_TOLERANCE_METRES, rb.a3_tolerance_m)
     assert 0.0 < rb.contact_epsilon_m <= rb.cluster_seat_tolerance_m < rb.min_delta_m
     # RULINGS 2026-09-08u (1): a PLATE-datum structure seat has its own,
     # smaller bar — v2-only (v1 knows one threshold), declared here

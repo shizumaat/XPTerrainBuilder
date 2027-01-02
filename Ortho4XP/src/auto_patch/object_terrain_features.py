@@ -661,11 +661,6 @@ INTERFACE_BOWL_UNDER_DECK = "BOWL_UNDER_DECK"
 INTERFACE_TRENCH_SPINE = "TRENCH_SPINE"
 INTERFACE_INTERIOR_CUTOUT = "INTERIOR_CUTOUT"
 
-# ``TunnelStructure.terrain_feature`` values — which classifier produced
-# a trench record (see that field).
-TERRAIN_FEATURE_TUNNEL = "tunnel"
-TERRAIN_FEATURE_BASIN = "basin"
-
 # The ground-interface classes the basin-trench emitter carves
 # (``config.OBJECT_BASIN_TRENCH``).  INTERIOR_CUTOUT is deliberately NOT
 # here: ruling R10 cuts it strictly inside the structure's at-grade
@@ -889,18 +884,6 @@ class RefusedStructure:
     deck_top_y_m: float | None = None
     deck_members: tuple = ()
 
-    @property
-    def has_measurable_deck(self) -> bool:
-        """True when this refusal carries a deck the R12-2 rigid seat can
-        stand on: at least one member deck face with two end lines and a
-        crest, and the frame to project them out of."""
-        return (
-            bool(self.deck_members)
-            and self.anchor_longitude_latitude is not None
-            and self.frame_origin_longitude_latitude is not None
-        )
-
-
 @dataclass(frozen=True)
 class RefusedDeckMember:
     """One RESOURCE's own deck face inside a refused structure (round-12
@@ -1117,43 +1100,6 @@ def part_has_solid_thickness(minimum_y: float, maximum_y: float) -> bool:
     """
     from .config import MIN_SOLID_PART_THICKNESS_M
     return (maximum_y - minimum_y) >= MIN_SOLID_PART_THICKNESS_M
-
-
-def is_open_pit_interface(interface: StructureGroundInterface) -> bool:
-    """Is this carved basin an OPEN pit — a hole with nothing of the
-    pack's own standing over it?
-
-    Ruling R13 (owner, 2026-07-30: "for below grade drainage objects, cut
-    a trench in the pavement") keys on THIS, deliberately NOT on
-    :func:`is_carved_basin_interface`.  Removing taxiable pavement is
-    only right where the modelled hole is open to the sky; every other
-    carved class keeps ruling R2's "pavement always wins", because
-    something the pack authored is the visible surface there:
-
-    * a :data:`INTERFACE_BOWL_UNDER_DECK` admitted by the amendment-A7
-      ground-contact limb — LFPG Terminal 1's drum floats over its sunken
-      floor, and the drum is what a walker sees;
-    * a :data:`INTERFACE_TRENCH_SPINE` — LFPG Terminal 2's halls sit at
-      grade over one continuous below-grade level (at OTHH: the
-      Dewatering pits pooled with their aux buildings and control posts).
-
-    (:data:`INTERFACE_INTERIOR_CUTOUT` never reaches here — ruling R10
-    forbids carving pavement outright, and ``is_carved_basin_interface``
-    already rejects it.)
-
-    The signal is the bowl rule's own open-pit limb, re-read off the
-    record: "essentially nothing above grade IS the pit signal"
-    (:data:`BOWL_MAX_ABOVE_GRADE_AREA_FRACTION`).  ``elevated_deck_above``
-    is deliberately NOT consulted — amendment A7 records it as a decoy
-    that a flat structure also raises (it happens to agree on all eight
-    OTHH records, which is why it earns no vote).
-    """
-    if not is_carved_basin_interface(interface):
-        return False
-    if interface.interface_class != INTERFACE_BOWL_UNDER_DECK:
-        return False
-    return (interface.above_grade_area_fraction
-            <= BOWL_MAX_ABOVE_GRADE_AREA_FRACTION)
 
 
 @dataclass(frozen=True)

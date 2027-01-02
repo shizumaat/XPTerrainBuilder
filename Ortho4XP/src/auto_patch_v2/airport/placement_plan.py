@@ -102,7 +102,7 @@ from .cut_portal_seat import PORTAL_PLATE as _PORTAL_PLATE       # 12-04a (6) tu
 __all__ = ["Body", "Split", "Kept", "SplitSet", "read_plan", "plan_units_with", "build_splits", "coarsen",
            "is_elevated",
            "authored_offset", "pads_rims_from_graded", "pads_rims_from_graded_doc",
-           "decks_from_graded", "decks_from_graded_doc"]
+           "decks_from_graded_doc"]
 
 
 

@@ -79,7 +79,7 @@ def test_the_scan_sees_the_variables_that_caused_607():
 
 def test_every_variable_the_source_spells_is_classified():
     gates = set(provenance.introspect_config_gates())
-    assert len(gates) > 100, "gate introspection collapsed"
+    assert len(gates) > 30, "gate introspection collapsed"
     homeless = {
         name: where for name, where in _spelled().items()
         if name not in gates

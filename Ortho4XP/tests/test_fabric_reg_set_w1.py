@@ -692,7 +692,6 @@ def test_X3_the_reg_set_added_no_new_region_invariant_constant():
     one by accident."""
     fields = set(CFG.Ruleset.__dataclass_fields__)
     for name in ("APRON_MAX_GRADE", "GROUNDSIDE_MAX_GRADE",
-                 "SERVICE_ROAD_MAX_GRADE", "APRON_SHOULDER_WIDTH_M",
-                 "ADJACENT_GROUND_DAYLIGHT_SLOPE_LIMIT"):
+                 "SERVICE_ROAD_MAX_GRADE", "APRON_SHOULDER_WIDTH_M"):
         assert hasattr(CFG, name), name
         assert name.lower() not in fields, name

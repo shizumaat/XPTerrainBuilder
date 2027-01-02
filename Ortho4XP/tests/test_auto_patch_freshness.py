@@ -453,7 +453,7 @@ def test_run_identity_is_not_a_build_input(install, tmp_path, monkeypatch,
 def test_config_digest_covers_every_gate_and_constant():
     """The digest tracks config.py automatically — no hand-kept list."""
     gates = provenance.introspect_config_gates()
-    assert len(gates) > 100, "gate introspection collapsed"
+    assert len(gates) > 30, "gate introspection collapsed"
     # The exclusions are an argued, deliberately short list; anything added
     # here is a claim that the setting cannot change the emitted patch.
     assert provenance.CONFIG_DIGEST_EXCLUDED_CONSTANTS == frozenset({

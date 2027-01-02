@@ -81,10 +81,9 @@ def test_suite_text_io_names_encoding_and_newline():
 
 ENGINE = TESTS.parent
 ENGINE_SOURCES = ("src", "Ortho4XP.py", "Ortho4XP_Qt.py")
-NOT_SHIPPED = "src/Unused/"
 
 RECORDED_UNNAMED = {
-    "src/O4_Airport_Elevation_Insets.py": 17,
+    "src/O4_Airport_Elevation_Insets.py": 15,
     "src/O4_Bathymetry_Band.py": 3,
     "src/O4_Coral_Atlas.py": 2,
     "src/O4_Elevation_Level.py": 5,
@@ -96,9 +95,8 @@ RECORDED_UNNAMED = {
     "src/O4_Qt_GUI.py": 4,
     "src/O4_Vector_Utils.py": 2,
     "src/auto_patch/mesh_sampler.py": 1,
-    "src/auto_patch/object_rebake.py": 3,
+    "src/auto_patch/object_rebake.py": 2,
     "src/auto_patch/object_stage.py": 1,
-    "src/auto_patch/post_mesh.py": 1,
     "src/auto_patch_v2/airport/dem.py": 1,
     "src/elevation_access/strategies/arcgis_feature_tiles.py": 4,
     "src/elevation_access/strategies/coordinate_named_url_list.py": 2,
@@ -118,8 +116,6 @@ def _engine_offences():
         root = ENGINE / root
         for path in sorted(root.rglob("*.py")) if root.is_dir() else [root]:
             name = path.relative_to(ENGINE).as_posix()
-            if name.startswith(NOT_SHIPPED):
-                continue
             count = sum(1 for _ in _offences(
                 ast.parse(path.read_text(encoding="utf-8"), str(path))))
             if count:

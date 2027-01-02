@@ -43,7 +43,6 @@ def _parameter_names(callable_object) -> list[str]:
 # ---------------------------------------------------------------------------
 
 FLAG_EXPECTATIONS = [
-    ("DSF_OBJECT_BUILDINGS", bool, True),
     ("DSF_OBJECT_FOOTPRINT_UNION", bool, False),
     ("DSF_OBJECT_REANCHOR", bool, True),
     # Default flipped on 2026-07-24 (owner): rigid one-offset-per-block
@@ -58,7 +57,6 @@ FLAG_EXPECTATIONS = [
     # otherwise cannibalise the real building pads it overlaps.
     ("DSF_OBJECT_MAX_FOOTPRINT_AREA_M2", float, 100000.0),
     ("DSF_OBJECT_MIN_BUILDING_HEIGHT_M", float, 2.5),
-    ("DSF_OBJECT_PAD_FLAG_SPAN_M", float, 2.0),
     # Connector pre-filter + structure span gate (same defect).  Both are
     # refinements gated OFF by default (the area backstop is the shipping
     # fix); the connector flag is a bool, the span gate a 0-disabled cap.
@@ -84,22 +82,7 @@ FLAG_EXPECTATIONS = [
     ("DSF_OBJECT_BUILDING_EVIDENCE", bool, True),
     ("DSF_OBJECT_EVIDENCE_MIN_HEIGHT_M", float, 6.0),
     ("DSF_OBJECT_EVIDENCE_MIN_COVERAGE", float, 0.0),
-    # Per-cluster seating (docs/specs/per-cluster-object-seating-spec.md).
-    # Phase C lands GATED OFF (spec section 7.1: default-on waits on the
-    # owner's HECA in-sim verdict); T and the pad relief cap ship at
-    # their measured/recommended values so flipping the gate is one flag.
-    # Default ON since the owner ruling 2026-07-27 ("we have to find a
-    # way to get them down") — HECA skipped structures 6,386 → 41.
-    ("DSF_OBJECT_CLUSTER_SEATING", bool, True),
     ("DSF_OBJECT_CLUSTER_SEAT_TOLERANCE_M", float, 0.5),
-    ("DSF_OBJECT_PAD_MAX_RELIEF_M", float, 3.0),
-    # The pad CONSUMER gate.  DEFAULT ON per
-    # docs/specs/object-reseat-threshold-spec.md §2.3: the parent spec held
-    # it off pending an owner in-sim verdict, and the owner's 2026-08-09
-    # charter ("adapt the terrain to the custom objects, rather than
-    # reseating the objects") IS that verdict.  The env kill switch
-    # (O4_DSF_OBJECT_OBJECT_PADS=0) stays.
-    ("DSF_OBJECT_OBJECT_PADS", bool, True),
 ]
 
 

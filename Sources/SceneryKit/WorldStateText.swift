@@ -43,7 +43,6 @@ public enum O4WorldStateText {
 
     // The tile pane's "World pack" row (owner 2026-11-12T20:23Z: a tile
     // fully built in the World pack must not read "not built").
-    public static let paneRowTitle = "World pack"
     public static let paneBuilt = "Built (in the World pack): {what}"
     public static let paneWhat: [String: String] = [
         "full": "mesh + full imagery",

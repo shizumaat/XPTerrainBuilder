@@ -884,6 +884,18 @@ class RefusedStructure:
     deck_top_y_m: float | None = None
     deck_members: tuple = ()
 
+    @property
+    def has_measurable_deck(self) -> bool:
+        """True when this refusal carries a deck the R12-2 rigid seat can
+        stand on: at least one member deck face with two end lines and a
+        crest, and the frame to project them out of."""
+        return (
+            bool(self.deck_members)
+            and self.anchor_longitude_latitude is not None
+            and self.frame_origin_longitude_latitude is not None
+        )
+
+
 @dataclass(frozen=True)
 class RefusedDeckMember:
     """One RESOURCE's own deck face inside a refused structure (round-12

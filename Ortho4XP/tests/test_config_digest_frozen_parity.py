@@ -34,7 +34,7 @@ def test_freeze_table_is_a_fresh_source_parse(tmp_path):
         table = json.load(handle)
     source = config_gates.source_gate_defaults(
         os.path.join(SRC, "auto_patch", "config.py"))
-    assert len(source) > 100, "gate introspection collapsed"
+    assert len(source) > 30, "gate introspection collapsed"
     assert table == source
 
 

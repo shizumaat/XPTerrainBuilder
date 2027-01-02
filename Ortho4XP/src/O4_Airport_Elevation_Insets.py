@@ -4828,7 +4828,7 @@ def _clear_poisoned_insets(lat, lon, index):
     trips over it.  Only zero-byte files are swept: a nonempty file is
     treated as a valid cache (the hermetic-test contract), and a
     nonempty-but-corrupt raster degrades gracefully at load time
-    (:func:`_load_inset_raster`) instead.
+    instead.
     """
     directory = FNAMES.airport_inset_directory(lat, lon)
     if not os.path.isdir(directory):
@@ -9111,6 +9111,15 @@ def resting_inset_providers(lat, lon, icao, required_box,
     return (resting,
             _inset_provider_code_from_path(paths[0]).upper() if paths
             else None)
+
+
+def inset_index_boxes(lat, lon):
+    """``{ICAO: bounding_box}`` of the tile's inset index records that
+    carry a four-value box (one JSON read)."""
+    return {str(icao).upper(): record["bounding_box"]
+            for (icao, record) in _read_index(lat, lon).items()
+            if isinstance(record, dict)
+            and len(record.get("bounding_box") or ()) == 4}
 
 
 def airport_inset_frame_problem(lat, lon, icao, required_box,

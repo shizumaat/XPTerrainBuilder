@@ -139,8 +139,11 @@ def main(argv=None) -> int:
     ap.add_argument("directory", help="DIR/<ICAO>/ of traces made with %s=1" % LINES)
     ap.add_argument("--most", type=int, default=1, help="list what ran at this many or fewer")
     ap.add_argument("--json", default=None)
-    args = ap.parse_args(argv)
     src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src")
+    sys.path.insert(0, src)
+    import O4_Console_Encoding
+    O4_Console_Encoding.configure_console_streams()
+    args = ap.parse_args(argv)
     rows = census(args.directory, os.path.realpath(src))
     if not any(r["airports"] for r in rows):
         print("no traced line of auto_patch_v2 under %s" % args.directory)

@@ -274,8 +274,7 @@ def test_region_invariant_constants_stay_out_of_the_registry():
     fields = set(CFG.Ruleset.__dataclass_fields__)
     for name in ("APRON_MAX_GRADE", "GROUNDSIDE_MAX_GRADE",
                  "SERVICE_ROAD_MAX_GRADE", "TUNNEL_RAMP_MAX_GRADE",
-                 "ADJACENT_GROUND_DAYLIGHT_SLOPE_LIMIT",
-                 "WINGSPAN_BY_CODE_LETTER", "TERMINAL_PADS_SLOPE"):
+                 "WINGSPAN_BY_CODE_LETTER"):
         assert hasattr(CFG, name), name
         assert name.lower() not in fields, name
     # The apron MAXIMUM is the owner's 1 % (region-invariant); only the

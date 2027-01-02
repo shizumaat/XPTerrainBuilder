@@ -72,7 +72,6 @@ function (docstrings excluded).
 | O4_Airport_Elevation_Insets.py | _clear_poisoned_insets | 1 | diagnostic | | an unreadable cached inset is removed and refetched |
 | O4_Airport_Elevation_Insets.py | _archive_void_inset_record | 1 | diagnostic | | a void record could not be archived |
 | O4_Airport_Elevation_Insets.py | _ensure_airport_insets_held._fetch_airport_insets | 1 | degraded | inset_fetch_failed | an airport inset was not fetched and none is cached, so the airport uses the base source (a failed refetch that keeps the cached inset is an INFO line, #924) |
-| O4_Airport_Elevation_Insets.py | _load_inset_raster | 1 | uncoded | | an unreadable inset is skipped |
 | O4_Airport_Elevation_Insets.py | parse_airport_elevation_level | 1 | config | | an unrecognised level reads as auto |
 | O4_Airport_Elevation_Insets.py | ensure_insets_for_tile | 2 | degraded | inset_fetch_failed | the same, published by the home tile's pass |
 | O4_Airport_Elevation_Insets.py | _report_inset_downgrades | 1 | degraded | inset_downgraded | an airport's best inset comes from a lower-ranked (coarser) provider than in the pass before (#2098) |

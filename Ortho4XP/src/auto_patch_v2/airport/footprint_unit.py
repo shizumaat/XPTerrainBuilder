@@ -51,7 +51,7 @@ from .footprint_carry import (  # noqa: F401
     UNIT_CARRY,
     is_connector_length)
 
-__all__ = ["UNIT_REASON", "UNIT_CARRY", "UnitCarry",
+__all__ = ["UNIT_REASON", "UNIT_CARRY",
            "PlanConnector", "ClusterTopology"]
 
 

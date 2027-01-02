@@ -761,10 +761,7 @@ _LOCALE_PIPE_READERS = {
 
 #: Byte-wise ``.decode(`` of a child's output with no tolerant error
 #: policy, keyed ``path-under-src:function`` — each one justified.
-_STRICT_CHILD_DECODES = {
-    "Unused/O4_Forest.py:build_forest":
-        "dead code under src/Unused — imported by nothing",
-}
+_STRICT_CHILD_DECODES: dict[str, str] = {}
 
 #: Error policies that cannot raise, and the one encoding that cannot.
 _TOLERANT_ERRORS = ("replace", "backslashreplace", "ignore", "surrogateescape")

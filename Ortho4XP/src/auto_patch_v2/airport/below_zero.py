@@ -60,7 +60,7 @@ from .skirt import is_skirt  # noqa: F401  (re-export)
 
 __all__ = ["BelowZero", "read_below_zero", "WallHeight", "read_wall_height",
            # the LAW's skirt reader, re-exported (one implementation)
-           "is_skirt", "below_zero_perimeter_fraction"]
+           "is_skirt"]
 
 #: A triangle's plan segment shorter than this is a point.
 _MIN_SEG_M = 0.02

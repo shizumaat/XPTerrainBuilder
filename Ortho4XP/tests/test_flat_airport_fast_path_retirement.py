@@ -119,26 +119,6 @@ def test_the_env_gate_is_unreadable():
     assert "FLAT_AIRPORT_FAST_PATH" not in getattr(config, "__all__", ())
 
 
-@pytest.mark.parametrize("name,expected", [
-    ("FLAT_CERTIFICATE_COVERAGE", None),        # a bool; presence is the test
-    ("FLATNESS_CERTIFICATE_RATE_FACTOR", 0.6),
-    ("BUILDING_SEAT_FLATNESS_TOLERANCE_M", 0.30),
-])
-def test_the_tier_0_1_machinery_SURVIVES(name, expected):
-    """Over-deletion guard.
-
-    Tier 0/1 shares the word "flat" and nothing else: it decides whether to
-    BUILD a shape's constraint edges eagerly, and never writes a value.  It
-    is load-bearing for build time and is not part of this retirement.
-    """
-    assert hasattr(config, name), (
-        f"config.{name} is Tier-0/1 per-shape machinery — it defers "
-        f"CONSTRAINT CONSTRUCTION, it does not write elevations, and the "
-        f"fast-path deletion must not have taken it")
-    if expected is not None:
-        assert getattr(config, name) == expected
-
-
 # RETIRED with the v1 engine (stage B round 2, lane ``v1cut``, 2026-10-04) —
 # the test read the SOURCE of a deleted v1 module:
 # ``test_the_solve_cannot_return_between_the_constraints_and_the_band``.

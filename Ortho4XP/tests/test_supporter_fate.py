@@ -25,9 +25,8 @@ stale-bake reversion — no network, no X-Plane install.
 
 from __future__ import annotations
 
-import pytest
 
-from auto_patch import config, object_anchor, object_rebake
+from auto_patch import object_anchor, object_rebake
 from auto_patch.object_anchor import (
     RebakeDecision,
     Structure,
@@ -36,35 +35,6 @@ from auto_patch.object_anchor import (
 
 SUPPORTER_FATE_PHRASE = object_anchor.SUPPORTER_FATE_SKIP_REASON_PHRASE
 GROUND_SPAN_SKIP_PHRASE = object_anchor.GROUND_SPAN_SKIP_REASON_PHRASE
-
-class TestSkippedSupporterTakesItsInheritorsWithIt:
-    """PRECONDITION RE-PINNED 2026-08-04 (landing commit 66a0a67,
-    "Object seating: per-cluster law default ON").
-
-    The supporter-FATE law itself is unchanged and still default-on
-    (``object_anchor.py`` ~line 2425 runs in both worlds).  What 66a0a67
-    changed is how a supporter comes to be SKIPPED: the rigid-seat span
-    limit no longer refuses an over-span structure outright — it
-    partitions it into clusters and bakes-and-pads each
-    (``_seat_clustered_structure``, spec section 4.3), and a structure
-    only inherits a ``skip_reason`` when EVERY one of its clusters is
-    refused.  ``_WIDE_CHAIN`` therefore stops being a skipped supporter
-    under the default gate, and these three tests died on
-    ``skip_reason is None`` — a stale PRECONDITION, not a broken law.
-
-    Interventional check: with ``O4_OBJECT_CLUSTER_SEATING=0`` (or the
-    monkeypatch below) all three pass unchanged at this HEAD; the fixture
-    below is the pre-66a0a67 arm of a live gate, so the fate law keeps a
-    hermetic witness.
-
-    The DEFAULT-world witness — a supporter refused by the per-cluster
-    amendment-A3 gate with cluster seating ON — is
-    TestA3RefusedSupporterTakesItsInheritorsWithIt below.
-    """
-
-    @pytest.fixture(autouse=True)
-    def _pre_cluster_span_skip(self, monkeypatch):
-        monkeypatch.setattr(config, "DSF_OBJECT_CLUSTER_SEATING", False)
 
 class TestStaleInheritorBakeIsRestored:
     """Packs on disk already carry the -2.45 m inheritor bake.  The first

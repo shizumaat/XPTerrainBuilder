@@ -54,11 +54,6 @@ def _rect(x0, y0, x1, y1) -> Polygon:
 # 1 — SOURCES: the gate, the kill switch, the centerline-level dedupe
 # ══════════════════════════════════════════════════════════════════════
 
-class TestSources:
-    def test_the_minter_is_on_by_default(self):
-        """Owner 2026-08-12b: service roads are ENABLED AND BUILT."""
-        assert CFG.ENABLE_SERVICE_ROADS is True
-
 # ══════════════════════════════════════════════════════════════════════
 # 2 — MINTING: rects + junction fill, pavement-clear
 # ══════════════════════════════════════════════════════════════════════
@@ -89,14 +84,6 @@ class _FakeCenterline:
 # ══════════════════════════════════════════════════════════════════════
 # 5 — CLASSIFICATION: a widening never vetoes the ribbon
 # ══════════════════════════════════════════════════════════════════════
-
-
-class TestCorridorAwareWidthRead:
-
-
-    def test_the_service_adjacency_feature_is_live(self):
-        """Ruling 5: the RULINGS:128 corollary goes live."""
-        assert CFG.SCORER_SERVICE_ADJ is True
 
 
 # ══════════════════════════════════════════════════════════════════════

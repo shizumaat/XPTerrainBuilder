@@ -27,7 +27,6 @@ if _HERE not in sys.path:
 
 from shapely.geometry import Polygon  # noqa: E402
 
-from auto_patch import config  # noqa: E402
 from auto_patch.object_terrain_features import (
     BridgeStructure,
     DECK_CARRIED,
@@ -310,14 +309,6 @@ class TestBridgeRampFillLaw:
         for index, z in enumerate(profile):
             if index * step > settled:
                 assert z == pytest.approx(0.0)
-
-    def test_config_defaults_are_sane(self):
-        assert config.OBJECT_BRIDGE_RAMP in (True, False)
-        assert config.BRIDGE_RAMP_MIN_RISE_M > 0.0
-        assert config.BRIDGE_RAMP_MAX_LENGTH_M > config.BRIDGE_RAMP_STEP_M
-        # One navigable-ramp number shared with the tunnel ramp.
-        assert config.TUNNEL_RAMP_MAX_GRADE > 0.0
-
 
 # ---------------------------------------------------------------------------
 # R6-3 — flush-deck bridges over water seat at abutment grade

@@ -88,11 +88,3 @@ class TestTheFlag:
 # (docs/specs/heca-round4-spec.md §H2; the ruling Amendment 2 §3
 #  promised; RULINGS 2026-08-28b item 5(b))
 # ══════════════════════════════════════════════════════════════════════
-
-
-class TestTheFreezeIsAirsideOnly:
-
-    def test_the_flag_is_default_on(self):
-        assert CFG.ADOPT_FREEZE_AIRSIDE_ONLY is True
-
-

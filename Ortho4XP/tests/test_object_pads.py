@@ -38,7 +38,6 @@ import pathlib
 import numpy as np
 import pytest
 
-from auto_patch import config as apc
 
 LAT0, LON0 = 25.25, 51.60
 TILE_LAT, TILE_LON = 25, 51
@@ -67,12 +66,6 @@ class FakeDEM:
 
 def kinds(findings):
     return {f[0] for f in findings}
-
-
-@pytest.fixture
-def gate_on(monkeypatch):
-    """The gate is read at CALL time precisely so this works."""
-    monkeypatch.setattr(apc, "DSF_OBJECT_OBJECT_PADS", True)
 
 
 @pytest.fixture

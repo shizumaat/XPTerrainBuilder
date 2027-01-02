@@ -22,7 +22,6 @@ variable in O4_Cfg_Vars.py instead.
 
 __all__ = [
     "LOG_VERBOSITY",
-    "DSF_OBJECT_BUILDINGS",
     "DSF_OBJECT_FOOTPRINT_UNION",
     "DSF_OBJECT_REANCHOR",
     "DSF_OBJECT_ALLOW_ANIM",
@@ -32,17 +31,7 @@ __all__ = [
     "DSF_OBJECT_FOOTPRINT_HEIGHT_M",
     "DSF_OBJECT_ELEVATED_BASE_M",
     "DSF_OBJECT_MAX_FOOTPRINT_AREA_M2",
-    "DSF_OBJECT_BAKE_MAX_GROUND_SPAN_M",
-    "DSF_OBJECT_BAKE_MIN_DELTA_M",
-    "DSF_OBJECT_NOBAKE_PAD_FLOOR_M",
-    "DSF_OBJECT_CLUSTER_SEATING",
     "DSF_OBJECT_CLUSTER_SEAT_TOLERANCE_M",
-    "DSF_OBJECT_PAD_MAX_RELIEF_M",
-    "DSF_OBJECT_OBJECT_PADS",
-    "DSF_OBJECT_SUPPORTER_FATE",
-    "DSF_OBJECT_SUPPORTER_SMALLEST",
-    "DSF_OBJECT_PAVEMENT_MAX_LAYER_OFFSET",
-    "DSF_OBJECT_PAVEMENT_MIN_PATCH_M2",
     "DSF_OBJECT_CONNECTOR_PREFILTER",
     "DSF_OBJECT_CONNECTOR_SPAN_M",
     "DSF_OBJECT_CONNECTOR_MAX_FILL",
@@ -52,18 +41,6 @@ __all__ = [
     "DSF_OBJECT_NAME_VOUCH_SCOPED",
     "DSF_OBJECT_EVIDENCE_MIN_HEIGHT_M",
     "DSF_OBJECT_EVIDENCE_MIN_COVERAGE",
-    "DSF_OBJECT_PAD_FLAG_SPAN_M",
-    "DSF_OBJECT_FOOT_ANCHOR",
-    "DSF_OBJECT_FOOT_MIN_REACH_M",
-    "DSF_OBJECT_FOOT_BAND_M",
-    "DSF_OBJECT_FOOT_CLUSTER_GAP_M",
-    "DSF_OBJECT_FOOT_MAX_BASE_SPREAD_M",
-    "DSF_OBJECT_FOOT_CONTACT_TOLERANCE_M",
-    "DSF_OBJECT_FOOT_PAD_RESIDUAL_M",
-    "DSF_OBJECT_FOOT_PAD_MARGIN_M",
-    "DSF_OBJECT_PAD_PLAN_BOX_FALLBACK_MAX_M2",
-    "ENABLE_SERVICE_ROADS",
-    "SCORER_SERVICE_ADJ",
     "ROAD_APRON_EDGE_CONFORMANCE",
     "PAVEMENT_SCORE_WEIGHTS",
     "ROLE_GRADE_LIMITS",
@@ -321,23 +298,6 @@ except ValueError:
     LOG_VERBOSITY = 0
 
 
-# ── THE TINY-PAD FLOOR (owner ruling RULINGS 2026-08-24) ──────────────
-# "A building pad below a minimum area is NOT an independent seat
-# authority."  A sub-threshold pad MINTS NO PAD: no ``ROLE_BUILDING``
-# shape, so no seat, no frontage vertex, no pad-interception authority —
-# its footprint simply REMAINS APRON and its ring seats with the surface
-# around it.  Where it is welded to (or inside the frontage reach of) a
-# >= threshold building, the parent's value governs through the EXISTING
-# weld / frontage machinery; nothing new joins them.
-#
-# Measured basis (owner, HECA in-sim): exemplar -10144, 216 m², one
-# altitude tag, seated 2.56 m BELOW the terminal it serves 68 m away.
-# Threshold >= ~220 m² catches it; 250 m² adopted — it sweeps HECA 56 /
-# SPJC 19 / CYXY 3 pads, worst tiny-pad step 12.04 m.  This is the
-# constant the pipeline's old bare 100.0 pad floor rises to.
-PAD_MIN_AREA_M2 = 250.0
-
-
 # ── Aerodrome longitudinal grade standards (single source of truth) ──
 # Every grade / vertical-curve rule VALUE lives here so the whole tuning
 # surface is auditable in one place; other modules import these rather
@@ -365,101 +325,12 @@ TAXI_MAX_GRADE_NARROW = 0.030   # ICAO Annex 14 code A/B taxiway-family
 # anisotropic (cT 2 % < cL 3 %).
 TAXI_MAX_TRANSVERSE_NARROW = 0.020   # ICAO Annex 14 §3.9.11 code A/B transverse
 
-RUNWAY_CROWN_TRANSVERSE = 0.010
-TAXI_CROWN_TRANSVERSE = 0.010
-
-# ── TILE-SEAM CROWN RAMP (owner ruling 2026-07-24) ───────────────────
-#   "We need to deal with the crown spine when a seam crosses a runway.
-#    Because we have to be at DEM we need to be sure the crown spine
-#    connects all the way to the shape edge after the seam cut, and that
-#    the spine ramps smoothly down to 0 crown at the seam at less than 1%
-#    grade."
-#
-# Since commit 99f39a6 a tile seam is an ANCHOR in the runway profile
-# solve: the tile line and BOTH cut-back lines are sampled and anchored at
-# the DEM.  The runway therefore MEETS the terrain at its cut-back edge —
-# which is exactly why the CROWN must be zero there.  A crowned edge at
-# the cut-back sits ``crown_drop`` BELOW the DEM the 10 m tile-cut gap
-# renders at, i.e. the pavement edge drops into a gutter across the seam
-# (measured at SPLP before this ruling: 0.20-0.23 m at the two mid-width
-# cut-edge nodes on BOTH tiles, with no axial taper at all).
-#
-# THE RAMP.  A runway node's crown is capped at
-# ``RUNWAY_CROWN_SEAM_TAPER x (distance to the nearest tile-CUT edge)``,
-# where the distance is measured perpendicular to the integer lat/lon line
-# and offset by ``TILE_CUT_HALF_WIDTH_M``.  So the cap is exactly 0 ON a
-# cut-back line, rises linearly inboard, and releases (min()) at the
-# runway's uniform per-ref drop.  Because it is a function of the node's
-# own lat/lon against the graticule — never of "my tile's side of the
-# cut" — both tile builds compute the identical value at any shared seam
-# position without seeing each other.
-#
-# THE RATE.  The owner's bound is "less than 1%", i.e. strictly under the
-# 0.010 the pre-ruling taper reused from ``TAXI_CROWN_TRANSVERSE`` (which
-# is a TRANSVERSE crown rate and has no business setting a longitudinal
-# shed rate).  0.5% is half of that — real headroom, not a hairline pass:
-#   * the largest crown this code can emit is ``RUNWAY_CROWN_TRANSVERSE x
-#     _RUNWAY_HALFW_CAP_M`` = 0.010 x 30 m = 0.30 m, which at 0.5% sheds
-#     over 60 m — twice the >30 m the ruling requires;
-#   * 0.5% is below BOTH runway grades the standards already permit at a
-#     seam: the FAA AC 150/5300-13B Table 3-6 minimum transverse crown
-#     (1.0%) and the ``RUNWAY_END_GRADE`` end-zone longitudinal limit
-#     (0.8%) — so the ramp can never be the steepest thing in either the
-#     cross-section or the profile wherever the seam happens to fall;
-#   * it leaves a factor of 3 under ``RUNWAY_MAX_GRADE`` (1.5%), so the
-#     ramp alone can never carry a rail pair to the runway longitudinal
-#     cap, and the crown-offset validator (``grade_law.crown_pair_offset``
-#     re-centres each pair by ``c_b - c_a``) keeps a comfortable band
-#     around the FLAT surface instead of the exactly-at-budget band a
-#     1.5% shed would leave.
-# The ramp is a hard CEILING applied last, so it dominates every other
-# crown term (uniform drop, crossing dome, Lipschitz frontier shed) near a
-# seam and reaches 0 at the cut-back edge regardless of them.
-RUNWAY_CROWN_SEAM_TAPER = 0.005
 # Transverse LAW cap for service roads (AASHTO normal crown high end,
 # 2 %; up to 2.5 % only in intense-rainfall areas).  Used as the cT in
 # the anisotropic allowance so a service road's cross-section cannot
 # legally tilt at its 5 % LONGITUDINAL cap (25 cm across a 5 m road —
 # the user-visible ridge/valley budget this replaces).
 SERVICE_ROAD_MAX_TRANSVERSE = 0.020
-# ── THE ROAD CROSS-SECTION IS LAW (owner RULINGS 2026-08-25g) ────────────
-# "ROADS ARE LATERALLY FLAT — THE CROSS-SECTION LIMIT IS LAW", resolving
-# the KAFW N-1 open question of 2026-08-20.  The cap above was already
-# GENERATION-BINDING through the anisotropic bake
-# (``grade_graph._bake_one_route``), and it did not hold: the validator's
-# allowance is ``max(baked, cap_l · dist)`` — "never TIGHTER than the flat
-# cap" — so the 8 % LONGITUDINAL cap always won and a road pair could tilt
-# 2-8 % across its own width with nothing to price it (164 KAFW rows, 254
-# at KDFW).  The classifier that says WHICH pairs are the cross-section is
-# the angle between the pair's own axis and the ROAD RING's long axis;
-# ``grade_law.pair_is_transverse`` is its ONE implementation, and this is
-# the only number it needs.
-#
-# 45 ° IS THE PARTITION, NOT A TUNING KNOB: it is the angle at which a
-# pair stops being more along the road than across it.  Every pair is on
-# one side of it, so the classification is exhaustive and no pair falls
-# between the two laws.
-# ── SERVICE-ROAD APRON SPINES (owner ruling RULINGS 2026-08-25h) ────────
-# "A truck route along/through an apron is a SPINE at the apron's cap —
-# like a taxiway, but 1%."
-#
-# THE GAP THIS CLOSES.  Free-road scoping (2026-07-27 + R7a) cuts a
-# service centerline at the stations where it stops being a free road and
-# feeds only the FREE stretches to the slice; the apron-contact stretches
-# "grade with the apron" — but they were dropped ENTIRELY, so those roads
-# reached the grade graph with NO CENTERLINE AT ALL.  With nothing to
-# anchor them, the apron chain and the road family solved the same welded
-# stations independently, which is the alternating apron-vs-service
-# sawtooth at the owner's back-edge ripple sites.
-#
-# The recognition set is therefore the COMPLEMENT of the free-road
-# predicate — its own answer, never a third contact test (spec §1.1).
-SERVICE_APRON_SPINE = (
-    _os_early.environ.get("O4_SERVICE_APRON_SPINE", "1") == "1")
-#: §3.2 alternation instrument: adjacent stations along a shared
-#: apron/road edge whose AUTHORSHIP alternates by more than this are
-#: reported (report-first, census-visible via the sidecar count).
-EDGE_ALTERNATION_TOL_M = 0.25
 ROAD_TRANSVERSE_AXIS_MIN_DEG = 45.0
 #: ONE KILL SWITCH for the whole 25g reading (census AND solve — they are
 #: one law and land together).  OFF restores the pre-ruling frame exactly:
@@ -484,34 +355,6 @@ APRON_MAX_GRADE = 0.01          # apron + building pad, all directions
 # tests/test_harness.py holds them equal).  Read by the ORACLE
 # (tools/check_grade.py) — the v1 solver still binds the whole body.
 APRON_EDGE_PORTION_MIN_WIDTH_RATIO = 1.5
-# RUNWAY FLEX displacement budget: DELETED (owner ruling 2026-08-05,
-# RULINGS.md "Runway flex: the LAW is the only bound").  The 4.0 m cap was
-# a prototype-era safety net of unclear origin; anything within the law is
-# legal by definition, so the arbitrary cumulative bound is gone.  The
-# lawful bounds are what they always were: CIFP pins (absolute, v1), the
-# runway grade caps per segment incl. end zones (the priced slack, via
-# ``flex_slack_at``), and ``apply_runway_flex``'s verify-and-relax check.
-# Minimization stays the OBJECTIVE through the flex's minimum-move demand
-# design (envelope-origin ÷2 split, drain-what-is-demanded), never through
-# a cap.
-# USER RULING 2026-07-06: pavement within this distance of a taxi
-# centerline or a runway is NOT apron (it is maneuvering surface —
-# junction law); only the portion of a shape farther than this may carry
-# the apron/stand law.  Enforced by the apron route-proximity CUT in
-# pipeline.py (shapes are split at this contour) — "no apron should ever
-# touch a runway" follows as a corollary.
-APRON_ROUTE_PROXIMITY_M = 50.0
-# THROUGH-ROUTE LENGTH BACKSTOP (owner ruling 2026-07-26, KCLT shape
-# 186).  The route-proximity cut counts only THROUGH taxi routes (each
-# end joins another centerline or the runway — the 2026-07-06 KCLT
-# gate-lead-in regression fix).  But a real movement-network taxiway can
-# dead-end INSIDE apron pavement at both tips (KCLT taxiway U: a 956 m
-# route joining two apron lobes through a 36-56 m neck) — excluded, the
-# neck stayed apron, the neck's cross-corridor grade edges were spine-
-# SKIPPED, and the two lobes floated 4.7 m apart inside one "apron".  A
-# dead-end route at least this long is a through route for the cut: gate
-# lead-ins are tens of metres, an inter-apron connector is hundreds.
-APRON_ROUTE_THROUGH_MIN_LEN_M = 150.0
 # The building-frontage rule (user 2026-07-02/03, buildings-heaviest):
 # ANY within-shape pair touching a building pad is capped here no matter
 # which face role hosts it (grade_law.classify_pair binds it last).
@@ -539,16 +382,6 @@ APRON_BACK_EDGE_GRADE = 0.040
 # grade VALIDATOR (tools/check_grade.py, via ROLE_GRADE_LIMITS) holds terminals to,
 # so the test always checks whatever the config says for each role.
 TERMINAL_MAX_GRADE = APRON_MAX_GRADE
-# Let EVERY terminal pad slope (up to TERMINAL_MAX_GRADE) through the same
-# visibility-graph path as aprons, instead of the rigid-flat default with
-# squeezed-pad exceptions.  The s73-p2 evaluation state had this True so the
-# route-justified runway profiles' chain tension could drain into terminals;
-# the in-sim verdict (user 2026-06-10, s76) is that sloping pads leave
-# BUILDINGS FLOATING (HECA terminal1 spanned 100.2-105.3) — pads must stay
-# flat and the connective aprons/taxiways carry the grade.  False = the
-# rigid-flat default; squeezed pads still slope via the seed marking
-# (_sloped_terminal_nodes), e.g. HECA 6/7/10 straddling two runway levels.
-TERMINAL_PADS_SLOPE = False
 # Taxiway vertical-curve rate (rise/run change per metre) — the taxi
 # sibling of RUNWAY_MAX_GRADE_CHANGE_PER_M (driver.py re-exports it as
 # MAX_TAXIWAY_GRADE_CHANGE_PER_M).  1/3000 ⇒ a full 1 % grade change
@@ -569,59 +402,6 @@ TERMINAL_PADS_SLOPE = False
 # taxiway vertical-curve rate cited above.
 TAXIWAY_CURVE_RUN_M = 3000.0
 TAXIWAY_MAX_GRADE_CHANGE_PER_M = 1.0 / TAXIWAY_CURVE_RUN_M
-# ── SPINE TOLERANCE: the owner's margin, ONE constant with TWO jobs ──
-# OWNER-SUPPLIED 2026-07-31, verbatim: "+/- 8m is acceptable, and the
-# union is fine."  ONLY THE OWNER MOVES THIS — it is not calibrated,
-# re-derived, or tuned by us in either direction.
-#   job 1 — the SIMPLIFICATION band: how far the spine may wander from
-#           the idealized straight line and still be "followed" by it
-#           (the owner's strings ARE the route network without the
-#           curves and intermediate nodes).
-#   job 2 — the string-vs-spine VALIDATION bound: an emitted string
-#           lies within this of the spine it was walked from.
-# ★ CORRECTION CHAIN, kept visible (register 21 — "a margin is only as
-# valid as its population"): 20.0 -> 5.0 -> 8.0, each source recorded.
-# The 20.0 below was OURS, calibrated on a spine-to-string population
-# that contained the very spine holes a sibling track was investigating
-# — the fifth strike, and the shipped-constant edition.  5.0 and then
-# 8.0 are the owner's own numbers; ``TAUT_STRING_RUN_MARGIN_M`` is
-# SUPERSEDED for the walk and retires with ``assemble_runs`` (a later
-# MEASURED step, never a silent deletion).  ``SPINE_PERP_TOL_M`` (1.0)
-# sits consistently inside this bound.
-# ★ ``walk_spine_runs``' ``bound_m`` stays REQUIRED-EXPLICIT: production
-# call sites pass THIS constant, and the pure constructor never reads
-# config (the ratified API rule — the mechanism must stay expressible
-# and a necessity test must be able to vary it).
-TAUT_STRING_SPINE_TOLERANCE_M = float(
-    _os_early.environ.get("O4_TAUT_STRING_SPINE_TOLERANCE_M", "8.0"))
-# ── RUNWAY CLIP remainder floor (OWNER-SUPPLIED, 2026-07-31) ──────
-# His words, verbatim, reason included:
-#   "Use the runway outline to clip any strings, discarding anything
-#    inside the runway, and if the remainder is less than 50m just drop
-#    it, the taxiway's grade will be smooth enough without it"
-# ★ OWNER-SUPPLIED: only he moves it.  It is NEVER recalibrated by us in
-# either direction, and it is not fitted to any measurement — the reason
-# is his (a sub-50 m remainder buys no smoothing), not a tuned effect.
-# It also SUBSUMES the along-vs-across discriminator: a string running
-# ALONG a runway is mostly interior, so its remainders fall under this
-# floor and it drops; a CROSSING is mostly exterior, so its remainders
-# survive.  One rule, both classes, no angle test — do not reintroduce
-# one (the measured 0-29 deg vs 74-90 deg separation is recorded
-# MEASUREMENT history, never construction).
-TAUT_STRING_RUNWAY_CLIP_MIN_REMAINDER_M = float(
-    _os_early.environ.get(
-        "O4_TAUT_STRING_RUNWAY_CLIP_MIN_REMAINDER_M", "50.0"))
-# ── AIRSIDE REACHABILITY excludes service-road paths (owner ruling
-# 2026-07-29: "reachability for all airside should never use any
-# groundside or service road paths") ─────────────────────────────
-# Service-road centerlines still weave into the unified spine graph —
-# the solve grades roads along their own spine at the road cap — but
-# ``reach_band_unified``'s ceiling/floor value fields skip edges woven
-# from a service centerline, so an airside level can never be justified
-# through a truck route.  Groundside was never in the graph.  OFF
-# restores the pre-ruling band byte-identically.
-REACH_NO_SERVICE_SPINES = (
-    _os_early.environ.get("O4_REACH_NO_SERVICE_SPINES", "1") == "1")
 # GROUND-VEHICLE SERVICE ROAD longitudinal grade — OWNER CONSTANT, approved
 # 2026-08-03 (docs/RULINGS.md "Owner constants: lot 5%, service road 8%";
 # docs/STANDARDS.md row "Ground-vehicle service road").  History: 4 % →
@@ -640,30 +420,10 @@ REACH_NO_SERVICE_SPINES = (
 # junctions are to be split from the road body that is a second owner
 # ruling and a second constant, not an implementer's call.
 SERVICE_ROAD_MAX_GRADE = 0.100   # 0.080 -> 0.100 (owner RULINGS 2026-10-07b (2): roads and ramps up to 10 %)
-# R5c — GRADED-ROAD CHARACTER (service-road law spec, Fable 2026-08-15;
-# owner in-sim on R5 at CYXY 60.7087015,-135.0746305).  R5's tracker
-# follows the low-passed terrain faithfully — INCLUDING its wiggles —
-# where a road is a GRADED SURFACE: piecewise-monotone ramps between
-# real terrain features, not terrain-hugging bumps.  After the tracker,
-# a grade REVERSAL (rise-fall-rise or fall-rise-fall) whose interior
-# amplitude is below this floor is levelled through — a monotone bridge
-# between its endpoints, still clamped to tube ∩ peg cone ∩ cap.  Large
-# terrain movement is still tracked: this is a reversal AMPLITUDE floor,
-# not a smoothing length.  ONE constant (the spec's own wording); it
-# constrains nothing else and mints no second law number.
-SVC_PROFILE_REVERSAL_MIN_M = 0.4
 # Ground-vehicle ``service_road`` rect geometry (session 47).
 SERVICE_ROAD_WIDTH_M = 6.0          # corridor width for a service-road rect
-# OSM small roads are kept ONLY where they hug airfield pavement: within
-# SERVICE_ROAD_PAVEMENT_NEAR_M of any apt.dat/DSF pavement.  This drops
-# the deep-interior road grid of large airports (HECA's 28 km² boundary
-# held ~852 service shapes otherwise) and keeps only the apron-access /
-# crossing roads that join the pavement.  apt.dat 1206 truck routes are
-# authoritative and kept unconstrained.
-SERVICE_ROAD_PAVEMENT_NEAR_M = 25.0    # keep OSM roads within this of aircraft pavement
 RUNWAY_MAX_GRADE = 0.015        # FAA AC 150/5300-13B runway longitudinal (ARC C-E)
 RUNWAY_END_GRADE = 0.008        # EASA CS-ADR-DSN / ICAO Annex 14, first/last quarter (code 3/4)
-RUNWAY_END_FRACTION = 0.25      # extent of each runway end zone (fraction of length)
 TUNNEL_RAMP_MAX_GRADE = 0.100   # 0.080 -> 0.100 (owner RULINGS 2026-10-07b (2): roads and ramps up to 10 %); RULINGS 2026-09-12m (owner): a tunnel ramp takes the ROAD cap (= SERVICE_ROAD_MAX_GRADE, VDOT GS-9); was 0.040 (user 2026-05-08).  This constant is what the CENSUS prices tunnel_ramp at (ROLE_GRADE_LIMITS -> tools/check_grade.py) and the v2 law tables twin it (tests/auto_patch_v2/test_law_tables.py: rulesets tunnel_ramp.longitudinal / structures tunnel.ramp_max_grade) — ONE cap for verify and census
 # THE STRUCTURE RAMP LAW (owner RULINGS 2026-09-08m (a) / 08u (2)): a v2
 # structure's own access ramp — a basement door's ramp, a kerb-wall
@@ -759,147 +519,6 @@ RUNWAY_MAX_GRADE_CHANGE_PER_M = 1.0 / 30000.0
 # vertical-curve term instead, and ``faa_joint_solve`` still enforces
 # every grade/curvature cap regardless.)
 
-# ── DEM-FOLLOW SEEDING (spec docs/specs/runway-flex-completion-spec.md
-# fix 3).  STANDING LAW — the ``O4_RUNWAY_DEM_FOLLOW`` gate and its
-# band-0 arm were retired in the build-complete-then-debug round. ─────
-# The band above being 0 makes every runway seed the STRAIGHT CIFP chord,
-# and the flex is then asked to re-derive from taxi feasibility a shape
-# the seeder threw away.  Measured on the stress runway (HECA 05R/23L,
-# flex-probe 2026-08-04): the profile rides +9.13 m above the ground at
-# mid-length while the real ground holds a broad, LAW-FEASIBLE sag.
-#
-# THE VALUE, from the probe's dip data.  The 40 m-median corridor DEM of
-# 05R/23L runs 10.02 m below the CIFP chord at its deepest (s = 2220 m of
-# 4130 m; the spec's centreline read of the same dip is 8.64 m).  A band
-# below that truncates the real sag — the exact defect this fix exists to
-# remove — so the smallest round value that admits the measured sag in
-# full is 10.0 m.
-#
-# WHY THAT IS STILL LAW-BOUNDED, not "free-float 10 m": the band the
-# seeder applies is ``min(this, ½·d²/K)`` — the FAA vertical-curve
-# deviation a PVI at the nearest anchor can absorb.  That term binds
-# everywhere near an anchor (0.17 m at 100 m out, 4.2 m at 500 m) and
-# this constant only starts to bind past ~775 m from the nearest CIFP /
-# seam / crossing anchor, i.e. only in the deep interior where a real
-# sag can live.  ``faa_joint_solve`` (grade cap, end-zone cap,
-# K-factor) runs afterwards regardless and is the enforcement.
-#
-# The 2026-06-06 "0 = flat" ruling and the 5.0 m regression it replaced
-# (CYXY 14R/32L free-floating 4.5 m into a valley, stub A at 7.4%) were
-# both about an UNBOUNDED band; this one is bounded by the FAA
-# vertical-curve term at every station near an anchor.
-RUNWAY_DEM_FOLLOW_LAW_BAND_M = 10.0
-
-
-def runway_dem_follow_band_m() -> float:
-    """The DEM-follow band in force for this build (metres).
-
-    ONE value, no arm: the seeder follows the corridor DEM inside the
-    law-bounded band.  (Kept as a function rather than a bare constant
-    read so ``pavement/runway_segments.py`` keeps its single source of
-    truth for the number.)
-    """
-    return RUNWAY_DEM_FOLLOW_LAW_BAND_M
-
-
-# ── RUNWAY FLEX: SELF-ANCHOR UNLOCK + CONVERGENCE (same spec, fixes 1
-# and 2).  STANDING LAW — the ``O4_FLEX_SELF_UNLOCK`` gate and its
-# "flex-minted anchors bound, 3 fixed rounds" arm were retired in the
-# build-complete-then-debug round. ────────────────────────────────────
-# Fix 1: ``apply_runway_flex`` inserts every applied target as
-# ``anchored=True``, and ``flex_slack_at`` bounds against ALL anchored
-# samples — so a station the flex touched in round 0 had slack ≡ 0
-# (cap·0) in every later round and could never move again.  Measured at
-# HECA: 05R/23L's anchored count grows 4 → 9 → 14 and 05C/23C 4 → 48 →
-# 54, every new one flex-minted, and rounds 1-2 at the deepest bin read
-# slack 0.000 / move 0.000.  A flex-MINTED sample now stays anchored for
-# the re-solve (so the FAA gates still smooth around it) but is
-# withdrawn from ``flex_slack_at``'s bounding set.  CIFP thresholds,
-# physical ends, tile-seam samples and crossing-reconciliation anchors
-# are never minted, so they keep bounding.
-#
-# Fix 2: every HECA demand's binding seed is another flexible runway, so
-# the origin split halves every pull; 3 rounds of geometric halving
-# leave 25 % of the demand unmet by construction.  Iterate until a round
-# drains less than the materiality floor, or the hard cap below.
-# ROUND-CAP ARM REFUTED (band-findings fix, 2026-08-15): raising 12 →
-# 48 at HECA ran all 48 rounds and drained 84 m more TOTAL demand, but
-# the last-round residual (48.51 vs 48.41 m) and all 21 rwy_flexed
-# band-instrument findings were UNCHANGED — the same 22 bins re-present
-# every round and verify-and-relax refuses them every round (347 m
-# discarded).  The cap is not the mechanism; 12 stands.
-RUNWAY_FLEX_MAX_ROUNDS = 12
-RUNWAY_FLEX_ROUND_DRAIN_FLOOR_M = 0.01
-
-
-# ── THE FLEX DEAD ZONE (spec ``docs/specs/demfollow-joint-spec.md``).
-# STANDING LAW — the ``O4_FLEX_DEMAND_TOL_FINE`` gate and its 0.05 m arm
-# were retired in the build-complete-then-debug round. ────────────────
-# The envelope demand tolerance decides which deficits the flex is even
-# ALLOWED to see.  At 0.05 m it sits five times above the band's own
-# materiality floor (0.01 m — CLAUDE.md item 3(a), the floor the final
-# band-inversion check adjudicates on), so every demand in [0.01, 0.05)
-# is invisible to the machinery that exists to drain exactly that
-# tension: the flex declines to move, and the band then calls the same
-# deficit a law violation.  Measured at HEAZ under O4_RUNWAY_DEM_FOLLOW:
-# a 0.0174 m cross-runway differential (18/36 sinks −0.12 at its join
-# anchor, 05/23 −0.14 at its threshold-join) inverts the final band on
-# all 47 route nodes of the 292 m taxiway between them — a build abort
-# with no lawful demand ever presented.  Aligned with the materiality,
-# that deficit enters round 0 and the origin split drains ~9 mm from
-# each runway, inside every clamp.
-#
-# The flip was measured (lead ruling 2026-08-05) and is census-NEUTRAL:
-# it MOVES the default surface at HECA (release anchor a1ade8bd →
-# 675fc645, deterministic over 3 reps; HEAZ/CYXY/SPJC/SPLP/KCLT all
-# byte-identical) by one discrete step — 126 of 32,225 nodes (0.39 %),
-# one apron cluster at the 05R/23L end, max |dz| 0.70 m, geometry
-# unchanged — with the full law-true census 8865/0/126 class-for-class
-# identical on both arms.  The gate protected IDENTITY, never
-# lawfulness, so it dies with the rest of them.
-RUNWAY_FLEX_DEMAND_TOL_M = 0.01     # aligned with the materiality floor
-
-
-def runway_flex_demand_tol_m() -> float:
-    """The envelope demand tolerance in force (metres).
-
-    ONE value, aligned with the 0.01 m materiality floor the final
-    band-inversion check adjudicates on: every deficit the band would
-    call a violation is a deficit the flex is allowed to see."""
-    return RUNWAY_FLEX_DEMAND_TOL_M
-
-
-# ── §2a AMENDMENT: THE APPLY-SIDE PER-SEGMENT CAP (lead adjudication
-# 2026-08-04 night, appended to the round's spec) ─────────────────────
-# ``apply_runway_flex``'s verify-and-relax loop is the APPLY-side safety
-# check, and it tested ``MAX_RUNWAY_GRADE`` only.  The per-segment cap —
-# ``runway_segment_grade_cap``, i.e. the FAA 0.8 % END-ZONE cap inside
-# the first/last ``RUNWAY_END_FRACTION`` and the tiered threshold band —
-# is equally law, so testing only the main cap there was a bug.  (The
-# spec's "slack clamp, displacement budget … all stand" froze the
-# DEMAND-side clamps; it never froze this check.)
-#
-# MEASURED, and the reason this is a completion rather than a guess: the
-# profile the flex STARTS from has ZERO over-cap segments on every HECA
-# runway in every arm — all 17 gate-off end-zone violations, and all of
-# the +9 / +15 the fix arms added, are minted by the flex itself.
-#
-# NO-NEW-REGRESSION FORM: each ref's over-cap segment list is snapshotted
-# ONCE, from the profile the first flex call sees, and every later
-# candidate solve is compared against that fixed reference by STATION
-# (targets insert samples, so segment indices do not correspond).  A
-# candidate that creates a new over-cap segment, or worsens an existing
-# one by more than the materiality floor below, has its nearest target
-# dropped and the solve retried — exactly the machinery the main-cap
-# check already used.  An absolute reference, not a per-call one, so 35
-# apply calls cannot ratchet the floor into a real violation.  The
-# pre-existing gate-off segments are a standing defect recorded for
-# their own round, not this round's responsibility.
-# UNGATED, as the gate's own docstring said it should become at flip
-# time: the amendment is a correctness precondition of both flex fixes,
-# and both are standing law now.
-RUNWAY_FLEX_ENDZONE_MATERIALITY = 0.0001    # 0.01 percentage points
-
 # Within-shape grade-audit geometry — the SINGLE SOURCE OF TRUTH shared by the
 # runtime audit (``elevation._report_within_shape_violations``, the WARN shown
 # in the Ortho4XP window) and the validator (``tools/check_grade.py``, what the
@@ -953,29 +572,6 @@ SLOPED_QUAD_ROUNDING_NOISE_M = 0.1
 # sweeps enforce the RAW law budgets, and the 0.01 m guarantee lives at EMIT
 # in :mod:`auto_patch.emit_snap` — a per-pair, law-aware grid snap bounded by
 # ONE grid step per node BY CONSTRUCTION, so it cannot compound along a path.
-
-# ── ROUTE-FIELD MODEL (#3, user-approved s73-p3, built s75; see
-# docs/route_field_model.md) ─────────────────────────────────────────────
-# The long-range within-pavement grade law is the TAXI-ROUTE distance from
-# the hard anchors (runway nodes at solved values, seam/threshold pins,
-# corridor-held writes): a vertex's feasible band is the intersection over
-# anchors a of [E_a ± cap·route_d(a, v)].  Grade
-# rules (ICAO Annex 14 §3.9, EASA CS-ADR-DSN.D.265/.280) regulate slope
-# along the taxi route; nothing regulates the straight chord between two
-# points kilometres apart, and km-scale visibility chords systematically
-# UNDER-measure the route (corner cuts, cross-shape chains) — at HECA the
-# hard 05C contact reached the taxiway-A apron mouth through ~2.5 km of
-# chained chords where the real route is ~3.08 km, an 8.5 m manufactured
-# infeasibility (s73-p10g).  Visibility chords survive only as a LOCAL
-# smoothness cap (pairs ≤ ROUTE_FIELD_LOCAL_WINDOW_M; ring-adjacent pairs
-# always).  The validator (tools/check_grade.py) and the runtime WARN
-# change IDENTICALLY with this flag — the definition of a violation
-# changes, so the model must never ship solver-only or validator-only.
-ROUTE_FIELD_MODEL = True
-# Local smoothness window (m): visibility-chord pairs at or under this
-# length keep the chord grade law (design start 80, measure 60–100).
-ROUTE_FIELD_LOCAL_WINDOW_M = 80.0
-
 
 # Per-role within-shape grade limits (rise / run).  The validator in
 # tools/check_grade.py uses this table to decide whether a vertex pair on
@@ -1088,85 +684,6 @@ ROLE_GRADE_LIMITS = {
     "object_pad":         None,
 }
 
-# ── FLAT-AIRPORT FAST PATH — certificate constants ──────────────────────
-# (docs/specs/flat-airport-fast-path-spec.md §2.5, §3.2).  Single source of
-# truth for every flatness-certificate rate/tolerance, sitting next to
-# ROLE_GRADE_LIMITS because the certificate budgets are derived from those
-# same role caps.  See ``solver_primitives._certify_flat_shape`` /
-# ``_certify_flat_rect`` and ``building_feasibility.building_feasible_levels``.
-#
-# The RATE FACTOR is the fraction of a role's tightest applicable grade
-# budget a certificate is allowed to consume; the remaining slack funds the
-# movement tolerance (``lazy_move_tolerance``) so harmonic smoothing cannot
-# void the certificate (the 2026-07-05 "certificates all expanded" lesson).
-# 0.6 is the value the existing apron/junction lazy tier already uses
-# (previously the in-line ``flat_safety_factor = 0.6`` in
-# ``_build_shape_constraints``); hoisted here so rects, seats and the
-# existing apron/junction path all read ONE number.
-FLATNESS_CERTIFICATE_RATE_FACTOR = 0.6
-
-# Coverage gate (spec §3.2 ``O4_FLAT_CERTIFICATE_COVERAGE``): extends the
-# 2026-07-05 apron/junction lazy tier to taxi rects and building seats.
-# Default ON; ``O4_FLAT_CERTIFICATE_COVERAGE=0`` reverts every extended class
-# to its eager path (the env-gate A/B inertness harness, spec §4.1).
-FLAT_CERTIFICATE_COVERAGE = (
-    _os_early.environ.get("O4_FLAT_CERTIFICATE_COVERAGE", "1") == "1")
-
-
-# RASTER_REACH_BAND_GRID_RESIDUAL_M (0.25 m) was DELETED here — cycle-5
-# instrument-fix spec item 2.  It excused junction ``route_band`` rows as
-# "grid-vs-continuous discretization error", calibrated on a measured worst
-# case of 0.228 m over 23 rows.  Its MECHANISM CLAIM IS FALSIFIED: rebuilding
-# the band at 3.0 / 2.0 / 1.5 m cells on the SAME emitted layout leaves the
-# rows invariant (55 raw rows at every cell size; the ceiling at the worst
-# vertex moves 0.023 m while the excess stays ~0.31 m — spjcverd report §2
-# F1).  Halving the cell halves the documented bound and does not touch the
-# excess, so the excess is not discretization.  By HEAD the constant was
-# excusing a ~50-row 0.24-0.32 m continuum it was never calibrated for, and
-# the 0.25 m filter cut through the middle of one cluster (5 rows at cell
-# 3.0, 6 at 1.5) — an unstable count is the signature of an excuse, not of a
-# tolerance.  The rows now REPORT; the SPJC ceil quartet they contain is
-# solve/projection work (``final_grade_projection`` is the measured author),
-# and the instrument's job is to show it.  Nothing replaces the constant:
-# the seam contract's allowance was always a MEASURED per-line quantity and
-# never spent this budget (``grade_graph_validate._seam_contract_yield``).
-# SEED-CELL EXACTNESS (spec docs/specs/kill-prep-round-spec.md §3).  Two
-# route nodes 0.6–4 m apart can land in ONE 3 m cell; the cell then takes
-# the min ceiling of one and the max floor of the other, pricing the
-# intra-cell route leg between them at ZERO and MANUFACTURING a band
-# inversion up to cap × 3√2 ≈ 0.064 m (HEAZ's six inverted-band nodes:
-# four of four reproduced by a collapsed cell, quarret2/bandforensics).
-# ON, the cell's seed is authored by ONE node — the nearest to the cell
-# CENTRE, ties by node key — and every other node seeding that cell
-# contributes its interval RELAXED by the local cell cap × its
-# straight-line distance to the author.  The seed-cell KEY set, the leg
-# field and the ``seed ± leg`` lookup are untouched, so coverage and
-# determinism cannot move and a single-node cell (distance 0) is
-# byte-identical; straight-line distance under-prices the true in-pavement
-# leg, so the relaxation is conservative.  A residual inversion under the
-# gate is therefore a genuine node-value inconsistency, not a raster
-# artifact.  OFF ⇒ byte-identical.
-# DEFAULT FLIPPED TO "1" 2026-08-04 (spec ``docs/specs/kill-half-spec.md``
-# §1; evidence: the kill-prep round ``495660a`` — HEAZ band inversions
-# 10 → 3 and worst 0.0569 m → 0.0003 m at the final band build, CYXY
-# within-shape ±0 and every runway vertex byte-identical, HECA break nodes
-# ±0 with every role count identical).  ``O4_BAND_SEED_EXACT=0`` restores
-# the collapsed-cell seeding.
-BAND_SEED_EXACT = _os_early.environ.get("O4_BAND_SEED_EXACT", "1") == "1"
-
-
-# Building-SEAT flatness tolerance (m): a building pad is emitted FLAT at one
-# level (owner ruling — buildings are flat).  A seat certifies — and skips
-# its per-building reach-band frontage construction, taking its DEM MEAN as
-# the seated level — only when the DEM relief over the whole footprint is
-# within this tolerance (the seat is flat by inspection).  Grounded in the
-# post-solve pad-host re-level trigger (``PAD_HOST_LEVEL_TRIGGER_M`` = 0.5 m,
-# "a normally-seated pad agrees to ≤ 0.14 m; a genuine pit/hump is metres"):
-# 0.6 · 0.5 = 0.30 m keeps a certified seat's DEM-mean within the trigger of
-# every footprint point, so seating flat at the mean introduces no step the
-# host arbitration would flag.  NOT a grade rate (spec §2.4).
-BUILDING_SEAT_FLATNESS_TOLERANCE_M = 0.30
-
 # NEAR-MISS BUILDING-FRONTAGE recognition radius (m).  A soft-pavement
 # (apron / junction / service_junction) ring EDGE that passes within this of a
 # building pad, with BOTH endpoints canonically unshared with the pad, faces
@@ -1215,19 +732,6 @@ def near_miss_frontage_budget(distance_m: float) -> float:
     edges with it and ``tools/check_grade._check_frontage_near_miss`` judges
     the emitted patch with it."""
     return APRON_MAX_GRADE * float(distance_m)
-
-# Ground-vehicle service-road network — DEFAULT ON (owner ruling
-# 2026-08-12b, "SERVICE ROADS ENABLED AND BUILT": linear service corridors
-# — apt.dat ground-truck routes + OSM small roads — become real road
-# pavement end-to-end).  The minter (``pavement/service_roads.
-# build_service_road_network``) only ever mints where NO pavement exists
-# (pavement-clear), so existing ribbons/aprons are never double-paved.
-# ``O4_ENABLE_SERVICE_ROADS=0`` is the kill switch and restores the
-# road-less build; the gate is recorded in the patch provenance
-# (``o4_provenance_gates_on``) by config introspection.
-ENABLE_SERVICE_ROADS = _os_early.environ.get(
-    "O4_ENABLE_SERVICE_ROADS", "1") == "1"   # ``_os`` enters scope below
-
 
 # (session 61) Open residue holes with the in-pavement VISIBILITY-GRAPH router
 # (pavement/hole_router.py) instead of the full-span centroid guillotine in
@@ -1280,46 +784,6 @@ def parallel_airports_worker_count(n_tasks: int) -> int:
     return max(1, min(n_tasks, cap))
 
 
-# SERVICE-ADJACENCY feature (owner lateral-contiguity ruling 2026-08-02,
-# classification corollary: "road-width pavement sharing an edge with a
-# service-road spine is SERVICE ROAD, never groundside").  Gate OFF ⇒ the
-# ``service_adj`` feature is never computed and never scored, so the
-# emitted patch is byte-identical.
-# DEFAULT FLIPPED TO "1" 2026-08-12b (service-corridor round ruling 5 — the
-# RULINGS:128 corollary goes live now that service corridors are built).
-SCORER_SERVICE_ADJ = _os.environ.get("O4_SCORER_SERVICE_ADJ", "1") == "1"
-# SERVICE↔LOT ABSORPTION (owner 2026-08-03, docs/RULINGS.md
-# "lateral-contiguity absorption is class-universal"; spec
-# docs/specs/kill-prep-round-spec.md §1).  The absorption of clause (4)
-# applies to a service road welded to ANY paved class — groundside LOTS
-# included, not only aprons.  Two consequences, both behind this gate:
-#   * a host carrying per-vertex ``node_altitudes`` (a DEM-followed lot) is
-#     a legal absorb target — the merge goes through
-#     ``groundside._merge_piece_into_apron``, which REBUILDS the host's
-#     altitudes for the merged ring, so the 1:1 ring alignment that made
-#     those hosts illegal is maintained rather than assumed away;
-#   * the absorbed stretch stops being a service shape, so
-#     ``route_profile.anchors.apply_service_road_dem_follow``'s private
-#     cap-Lipschitz envelope no longer grades it — the second grading
-#     authority the A2/A3/A4 residual break family came from.  Where a
-#     stretch cannot absorb, that envelope CONSUMES the one law's number
-#     (``BuiltShape.lateral_cap``) instead of the service cap.
-# PORTION-ONLY (owner amendment 2026-08-03): only the laterally-contiguous
-# portion absorbs; the free portion stays a road and the mouth cut between
-# them is mandatory — a piece whose stations do not agree on ONE cap is
-# never absorbed (it carries the cap and is counted as ``cut_failed``).
-# The service SPINE is never touched: absorption removes a SURFACE, not a
-# centerline.  Requires ``LATERAL_CONTIGUITY_LAW_ENABLED`` (this gate only
-# widens that pass's class set).  OFF ⇒ byte-identical.
-# DEFAULT FLIPPED TO "1" 2026-08-04 (spec ``docs/specs/kill-half-spec.md``
-# §1; evidence: the kill-prep round ``495660a`` — HECA 306 stretches
-# absorbed and 582 laterally-bound anchor contradictions no longer
-# quarantined, CYXY break nodes 52 → 22 — and the membership-v2 round
-# ``5a94c57``, which made the absorption context-conservative).
-# ``O4_SERVICE_LOT_ABSORPTION=0`` restores the apron-only class set.
-# STANDING LAW (owner 2026-08-05, no gates): Lateral-contiguity absorption is class-universal (owner 2026-08-03).
-# The ``O4_SERVICE_LOT_ABSORPTION`` gate and its env override are DELETED.
-SERVICE_LOT_ABSORPTION = True
 # ROAD↔APRON EDGE CONFORMANCE (owner RULINGS 2026-08-25b; spec
 # ``docs/specs/road-band-seal-scope-spec.md`` §2).  "A ROAD SHARING AN EDGE
 # WITH AN APRON CONFORMS TO THE STRICTEST GRADE — IT BECOMES PART OF THE
@@ -1338,31 +802,6 @@ SERVICE_LOT_ABSORPTION = True
 # ``O4_ROAD_APRON_EDGE_CONFORM=0`` restores the pre-ruling law exactly.
 ROAD_APRON_EDGE_CONFORMANCE = (
     _os.environ.get("O4_ROAD_APRON_EDGE_CONFORM", "1") == "1")
-# TRIANGLE-PLANE DEMOTION (spec docs/specs/kill-prep-round-spec.md §2).
-# ``route_profile.solve._project_triangle_planes`` clamps a 3-vertex shape
-# whose PLANE tilts past its role cap by moving its freest vertex; where no
-# single-vertex move is lawful it currently exports the triangle to the
-# break quarantine.  "No single-vertex fix exists" is a SEARCH LIMITATION,
-# not infeasibility (docs/RULINGS.md: feasibility is guaranteed; quarantine
-# is unauthorized), so ON the export becomes a REPORT — a log line plus the
-# ``triangle_plane_unresolved`` sidecar count — and the unresolved
-# triangles surface as visible violations for the solver-convergence work.
-# The projection itself is unchanged either way.  OFF ⇒ byte-identical.
-# DEFAULT FLIPPED TO "1" 2026-08-04 (spec ``docs/specs/kill-half-spec.md``
-# §1; evidence: the kill-prep round ``495660a`` — CYXY break nodes 52 → 49
-# with this gate alone and only +3 visible within-shape rows, every runway
-# vertex byte-identical at every airport).  With §2 deleting the break
-# quarantine outright, "export the unresolved triangle" has no sink left:
-# the report IS the disposition.
-# GATE DELETED 2026-08-05 (audit Tier 2): despite the REPORTS name this
-# decided whether unresolved triangle vertices became BREAK REGIONS —
-# emitted values, not a report.  Resolved to the "1" arm the default
-# build already ran.
-TRIANGLE_PLANE_REPORTS = True
-# Declared step bound at one joint (spec §3).  PROVISIONAL — flagged
-# for the owner: this is the maximum level change a single declared
-# terrace joint may carry; more relief than this takes more joints.
-APRON_TERRACE_MAX_STEP_M = 2.0
 # Joint-to-spine clearance (spec §2, PINNED by lead review).  The
 # corridor cover is buffered by the corridor half-width PLUS this
 # clearance before the joint is cut out of it, so no joint vertex can
@@ -1373,21 +812,6 @@ APRON_TERRACE_JOINT_CLEARANCE_M = 2.0
 # half width; the cover is a NO-CROSS set, so erring wide is the
 # conservative direction (fewer joints, never a joint on a route).
 APRON_TERRACE_CORRIDOR_HALF_WIDTH_M = 11.5
-# FACING-BOUNDARY STEP BUDGET (flip-readiness v2 §3(c)).  A panelized
-# apron's OUTER ring against a non-panelized neighbour keeps FULL law:
-# the terrace budget is never rewritten there, and those nodes gain a
-# generation-side cross-shape step constraint at THIS budget — the step
-# READERS' own budget, so emitter and validator judge the identical
-# number (``tools/check_grade`` ``--edge-step`` default; the lockstep is
-# asserted by ``tests/test_apron_terrace_law.py``).
-APRON_TERRACE_FACING_STEP_M = 0.5
-# How close another pavement shape must come for a stretch of the
-# panelized apron's exterior ring to count as a FACING BOUNDARY RUN.
-# The step checks' own contact tolerance (``check_grade``
-# ``_STEP_CONTACT_TOL_M``): beyond it the two shapes are gapped and a
-# height difference is lawful by design, so there is nothing to conform
-# to.  The HECA ``-10519``/``-10520`` pair sits 0.72-0.89 m apart.
-APRON_TERRACE_FACING_PROXIMITY_M = 1.0
 # Points each feature contributes toward each class, BEFORE the
 # per-airport source-reliability scaling (spec §6).  Feature values are
 # fractions in [0,1]; negative points are allowed.  Override individual
@@ -1541,69 +965,6 @@ JUNCTION_MESH_CONSTRAINTS = (
     _os.environ.get("O4_JUNCTION_MESH_CONSTRAINTS", "1") == "1")
 
 
-# TAXI-NETWORK SLACK for flat terminals (user ruling 2026-06-16, docs/
-# taxi_slack_terminals.md).  Replaces the back-edge-ramp philosophy: instead of
-# letting the APRON grade at 4% to keep a building flat, the serving taxi
-# CORRIDORS flex STEEPER within their runway-anchored route bands so the apron
-# stays at 1% (1.5% only when 1% is infeasible even after flexing).  A building
-# straddling terrain — whose serving corridors sit at very different elevations
-# — stays flat at a level the band-widened chord window allows, raised out of
-# any DEM canyon; it slopes only when even the 1.5% band window inverts.
-# Default ON (user 2026-06-16, for in-sim eval).  O4_TAXI_SLACK=0 disables →
-# byte-identical to the pre-feature behaviour.
-TAXI_SLACK_TERMINALS = _os.environ.get("O4_TAXI_SLACK", "1") == "1"
-
-
-# TILE-CUT HALF WIDTH.  ``tile_cut.cut_layout_at_tile_boundaries`` removes a
-# ``2 x TILE_CUT_HALF_WIDTH_M`` strip of pavement centred on each integer
-# lat/lon line, so the pavement's real END — the CUT-BACK edge the owner's
-# 2026-07-24 ruling names — sits this far either side of the seam.  Defined
-# here (not at the call site) because the runway seam-contact anchors in
-# ``runway_redistribute`` must sample the DEM on exactly those lines; a
-# second copy would silently un-anchor the cut-back the day either moved.
-TILE_CUT_HALF_WIDTH_M = 5.0
-
-
-# ── RUNWAY SEAM CONTACT ANCHORS (owner ruling 2026-07-24) ────────────────
-#   "This has never worked, trying to do anything other than DEM at the tile
-#    seam causes visual disaster in X-Plane.  We are not giving up the CIFP
-#    thresholds, it's just that a tile seam acts like a crossing runway, it's
-#    ANOTHER anchor that is part of the runway grading.  The tile seam at ALL
-#    points must be anchored at DEM."
-#
-# The runway arm of the seam-DEM rule.  Every OTHER role takes the DEM
-# directly at its seam vertex (``seam_anchors.apply_seam_dem_anchors`` /
-# ``tile_cut._terrain_pin_slice_nodes``).  A runway cannot: it also carries
-# CIFP threshold elevations and the FAA grade / vertical-curve law, and it is
-# laterally FLAT, so its seam contact — a whole LINE across the runway's width,
-# 148 m of it at SPLP's 18-degree oblique crossing — reaches the surface
-# through the one degree of freedom a runway has, its longitudinal profile.
-# The seam therefore enters ``runway_redistribute`` exactly the way a crossing
-# runway does: as additional HARD anchored samples in the profile solve, which
-# then reconciles CIFP thresholds + seam DEM + the FAA gates in ONE pass
-# (``solve_profile_with_minimal_end_zone_cap``) before the single solve.
-#
-# ``RUNWAY_SEAM_CONTACT_STEP_M`` is the spacing at which the runway's contact
-# with the seam LINE is sampled.  Cross-tile determinism: the contact is
-# measured on the WHOLE runway (redistribute runs BEFORE ``tile_cut``), the
-# step walk starts at the contact's first endpoint, and the DEM is the
-# ``preserve_boundary``-blended value at the tile line — so both tile builds
-# derive the identical station/elevation list without seeing each other.
-RUNWAY_SEAM_CONTACT_STEP_M = 10.0
-
-# Not every sampled contact point can be honoured: where the terrain across
-# the seam contact is itself steeper than a runway may be, anchoring all of
-# it would emit a law-violating (and visibly jagged) surface.  The accepted
-# set is chosen by a deterministic left-to-right sweep that ALWAYS keeps the
-# two extreme contacts (the runway's visible terrain contacts at the seam)
-# and admits an interior sample only when both of its neighbouring segments
-# stay within ``RUNWAY_MAX_GRADE``.  Rejected samples are REPORTED with their
-# residual — never silently midpointed.  ``O4_RUNWAY_SEAM_CONTACT=0`` reverts
-# to the pre-ruling behaviour (edge contacts filtered to the "hump" class,
-# i.e. only where the DEM pokes ABOVE the profile).
-RUNWAY_SEAM_CONTACT_ANCHORS = _os.environ.get(
-    "O4_RUNWAY_SEAM_CONTACT", "1") == "1"
-
 # ── RUNWAY CUT-BACK VERTICES = DEM (owner ruling 2026-07-25) ─────────────
 #   "every node along the tile seam cutback MUST be exactly at DEM ...
 #    definitely including the runway."
@@ -1659,61 +1020,6 @@ RUNWAY_SEAM_CONTACT_ANCHORS = _os.environ.get(
 # with this pin ON is now worst 2.15 m of the 2.5 m tolerance.
 RUNWAY_SEAM_VERTEX_DEM_PIN = _os.environ.get(
     "O4_RUNWAY_SEAM_VERTEX_DEM_PIN", "1") == "1"
-
-# ── RUNWAY SEAM CUT-BACK: EVERY NODE AT DEM (owner ruling 2026-07-26) ────
-#   "ALL nodes along the seam MUST be at exact DEM and anchored BEFORE the
-#    solve, then the solver can grade between them and its other anchors to
-#    maintain grade."
-#
-# The COMPLETION of ``RUNWAY_SEAM_VERTEX_DEM_PIN`` above, which shipped
-# 2026-07-25 pinning only the vertices that EXISTED when ``tile_cut`` ran.
-# On SPLP that was exactly TWO — the runway's cut-back edge crosses the
-# seam obliquely, so the cut mints only the two slice crossings 148 m
-# apart — and every node BETWEEN them was minted later (emit-time chord
-# densification / the epsilon-wedge weld) and valued by PLAIN LERP between
-# the two DEM-pinned ends.  The owner saw exactly that on -13/-077's west
-# cut-back: three interior nodes 0.16 / 0.43 / 0.45 m ABOVE the terrain the
-# neighbouring 10 m gap renders.  Two halves, both under this gate:
-#
-#   1. ROLE_RUNWAY joins ``tile_cut.repin_airside_seam_cutbacks`` — the
-#      PRE-solve sweep every other airside role already takes.  The runway
-#      cut-back edge is densified onto the SAME absolute
-#      ``cutback_stations`` the graded strip beside it uses, every station
-#      is set to ``dem.alt`` at its own position, and every bucket is
-#      registered on ``layout._seam_anchor_keys`` so the solver hard-holds
-#      it.  Because the edge then carries a node every 10 m, the emit-time
-#      densifier (60 m chord cap) has nothing left to interpolate — the
-#      lerp class that produced the defect cannot re-appear.
-#   2. ``runway_redistribute._select_feasible_seam_anchors`` stops VETOING
-#      seam contact samples the FAA grade law cannot step through.  Under
-#      the ruling the DEM anchor wins at every seam sample and the grade
-#      residual is REPORTED (same discipline as the 2026-07-24 cut-back
-#      ruling and the ``[seam-pins]`` residual report), never silently
-#      dropped.  The old sweep kept the two extremes plus 5 of 48 samples
-#      at SPLP and let the profile float up to 0.51 m over the rest.
-#
-# ``O4_RUNWAY_SEAM_CUTBACK_DEM=0`` restores the 2026-07-25 behaviour
-# (two-extremes-only pin + feasibility veto) byte-identically.
-RUNWAY_SEAM_CUTBACK_DEM_ANCHORS = (
-    RUNWAY_SEAM_VERTEX_DEM_PIN
-    and _os.environ.get("O4_RUNWAY_SEAM_CUTBACK_DEM", "1") == "1")
-
-
-# (20260708) DSF OBJECT BUILDINGS (user 2026-07-08, ruling R4 in
-# docs/dsf_object_integration_spec.md): scenery authors bake many
-# buildings into one ``.obj`` whose DSF placement anchor may sit hundreds
-# of metres from any geometry.  auto_patch cannot see those buildings at
-# all today (``building_role_for_def`` requires ``.fac`` and the
-# ``.agp`` hangar reader whitelists ``.agp``) — roughly 105 of them at
-# KCLT.  ``dsf_reader.read_dsf_object_buildings`` parses the OBJ8,
-# partitions it into structures (connected components of the
-# epsilon-contact graph — docs/obj8_structure_partition.md), and feeds
-# their footprints into the SAME building pool as the ``.fac`` facades
-# (role ``"object"``).  Additive: no source is overridden; the existing
-# facade clustering unions any overlap.  Default OFF until measured on
-# the gate airports.  Has no effect unless DSF_BUILDINGS is also ON
-# (shares the building path).  OFF is byte-identical to the prior build.
-DSF_OBJECT_BUILDINGS = _os.environ.get("O4_DSF_OBJECT_BUILDINGS", "1") == "1"
 
 # Convex hull is the shipped footprint ring (user 2026-07-08, ruling R3:
 # measure the pad interaction before paying for fidelity).  The union of
@@ -1959,14 +1265,6 @@ DSF_OBJECT_ELEVATED_BASE_M = float(
 DSF_OBJECT_MAX_FOOTPRINT_AREA_M2 = float(
     _os.environ.get("O4_DSF_OBJECT_MAX_FOOTPRINT_AREA_M2", "100000"))
 
-DSF_OBJECT_PAVEMENT_MAX_LAYER_OFFSET = int(
-    _os.environ.get("O4_DSF_OBJECT_PAVEMENT_MAX_LAYER_OFFSET", "1"))
-# Patches below this metric area are dropped — texture-page unions shed
-# sliver fragments (isolated decal quads, seam slivers) that would bloat
-# the pavement pool with noise.
-DSF_OBJECT_PAVEMENT_MIN_PATCH_M2 = float(
-    _os.environ.get("O4_DSF_OBJECT_PAVEMENT_MIN_PATCH_M2", "20"))
-
 # ── CONNECTOR pre-filter (defect 2026-07-17, UK payware co-baked airports) ──
 # A scenery pack that bakes a whole airport as many ``.obj`` files sharing
 # one anchor includes CONNECTOR meshes — perimeter fences, road/rail
@@ -2031,109 +1329,6 @@ DSF_OBJECT_CONNECTOR_MAX_FILL = float(
 DSF_OBJECT_MAX_STRUCTURE_SPAN_M = float(
     _os.environ.get("O4_DSF_OBJECT_MAX_STRUCTURE_SPAN_M", "0"))
 
-# (amendment A3) A baked structure whose ground elevation span across its
-# ground-touching parts exceeds this is still baked with the best single
-# offset, but reported ``needs_pad`` — one rigid offset cannot seat it,
-# and a Phase-1 building pad is the actual fix (spec section 7.3).
-DSF_OBJECT_PAD_FLAG_SPAN_M = float(
-    _os.environ.get("O4_DSF_OBJECT_PAD_FLAG_SPAN_M", "2"))
-
-# A structure whose terrain variation under its ground-contact parts
-# exceeds this cannot be seated by one rigid vertical offset — one end
-# floats or sinks by more than the seating tolerance no matter where the
-# single offset lands.  Such structures stay at their AUTHORED elevations
-# (their real buildings are carried by Phase-1 pads instead, where the
-# terrain meets each building).  This is the per-STRUCTURE guard that
-# stops a co-baked payware pack's connector chain (perimeter fences,
-# parked-car texture fields) from dragging a whole airport-scale contact
-# component to one wrong offset — the EGGW UK2000 pack chained 55 and 44
-# real buildings into components spanning 38.2 m and 26.3 m of terrain,
-# each of which a single rigid offset floated by tens of metres.  Distinct
-# from DSF_OBJECT_PAD_FLAG_SPAN_M, which only FLAGS a still-baked
-# structure; past this larger limit the structure is not baked at all.
-DSF_OBJECT_BAKE_MAX_GROUND_SPAN_M = float(
-    _os.environ.get("O4_DSF_OBJECT_BAKE_MAX_GROUND_SPAN_M", "3.0"))
-
-# ── The reseat threshold ──────────────────────────────────────────────
-# (docs/specs/object-reseat-threshold-spec.md section 2.1, owner charter
-# 2026-08-09, verbatim: "When it's less than a meter deviation, adapt the
-# terrain to the custom objects, rather than reseating the objects.  We
-# prefer not to modify an airport if we don't have to.  If it has objects
-# that deviate more than a meter, then we will need to reseat them.")
-#
-# A SEATING UNIT — a cluster on the default path, a structure on the
-# non-clustered path, a foot-anchored structure's fitted rigid offset —
-# is baked into the pack only when its required correction REACHES this
-# threshold:
-#
-#     bake(unit)  <=>  max over the unit's resources of |delta| >= this
-#
-# The MAX, not the mean: a unit is one rigid body, so baking some members
-# and not others would tear it — one member needing a metre reseats the
-# whole unit, and a unit whose every member is under a metre stays
-# entirely at its authored elevations while the terrain comes to it
-# (DSF_OBJECT_NOBAKE_PAD_FLOOR_M below).  Deviation is measured in
-# AUTHORED space (geometry always re-read from the ``.anchor_bak``
-# originals, invariant I-15), so the decision is stable across rebuilds:
-# an already-baked pack presents the same deltas next run.
-#
-# Measured at OTHH (2026-08-09 recon): 1,210 of 1,421 pack ``.obj`` files
-# carry bakes today, and the reconstructed |delta| over the 774 measurable
-# clusters runs p50 0.51 m with at least 74 % under 1 m — the population
-# this threshold hands to the terrain side instead of rewriting.  Terrain
-# classes (owner correction 2026-08-09, spec section 2.4): OTHH is VERY
-# FLAT and is the airport expected to approach zero pack modification;
-# KCLT and KBNA sit in HILLY terrain, so their sub-1 m units stop baking
-# while their >= 1 m units keep reseating — an unmodified pack is not
-# expected there.  0 disables the threshold: every non-zero delta bakes,
-# which is byte-for-byte the pre-2026-08-09 behaviour (spec section 5's
-# degeneracy gate, and what the older seating witnesses are written
-# against).
-DSF_OBJECT_BAKE_MIN_DELTA_M = float(
-    _os.environ.get("O4_DSF_OBJECT_BAKE_MIN_DELTA_M", "1.0"))
-
-# The materiality floor for the pad requests a BELOW-THRESHOLD unit
-# raises (spec section 2.2).  Such a unit is never moved, so its ground
-# contacts are routed to the pad system instead of the pack: a contact
-# group whose |residual| against the authored, as-draped base is under
-# this floor raises no request at all — sub-15 cm float or sink is below
-# the visible-seam scale and the mesh quantum, and adapting terrain to it
-# would be churn.  Distinct from DSF_OBJECT_FOOT_PAD_RESIDUAL_M (0.75 m),
-# which continues to govern the post-seat residuals of BAKED units: a
-# baked unit has already spent its rigid correction, so only a coarser
-# residue is worth terrain; an unbaked unit has spent nothing, and the
-# whole point of leaving it alone is that terrain closes the gap.
-# (Owner may tune — spec open question Q-A.)
-DSF_OBJECT_NOBAKE_PAD_FLOOR_M = float(
-    _os.environ.get("O4_DSF_OBJECT_NOBAKE_PAD_FLOOR_M", "0.15"))
-
-# ── Per-cluster object seating ────────────────────────────────────────
-# (docs/specs/per-cluster-object-seating-spec.md, owner ruling R1
-# 2026-07-26.)  A heavy payware pack welds its whole terminal complex
-# into ONE km-scale contact component; on flat ground (KCLT 0.022 m /
-# KBNA 0.005 m of ground-contact relief) that is harmless, but at HECA
-# the same topology sits on 26 m of REAL relief and the rigid-seat limit
-# above refuses the lot — 385 objects, 6,339 supporter-inheritors, the
-# whole Tai Models terminal complex left at authored elevations.  The
-# fix is to stop pretending the mega-structure is one rigid body: it is
-# many rigid bodies (CLUSTERS) joined at contact edges where the ground
-# steps.  With this gate on, ``object_anchor.structure_deltas`` cuts the
-# ground-to-ground contact edges whose two ends want seats more than
-# DSF_OBJECT_CLUSTER_SEAT_TOLERANCE_M apart and seats each remaining
-# connected component on its own median ground (spec sections 3.2, 4.1).
-# OFF restores per-structure seating byte for byte.  Spec section 7.1
-# landed this gated off pending the owner's verdict; the owner ruling
-# 2026-07-27 ("all the buildings and big terminals that actually touch
-# airside, many are still floating, some by a lot, we have to find a
-# way to get them down, even if we have to remove things like the rail
-# connector between terminals") IS that verdict — default ON.  Measured
-# at flip time: HECA skipped structures 6,386 → 41, Private Hall worst
-# float +31.8 → +5.7 m, road_train reported as a bridge; KCLT a strict
-# improvement (worst 23.7 → 4.5 m).  ``O4_OBJECT_CLUSTER_SEATING=0``
-# reverts.
-DSF_OBJECT_CLUSTER_SEATING = (
-    _os.environ.get("O4_OBJECT_CLUSTER_SEATING", "1") == "1")
-
 # The cut tolerance T (spec section 3.3).  A ground-to-ground contact
 # edge is CUT when the two ends' seat targets — ``ground_under(part) −
 # base_y(part)``, the y = 0 elevation that lands each end exactly on the
@@ -2157,37 +1352,6 @@ assert (
     "DSF_OBJECT_CONTACT_EPSILON_M (spec section 3.3 guard)"
 )
 
-# (spec section 5.1 clause 1, owner ruling R2: "as close as feasible to
-# DEM, then some adjustment to terrain is acceptable".)  A requested
-# building pad may deviate from the mesh by at most this; a residual
-# group needing more is still RECORDED, flagged over-cap, and reported
-# as a finding rather than silently promising terrain nobody will build.
-# 3.0 m inherits the rigid-seat limit's scale.
-DSF_OBJECT_PAD_MAX_RELIEF_M = float(
-    _os.environ.get("O4_DSF_OBJECT_PAD_MAX_RELIEF_M", "3.0"))
-
-# THE PAD EMISSION GATE (per-cluster-object-seating-spec section 5.4 +
-# object-reseat-threshold-spec section 2.3).  With this on, the auto-patch
-# phase derives building pads IN-RUN from the object pad frame
-# (``object_frame`` / ``post_mesh.pad_frames_from_worklist``) and this
-# build's own solved patch (``patch_ground``), and emits ``object_pad``
-# terrain under them; with it off nothing is derived or emitted and the
-# patch is byte-identical to a pre-feature build.
-#
-# THE CONSUMER FRAMING IS RETIRED (RULINGS "OBJECT PADS: EMISSION-TIME
-# RELATIVE", owner 2026-08-14).  This used to be the gate on READING the
-# tile's ``o4_object_foot_pads.json`` request sidecar — the cross-build
-# read-back that made a pad the product of the PREVIOUS build's mesh.  No
-# terrain path reads that file any more; it is the y-bake's write-only
-# audit trail.  What the flag gates is emission, and only emission.
-#
-# DEFAULT ON (object-reseat-threshold-spec section 2.3): the parent spec
-# held it off pending an owner in-sim verdict, and the owner's 2026-08-09
-# charter — "adapt the terrain to the custom objects, rather than
-# reseating the objects" — IS that verdict.  The env kill switch stays.
-DSF_OBJECT_OBJECT_PADS = _os.environ.get(
-    "O4_DSF_OBJECT_OBJECT_PADS", "1") == "1"
-
 # DEFECT A, MEASURED AND NOT LANDED (2026-07-26).  The limit above is a
 # max-min statistic that pre-empts the amendment-A3 arithmetic: a
 # structure whose A19 median seat would be a large A3 improvement is
@@ -2204,130 +1368,6 @@ DSF_OBJECT_OBJECT_PADS = _os.environ.get(
 # needs a test the EGGW components fail — a median/quantile criterion,
 # a worst-part cap, or per-cluster seating
 # (docs/specs/per-cluster-object-seating-spec.md) — not the A3 mean.
-
-# (2026-07-26, HECA "a ton of floating objects" tear diagnosis) OUTCOME
-# CONSISTENCY between a supporter and the structures that inherit its
-# ground.  An elevated structure with no ground-touching part of its own
-# takes its seating elevation from a SUPPORTER (invariant I-8) — but the
-# supporter itself may be left at its authored elevations (the rigid-seat
-# span limit above, or any other skip).  Baking the inheritor while its
-# supporter does not move is the worst of both worlds: at HECA the Tai
-# Models pack's structure 0 (a 1237 x 2480 m, 16,868-part mega-structure
-# with a 25.8 m ground span) span-skipped and stayed put, while the 8,102
-# elevated structures whose centroids land in its bounding box were baked
-# -2.00 .. -2.45 m relative to it — signage, roof clutter and fittings
-# sunk through parents that had not moved.  With this gate on, an
-# inheritor SHARES ITS SUPPORTER'S FATE: a skipped supporter leaves its
-# inheritors at their authored elevations too, with a counted
-# ``skip_reason`` naming the parent's reason.  It deliberately does NOT
-# re-home them (that is DSF_OBJECT_SUPPORTER_SMALLEST below) and does NOT
-# change which structures the span limit itself skips.
-# ``O4_SUPPORTER_FATE=0`` restores the pre-fix behaviour byte for byte.
-DSF_OBJECT_SUPPORTER_FATE = (
-    _os.environ.get("O4_SUPPORTER_FATE", "1") == "1")
-
-# (2026-07-26, defect B — the size guard the supporter-fate note above
-# deferred) WHICH containing structure an elevated structure inherits
-# from.  Invariant I-8 picks a ground-touching structure whose plan
-# bounding box contains the inheritor's centroid; the original code took
-# the FIRST such candidate in structure-index order, which is an
-# arbitrary choice whenever boxes nest.  Payware mega-structures are
-# partitioned early (HECA's Tai Models terminal web is structure 0, a
-# 1237 x 2480 m box), so "first in index order" systematically hands
-# every nested inheritor to the largest possible parent: at HECA
-# structure 0 claimed 8,102 inheritors, and for 1,761 of them a SMALLER
-# containing ground-touching structure — the building they actually sit
-# on — existed and was ignored.  With this gate on the supporter is the
-# SMALLEST containing ground-touching structure by plan bounding-box
-# area, ties broken by lowest structure index (determinism).  A tighter
-# box is a strictly better statement of "what this thing rests on", and
-# with DSF_OBJECT_SUPPORTER_FATE the re-homed inheritors follow their
-# NEW supporter's fate — at HECA that moves 1,761 structures off the
-# span-skipped mega-structure onto supporters that actually bake.
-# ``O4_SUPPORTER_SMALLEST=0`` restores first-containing-in-index-order
-# byte for byte.
-DSF_OBJECT_SUPPORTER_SMALLEST = (
-    _os.environ.get("O4_SUPPORTER_SMALLEST", "1") == "1")
-
-# ── Multi-ground-cluster (foot) re-anchor ─────────────────────────────
-# An author-BAKED vertical offset (the KBNA water-treatment stairs carry
-# their lowest solid vertex at local y = +6.5 m) defeats the absolute
-# DSF_OBJECT_ELEVATED_BASE_M test: the structure is classified as
-# rooftop clutter, inherits a neighbour's offset, and every seating path
-# — including the audit — is blind to it.  The foot re-anchor detects
-# such a structure's ground-contact FEET relative to its own lowest
-# band and seats the best rigid offset across all of them (project
-# memory kbna-gantry-pond-multi-foot-objects).
-DSF_OBJECT_FOOT_ANCHOR = (
-    _os.environ.get("O4_DSF_OBJECT_FOOT_ANCHOR", "1") == "1")
-
-# Reduced Phase 2 discovery reach floor for BAKED-OFFSET geometry
-# (lowest solid vertex above DSF_OBJECT_ELEVATED_BASE_M).  The standard
-# DSF_OBJECT_MIN_REACH_M floor exists because a compact, correctly
-# anchored object is X-Plane's business — but a baked vertical offset
-# breaks that premise: X-Plane puts the object's y = 0 plane at the
-# terrain under its anchor, so the baked base floats or sinks by the
-# author-mesh/our-mesh difference no matter how compact the object is.
-# The KBNA stairs reach 24.3 m and 20.6 m — under the 25 m floor.
-DSF_OBJECT_FOOT_MIN_REACH_M = float(
-    _os.environ.get("O4_DSF_OBJECT_FOOT_MIN_REACH_M", "15"))
-
-# A vertex belongs to a foot's contact band when it lies within this of
-# the LOCAL minimum in its own horizontal neighbourhood (the
-# neighbourhood radius is DSF_OBJECT_FOOT_CLUSTER_GAP_M).  A global
-# band fails: the 45 m KBNA stair's two feet sit 1.17 m apart in
-# authored y, and the deck underside would flood a band wide enough to
-# hold both.
-DSF_OBJECT_FOOT_BAND_M = float(
-    _os.environ.get("O4_DSF_OBJECT_FOOT_BAND_M", "0.5"))
-
-# Contact-band vertices chain into one foot when within this horizontal
-# distance AND within DSF_OBJECT_FOOT_BAND_M vertically per link — the
-# vertical constraint keeps a foot from chaining up a stair stringer
-# onto the deck underside.
-DSF_OBJECT_FOOT_CLUSTER_GAP_M = float(
-    _os.environ.get("O4_DSF_OBJECT_FOOT_CLUSTER_GAP_M", "5"))
-
-# A cluster is a FOOT only when its base sits within this of the
-# structure's own lowest solid vertex.  Measured on the KBNA stairs:
-# genuine second feet at y_min + 1.17 (45 m) and y_min + 1.44 (42 m);
-# the lowest mid-span deck clusters begin at y_min + 1.88.  1.65 splits
-# the two populations.
-DSF_OBJECT_FOOT_MAX_BASE_SPREAD_M = float(
-    _os.environ.get("O4_DSF_OBJECT_FOOT_MAX_BASE_SPREAD_M", "1.65"))
-
-# The rigid offset is fitted only over feet whose seat target (ground
-# under the foot minus the foot's authored base) lies within this of
-# the topmost target — a foot the author meant for terrain the mesh
-# does not have (or a mis-detected cluster hanging over a pond) must
-# not drag the true feet down with it.
-DSF_OBJECT_FOOT_CONTACT_TOLERANCE_M = float(
-    _os.environ.get("O4_DSF_OBJECT_FOOT_CONTACT_TOLERANCE_M", "1.5"))
-
-# After the best rigid offset, a foot still off the mesh by more than
-# this raises a per-foot terrain-pad REQUEST (recorded in the decision
-# and the post-mesh sidecar; a rigid body cannot fix it alone).
-DSF_OBJECT_FOOT_PAD_RESIDUAL_M = float(
-    _os.environ.get("O4_DSF_OBJECT_FOOT_PAD_RESIDUAL_M", "0.75"))
-
-# A requested foot pad's ring is the convex hull of the foot's contact
-# points dilated by this, so the pad reaches past the very edge of the
-# foot (``object_footprints.foot_pad_ring``).
-DSF_OBJECT_FOOT_PAD_MARGIN_M = float(
-    _os.environ.get("O4_DSF_OBJECT_FOOT_PAD_MARGIN_M", "2"))
-
-# THE PLAN-BOX FALLBACK CAP (round-4 spec R1, 2026-08-10).  A part with
-# NO triangle inside its contact band raises NO pad request: an elevated
-# deck does not want terrain raised to it, and its piers belong to the
-# parts that do touch ground.  The plan-box fallback survives only for
-# the DEGENERATE mesh case — a part whose own base sits inside the
-# contact band, whose plan box is no larger than this.  Measured on the
-# owner's OTHH build: 61 fallback rings were 83 % of all pad area and
-# the worst (a welded TerminalRoads mega-part, 564.8 x 534.3 m) asked
-# for a 224,146 m2 pad around a pier-supported viaduct.
-DSF_OBJECT_PAD_PLAN_BOX_FALLBACK_MAX_M2 = float(
-    _os.environ.get("O4_DSF_OBJECT_PAD_PLAN_BOX_FALLBACK_MAX_M2", "2000"))
-
 
 # SPINE-FIRST service-road grading (USER RULING 2026-07-07, part 30m): the
 # truck-route SPINE is graded at the road cap with DEM-follow as a SOFT seed
@@ -2348,11 +1388,6 @@ DSF_OBJECT_PAD_PLAN_BOX_FALLBACK_MAX_M2 = float(
 # authority and the solve remains the sole writer.  ``O4_SVC_SPINE_FIRST=0``
 # restores the previous behaviour byte-identically.
 SVC_SPINE_FIRST = _os.environ.get("O4_SVC_SPINE_FIRST", "1") == "1"
-# Max perpendicular pavement cross-section for ROAD classification.
-# User rule "< 10 m"; measured at the HECA #198 switchback legs:
-# 8.2-9.4 m and 12.2 m (the fused DSF pavement includes shoulder) →
-# 13 m so both legs qualify (pending the user's KML verdict).
-ROAD_CARVE_MAX_WIDTH_M = 13.0
 # (s80) ROAD-FRONTAGE GRADE LAW — a within-shape pair (apron/junction)
 # whose BOTH endpoints sit within this of a service-road polygon is
 # governed by the ROAD's 5 % law, not the shape's 1.5 %: the carve
@@ -2396,98 +1431,6 @@ ROAD_FRONTAGE_TOL_M = 3.0
 OBJECT_BRIDGE_TERRAIN = (
     _os.environ.get("O4_OBJECT_BRIDGE_TERRAIN", "1") == "1")
 
-
-# Feature C — split-level structure terrain (docs/object_terrain_features_
-# spec.md section 3.4).  DEFAULT OFF, the spec's own gate: the v1
-# split-level terrain adapter is UNBUILT (nothing consumes the
-# classifier's ground-interface records), so no structure's terrain is
-# ever "adapted to it" and none may join the ruling-R4 exclusion feed —
-# excluding without adapting starved the Phase 2 y-bake of plainly
-# bakeable terminal buildings (LSGG 2026-07-23, 265/266 objects
-# excluded).  Flip on only together with a real feature-C emitter.
-OBJECT_SPLIT_LEVEL_TERRAIN = (
-    _os.environ.get("O4_OBJECT_SPLIT_LEVEL_TERRAIN", "0") == "1")
-
-# Feature C, open-pit limb — object-derived BASIN trenches (owner defect
-# 2026-07-30, OTHH Aeroscape drainage basins).  DEFAULT ON.  This is the
-# NARROW slice of feature C that has a real emitter: a BOWL_UNDER_DECK or
-# TRENCH_SPINE interface carrying a below-grade footprint and floor is
-# adapted by ``object_terrain_assembly.basin_trench_structures`` into a
-# feature-A trench record and cut by the SAME emitter under the SAME
-# ``grade_law.tunnel_trench_*`` functions — an open pit whose rim is at
-# grade is geometrically the tunnel case with no roof.  Only those
-# interfaces join the ruling-R4 exclusion feed (predicate:
-# ``object_terrain_features.is_carved_basin_interface``), so the
-# LSGG y-bake starvation that keeps OBJECT_SPLIT_LEVEL_TERRAIN off
-# cannot recur here: an interface is excluded exactly when it is carved.
-# The parked ELLX/LFPG depressed-frontage seating stays behind
-# OBJECT_SPLIT_LEVEL_TERRAIN.  With O4_OBJECT_BASIN_TRENCH=0 no basin
-# plate is born and the emitted patch is byte-identical to the
-# pre-feature build.
-OBJECT_BASIN_TRENCH = (
-    _os.environ.get("O4_OBJECT_BASIN_TRENCH", "1") == "1")
-
-
-# W1b's EMITTER — the bridge ramp (owner ruling 2026-07-31: "a bridge
-# ramp, that follows a road and just ramps up to the object, rather than
-# down to it like a tunnel").  DEFAULT ON per the ruling.
-#
-# Deck-end pinning alone cannot satisfy the flush ruling for a span
-# standing in unpaved ground — there is no pavement ring to pin (OTHH:
-# nearest pinnable shape 139-790 m from the six deck ends).  This emits
-# the terrain instead: the surface road out of each deck end is ramped UP
-# to the deck-end elevation under a grade-capped FILL envelope.
-#
-# The grade cap is TUNNEL_RAMP_MAX_GRADE — one navigable-ramp number for
-# both directions, so a bridge ramp and a tunnel ramp can never drift
-# apart.  With O4_OBJECT_BRIDGE_RAMP=0 no ramp quad is born and the
-# emitted patch is byte-identical to the pre-feature build.
-OBJECT_BRIDGE_RAMP = (
-    _os.environ.get("O4_OBJECT_BRIDGE_RAMP", "1") == "1")
-
-# Ramp chain step (m) along the road, and the full width of the ramp
-# surface.  The step matches the tunnel-portal chain's granularity; the
-# width is one carriageway — the ramp carries the road the bridge
-# carries, not the whole crossing opening.
-BRIDGE_RAMP_STEP_M = 10.0
-
-# A ramp never runs further than this even if the grade cap asks for it
-# (a 20 m deck end at 4 % would otherwise walk 500 m down the road).
-BRIDGE_RAMP_MAX_LENGTH_M = 250.0
-
-# Below this rise the deck end is already flush and a ramp would be a
-# no-op plate.  Same order as GROUND_CONTACT_TOLERANCE_M.
-BRIDGE_RAMP_MIN_RISE_M = 0.5
-
-# Amendment A1: the tunnel-trench mesh floor sits this far (m) BELOW the
-# OBJ8 road deck the object renders.  The deck carries the visible road;
-# the mesh only stays safely beneath it (author-mesh dissection section 2.4
-# point 3 — the author floors ~1.0 m below the deck at integer-quantised
-# precision; 0.5 m satisfies the same strictly-below contract at finer
-# precision).  Single source read by ``grade_law.tunnel_trench_floor_
-# elevation_m`` (the emitter and any future validator, in lockstep).
-TUNNEL_FLOOR_BELOW_OBJECT_DECK_M = 0.5
-
-# BASIN seat-estimate margin (m): extra depth the OPEN-PIT floor law adds
-# beneath the modelled bottom, on top of TUNNEL_FLOOR_BELOW_OBJECT_DECK_M
-# (spec docs/specs/basin-rim-flush-seating-spec.md section 2.1 item 3).
-#
-# WHY A SECOND CONSTANT AND NOT A BIGGER FIRST ONE.  The basin floor no
-# longer keys on a point DEM sample at the placement anchor; it keys on
-# ``R_est``, the MEDIAN DEM sample around the facility's own body outline
-# (section 2.1 item 2).  ``R_est`` is an ESTIMATE of the rim the built
-# mesh will settle at, and the estimate has measured error: the surface
-# the rim must match is the SOLVED one, not the DEM, and the DEM-versus-
-# solved gaps measured at OTHH 2026-08-09 reach 0.79 m (Drainage_04: DEM
-# 3.41 against a solved apron 2.62).  1.0 m covers that band with room.
-# The extra depth sits UNDER the object's own deepest solid, invisible
-# from above — the cost of being wrong the other way is a floor cutting
-# up through the modelled bottom, which is the visible defect.
-#
-# Read ONLY by ``grade_law.basin_trench_floor_elevation_m``; the tunnel
-# floor law is untouched by it, so the EGLL tunnel class cannot move.
-TUNNEL_BASIN_FLOOR_SEAT_MARGIN_M = float(
-    _os.environ.get("O4_TUNNEL_BASIN_FLOOR_SEAT_MARGIN_M", "1.0"))
 
 # ── A DECAL IS NOT A SOLID (spec docs/specs/
 # tunnel-trench-law-and-basin-floor-spec.md §2) ─────────────────────
@@ -2580,41 +1523,6 @@ BASIN_POOL_SCOPING = (
 # BASIN_POOL_SCOPING above).
 BASIN_REGION_FOOTPRINT = (
     _os.environ.get("O4_BASIN_REGION_FOOTPRINT", "1") == "1")
-
-# BASIN REGION FOUNDING (2026-08-26 follow-up docket A; spec
-# ``docs/specs/basin-region-founding-spec.md``).  DEFAULT ON.
-#
-# BASIN_REGION_FOOTPRINT above can only WIDEN a basin record that already
-# exists.  LEMD got one only by luck: a single member of the 358-object
-# T4S family (``Ground-FSX-LEMD36.obj``) happens to be fully buried and
-# so escaped the shared-anchor mega-pool as its own BOWL_UNDER_DECK
-# interface.  A pack whose below-grade members ALL pool into one
-# FLAT_CONFIRMED mega-structure produces ZERO basin records — the region
-# is derived, matches nothing, and is only logged; the pit is never cut
-# and the below-grade shell stays buried.  That is the LEMD defect class
-# minus the luck.
-#
-# With this ON, ``object_terrain_assembly.basin_trench_structures``
-# FOUNDS a basin record from a below-grade region that intersects no
-# existing basin or feature-A tunnel record, provided it is DEEP
-# (``solid_minimum_y_m`` at or below −BOWL_MIN_BELOW_GRADE_LEVEL_DEPTH_M
-# — the 2.5-3.0 m band stays extension-only evidence, since founding is
-# inference without an interface to key on) and OPEN (ruling R13: the
-# region's above-grade coverage, measured by the same triangle machinery
-# clipped above +GROUND_CONTACT_BAND_HALF_WIDTH_M, at or under
-# BOWL_MAX_ABOVE_GRADE_AREA_FRACTION).  A COVERED region is a bore /
-# tunnel candidate and is refused, loudly, with its coverage fraction.
-#
-# DELIBERATE LIMITS (spec §2.3, do not widen): a founded record adds NO
-# ruling-R4 exclusions — exclusions stay interface-driven, and founding
-# changes terrain, not the y-bake population — and a region overlapping
-# a BRIDGE record is logged and never founded, because a bridge deck's
-# under-space belongs to the bridge contract.
-#
-# With O4_BASIN_REGION_FOUNDING=0 nothing is founded and the emitted
-# patch is byte-identical to the region-footprint round.
-BASIN_REGION_FOUNDING = (
-    _os.environ.get("O4_BASIN_REGION_FOUNDING", "1") == "1")
 
 # BASIN REGION RAMP REACH (2026-08-28 owner sim read of 1.0.264; spec
 # ``docs/specs/lemd-basin-trench-ramp-extension-spec.md``).
@@ -2935,42 +1843,6 @@ def basin_ramp_corridor_carried() -> bool:
     return bool(BASIN_RAMP_REACH_PLATE or BASIN_PAD_AUTHORITY_CARVE)
 
 
-# BASIN GROUP SEAT (2026-08-26 follow-up docket B; spec
-# ``docs/specs/basin-group-seat-spec.md``).  DEFAULT ON.
-#
-# THE DEFECT.  A shared-datum pack (LEMD T4S: 203 placements / 184
-# resources on ONE datum) authors every inter-object vertical
-# relationship through one flat drape.  On our sloping mesh the shipped
-# machinery split that family across five fates — one member seated by
-# the ``basin_rim_flush`` law at anchor ground 595.97, its neighbours
-# generically CLUSTER-seated at 597.52 (a 1.544 m two-instrument gap at
-# one identical point), four structures A3-skipped, ~19 placements
-# I-4-skipped, 78 resources never baked — and cut an 8.95 m seam INSIDE
-# structure idx 0, the very complex whose below-grade decks must stay
-# −2/−3/−7 relative to the terminal.
-#
-# THE LAW.  One facility = one connected body component; its SEAT GROUP
-# is every partition structure whose horizontal footprint intersects
-# that body (not the interface's ``object_resources`` list); the whole
-# group is seated onto ONE datum plane ``G = R_mesh`` with
-# ``delta(member) = G − anchor_ground(member)``, every anchor ground
-# read by the facility pass's OWN sampler.  Widening is one step: a
-# seat-group member is routed to this law and removed from the generic
-# pass's population together (the LSGG starvation law — "excluded" is
-# never widened without "seated").  Item 6's topological
-# anchor-outside skip retires in favour of a THRESHOLD no-op on the
-# existing ``DSF_OBJECT_BAKE_MIN_DELTA_M``: a group whose every delta is
-# under it is a recorded no-op, which is what OTHH's anchor-outside
-# facilities measured (drape correct to ≤ 0.4 m) while LEMD's
-# drape-at-datum misses its rim by ~1.5 m.
-#
-# With O4_BASIN_GROUP_SEAT=0 the pre-amendment behaviour returns
-# byte-identically: anchor-keyed facility grouping, the topological item
-# 6 skip, and interface-member (``basin_rim_flush``) seating.
-BASIN_GROUP_SEAT = (
-    _os.environ.get("O4_BASIN_GROUP_SEAT", "1") == "1")
-
-
 # §2.2 — THE BASIN FLOOR DISAGREEMENT GATE (m).  Two independent
 # instruments describe one facility's bottom: ``solid_minimum_y_m`` (the
 # deepest solid vertex the frame saw) and ``body_depth_m`` (the median of
@@ -3013,17 +1885,6 @@ DECLARED_TERRAIN_PLATE_ROLES = frozenset({"tunnel_trench"})
 # plate reads back within 0.005 m of one of them.
 BASIN_DECLARED_FLOOR_MATCH_TOL_M = 0.15
 
-
-# Vertical clearance (m) the ``grade_law.bridge_crossing_floor`` law adds
-# above a road surface for a TERRAIN/PROFILE_CARRIED span that must RISE
-# (the EDDF class, where WE choose the vertical split — spec section 3.2).
-# Amendment A10 narrowed this constant to the crossing-floor law ONLY:
-# the DECK_CARRIED corridor floor is GEOMETRY-DRIVEN (absolute deck
-# elevation − hard-deck height above anchor terrain = the anchor-terrain
-# datum; a clearance-driven floor over-digs by ~0.9 m at the KBNA
-# calibration site).  5.1 m is the upper end of the "real road corridor
-# wants 4.5-5.1 m" band (open question 6).
-BRIDGE_ROAD_CLEARANCE_M = 5.1
 
 # Validator acceptance bound (m) for the DECK_CARRIED corridor: the
 # floor-to-girder-underside clearance must reach at least this.  4.2 m is
@@ -3336,36 +2197,6 @@ def taxiway_strip_graded_half_width_for_letter(letter) -> float:
 # takes over — docs/grade_law_gap_audit.md GAP 1).
 ADJACENT_GROUND_UNGRADED_STRIP_MAX_UP_SLOPE = 0.05
 
-# DAYLIGHT SLOPE LIMIT (user ruling 2026-07-09; engineering judgment,
-# no external citation): the governed (daylight) depth of the
-# adjacent-ground march may grow by at most this factor times the
-# along-frontage distance between neighbouring stations — physical
-# grading benches into terrain; an isolated deep ray would cut a
-# 150 m knife slot no bench could build (CYXY shape 417).  Consumed
-# by grade_law.adjacent_ground_supported_depths (emitter + validator
-# in lockstep).
-ADJACENT_GROUND_DAYLIGHT_SLOPE_LIMIT = 2.0
-
-
-# ── Obstacle limitation surfaces — terrain-penetration CUT law ──────
-# docs/specs/obstacle-limitation-surfaces-spec.md (Fable, 2026-07-24);
-# gap-audit GAP 1.  The ruled FOLLOW-ON of the adjacent-ground lateral
-# law: zone 3's ceiling comment above promises that "beyond it the OLS
-# transitional surface takes over" — these constants are that surface.
-#
-# An OLS is an OBSTACLE limitation surface: the codes forbid new
-# obstacles above it and require assessment of existing ones; they do
-# NOT mandate grading terrain down to it.  Cutting terrain to it is a
-# deliberate scenery-repair reinterpretation (exactly like the skirt) —
-# where a surface-model DEM pokes through the volume a real aerodrome
-# keeps clear, we cut it back.  That framing is why only TWO surfaces
-# are modelled (transitional + approach first section) and why
-# inner-horizontal / conical are REFUSED as cut surfaces: as cuts they
-# decapitate every hill within 4 km above +45 m, which at SPLP is a
-# mountain range.  See the spec's scope ruling.
-OLS_CUT_ENABLED = _os.environ.get("O4_OLS_CUT", "1") == "1"
-
-
 # First-section slopes.  NOTE (primary re-verification 2026-07-24): NPA
 # code 3/4 is 2 %, the SAME as precision 3/4 — 3.33 % is NPA code 1/2.
 # docs/grade_law_gap_audit.md carried the compressed/incorrect form
@@ -3376,64 +2207,6 @@ OLS_APPROACH_FIRST_SECTION_SLOPE = {
     "precision":     {1: 0.025, 2: 0.025, 3: 0.02, 4: 0.02},
 }
 
-
-# ── OLS ROAD REGRADE (owner direction 2026-07-28, SPJC 16R fan) ─────────
-# The corridor mask (2026-07-25) makes the OLS cut ABSENT over surface
-# road/rail corridors, so the road keeps its own embankment.  Where the
-# corridor crosses an admitted penetration ISLAND that is exactly wrong:
-# the DEM hill the law cuts back everywhere else is left standing as a
-# road-width causeway 3-6 m proud of the fan, carrying grades far beyond
-# what a ground vehicle route allows (measured SPJC 16R: 12.8 % and
-# 13.2 % over 10 m steps on the two flanking service roads).  With this
-# ON, such a road is REGRADED instead: the OSM way is the road SPINE,
-# carrying a continuous longitudinal profile — cut-only against the
-# DEM, capped at ``SERVICE_ROAD_MAX_GRADE`` (the ground-vehicle grade
-# law, single source), bounded by the composed OLS ceiling over
-# admitted cells — so the road descends THROUGH the hill with the cut.
-# Emitted as TWO matching ``service_junction`` half-shapes (ref
-# ``ols_road``), half a corridor width outward each side of the spine,
-# welded along it, outer edges under the service-road LATERAL rule
-# (``SERVICE_ROAD_MAX_TRANSVERSE``); the graded segment follows the
-# spine at least ``OLS_ROAD_REGRADE_FOLLOW_M`` past the OLS in both
-# directions and lands ON the DEM at both ends.  Sub-gate of
-# ``OLS_CUT_ENABLED``; "0" restores the embankment behavior
-# byte-identically.
-OLS_ROAD_REGRADE_ENABLED = (
-    _os.environ.get("O4_OLS_ROAD_REGRADE", "1") == "1")
-
-# ── THE ROAD DECK STANDS DOWN OVER THE RUNWAY STRIP ──────────────────
-# (HECA round 5 item 1, owner sim read of 1.0.265: "the concrete drainage
-# channel is a spiky mess, tearing the runway" at 30.1076307,31.4094328.
-# Spec ``docs/specs/heca-round5-drainage-and-ramps-spec.md`` §Item 1:
-# "the runway family is aircraft-transit — NOTHING crosses it carrying
-# its own elevation authority … at a runway crossing the ols_road /
-# drainage corridor takes the RUNWAY's surface exactly (weld, canonical
-# identity, zero tear rows), OR STANDS DOWN OVER THE STRIP.")
-#
-# THE MEASURED DEFECT (HECA, arm r5base vs r5armB at this tree).  The
-# deck's profile bound is ``min(DEM, composed OLS ceiling)`` and consults
-# NO pavement, so beside runway 05C/23C the two ``ols_road`` halves
-# (-13741 / -13744) ride at 116.4-118.85 over a runway surface at
-# 109.3-111.2 — a ~5 m ridge INSIDE the runway strip.  ``_clipped_pieces``
-# differences the deck out of the runway itself, so the deck never
-# overlaps the pavement; what tears is the STRIP: ``adjacent_ground``
-# -13539 welds to the deck and carries 115.90 against its neighbour
-# -13540 at 110.80, 0.19 m away (5.10 m over 0.19 m on the owner's line).
-# With ``O4_OLS_ROAD_REGRADE=0`` both decks vanish and -13539's top falls
-# 115.90 → 110.88: the deck is the author, measured, not read.
-#
-# THE LAW TAKEN: the second branch — the deck STANDS DOWN over the runway
-# STRIP FOOTPRINT.  The geometry is the standing law object
-# ``adjacent_ground.runway_strip_wall_keepout`` (law rings from
-# ``grade_law.runway_strip_wall_keepout_rings``), the SAME footprint the
-# lateral-contiguity law's clause (5) already yields to ("the runway-strip
-# footprint law supersedes there") and the retaining-wall admission law
-# uses — no new geometry, no new number.  Inside the strip the runway's
-# own strip/adjacent-ground law owns the ground; outside it the deck is
-# emitted exactly as before.  "0" restores the pre-round behaviour
-# byte-identically.
-OLS_ROAD_RUNWAY_STANDDOWN = (
-    _os.environ.get("O4_OLS_ROAD_RUNWAY_STANDDOWN", "1") == "1")
 
 # ── GAP PAVEMENT CONFORMANCE MARGIN (owner ruling 2026-08-15 evening,
 # RULINGS "GAP INTERIOR RINGS NEVER CLIFF AGAINST PAVEMENT"; Fable spec
@@ -3472,93 +2245,6 @@ DRAINAGE_SPINE_MIN_FALL_M = float(
 # (`solve_stage.py`) replaces.  Under staging, a construct's admission is
 # decided by its STAGE TAG, not by a flag.
 
-# ── SLICE B — solver absorption of terrain roles (staged) ──────────────
-# docs/slice_b_solver_absorption_design.md, Stage B0.  The absorption moves
-# the three post-solve terrain emitters (runway-end skirt, gap-fill spine,
-# adjacent-ground graded strip) PRE-SOLVE so their ring vertices become
-# first-class solver variables the way the object-bridge plate roles
-# already are (solver_primitives.PAVEMENT_ROLES).  These gates are the
-# ADMISSION scaffolding only: the per-role constraint builders are stages
-# B1-B3 and do NOT exist yet.
-#
-# ONE_SOLVE_TERRAIN is the MASTER gate; the three per-role sub-gates select
-# which terrain graph roles are admitted to the canonical node registry and
-# the solver node list (solver_primitives.admitted_terrain_roles).  With the
-# master gate off (the default) the admitted set is EMPTY, so the node list,
-# the constraint graph and the solve are byte-identical to today.  With the
-# master gate on but every sub-gate off (equally the default) the admitted
-# set is still empty — admission of an empty role set is a structural no-op
-# — which is exactly Stage B0's landing condition: the primitive and the
-# scaffolding exist, nothing is admitted yet.
-# ROUND-7 REVIEW DEFAULTS (Noah, 2026-07-11): the whole slice-B bundle is
-# ON BY DEFAULT for the in-sim ratification build.  Set any gate's env var
-# to 0 to fall back to the pre-absorption path (every stage was proven
-# byte-identical gates-off at its landing).
-ONE_SOLVE_TERRAIN = (
-    _os.environ.get("O4_ONE_SOLVE_TERRAIN", "1") == "1")
-ONE_SOLVE_TERRAIN_RUNWAY_END_SKIRT = (
-    _os.environ.get("O4_ONE_SOLVE_TERRAIN_RUNWAY_END_SKIRT", "1") == "1")
-# RESA CUT admission (owner ruling 2026-07-24, arc R).  The owner's
-# framing: the runway-end envelope is LAW the solver should enforce —
-# "ensuring terrain within a given area relative to a runway is within an
-# envelope, doesn't rise too steeply, or sink too quickly" — rather than
-# geometry stamped after the fact.  The cut is the skirt's twin (one
-# ``grade_law.runway_end_envelope``, one anchor, one corridor; they differ
-# only in which bound they read).
-#
-# The measurement that settled it (instrumented CYXY build, gates at
-# defaults): the cut's anchor is NOT the immutable CIFP threshold, it is
-# the pavement-EXIT elevation — and that read MOVES after the pre-solve
-# emission slot.  212 anchor-class reads; the 106 numeric ones drifted
-# median 0.110 m / p90 0.150 m / max 0.164 m, with 88 of 106 over 0.05 m;
-# the other 106 returned None pre-solve and resolve to real solved values
-# post-solve.  The 0.15 m mode is the CROWN (the solve runs uncrowned and
-# writeback emits z = z' - c).  Overrun-pavement ends add ~0.4 m (KCLT
-# 18L); runway flex adds whatever the runway grade caps price as slack
-# (no displacement budget — owner ruling 2026-08-05).
-#
-# So a pre-solve stamp bakes a stale reference at essentially every
-# airport.  Admitting the cut B3-style (free variable + a ONE-SIDED
-# interval edge to its frozen-nearest anchor, writeback re-evaluated
-# against the solved crowned reference) tracks it by construction — and
-# makes the cut/fill twin-vertex disagreement at d = 0 UNREPRESENTABLE,
-# since a shared vertex resolves to one variable and one variable cannot
-# disagree with itself.
-#
-# Nothing floats: the encoding gives these nodes no force (no within-shape
-# grade rule, no fairing) and coupling is one-way host-authoritative, so a
-# terrain node can never pull pavement.  Same grade the adjacent-ground
-# bands already ride, default ON today.
-#
-# HARD DEPENDENCY: requires the skirt sub-gate above (the cut is emitted
-# inside the skirt emitter's pre-solve call) AND RUNWAY_END_RESA_ENABLED
-# (no cut, nothing to admit).  A partial gate set is a misconfiguration —
-# fail LOUDLY, per the GRADED_STRIP precedent below.  Default OFF; flips
-# together with O4_RUNWAY_END_RESA on one owner sign-off.
-ONE_SOLVE_TERRAIN_RUNWAY_END_RESA = (
-    _os.environ.get("O4_ONE_SOLVE_TERRAIN_RUNWAY_END_RESA", "1") == "1")
-ONE_SOLVE_TERRAIN_GAP_FILL_SPINE = (
-    _os.environ.get("O4_ONE_SOLVE_TERRAIN_GAP_FILL_SPINE", "1") == "1")
-ONE_SOLVE_TERRAIN_GRADED_STRIP = (
-    _os.environ.get("O4_ONE_SOLVE_TERRAIN_GRADED_STRIP", "1") == "1")
-# Slice B stage B3 ORDER 1 (construction move) sub-gate, DEFAULT OFF and
-# deliberately SEPARATE from the B0 admission sub-gate ``ONE_SOLVE_TERRAIN_
-# GRADED_STRIP`` above (which stays OFF until B3 order 2, variable
-# admission).  This gate moves the adjacent-ground band FOOTPRINT
-# derivation (the frontage/march/zone-split/clip geometry) PRE-SOLVE onto
-# ``layout.adjacent_ground_presolve`` from a DEM-seeded pavement-edge
-# estimate; the post-solve emitter then CONSUMES those frozen footprints
-# instead of re-marching, but still VALUES every vertex analytically
-# through the existing resampler (so gate-ON output is value-equivalent to
-# gate-OFF up to the enumerated seed/late-feature footprint deltas).  It
-# does NOT admit any band vertex to the solver — that is order 2 under the
-# admission gate.  Requires the adjacent-ground law itself
-# (``ADJACENT_GROUND_LAW_ENABLED``) to be ON to have any effect.
-ONE_SOLVE_TERRAIN_GRADED_STRIP_CONSTRUCT = (
-    _os.environ.get("O4_ONE_SOLVE_TERRAIN_GRADED_STRIP_CONSTRUCT", "1")
-    == "1")
-
-
 # APRON edges.  NO code mandates grading beyond an apron edge (positive
 # research finding): the only governed band is the FAA-RECOMMENDED
 # shoulder — 10 ft (3 m) at 1–3 % down, then 3–5 % beyond (FAA AC
@@ -3570,13 +2256,6 @@ ONE_SOLVE_TERRAIN_GRADED_STRIP_CONSTRUCT = (
 APRON_SHOULDER_WIDTH_M = 3.0
 APRON_SHOULDER_MIN_DOWN_SLOPE = 0.01
 APRON_SHOULDER_MAX_DOWN_SLOPE = 0.03
-# Retaining-WALL threshold (ruling 3): a vertical wall face replaces
-# graded fill where the DEM sits more than this many metres below the
-# apron shoulder edge (reuse the tunnel ``retaining_wall`` emitter; tune
-# at KSVH / KEXX — slice 3).
-APRON_EDGE_WALL_MIN_DROP_M = 1.5
-
-
 # ── RUNWAY-STRIP LAW: PRECEDENCE + ABEAM LONGITUDINAL ─────────────────
 # (standards-gap review 2026-08-02 items G-1 general and G-2; spec
 # docs/specs/rsa-law-round-spec.md.  ONE gate for both halves — they are
@@ -5956,30 +4635,6 @@ CROWN_MINIMUM_BOUND_TAXIWAYS = False
 # belongs to the test phase (docs/RULINGS.md 2026-08-05,
 # build-complete-then-debug).
 
-# SLACK — why the diameter bound alone is not the budget.  In a CYCLIC
-# projection one sweep does not propagate one correction cleanly across one
-# hop: a node is pulled by every incident edge at once, so a correction
-# needs SEVERAL passes per diameter to settle rather than exactly one.
-# 4 is the honest small integer for that: enough that the budget is above
-# what the graph can need, small enough that a pathological graph is caught
-# by SWEEP_BUDGET_MAX rather than by a runaway multiplier.
-# THIS IS A GUARD, NOT LAW.  It may never decide a surface; if it ever
-# does, the uncertified-exit report fires and the number is not the fix.
-SWEEP_BUDGET_SLACK = 4
-# FLOOR — a tiny or empty graph still gets a sane budget (and a graph whose
-# BFS bound is 0 because it has no edges must not get a 0-sweep budget).
-SWEEP_BUDGET_MIN = 200
-# ABSOLUTE CEILING — the actual non-termination guard.  No graph, however
-# pathological, may hang a build forever.  Sized 3.4x the composed
-# SPJC+HECA NODE COUNT (72,472), which is the trivial upper bound on any
-# path length in that graph: a graph would have to be one single 72k-node
-# chain — which airport pavement is not, its hop diameter is orders below
-# n — before this could bind.  So on real geometry it never does, and when
-# it does the uncertified-exit report SAYS it was the ceiling, which is the
-# signal that the graph, not the law, is the thing to look at.
-SWEEP_BUDGET_MAX = 250000
-
-
 # ══════════════════════════════════════════════════════════════════════
 # FLAT-SITE DETECTOR (report-only)
 # ══════════════════════════════════════════════════════════════════════
@@ -6001,77 +4656,6 @@ SWEEP_BUDGET_MAX = 250000
 # ~85 m of REAL relief, DEM and CIFP agreeing, which must never classify
 # flat.
 
-# S1.  CIFP threshold CONSENSUS: max - min over the airport's threshold
-# elevations, compared STRICTLY (spread < this).  OTHH reads 0.00 m
-# (four identical 13 ft thresholds).
-#
-# 5.0 m IS AN OWNER RULING (2026-08-09, docs/RULINGS.md "Flat-site S1
-# spread and the flat test set"), verbatim: "CIFP threshold spread < 5m
-# should be a flat candidate".  The 0.5 m this replaces was the lead's
-# PROVISIONAL value, chosen to absorb only the ARINC-424 one-foot
-# quantum; it excluded real sea-level airports whose ends differ by a
-# metre or two of survey, which is the population the owner is after.
-# Phase-2 note (spec section 2): at nonzero spread the RUNWAYS keep
-# their CIFP-absolute profiles under the standing ruling — the flat
-# elevation applies off-runway, and the phase-2 spec owns that seam.
-FLAT_SITE_THRESHOLD_SPREAD_M = 5.0
-
-# S2a.  THE SEA-BAND EXCLUSION (spec section 2 S2a, v2 amendment
-# 2026-08-09, from the six-airport sweep).  At a site whose instrument
-# truth sits meaningfully above sea level, a DEM sample at or below 0 m
-# is SEA SURFACE or VOID FILL, not terrain testimony: it is excluded
-# from S2's relief percentiles AND from the plane fit, and the excluded
-# fraction rides in the record as ``s2_sea_excluded_frac``.
-#
-# ONE CONTAMINANT CLASS EXPLAINS EVERY REFUSAL the owner's six-airport
-# sweep produced (measured 2026-08-09, base rasters): VHHH judged at DEM
-# median 0.33 m against instrument truth 7.32; YSSY carrying p5 -2.67 m
-# INSIDE the reclaimed airport; KSFO's "slope" being the land-to-bay-zero
-# gradient rather than any tilt of the airfield; and OTHH itself passing
-# only by DILUTION — 69 % of its samples are literal zeros.  Excluding
-# the band measures the LAND the airport is built on.
-#
-# THE Z0 GUARD IS THE WHOLE SAFETY OF IT.  Below this consensus
-# elevation the site's zeros ARE plausible terrain — Schiphol sits at
-# -3 m and every one of its samples is real ground — so a below-sea or
-# at-sea site keeps EVERY sample and this exclusion never runs.  1.0 m
-# is the owner's own 1 m law scale (DSF_OBJECT_BAKE_MIN_DELTA_M): below
-# a metre of separation from the sea surface, "is this water or ground?"
-# is not answerable from elevation alone and the detector does not guess.
-FLAT_SITE_SEA_BAND_MIN_Z0_M = 1.0
-
-# The sea surface itself, in the DEM's own vertical datum.  This is a
-# DATUM, not a tuning knob: raising it would start discarding real
-# low-lying land, and the whole justification for the exclusion is that
-# a sample at or under the sea surface carries no terrain information.
-# Named here so there is one home for it and so any future change is a
-# visible edit to a rule value rather than a literal at a call site.
-FLAT_SITE_SEA_BAND_MAX_M = 0.0
-
-# S2b.  THE DSM-STRUCTURE TRIM (spec section 2 (b), v3 amendment, owner
-# 2026-08-09).  The 3-arcsec sources are SURFACE models: a 93 m cell over
-# a terminal reports the ROOF, and a roof is not the ground the airport
-# is graded to.  After the sea band is gone, samples above
-#
-#     median + FLAT_SITE_DSM_TRIM_FRACTION_OF_FLOOR * relief_floor
-#
-# are DSM-structure suspects and take no part in the relief percentiles
-# OR the plane fit; the trimmed share rides in ``s2_dsm_trimmed_frac``.
-#
-# CLASS-RELATIVE BY CONSTRUCTION, which is why it is a fraction of the
-# floor and not a metre value: the cut is +4 m on a 3-arcsec source
-# (floor 8 m), +1 m on a sub-10 m raster (floor 2 m).  A source trusted
-# to a metre gets a trim measured in metres.
-#
-# THE MEASURED BASIS (2026-08-09, base rasters, sea band already
-# removed): VHHH, YSSY and KSFO carry medians ON instrument truth
-# (S3 0.65 / 0.04 / 0.05 m) with p95 reaching 17.0 / 10.3 / 8.0 m
-# against truth of 7.3 / 4.4 / 3.0 — an UPWARD skew, (p95-median) /
-# (median-p5), of 1.96 / 1.69 / 2.25 where passing OTHH reads 1.2.  The
-# central tendency is right and the tail is buildings; a symmetric
-# statistic cannot tell those apart, so the tail is cut and counted.
-FLAT_SITE_DSM_TRIM_FRACTION_OF_FLOOR = 0.5
-
 # S2.  The MARGIN RING around (pavement u boundary).  REPORT-ONLY since
 # the v3 amendment (spec section 2 (a), owner 2026-08-09): the gate
 # statistics are taken over PAVEMENT u BOUNDARY alone, and the ring is
@@ -6088,84 +4672,6 @@ FLAT_SITE_DSM_TRIM_FRACTION_OF_FLOOR = 0.5
 # grading and raw DEM resumes, so the reported ring is still the band
 # the mode's feather has to cross.
 FLAT_SITE_MARGIN_M = 200.0
-
-# S2.  Plane-fit slope cap over that extent.  OTHH reads 0.067 %; the cap
-# sits at roughly twice it and an order of magnitude under the 1.5 %
-# taxiway grade cap, so a site the solver would have to WORK to flatten
-# can never read flat here.
-FLAT_SITE_MAX_SLOPE_PCT = 0.15
-
-# S2.  The p95-p5 relief a DEM SOURCE CLASS can produce out of pure
-# noise.  Relief at or under its own source's floor is not evidence of
-# terrain.  3-arcsec sources (~93 m posts, integer metres, void-filled
-# coastlines) carry metres of it — OTHH measures 6.0 m over genuinely
-# flat reclaimed land; a sub-10 m raster is close to credible and gets a
-# floor barely above its own quantisation.
-#
-# THE 1-ARCSEC FLOOR IS 8.0 m, NOT 5.0 (LEAD RULING 2026-08-09, closing a
-# spec gap the detector's own sweep surfaced).  Copernicus GLO-30 class
-# products carry ~4 m 90 % linear vertical error and are SURFACE models
-# that bake built structures into coastal/urban ground, so a p95-p5 of
-# 5-8 m over a 21 km² extent is inside the source's own noise envelope,
-# not evidence of terrain.  The discriminative burden for every negative
-# case is carried elsewhere and measurably so: at the 5.0 m floor OTHH
-# read 5.014 m on the Copernicus inset production actually bakes — a
-# 14 mm miss that flipped the type specimen between its base-tile and
-# its production surface.  Measured 2026-08-09: raising this floor flips
-# NO row of the section-3 sweep (all nine not_flat rows fail S1 threshold
-# spread outright, most also the slope gate), and the PLATEAU case is
-# caught by the margin ring's relief regardless of the floor's value.
-FLAT_SITE_RELIEF_FLOOR_BY_CLASS = {
-    "ge3arcsec": 8.0,
-    "1arcsec": 8.0,
-    "sub10m": 2.0,
-}
-
-# S2.  Native-resolution boundaries mapping a DECLARED source resolution
-# to a class, ascending, first match wins; anything coarser than the last
-# bound is FLAT_SITE_COARSE_SOURCE_CLASS.  1 arc-second is ~30.9 m and
-# 3 arc-second ~92.6 m, so the 60 m split cannot confuse the two, and
-# COPERNICUSGLO30 (30 m, the provider cached for the Qatar tile) lands in
-# the 1-arcsec class.  A source at or under 2 m is METRE-CREDIBLE
-# (LIDAR-class): the detector short-circuits to ``lidar_credible`` there,
-# because that DEM is trustworthy and the normal path already handles a
-# flat site correctly under a truthful DEM.
-FLAT_SITE_SOURCE_CLASS_BOUNDS_M = (
-    (2.0, "lidar"),
-    (10.0, "sub10m"),
-    (60.0, "1arcsec"),
-)
-FLAT_SITE_COARSE_SOURCE_CLASS = "ge3arcsec"
-
-# S2.  What the BASE TIER's resolution is, per the tile's own elevation
-# level (O4_Elevation_Level.base_prefers_coarse: "auto"/"90"/coastline
-# take the 3 arc-second base class, numeric levels the 1 arc-second one).
-# These are the nominal postings of those two tiers, used only to name
-# the class — never to resample anything.  The DEM raster's own posting
-# is deliberately NOT consulted: O4_DEM_Utils UPSAMPLES a 1201x1201
-# 3-arcsec .hgt to 3601x3601 with no record of the native size, so the
-# array would report a 1-arcsec grid over 3-arcsec data and put OTHH
-# under the wrong floor.
-FLAT_SITE_BASE_COARSE_RESOLUTION_M = 92.6    # 3 arc-second
-FLAT_SITE_BASE_FINE_RESOLUTION_M = 30.9      # 1 arc-second
-
-# S4.  Pack-object consensus, CONFIRMATORY only and never a fail: the
-# median non-below-grade seat target must sit within
-# FLAT_SITE_PACK_OFFSET_MAX_M of the CIFP consensus Z0, with a p95-p5
-# spread at or under FLAT_SITE_PACK_SPREAD_MAX_M.  OTHH measures 0.04 m
-# and 2.17 m against these.
-FLAT_SITE_PACK_OFFSET_MAX_M = 1.0
-FLAT_SITE_PACK_SPREAD_MAX_M = 3.0
-
-# S4.  A pad request whose object base sits this far or more BELOW its
-# own anchor datum is a BELOW-GRADE request — an open-pit drainage basin
-# asking for a trench floor, not a ground-level seat (OTHH's Aeroscape
-# "Dewatering Drainage" pits reach ~3.8 m below grade).  The value is the
-# owner's 1 m law (DSF_OBJECT_BAKE_MIN_DELTA_M, ruling 2026-08-09): below
-# a metre the pack is not modified and terrain adapts, so a sub-metre
-# base offset is a ground-level seat by that same measure.
-FLAT_SITE_PACK_BELOW_GRADE_M = 1.0
-
 
 # ══════════════════════════════════════════════════════════════════════
 # FLAT-SITE MODE (phase 2) — the DEM SOURCE SUBSTITUTION
@@ -6198,37 +4704,6 @@ FLAT_SITE_CLUSTER_MAX_KM = float(
 
 
 # ══════════════════════════════════════════════════════════════════════
-# FLAT-SITE FAST PATH (phase 3) — the SOLVE PARTITION
-# ══════════════════════════════════════════════════════════════════════
-# docs/specs/flat-site-fast-path-spec.md (2026-08-10, FROZEN).  On a
-# ``flat_candidate`` / ``flat_declared`` site the answer is known before
-# the solve starts: 71 % of OTHH's emitted nodes already sit within
-# 0.05 m of Z0, and the solver spends ~4.5 min of grade-graph / reach-
-# band machinery re-deriving a constant field.  The fast path PARTITIONS
-# the solve: shapes the predicate can PROVE are governed by nothing but
-# the constant field are BORN at Z0 as fixed-value members (the
-# ``bridges.born_flat_solver_plate`` idiom — hard pins, boundary values,
-# no free variables), and everything else solves fully against them.
-#
-# CONSERVATIVE BY LAW (spec §1): any shape the predicate cannot prove
-# eligible solves fully.  Partition, never approximate.
-#
-# DEFAULT ON.  ``O4_FLAT_SITE_FAST_PATH=0`` restores pre-change
-# behaviour everywhere; a non-flat site is byte-identical either way
-# (the predicate needs a substituting flat verdict to admit anything).
-FLAT_SITE_FAST_PATH = (
-    _os.environ.get("O4_FLAT_SITE_FAST_PATH", "1") == "1")
-
-# The solver quantum the fast path proves equivalence to (spec §"Tests":
-# "every shared node within 0.01 m (solver quantum)").  It is also the
-# demotion threshold: a candidate shape carrying a SENIOR hard pin
-# (runway / tile seam / bridge deck / skirt / EAT) whose value differs
-# from Z0 by more than this is not provably constant, so the whole shape
-# falls back to the full solve.
-FLAT_SITE_FAST_PATH_QUANTUM_M = 0.01
-
-
-# ══════════════════════════════════════════════════════════════════════
 # HECA APRON ROUND 2 (docs/specs/heca-apron-round2-spec.md, 2026-08-25)
 # ══════════════════════════════════════════════════════════════════════
 # Three constants and two flags, one per spec section.  The evidence is
@@ -6239,24 +4714,6 @@ FLAT_SITE_FAST_PATH_QUANTUM_M = 0.01
 # carries a 215 x 430 m NODELESS region) and the back-edge ripples (the
 # ``graded_strip`` band was a per-node DEM clamp with no coupling and no
 # fairing, so terrain bumps passed straight through at 0.5-1.1 m).
-
-
-# §2 — THE NODELESS-INTERIOR INSTRUMENT (ungated, report-first).  An
-# apron-role polygon carrying an interior disk of at least this radius
-# with ZERO emitted vertices has an UNCONTROLLED membrane: the census is
-# structurally blind there (no nodes -> no rows), which is exactly how
-# the HECA cliff survived three rounds of censuses at 1,679.  80 m is
-# half the 215 m minor axis of the measured HECA void — a disk that big
-# cannot be an artefact of ordinary decimation (the emit decimators cap
-# chords at 60 m).
-APRON_NODELESS_RADIUS_M = float(
-    _os.environ.get("O4_APRON_NODELESS_RADIUS_M", "80"))
-
-# §3 flag, DEFAULT ON — the TAUT graded strip (DEM-last applied to the
-# band).  ``O4_TAUT_GRADED_STRIP=0`` restores the per-node DEM clamp with
-# no coupling and no fairing, byte-identical to the pre-ruling build.
-TAUT_GRADED_STRIP = (
-    _os.environ.get("O4_TAUT_GRADED_STRIP", "1") != "0")
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -6399,183 +4856,11 @@ ROAD_PATH_METRIC = (
 # read at the granularity the cap actually lives at.
 
 
-# §1b — THE APRON INTERIOR LATTICE (spec Amendment 1, 2026-08-25).
-# §1's route-synthesis premise was REFUTED at HECA by measurement: nodes
-# 462/470 are CONNECTED (560.6 m network path against 252.7 m straight, a
-# 2.2x detour) and neither is a leaf — the routes go AROUND the apron, so
-# there is no feed gap to bridge and synthesizing one would invent taxi
-# geometry the airport does not have.  The VOID is real all the same: 10
-# nodeless interiors, worst 175.4 m empty radius, and 247 m of the owner's
-# cliff line with NO emitted station at all, dropping 6.06 m, pricing ZERO
-# census rows.  What that ground needs is ANCHORS, not routes.
-#
-# So an apron whose §2 empty-disk radius exceeds APRON_NODELESS_RADIUS_M
-# gains a sparse interior vertex LATTICE at this spacing: free solver
-# nodes carrying within-shape law edges to their lattice/ring neighbours,
-# priced by the apron's OWN caps, seeded by the scaffold interpolation
-# between the ring's anchors (24c; DEM-last).  50 m is comfortably inside
-# the 80 m radius that defines the defect (so a flagged void always
-# receives several nodes) and comfortably outside the 60 m chord the emit
-# decimators already guarantee (so a lawful apron gains nothing).
-APRON_LATTICE_SPACING_M = float(
-    _os.environ.get("O4_APRON_LATTICE_SPACING_M", "50"))
-
-
-# ── THE AIRSIDE NO-STEP LAW (docs/specs/airside-no-step-law-spec.md §1;
-# owner ruling RULINGS 2026-08-27 "NO STEPS IN AIRSIDE PAVEMENT") ─────
-# Owner, verbatim: *"If our laws allow a step of 1.5 m, then the law
-# needs to be updated to prevent that, as it would create an impassable
-# area for aircraft.  No steps in airside pavement are lawful."*  Refined
-# the same day: *"A 1.5 m 'dip' could be ok assuming it was spread across
-# enough area to be smooth, like the runway curvature and rate change
-# rules."*
-#
-# The gap this closes is an ACCUMULATION gap, not a pointwise one: every
-# NEIGHBOUR pair at the round-3 dip site was inside its budget, and the
-# relief still reached 1.07 m over 50-75 m because the low membrane nodes
-# were coupled to the anchored spine only through a CHAIN of 50 m x cap
-# budgets.  No family priced a NON-neighbour airside pair against its
-# DIRECT distance.  So the law gains local direct-distance pairs.
-#
-# WINDOW.  150 m is the LOCAL neighbourhood the ruling's "within a local
-# window" names: it is comfortably beyond the 50-75 m at which the dip
-# site's accumulation was already 1.07 m (spec §0) and beyond the
-# 130-137 m standoff of its low membrane nodes from the nearest station,
-# so the offending pair is inside the window; and it is short enough that
-# a pair is still a piece of ONE movement surface rather than a chord
-# across an airfield.  A pair beyond it is left to the chain.  Note that
-# the pair's own cap chain still decides whether a candidate is LAW at
-# all — the window only bounds candidate GENERATION.
-AIRSIDE_NO_STEP_WINDOW_M = float(
-    _os.environ.get("O4_AIRSIDE_NO_STEP_WINDOW_M", "150"))
-
-# K.  Per airside node, at most this many law edges to its nearest
-# airside neighbours in the window, SPATIALLY SPREAD (nearest-two in each
-# of eight compass sectors) rather than nearest-k outright — 16 nearest
-# nodes in a dense apron ring are all in the same direction and would
-# leave the node uncoupled to the surface on its other side, which is the
-# very geometry the dip has.  Bounded because the population is O(n·k):
-# an unbounded window pair set at HECA is quadratic.
-AIRSIDE_NO_STEP_K = int(
-    _os.environ.get("O4_AIRSIDE_NO_STEP_K", "16"))
-
-# THE FLAG, DEFAULT ON.  ``O4_AIRSIDE_NO_STEP=0`` builds no direct-
-# distance edge, publishes no sidecar record, demotes no DEM term and
-# preserves no node — byte-identical to the pre-ruling build.
-AIRSIDE_NO_STEP = (
-    _os.environ.get("O4_AIRSIDE_NO_STEP", "1") != "0")
-
-# §1.4's TAUT RE-SEED inside the pass-2 membrane conform — RETIRED-KEPT-
-# GATED, DEFAULT OFF, awaiting a Fable ruling.
-#
-# Amendment 2 puts the §1.4 DEM demotion in pass 2, and the mechanism
-# that expresses it is re-seeding the membrane INTERIOR (§1.4's own
-# scope: the round-2 lattice, never a shape's exterior ring) on the taut
-# scaffold of the pass-1 constants.  MEASURED at CYXY and SPJC under
-# that scope: the envelope does not reach those interiors from the
-# constants at all, so the term re-seeded ZERO nodes on both airports —
-# its benefit is UNMEASURED on this lane, and shipping an unmeasured
-# term default-ON is not a thing this repo does.  (An earlier, wider cut
-# that re-seeded every tier-4 node instead — apron RING vertices
-# included, which §1.4 does not name — moved CYXY airside 88 -> 186 with
-# `transverse` alone 4 -> 67, which is what scoped it back.)  KEPT
-# rather than deleted so the finding is not hidden:
-# ``O4_AIRSIDE_NO_STEP_RESEED=1`` restores it exactly, and that is the
-# arm a ruling would be made on.
-AIRSIDE_NO_STEP_RESEED = (
-    _os.environ.get("O4_AIRSIDE_NO_STEP_RESEED", "0") != "0")
-
-
 # ══════════════════════════════════════════════════════════════════════
 # HECA ROUND 4 (docs/specs/heca-round4-spec.md; owner sim read RULINGS
 # 2026-08-28b items 1/2/3/5, attribution lane/hecar2 843137cb).  Five
 # flags, ALL DEFAULT ON, each OFF byte-identical.
 # ══════════════════════════════════════════════════════════════════════
-
-# §H1.1 — THE MEMBRANE COVERAGE GUARANTEE.  Measured (item 1): 787 of
-# HECA's 2,202 lattice endpoints (36 %) carry NO ``pair_caps`` edge and
-# NO ``airside_no_step`` edge — the k-NN sector selection can spend a
-# node's whole quota on its own lattice neighbours, so the void pair
-# (lattice 76.43 <-> ring 79.15, 18.51 m, 14.7 % against a 1.5 % cap) is
-# priced by NOTHING.  With the floor ON, every lattice/station node
-# carries at least one direct-distance edge to its nearest ring-or-
-# senior node inside the window.  OFF: the enumeration is exactly the
-# round-3 population.
-MEMBRANE_LAW_FLOOR = (
-    _os.environ.get("O4_MEMBRANE_LAW_FLOOR", "1") != "0")
-
-# §H1.2 — THE DO-NO-HARM RELAXATION (the no-step spec Amendment 3 §2
-# charter, ACTIVATED by RULINGS 2026-08-28b item 2: the owner's sim read
-# still shows the dip).  In pass 2 each own-law budget is raised to AT
-# LEAST its pass-1 residual, so the conform can repair no-step/membrane
-# rows without being blocked by a pre-existing hair-over-cap own-law row
-# it cannot lawfully touch (the T-site class: residuals 0.0001-0.0012 pp
-# over cap).  DO-NO-HARM is the invariant — with the relaxation in force
-# no own-law row can exceed max(its budget, its pass-1 residual), so
-# pass 2 can never make an own-law pair worse than pass 1 left it.  This
-# is also what makes re-imposing the published lattice/station law safe
-# (Amendment 3 §2 measured the un-relaxed re-imposition making the
-# protected family worse: SPJC 24 -> 47).
-PASS2_RELAXATION = (
-    _os.environ.get("O4_PASS2_RELAXATION", "1") != "0")
-
-# §H2 — THE ADOPTION FREEZE IS AIRSIDE-ONLY (the road-crossing spec
-# Amendment 4, the ruling its Amendment 2 §3 promised).  The crossing
-# adoption froze every road vertex ANY non-road shape carries; measured
-# (item 5(b)) at service_junction -10774 the graded_strip-shared pair
-# freezes at 106.74/106.87 beside the airside-shared pair at
-# 108.41/108.48 — 123.11 % ON THE ROAD RING.  A graded_strip /
-# adjacent-ground receiver is a CONFORMING PRODUCT, not an authority, so
-# its vertices are ADOPTABLE; airside-shared vertices stay frozen (the
-# freeze narrows, it never widens).  OFF: the pre-round freeze exactly.
-ADOPT_FREEZE_AIRSIDE_ONLY = (
-    _os.environ.get("O4_ADOPT_FREEZE_AIRSIDE_ONLY", "1") != "0")
-
-# §H3 — ROAD-EVIDENCE SEVERANCE.  RETIRED-KEPT-GATED, **DEFAULT OFF**
-# (spec Amendment 1 §1, Fable 2026-08-28).
-#
-# WHAT IT IS.  The scorer's ONLY severance is the aeroway-evidence cut
-# (osm_taxi AND osm_apron/stand each >= the mix fraction); measured
-# (item 3), HECA's apron 582 swallows a mapped SERVICE-ROAD zone that
-# carries NO aeroway mapping at all — shape 605 has osm_taxi 0.0 — and
-# the builder excavates its ground 12.71 m below DEM.  The ONE cutter is
-# extended to road/service evidence (never a second cutter), with the
-# SAME standing min-area, mix-fraction and piece-floor constants.
-#
-# WHY IT IS OFF, MEASURED.  The cut does not buy the extent the owner's
-# reference surgery asks for: IoU(retained, reference) for apron 582 is
-# 0.8221 against the spec's 0.90 bar — the bite-never-bisection cut
-# removes 111 m² of the 49,648 m² the owner removed — and it costs +61
-# (HECA), +37 (SPJC) and +435 (LEMD) adjudicated census rows against
-# matched single-variable controls, with OFF strictly better on every
-# airport.  (The unrestricted first cut, before the bite rule, took HECA
-# 7,066 -> 12,567: a service road CROSSING an apron bisects it into two
-# authorities that step at the cut.)
-#
-# THE DOCKET IT BECOMES.  THE SCORER'S VERDICT ON THE SEVERED PIECE, not
-# the severance, is the missing lever: the cut fires and partitions
-# correctly, and the pieces still score APRON on their own evidence.
-# Owner item 3 routes to the standing scorer-v2 / roles docket; this
-# machinery and its twins are KEPT as that docket's starting point.
-# Interim practical path offered to the owner: splitting the Tai pack's
-# unioned apt.dat pavements (#111/#57) in the PACKAGE is the data-side
-# fix the current scorer would honour today.
-ROAD_EVIDENCE_SEVER = (
-    _os.environ.get("O4_ROAD_EVIDENCE_SEVER", "0") != "0")
-
-# §H4 — THE TRANSVERSE PROFILE OBEYS NO-STEP ON ITS OWN RING.  A
-# taxiway-family shape's transverse writeback may not mint a direct-
-# distance violation between its OWN ring vertices (item 5(a): junction
-# -10250's road-carve lips, nodes -3531/-3532 at 109.03-109.06 against
-# -3533/-3535 at 108.37-108.44 eight metres away — 8.20 % on one ring,
-# five census rows, all junction|junction no-step).  The no-step spec
-# Amendment 1 made tier2<->tier2 census-priced-only because a
-# CROSS-SHAPE pair there is two authorities disagreeing; a pair WITHIN
-# ONE RING is one authority disagreeing with itself, which is this law.
-# OFF: those pairs stay report-first exactly as Amendment 1 left them.
-TRANSVERSE_NO_STEP = (
-    _os.environ.get("O4_TRANSVERSE_NO_STEP", "1") != "0")
-
 
 # ══════════════════════════════════════════════════════════════════════
 # PADS AS BAND-BOUNDED VARIABLES (owner rulings RULINGS 2026-08-27 late,
@@ -6599,32 +4884,6 @@ TRANSVERSE_NO_STEP = (
 # targets, same coupling, no pack-group variable, no split ledger, no
 # pad-domain contradiction row: BYTE-IDENTICAL to the pre-ruling build
 # (spec §1.5).
-
-
-# ══════════════════════════════════════════════════════════════════════
-# LEMD ROUND 2 — stations weld or stand down; the trench outranks
-# pavement at its rim; the rim seats at the SOLVED neighbour
-# (spec docs/specs/lemd-rim-and-stations-spec.md §A/§B/§C; owner
-# RULINGS 2026-08-28 items 1-3; attribution lane/lemd123 cfae6daa)
-# ══════════════════════════════════════════════════════════════════════
-#
-# §A — THE STATION EDGE TEST.  ``apron_spine_stations._free`` guards
-# candidates against plan VERTICES only (a 0.5 m STRtree), with no EDGE
-# test, and aircraft axes are routinely collinear with the apron slice
-# boundaries — so stations land ON shared ring edges as unwelded
-# T-vertices: 144 across LEMD/HECA/SPJC/CYXY, every one on a boundary
-# SHARED by two rings, worst value tear 0.907 m (CYXY).  With the flag
-# ON a candidate whose foot lies on a ring EDGE is never minted as a
-# FREE node: on an APRON-family host it is WELDED into every host ring
-# at the edge lerp (one node, and the STATION VALUE WINS — round-3
-# Amendment 1 makes station values phase-A constants); on a
-# TAXIWAY-family host it STANDS DOWN, because that ground already
-# carries the anchored surface the station would re-state.
-#
-# ``O4_STATION_EDGE_WELD=0`` runs the pre-ruling minter exactly: no edge
-# test, no weld, no stand-down — BYTE-IDENTICAL.
-STATION_EDGE_WELD = (
-    _os.environ.get("O4_STATION_EDGE_WELD", "1") != "0")
 
 
 # ── STRICT CLAIM AT A SHARED NODE — A CONTACT IS A VALUE QUESTION, ────
@@ -6651,18 +4910,3 @@ STATION_EDGE_WELD = (
 # restores the unguarded relaxation BYTE-IDENTICALLY.
 STRICT_CLAIM_CAP = (
     _os.environ.get("O4_STRICT_CLAIM_CAP", "1") != "0")
-
-# (2) THE VALUE.  At a node SHARED by a strict airside claimant and a
-# lesser one, the airside VALUE wins outright over the contact span —
-# the corridor takes the airside elevation exactly, and its own free run
-# between contacts is what the 1 %/8 % classes govern.  The shared node
-# is ONE solver variable (``solver_primitives._build_node_list`` interns
-# by canonical point), so this is not an averaging question: it is which
-# claimant's law is allowed to place the variable.  Measured defect:
-# HECA node -31538 at 30.1076307,31.4094328 sits at 108.54 between
-# runway ring neighbours at 111.08 / 111.07 — the crossing corridor's
-# descending channel profile placed a RUNWAY EDGE vertex 2.5 m below the
-# runway.  ``O4_STRICT_CLAIM_VALUE=0`` restores the pre-ruling
-# placement BYTE-IDENTICALLY.
-STRICT_CLAIM_VALUE = (
-    _os.environ.get("O4_STRICT_CLAIM_VALUE", "1") != "0")

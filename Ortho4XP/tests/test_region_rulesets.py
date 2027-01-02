@@ -167,24 +167,6 @@ def test_row3_max_grade_change():
     assert CFG.ruleset_runway_max_grade_change(4, "A", "faa") == 0.020
 
 
-def test_row4_vertical_curve():
-    """ICAO §3.1.16 as metres of curve per 1 %: 30/0.1 = 300 (code 4),
-    30/0.2 = 150 (code 3), 30/0.4 = 75 (code 1-2).  FAA §3.16.1:
-    1,000 ft (305 m) per 1 % for C/D/E, 300 ft (91 m) for A/B."""
-    assert CFG.ruleset_runway_vertical_curve_k_m(4, "E", "icao") == 300.0
-    assert CFG.ruleset_runway_vertical_curve_k_m(3, "C", "icao") == 150.0
-    assert CFG.ruleset_runway_vertical_curve_k_m(4, "E", "faa") == 305.0
-    assert CFG.ruleset_runway_vertical_curve_k_m(4, "A", "faa") == 91.4
-    # The live blended rate IS ICAO code 4 — 0.1 % per 30 m = 1/30000.
-    assert (CFG.ruleset_runway_max_grade_change_per_m(4, "E", "icao")
-            == pytest.approx(CFG.RUNWAY_MAX_GRADE_CHANGE_PER_M))
-    # The FAA "no curve below 0.40 %" relief is stated for A/B ONLY
-    # (§3.16.1.1); C/D/E get the stricter contained reading.
-    assert CFG.ruleset_runway_vertical_curve_min_change(1, "A", "faa") == 0.004
-    assert CFG.ruleset_runway_vertical_curve_min_change(4, "E", "faa") is None
-    assert CFG.ruleset_runway_vertical_curve_min_change(4, "E", "icao") is None
-
-
 def test_row5_strip_longitudinal():
     """ICAO §3.4.13: 1.5 / 1.75 / 2 %.  FAA §3.16.5 item 1: the runway's
     own cap.  The two AGREE at code 4 / AAC C-E, which is why the FAA

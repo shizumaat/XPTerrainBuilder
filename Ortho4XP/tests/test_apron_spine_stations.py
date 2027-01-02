@@ -236,11 +236,6 @@ def _band(y0, y1, x0=-200.0, x1=200.0, role="apron"):
                            (x0, y0)]), role=role)
 
 
-def test_the_flag_is_default_ON():
-    from auto_patch import config as CFG
-    assert CFG.STATION_EDGE_WELD is True
-
-
 # ═════════════════════════════════════════════════════════════════════
 # §A THROUGH ``to_osm`` — ONE NODE, AND THE STATION VALUE WINS
 #

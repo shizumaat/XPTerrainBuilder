@@ -41,13 +41,6 @@ def _chain(hops):
 # ── the CEILING ──────────────────────────────────────────────────────────
 
 
-def test_the_floor_and_ceiling_are_ordered():
-    """A misordered pair would make the clamp silently return the wrong
-    end — cheap to assert, impossible to notice otherwise."""
-    assert 0 < cfg.SWEEP_BUDGET_MIN < cfg.SWEEP_BUDGET_MAX
-    assert cfg.SWEEP_BUDGET_SLACK >= 1
-
-
 # ── the derivation reaches production ────────────────────────────────────
 
 

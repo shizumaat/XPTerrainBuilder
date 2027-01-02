@@ -12,10 +12,7 @@ design detail — CONTINUITY of both bounds across the zone boundaries.
 """
 import pytest
 
-from auto_patch.config import (
-    APRON_EDGE_WALL_MIN_DROP_M,
-    taxiway_strip_graded_half_width_for_letter,
-)
+from auto_patch.config import taxiway_strip_graded_half_width_for_letter
 
 
 # ── THIS FILE IS THE PRE-W2 CORRIDOR, HELD AS THE FLAG-OFF ARM ────────
@@ -46,18 +43,3 @@ class TestTaxiwayGradedBand:
         # Unknown/None letter falls back to code C (12.5 m), never a D-F width.
         assert taxiway_strip_graded_half_width_for_letter(None) == 12.5
         assert taxiway_strip_graded_half_width_for_letter("Z") == 12.5
-
-
-# ──────────────────────────────────────────────────────────────────────
-# Apron edges — 3 m shoulder (1-3 % down) then zone-3 immediately
-# ──────────────────────────────────────────────────────────────────────
-class TestApron:
-
-
-    def test_wall_threshold_constant_exists(self):
-        """Ruling 3: a retaining-wall face replaces fill past a deep drop.
-        The threshold is a named single-source constant (the emitter, slice 3,
-        consumes it)."""
-        assert APRON_EDGE_WALL_MIN_DROP_M == pytest.approx(1.5)
-
-

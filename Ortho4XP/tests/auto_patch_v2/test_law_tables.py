@@ -212,8 +212,6 @@ def _common_checks(c: Checks, t) -> None:
     c.eq("common.apron_fan_ramp_max", v1.FAN_RAMP_CAP, t.common.apron_fan_ramp_max)
     c.eq("common.road_transverse_axis_min_deg", v1.ROAD_TRANSVERSE_AXIS_MIN_DEG,
          t.common.road_transverse_axis_min_deg)
-    c.eq("common.runway_crown_transverse", v1.RUNWAY_CROWN_TRANSVERSE,
-         t.common.runway_crown_transverse)
     # THE END-AROUND TAXIWAY (spec §36; owner RULINGS 2026-09-13j item 2).
     # v1 carried the whole law in ``config.py``; v2 states it ONCE in
     # ``rulesets.toml`` and this is the twin that holds the two equal (the
@@ -284,8 +282,6 @@ def _common_checks(c: Checks, t) -> None:
          set(t.resolution.faa_two_letter_prefixes))
     c.eq("runway K 305 == faa wide k", v1.RUNWAY_VERTICAL_CURVE_K_M,
          t.rulesets["faa"].runway.vertical_curve_k_m.value(code_letter="D"))
-    c.eq("RUNWAY_END_FRACTION", v1.RUNWAY_END_FRACTION,
-         t.rulesets["icao"].runway.end_zone_fraction)
     c.eq("RUNWAY_MAX_GRADE == faa wide", v1.RUNWAY_MAX_GRADE,
          t.rulesets["faa"].runway.longitudinal.value(code_letter="C"))
     c.eq("RUNWAY_END_GRADE == faa wide", v1.RUNWAY_END_GRADE,
@@ -302,17 +298,13 @@ def _structures_emit_checks(c: Checks, t) -> None:
     # (BRIDGE_ROAD_CLEARANCE_M 5.1) but its composition — clearance +
     # equipment + roof + cover = 7.5 m (``test_mouth_depth_is_its_composition``)
     c.eq("tunnel.ramp_max_grade", v1.TUNNEL_RAMP_MAX_GRADE, s.tunnel.ramp_max_grade)
-    c.eq("bridge.clearance_m", v1.BRIDGE_ROAD_CLEARANCE_M, s.bridge.clearance_m)
     c.eq("bridge.clearance_minimum_m", v1.BRIDGE_ROAD_CLEARANCE_MINIMUM_M,
          s.bridge.clearance_minimum_m)
-    c.eq("building_pad.min_area_m2", v1.PAD_MIN_AREA_M2, s.building_pad.min_area_m2)
     # ``chords.pavement_max_chord_m`` RETIRES ITS SECOND COPY (2026-10-04):
     # both of its v1 witnesses — ``emit_decimate.MAX_CHORD_M`` and
     # ``layout.PAVEMENT_NODE_MAX_CHORD_M``, the two decimators that capped
     # the same chord — went with the engine.  ``emit.toml`` is the only copy
     # left, so there is nothing to hold it against and nothing left to drift.
-    c.eq("chords.apron_interior_spacing_m", v1.APRON_LATTICE_SPACING_M,
-         e.chords.apron_interior_spacing_m)
     c.eq("identity.min_distinct_spacing_m", v1_layout.SHARED_VERTEX_TOL_M,
          e.identity.min_distinct_spacing_m)
     c.eq("identity.min_distinct_spacing_m (knob)",
@@ -321,8 +313,6 @@ def _structures_emit_checks(c: Checks, t) -> None:
          e.materiality.step_m)
     # ``materiality.elevation_m`` likewise retires its second copy:
     # ``road_transition.MATERIALITY_M`` was the v1 witness.
-    c.eq("no_step.window_m", v1.AIRSIDE_NO_STEP_WINDOW_M, e.no_step.window_m)
-    c.eq("no_step.k", v1.AIRSIDE_NO_STEP_K, e.no_step.k)
     # M3b: the near-miss frontage law and the lateral-contiguity walk
     c.eq("building_pad.frontage_near_miss_m", v1.BUILDING_FRONTAGE_NEAR_MISS_M,
          s.building_pad.frontage_near_miss_m)
@@ -394,12 +384,6 @@ def _structures_emit_checks(c: Checks, t) -> None:
     c.eq("rebake.elevated_base_m", v1.DSF_OBJECT_ELEVATED_BASE_M, rb.elevated_base_m)
     c.eq("rebake.cluster_seat_tolerance_m", v1.DSF_OBJECT_CLUSTER_SEAT_TOLERANCE_M,
          rb.cluster_seat_tolerance_m)
-    c.eq("rebake.min_delta_m", v1.DSF_OBJECT_BAKE_MIN_DELTA_M, rb.min_delta_m)
-    c.eq("rebake.cluster_span_pad_m", v1.DSF_OBJECT_BAKE_MAX_GROUND_SPAN_M, rb.cluster_span_pad_m)
-    c.eq("rebake.cluster_residual_pad_m", v1.DSF_OBJECT_FOOT_PAD_RESIDUAL_M,
-         rb.cluster_residual_pad_m)
-    c.eq("rebake.nobake_pad_floor_m", v1.DSF_OBJECT_NOBAKE_PAD_FLOOR_M, rb.nobake_pad_floor_m)
-    c.eq("rebake.pad_max_relief_m", v1.DSF_OBJECT_PAD_MAX_RELIEF_M, rb.pad_max_relief_m)
     assert 0.0 < rb.contact_epsilon_m <= rb.cluster_seat_tolerance_m < rb.min_delta_m
     # RULINGS 2026-09-08u (1): a PLATE-datum structure seat has its own,
     # smaller bar — v2-only (v1 knows one threshold), declared here

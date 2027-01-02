@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import importlib
 
-import pytest
 from shapely.geometry import Polygon
 
 # NOTE the import ORDER: ``auto_patch.pipeline`` first, per the subsystem's
@@ -41,12 +40,6 @@ class _Centerline:
 
 def _rect(x0, y0, x1, y1):
     return Polygon([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
-
-
-@pytest.fixture(autouse=True)
-def _gate_on(monkeypatch):
-    """Every test states its own gate; default the module to ON."""
-    monkeypatch.setattr(CFG, "FLAT_SITE_FAST_PATH", True, raising=False)
 
 
 # ── THE EQUIVALENCE TWIN ─────────────────────────────────────────────

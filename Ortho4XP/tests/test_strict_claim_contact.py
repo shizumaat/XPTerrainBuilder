@@ -139,8 +139,3 @@ def test_gate_off_restores_the_census_reading(cg, tmp_path, monkeypatch):
     assert not rows, ("with the gate OFF the 3.3 % runway pair must be "
                       "invisible again — that is what BYTE-IDENTICAL "
                       "means for this arm")
-
-
-def test_the_gate_is_default_on():
-    assert C.STRICT_CLAIM_CAP is True
-    assert C.STRICT_CLAIM_VALUE is True

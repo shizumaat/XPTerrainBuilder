@@ -40,44 +40,11 @@ from auto_patch_v2.planar.build import build
 from auto_patch_v2.solve import Options
 from auto_patch_v2.solve import solve_design
 
-from auto_patch import config as v1  # noqa: E402  (the oracle side, test-only)
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "auto_patch_v2"
 
 
 # ── 1. the register ──────────────────────────────────────────────────────
-
-def test_register_equals_v1_constants():
-    det = load_tables(DEFAULT_LAW_DIR).flat_site.detector
-    assert det.threshold_spread_max_m == v1.FLAT_SITE_THRESHOLD_SPREAD_M
-    assert det.relief_floor_m.coarse == v1.FLAT_SITE_RELIEF_FLOOR_BY_CLASS["ge3arcsec"] \
-        == v1.FLAT_SITE_RELIEF_FLOOR_BY_CLASS["1arcsec"]
-    assert det.relief_floor_m.fine == v1.FLAT_SITE_RELIEF_FLOOR_BY_CLASS["sub10m"]
-    bounds = dict((name, m) for m, name in v1.FLAT_SITE_SOURCE_CLASS_BOUNDS_M)
-    assert det.lidar_credible_max_m == bounds["lidar"]
-    assert det.fine_source_max_m == bounds["sub10m"]
-    assert det.plane_slope_max == pytest.approx(v1.FLAT_SITE_MAX_SLOPE_PCT / 100.0)
-    assert det.sea_band_max_m == v1.FLAT_SITE_SEA_BAND_MAX_M
-    assert det.sea_band_min_z0_m == v1.FLAT_SITE_SEA_BAND_MIN_Z0_M
-    assert det.dsm_trim_over_median_m == v1.FLAT_SITE_DSM_TRIM_FRACTION_OF_FLOOR
-    assert det.seat_consensus_max_m == v1.FLAT_SITE_PACK_OFFSET_MAX_M
-    assert det.seat_spread_max_m == v1.FLAT_SITE_PACK_SPREAD_MAX_M
-    assert det.below_grade_base_y_m == -v1.FLAT_SITE_PACK_BELOW_GRADE_M
-    assert det.margin_m == v1.FLAT_SITE_MARGIN_M
-    law = Law.for_airport("OTHH")
-    # the class mapping: base-tier postings (both arcsec classes) are coarse
-    assert T.flat_source_class(law, v1.FLAT_SITE_BASE_COARSE_RESOLUTION_M) == "coarse"
-    assert T.flat_source_class(law, v1.FLAT_SITE_BASE_FINE_RESOLUTION_M) == "coarse"
-    assert T.flat_source_class(law, 5.0) == "fine" and T.flat_source_class(law, 1.0) == "lidar"
-    assert T.flat_relief_floor_m(law, "lidar") is None
-    d = law.tables.flat_site.datum
-    assert d.source == "cifp" and d.preference == "flat_datum" and d.runway_pins_hard
-    # THE LADDER IS GONE (RULINGS 2026-09-08t/v): the datum's own weight was
-    # its rank in the preference ladder the design surface deleted; the datum
-    # is a target of the one solve, priced at ``[design] law`` like every other
-    assert not hasattr(d, "weight")
-    assert law.tables.flat_site.declared == {}
-
 
 def _copy_law(tmp_path: Path) -> Path:
     for f in os.listdir(DEFAULT_LAW_DIR):

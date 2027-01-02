@@ -314,13 +314,6 @@ def _check_grade():
     return check_grade
 
 
-@pytest.fixture(autouse=True)
-def basin_gate_on(monkeypatch):
-    """Default-on in production; pinned here so a config edit cannot make
-    these tests silently vacuous.  The gate-off test flips it back."""
-    monkeypatch.setattr(config, "OBJECT_BASIN_TRENCH", True)
-
-
 # ---------------------------------------------------------------------------
 # the pit is not a building (object_footprints, A11 above-grade extent)
 # ---------------------------------------------------------------------------
@@ -585,10 +578,6 @@ class TestBasinFloorLaw:
     emitter and any validator import (ruling R1)."""
 
 
-    def test_the_margin_default_is_the_specced_one(self):
-        assert config.TUNNEL_BASIN_FLOOR_SEAT_MARGIN_M == pytest.approx(1.0)
-
-
     def test_the_classifier_measures_the_true_minimum(self):
         """END TO END through the real classifier: the interface record
         must actually carry the frame's deepest solid, or the law above
@@ -725,17 +714,6 @@ class TestBasinRimFlushSeat:
 
     FLOOR_ELEVATION_M = 10.0
     RIM_ELEVATION_M = 15.0
-
-    @pytest.fixture(autouse=True)
-    def _sandbox(self, tmp_path, monkeypatch):
-        # Every sidecar cache under the test's own root, and off: each
-        # arm must compute, never inherit another arm's answer.
-        monkeypatch.setenv("ORTHO4XP_DATA_ROOT", str(tmp_path / "o4root"))
-        monkeypatch.setenv("O4_OBJECT_EXCLUSION_CACHE", "0")
-        monkeypatch.setenv("O4_OBJECT_PARTITION_CACHE", "0")
-        monkeypatch.setenv("O4_REANCHOR_SHORT_CIRCUIT", "0")
-        # THE GATE-OFF ARM (see the class docstring).
-        monkeypatch.setattr(config, "BASIN_GROUP_SEAT", False)
 
     # -- fixtures ---------------------------------------------------------
 
@@ -1834,14 +1812,6 @@ class TestBasinFoundingOpennessRefusal:
         assert otf._clip_triangle_above_plane(
             ((0.0, -6.0, 0.0), (10.0, 0.0, 0.0), (10.0, 0.5, 10.0)),
             1.0) is None
-
-
-class TestBasinFoundingGate:
-    """Spec §2.4 / §3 test 6.  ``O4_BASIN_REGION_FOUNDING=0`` → nothing
-    is founded and extension is exactly the landed round."""
-
-    def test_the_gate_defaults_on(self):
-        assert config.BASIN_REGION_FOUNDING is True
 
 
 class TestBasinFoundingLazyCoverage:

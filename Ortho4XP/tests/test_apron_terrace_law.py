@@ -27,7 +27,7 @@ from shapely.geometry import LineString
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from auto_patch.config import APRON_MAX_GRADE, APRON_TERRACE_MAX_STEP_M
+from auto_patch.config import APRON_MAX_GRADE
 
 # ── APRON TERRACES ARE RETIRED (W2, 2026-08-08) — THIS IS THE OFF ARM ─
 # fabric-model-spec.md §3 ("explicit shaping only in the REG SET") + the
@@ -101,12 +101,6 @@ def test_validator_flags_a_joint_that_crosses_a_route():
 # EMITTER's own function, not only the validator.
 # ════════════════════════════════════════════════════════════════════
 
-from auto_patch.config import (                                # noqa: E402
-    APRON_TERRACE_FACING_PROXIMITY_M,
-    APRON_TERRACE_FACING_STEP_M,
-)
-
-
 # ── T1  STRIP FENCE (§1) ────────────────────────────────────────────
 
 
@@ -152,20 +146,6 @@ def test_T5d_validator_reads_the_actual_step_from_the_patch():
 
 
 # ── T6  FACING BOUNDARY (§3c) ──────────────────────────────────────
-
-
-def test_T6e_the_facing_budget_is_the_step_readers_own_number():
-    """One shared number, asserted rather than assumed."""
-    import check_grade as CG
-    import argparse
-    parser = [a for a in CG.__doc__ or ""]           # doc presence only
-    assert APRON_TERRACE_FACING_STEP_M == 0.5, (
-        "the facing budget drifted from check_grade's --edge-step "
-        "default (0.5 m)")
-    assert APRON_TERRACE_FACING_PROXIMITY_M == CG._STEP_CONTACT_TOL_M, (
-        "the facing proximity drifted from the step checks' own contact "
-        "tolerance")
-    assert parser is not None and argparse is not None
 
 
 # ── T7  WALL-SITE REGISTRATION / HEALER SPLIT ──────────────────────

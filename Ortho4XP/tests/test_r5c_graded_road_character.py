@@ -31,8 +31,6 @@ import sys
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
-from auto_patch.config import SVC_PROFILE_REVERSAL_MIN_M   # noqa: E402
-
 CAP = 0.08          # config.SERVICE_ROAD_MAX_GRADE — the existing constant
 
 
@@ -45,11 +43,6 @@ def _wide_band(n: int, lo: float = -1e6, hi: float = 1e6):
 
 
 # ══ 1. REVERSAL SUPPRESSION ═════════════════════════════════════════
-
-def test_the_constant_is_the_spec_default():
-    """ONE new constant, default 0.4 m (spec wording)."""
-    assert SVC_PROFILE_REVERSAL_MIN_M == 0.4
-
 
 # ── (a) A SYNTHETIC WIGGLE IS LEVELLED THROUGH ──────────────────────
 

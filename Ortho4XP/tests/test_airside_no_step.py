@@ -85,18 +85,6 @@ def _rect(x0, y0, x1, y1):
 # ═════════════════════════════════════════════════════════════════════
 
 
-def test_the_window_and_k_are_config_constants():
-    """Spec §1.1/§1.3: both are config constants (and STANDARDS.md
-    carries their note)."""
-    import auto_patch.config as CFG
-    assert CFG.AIRSIDE_NO_STEP_WINDOW_M == 150.0
-    assert CFG.AIRSIDE_NO_STEP_K == 16
-    assert CFG.AIRSIDE_NO_STEP is True
-    txt = (_ROOT / "docs" / "STANDARDS.md").read_text(encoding="utf-8")
-    assert "AIRSIDE_NO_STEP_WINDOW_M" in txt
-    assert "AIRSIDE_NO_STEP_K" in txt
-
-
 # ═════════════════════════════════════════════════════════════════════
 # §1.1 — THE LOCAL DIRECT-DISTANCE GRADE
 # ═════════════════════════════════════════════════════════════════════
@@ -265,44 +253,11 @@ def test_a_sub_quantization_excess_mints_no_row():
 # ═════════════════════════════════════════════════════════════════════
 
 
-def test_the_pass_2_reseed_is_gated_OFF_with_its_measurement():
-    """§1.4's taut re-seed is RETIRED-KEPT-GATED (default OFF) on this
-    lane's own measurement — the repo's retired-kept-gated idiom, so the
-    finding is not hidden and a ruling has an arm to be made on."""
-    import auto_patch.config as CFG
-    assert CFG.AIRSIDE_NO_STEP_RESEED is False
-    src = Path(CFG.__file__).read_text(encoding="utf-8")
-    i = src.index("AIRSIDE_NO_STEP_RESEED = (")
-    note = src[max(0, i - 1800):i]
-    assert "O4_AIRSIDE_NO_STEP_RESEED=1" in note
-    assert "re-seeded ZERO nodes" in note, (
-        "a gated-off mechanism must carry the measurement that gated it")
-    assert "88 -> 186" in note, (
-        "…including the wider cut that scoped it back")
-
-
 # ═════════════════════════════════════════════════════════════════════
 # HECA ROUND 4 §H1 — THE COVERAGE GUARANTEE AND THE DO-NO-HARM
 # RELAXATION (docs/specs/heca-round4-spec.md; RULINGS 2026-08-28b
 # items 1 and 2)
 # ═════════════════════════════════════════════════════════════════════
-
-
-def test_H1_the_round4_flag_defaults_are_the_SHIP_configuration():
-    """§Shared named five flags default ON; spec Amendment 1 §1 ruled
-    ``ROAD_EVIDENCE_SEVER`` RETIRED-KEPT-GATED **OFF** on the lane's own
-    measurement (IoU 0.8221 against the 0.90 bar; +61/+37/+435 census
-    cost at HECA/SPJC/LEMD, OFF strictly better everywhere).  So the
-    ALL-DEFAULTS arm is the lane's ``k_heca_noh3`` configuration, and
-    that is what this pins — a default is a ruling, not a preference."""
-    import auto_patch.config as CFG
-    for name in ("MEMBRANE_LAW_FLOOR", "PASS2_RELAXATION",
-                 "ADOPT_FREEZE_AIRSIDE_ONLY", "TRANSVERSE_NO_STEP"):
-        assert getattr(CFG, name) is True, name
-        assert name in CFG.__all__, f"{name} is not in the registry"
-    assert CFG.ROAD_EVIDENCE_SEVER is False, (
-        "§H3 ships default-OFF (spec Amendment 1 §1)")
-    assert "ROAD_EVIDENCE_SEVER" in CFG.__all__
 
 
 # ═════════════════════════════════════════════════════════════════════

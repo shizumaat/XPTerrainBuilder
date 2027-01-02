@@ -353,16 +353,6 @@ class TestConnectorSplit:
 # ── amendment A3: bake-and-flag, and the arithmetic do-not-bake ───────
 
 
-class TestAmendmentA3:
-    @pytest.fixture(autouse=True)
-    def _legacy_rigid_seating(self, monkeypatch):
-        """These tests encode the PER-STRUCTURE rigid-seat law.  With
-        per-cluster seating default-ON (owner ruling 2026-07-27) the
-        over-span outcome is seat-at-median + pad request, so the
-        legacy refusal law is only reachable gate-off — pin it."""
-        from auto_patch import config as _cfg
-        monkeypatch.setattr(_cfg, "DSF_OBJECT_CLUSTER_SEATING", False)
-
 # ── multi-ground-cluster (foot) re-anchor ─────────────────────────────
 #
 # Project memory kbna-gantry-pond-multi-foot-objects: the KBNA

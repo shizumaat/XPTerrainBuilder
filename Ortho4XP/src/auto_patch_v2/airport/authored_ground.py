@@ -79,6 +79,7 @@ from ..model.placement import (
     PlacementRef,
     Split,
 )
+from . import pack_patch_witness as _patch
 from .backup_state import pristine_dsf_path
 from .deck_signature import bridge_lines, bridge_plans, is_bridge_way
 from .dsf_rows import placement_rows
@@ -91,7 +92,7 @@ __all__ = ["FILENAME", "SCHEMA", "AuthoredGroundError", "read", "refused", "path
            "row_seats", "bent_splits", "moves_of", "log_line", "shift_digest", "SHIFT_RECORD",
            "paved", "recorded_shift", "named", "cut_to_objects", "standing", "walled",
            "between_walls", "Models", "outlined", "stood_on", "outline_rises", "shapes_line",
-           "bridged", "roadways", "taxi_size_sources"]
+           "bridged", "roadways", "taxi_size_sources", "patched"]
 
 #: the file a pack ships its authored ground in, at its root
 FILENAME = "msfs_terrain.geojson"
@@ -153,7 +154,9 @@ def digest(pack_root: str | None) -> str:
     """The sha256 of the pack's file (16 hex), ``""`` without one of this
     schema: the patch freshness stamp's witness that the file changed."""
     raw, doc = _document(path_in(pack_root)) if path_in(pack_root) else (b"", None)
-    raw = raw if _is_schema(doc) else _listed_in(pack_root)[1]
+    if _is_schema(doc):
+        return hashlib.sha256(raw).hexdigest()[:16]
+    raw = _listed_in(pack_root)[1] + _patch.digest(pack_root).encode()
     return hashlib.sha256(raw).hexdigest()[:16] if raw else ""
 
 
@@ -287,6 +290,28 @@ def modelled(pack_root: str, texts: _t.Mapping[str, str],
                 f"{LISTED_NAME}: a feature is not in the format ({exc!r})") from exc
     return Ground(path, said.hexdigest()[:16], str((doc or {}).get("converter", "")), shapes,
                   objects, stated=False, listed=listed, outlines=()), warn
+
+
+def patched(ground: Ground, pack_root: str, to_xy, ours: _t.Callable, runways: _t.Sequence,
+            pages: _t.Iterable, step: float) -> tuple[Ground, list[str]]:
+    """``(ground, log lines)``: ``ground`` of a pack that ships no height file
+    (:func:`modelled`), on what its own Ortho4XP patch shapes, where it ships one: the
+    author's ground as that file states it (``Ground.stated``), his models on it where the
+    pack places them.  A patch that only levels the airfield (``runways``, their
+    centrelines; the pavement ``pages``) says nothing of his ground: the airside is ours, and
+    the pack is read off its models."""
+    shapes, said = _patch.ground_shapes(_patch.files_in(pack_root), to_xy, ours, step)
+    if not shapes:
+        return ground, said
+    sha = hashlib.sha256((ground.sha256 + _patch.digest(pack_root)).encode()).hexdigest()[:16]
+    his = _dc.replace(ground, sha256=sha, shapes=shapes, listed={}, stated=True, patch=True)
+    field, paved_ = his.airfield(runways), shapely.union_all([shapely.make_valid(
+        shapely.Polygon(p.outer, p.holes)) for p in pages if len(p.outer) > 2])
+    if his.of("wall") or any(2.0 * s.polygon.intersection(paved_).area < s.polygon.area
+                             for s in his.ground() if s.n not in field):
+        return his, said
+    return ground, [*said, "it only levels the airfield, which is ours: the ground is read off "
+                           "the pack's models"]
 
 
 #: ground this far beside a path aircraft use is pavement whatever the record
@@ -478,17 +503,20 @@ def standing(ground: Ground, faces: _t.Sequence = (), aside: _t.Container[int] =
     ), line
 
 
-def cut_to_objects(ground: Ground, which: _t.Container[int], reach: float, step: float) -> Ground:
+def cut_to_objects(ground: Ground, which: _t.Container[int], reach: float, step: float,
+                   field: _t.Container[int] = ()) -> Ground:
     """``ground`` with each piece of ``which`` only at his standing objects and
     ``reach`` round them: a plain several complexes stand on is none of theirs (owner
     RULINGS 2026-12-24c).  Where the cut crosses it its new points carry his own
-    heights, ``step`` apart.  The one it was given where nothing of them is at one."""
+    heights, ``step`` apart.  The one it was given where nothing of them is at one; a piece
+    of his airfield (``field``) at no object is ours."""
     tree = shapely.STRtree(ground.outlines or ())
     n, out, cut = max((s.n for s in ground.shapes), default=-1), [], False
     for s in ground.shapes:
         near = tree.query(s.polygon, "dwithin", distance=reach) if s.n in which else ()
         if not len(near):
-            out.append(s)
+            cut |= s.n in field
+            out += [s] if s.n not in field else []
             continue
         cut = True
         for k, q in enumerate(hole_free_parts(s.polygon.intersection(shapely.union_all(
@@ -558,7 +586,7 @@ def outlined(ground: Ground, models: "Models") -> Ground:
         alone: dict[tuple, list[int]] = {}      # (the converter split a model's file)
         others = ground.objects[name].unread
         for r, t in models.rows(name).items():
-            if t[0] == KIND_MSL and r not in others and (name, r) not in has:
+            if (t[0] == KIND_MSL or ground.patch) and r not in others and (name, r) not in has:
                 alone.setdefault(tuple(t[2:]), []).append(r)
         own += [(name, tuple(rows)) for rows in alone.values()]
     # (the plan of one that is nowhere near his ground is never joined: MEASURED KDFW, 3,298
@@ -2208,5 +2236,7 @@ def log_line(icao: str, ground: Ground) -> str:
                 f"{len(ground.objects)} DSF(s)); {LISTED_NAME} lists {len(ground.listed)} of them")
     return (f"[authored-ground] {icao}: {len(ground.moving())} structure(s) with "
             + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items()))
-            + f"; {rows} fixed row(s) in {len(ground.objects)} DSF(s); {FILENAME} sha "
-              f"{ground.sha256}, converter {ground.converter}: no object is read or seated")
+            + f"; {rows} fixed row(s) in {len(ground.objects)} DSF(s); "
+            + (f"the pack's patch, sha {ground.sha256}" if ground.patch else
+               f"{FILENAME} sha {ground.sha256}, converter {ground.converter}: no object is "
+               f"read or seated"))

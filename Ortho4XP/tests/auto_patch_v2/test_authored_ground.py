@@ -4000,8 +4000,7 @@ def test_a_wall_stands_on_the_low_ground_and_a_row_keeps_its_joints(
 def test_a_native_building_meets_the_airside_as_solved():
     """KBIL 45.8034,-108.5323: the airside stood 1.2 m under a building's survey height
     (its grades outrank it): the building goes down to it with every level it states,
-    another one on its own contacts stays, and so does a structure of a stated file.  A
-    bridge goes by the contacts at its ends, not by the road it stands in below."""
+    another one on its own contacts stays, and so does a structure of a stated file."""
     from auto_patch_v2.constraints.agp_level import restand
     from auto_patch_v2.constraints.authored_ground import restood
     from auto_patch_v2.model.constraints import Band, ConstraintSet, Pin, Source
@@ -4013,15 +4012,10 @@ def test_a_native_building_meets_the_airside_as_solved():
         pins=(Pin(9, 50.0, said(4)), Pin(8, 50.0, said(5))),
         bands=tuple(Band(v, 50.0, 50.0, said(k, MODELS_CONTACT))
                     for v, k in ((1, 4), (2, 4), (3, 4), (6, 5))))
-    pm = SimpleNamespace(authored_ground=SimpleNamespace(
-        stated=False, led=(), bridges=frozenset(), bridge_ends=()), vertices={
-            v: SimpleNamespace(xy=(9.0 * (v > 1), 0.0)) for v in (1, 2, 3, 6)})
+    pm = SimpleNamespace(authored_ground=SimpleNamespace(stated=False, led=()))
     got, by = restand(pm, cs, {1: 48.8, 2: 48.7, 3: 49.9, 6: 50.03})
     assert by == {4: pytest.approx(-1.2)} and [p.z for p in got.pins] == [48.8, 50.0]
     assert [b.lo for b in got.bands] == [48.8, 48.8, 48.8, 50.0]
-    vars(pm.authored_ground).update(bridges=frozenset({4}), bridge_ends=(SimpleNamespace(
-        structure=4, line=shapely.LineString([(0.0, -4.0), (0.0, 4.0)])),))
-    assert restand(pm, cs, {1: 50.4, 2: 45.0, 3: 45.0})[1] == {4: pytest.approx(0.4)}
     pm.authored_ground.stated = True
     assert restand(pm, cs, {1: 48.8}) == (cs, {}) and restood(pm, {}) is pm
 

@@ -29,7 +29,6 @@ import math
 import typing as _t
 
 import numpy as np
-import shapely
 
 from ..law import Law
 from ..model.agp_group import AgpGroup, group_of_input
@@ -148,21 +147,13 @@ def restand(pm: PlanarMap, cs: _t.Any, levels: _t.Mapping[int, float]
             ) -> "tuple[_t.Any, dict[int, float]]":
     """A BUILDING MEETS THE AIRSIDE AS SOLVED (between the stages): each structure of a
     pack that ships no ground moved by what the locked airside (``levels``) keeps off
-    its contacts, the median over them, with every level it states -- a bridge's are at its
-    ends, and what it stands in below says nothing of its height --; and of any pack each
+    its contacts, the median over them, with every level it states; and of any pack each
     pad that follows another (``airport/underside_grid.with_lead``) to that one's level."""
     if (g := getattr(pm, "authored_ground", None)) is None:
         return cs, {}
     off = _to_lead(pm, g, cs, levels)
-    ends: dict[int, list] = {}
-    for e in g.bridge_ends if not g.stated else ():
-        if e.structure in g.bridges:
-            ends.setdefault(e.structure, []).append(e.line)
     for r in cs.bands if not g.stated else ():
         if r.source.ruling == MODELS_CONTACT and r.v in levels:
-            if (at := ends.get(structure_said(r))) and not any(
-                    shapely.dwithin(at, shapely.Point(pm.vertices[r.v].xy), _PAST_M)):
-                continue
             z = float(levels[r.v])
             off.setdefault(structure_said(r), []).append(z - min(max(
                 z, -math.inf if r.lo is None else r.lo), math.inf if r.hi is None else r.hi))
@@ -191,6 +182,8 @@ def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, f
     44.259545,-121.146648: 1.4 m of a taxiway's strip under a side wall."""
     if (g := getattr(pm, "authored_ground", None)) is None or g.stated:
         return {}
+    import shapely
+
     from ..geom.triangulate import carried_by
     from ..model.platform import stage_air_vertices
     air, led = stage_air_vertices(pm, law), dict(g.led)

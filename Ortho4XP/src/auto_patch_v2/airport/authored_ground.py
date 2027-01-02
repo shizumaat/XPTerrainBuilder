@@ -38,6 +38,7 @@ from shapely.ops import substring
 
 from ..geom.authored_ground import (
     NEAR_M,
+    RAISED,
     ROADWAY_END,
     SLOPE,
     SQUARE,
@@ -1320,7 +1321,8 @@ def bridged(ground: Ground, models: "Models", ends: _t.Callable, law,
         for low, xy, z, ring in ends(p.dsf, p.rows, p.xy, p.size) if p.group >= 0 else ():
             n += 1
             new.append(Shape("bridge end", int(ground.parts_of(p.group, xy[:1])[0]), n, tuple(
-                map(tuple, xy.tolist())), tuple((p.z + z).tolist()), low=low))
+                map(tuple, xy.tolist())), tuple((p.z + z).tolist()), low=low,
+                cls=RAISED if p.fixed and p.how == "its ends" else ""))
             met.setdefault(ring, []).append(new[-1])
         first, rings = len(new), set()
         for low, xy, z, ring in roads(p) if p.group >= 0 and not met else ():

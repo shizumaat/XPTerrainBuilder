@@ -145,7 +145,8 @@ class Shape:
     tool: str = ""
     author_shape: "int | None" = None
     blend_m: "float | None" = None
-    #: what that shape is and its slope (:meth:`Ground.classes`)
+    #: what that shape is and its slope (:meth:`Ground.classes`); of a bridge's end
+    #: :data:`RAISED`
     cls: str = ""
     grade: float = 0.0
 
@@ -928,6 +929,10 @@ _END_STEP_M = 2.0
 #: working grid's posting, which smears the hole's side that far
 _ROUND_M = 10.0
 
+#: :attr:`Shape.cls` of the end of a bridge the file had under his ground at a height it
+#: worked out, raised to it (``airport/authored_links._Heights``)
+RAISED = "raised"
+
 
 def is_sunken(floor: float, survey: float, storey: float) -> bool:
     """Whether a model's ``floor`` lies under the terrain on purpose: over a ``storey`` under
@@ -977,7 +982,7 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, sto
                 n = max(1, int(math.ceil(ln.length / step)))
                 xy = shapely.get_coordinates(ln.interpolate((np.arange(n) + 0.5) / n,
                                                             normalized=True))
-                off.append(dem.z_many(*xy.T) - s.at(xy))
+                off.append(survey_off(g, s, xy, dem, cap))
                 if s.structure in dug:
                     off[-1] = _round_a_hole(off[-1], ln, xy, s, dem, dug[s.structure])
         return _middle(np.concatenate(off))
@@ -1120,16 +1125,41 @@ def seat_of(zeros: _t.Sequence[float], storey: float) -> float:
     return float(max(zeros)) if min(abs(q - mid) for q in zeros) >= storey / 2.0 else mid
 
 
+def survey_off(g: Ground, s: Shape, xy: np.ndarray, dem, cap: float) -> np.ndarray:
+    """How far the survey is over the height of ``s`` at the points ``xy`` of it; by a
+    bridge that was raised to his ground (:data:`RAISED`), over what it says outside the
+    end, where it shows the taxiway and not the cut's bank (:func:`_outside`; MEASURED
+    KDFW 32.889483,-97.059902: 3 to 5 m, and the taxiways 3 m down with it)."""
+    z = dem.z_many(*xy.T)
+    ends = [e for e in g.bridge_ends if e.structure == s.structure and e.cls == RAISED
+            ] if s.kind == "contact" else []
+    if ends:
+        mid = np.array([np.mean(e.pts, axis=0) for e in ends])
+        far = hypot_array(*(mid[:, None] - mid).T)
+        np.fill_diagonal(far, np.inf)
+        off = hypot_array(*(mid[:, None] - xy).transpose(2, 0, 1))
+        for k, e in enumerate(ends):
+            at = (off.argmin(axis=0) == k) & (off[k] <= far[k].min())
+            if at.any():
+                z[at] = np.nanmax(_outside(e, xy[at], dem, cap), axis=0)
+    return z - s.at(xy)
+
+
+def _outside(e: Shape, xy, dem, cap: float) -> np.ndarray:
+    """Per step out from the bridge end ``e``, as far as it is wide, the height that
+    pavement no steeper than a taxiway (``cap``) comes down to at each of ``xy``."""
+    out = outward(e.pts, e.low)
+    return np.array([dem.z_many(*(np.array(xy) + d * out).T) - cap * d
+                     for d in np.arange(0.0, e.line.length + _END_STEP_M, _END_STEP_M)])
+
+
 def end_asks(e: Shape, dem, cap: float) -> float:
     """How far the pavement that meets the bridge end ``e`` stands over the deck there: the
     highest that pavement no steeper than a taxiway (``cap``) comes down to, for the most of
     the end, from the survey as far outside as the end is wide: at its edge the survey dips
     into the cut it spans (MEASURED KDFW: 3 m), and farther out it is no ground of this road
     (MEASURED LSGG, eight bridges in one model: a hill 1 km behind an end took them 44 m up)."""
-    return float(np.nanmax(np.nanmedian([
-        dem.z_many(*(np.array(e.pts) + d * outward(e.pts, e.low)).T) - cap * d
-        for d in np.arange(0.0, e.line.length + _END_STEP_M, _END_STEP_M)], axis=1))
-        - np.mean(e.z))
+    return float(np.nanmax(np.nanmedian(_outside(e, e.pts, dem, cap), axis=1)) - np.mean(e.z))
 
 
 def _ends_terrain(ends: _t.Sequence, dem, cap: float, storey: float,

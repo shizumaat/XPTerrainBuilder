@@ -246,3 +246,26 @@ def test_mesh_file_attribute_column_is_normalised(tmp_path, monkeypatch):
     )
     assert nbr_tris == 3
     assert list(tri_types) == [ATTR["DUMMY"], 16, ATTR["INTERP_ALT"]]
+
+
+def test_triangles_without_area_are_counted(tmp_path, monkeypatch):
+    """+34-119: 107,976 triangles lay flat on the tile's east edge and no
+    line said so.  One line with the count; a sound mesh says nothing."""
+    tile = _make_tile(tmp_path)
+    _seed_node_file(tile)
+    _seed_ele_file(tile, ["0", "0"])
+    (_vertices, loud_lines) = _run_post_process(tile, monkeypatch)
+    assert not any("no area" in line for line in loud_lines)
+
+    node_file = FNAMES.output_node_file(tile)
+    with open(node_file, encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+    for index in (1, 2, 3):                       # all three on lon + 1
+        row = lines[index].split()
+        row[1] = "1.0"
+        lines[index] = " ".join(row)
+    with open(node_file, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(lines) + "\n")
+    (_vertices, loud_lines) = _run_post_process(tile, monkeypatch)
+    assert [line for line in loud_lines if "no area" in line][0].startswith(
+        "WARNING: 2 triangle(s)")

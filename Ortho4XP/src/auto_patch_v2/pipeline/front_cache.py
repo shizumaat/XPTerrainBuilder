@@ -63,11 +63,6 @@ __all__ = ["FrontCache", "LoadRecords", "stage_folder", "classify_side_state",
 #: The extra code a stage's key carries beyond its own closure.
 _EXTRA_CODE: dict[str, tuple[str, ...]] = {"shapes": ("channels",)}
 
-#: The airport fields named by something other than their pickle: the DEM
-#: (witnessed by its answers) and the partition (by its reading digest).
-_SPECIAL_FIELDS = ("dem", "partition")
-
-
 def stage_folder(airport: _t.Any, mod_cache_root: str | None) -> str | None:
     """The folder the airport's records live in: the pack's mod-cache folder
     (beside the partition cache), the root itself for an airport with no

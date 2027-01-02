@@ -47,7 +47,7 @@ from . import obj8 as _obj8
 from .obj8_clip import _bulk_polys, _clip_component
 
 __all__ = ["SkirtReading", "reading", "is_skirt",
-           "below_zero_perimeter_fraction", "footprint", "placement_footprint",
+           "footprint", "placement_footprint",
            "ring_relief_m", "skirted_placements", "below_zero_reading"]
 
 
@@ -275,14 +275,6 @@ def is_skirt(cache: _obj8.ResourceCache, path: str, law) -> bool:
     """Whether the resource's below-zero geometry is a FOUNDATION SKIRT
     (10af): uniform across the footprint, not a road-width cut."""
     return reading(cache, path, law).skirt
-
-
-def below_zero_perimeter_fraction(cache: _obj8.ResourceCache, path: str, law) -> float:
-    """The share of the footprint's perimeter carrying below-zero
-    geometry — Law C's narrow-cut clause (ii) reads this directly."""
-    r = reading(cache, path, law)
-    return r.perimeter_fraction if r.footprint_read else \
-        below_zero_reading(cache, path, law, settle_early=False).perimeter_fraction
 
 
 def placement_footprint(cache: _obj8.ResourceCache, path: str, law,

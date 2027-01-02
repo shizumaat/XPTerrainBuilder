@@ -56,7 +56,7 @@ from shapely.ops import unary_union
 from ..model.frame import XY, rotated_rectangle
 from . import obj8 as _obj8
 from .obj8_clip import _plan_admitted
-from .skirt import below_zero_perimeter_fraction, is_skirt  # noqa: F401  (re-export)
+from .skirt import is_skirt  # noqa: F401  (re-export)
 
 __all__ = ["BelowZero", "read_below_zero", "WallHeight", "read_wall_height",
            # the LAW's skirt reader, re-exported (one implementation)

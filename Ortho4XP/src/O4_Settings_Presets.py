@@ -41,7 +41,7 @@ import O4_Settings_Model as SM
 __all__ = [
     "Preset", "PRESETS", "PRESET_KEYS", "DEFAULT_PRESET", "ZOOM_PREF",
     "CUSTOM_TITLE", "SECTION_TITLE", "SECTION_NOTE",
-    "SHARPER_AIRPORTS_EXTRA_GB", "RELATIVE_BUILD_TIME", "preset",
+    "preset",
     "default_preset", "unset_in", "cfg_values", "zoom_value",
     "default_zoom", "current_values", "matching_preset", "status_text",
 ]
@@ -152,15 +152,6 @@ PRESETS = (
 #: The preset a new user starts from (owner, #937): the first-run screens
 #: apply it unless the global config already sets a preset key.
 DEFAULT_PRESET = "sharper_airports"
-
-# MEASURED BY THE MASTER (no corpus in the lane that wrote this table).
-#: Extra imagery GB per tile that Sharper adds; it depends on how
-#: many airports a tile holds, so it is a measured range, e.g. (0.1, 0.5).
-SHARPER_AIRPORTS_EXTRA_GB = None
-#: Whole-tile build time relative to Balanced, per preset key, e.g.
-#: {"balanced": 1.0, "sharper_airports": 1.1, "light_on_disk": 0.6}.
-RELATIVE_BUILD_TIME: dict = {}
-
 
 def default_preset() -> Preset:
     return preset(DEFAULT_PRESET)

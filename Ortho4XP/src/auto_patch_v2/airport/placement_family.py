@@ -65,18 +65,12 @@ from .placement_contact import (_clusters,  # noqa: F401
                                 boxes_touch, m_per_deg_exact, rings_touch)
 from ..geom.pad_evidence import member_row, pad_evidence, resource_rows
 
-__all__ = ["Family", "FAMILY_MIN_MEMBERS", "FAMILY_SHARE_MIN",
+__all__ = [
            "pad_plurality", "census_families", "census_families_lines",
            "union_area_m2", "PlanCluster", "plan_clusters", "bodies_of_plan", "parted_bodies",
-           "cluster_plane", "member_is_deck", "ProfileLaw",
+           "member_is_deck", "ProfileLaw",
            "frame_is_bridge", "member_is_bridge_deck",
            "cluster_base_profile"]
-
-#: §16f (1): two placement rows do not make a family and neither does one
-#: member — a FAMILY is a cluster of at least this many members of one
-#: unit whose footprints touch.  A single member is already one object to
-#: §14 (3) / §16c and needs nothing here.
-FAMILY_MIN_MEMBERS = 2
 
 #: How many ground contacts of one family the pad-majority read and the
 #: median are taken over.  A terminal publishes tens of thousands of
@@ -84,51 +78,6 @@ FAMILY_MIN_MEMBERS = 2
 #: changes no verdict a metre wide and keeps the pass off the plan
 #: stage's critical path.
 FAMILY_CONTACTS_MAX = 4000
-
-#: §16f (3): FEASIBILITY.  A cluster is the unit's family only where it
-#: holds more than this share of the unit's family-eligible footed
-#: bodies.  A UNIT is a shared-datum row set, and a pack that authored a
-#: whole complex on one plane puts nearly all of it in one cluster —
-#: KCLT's terminal rows 122 of 139 and 25 of 28.  A row set whose bodies
-#: fall into many small clusters is a row, NOT a complex: KCLT's unit:3
-#: is eight separate hangars and its largest cluster is 7 bodies of
-#: ~200.  Binding those made the airport's worst §17 motion row 2.52 ->
-#: 3.73 m — a PARTIAL family bound is worse than none (§16e (3)
-#: WITHDRAWN, RULINGS 2026-09-13ae), so the fragments are REPORTED per
-#: body and left on their own ground.
-FAMILY_SHARE_MIN = 0.5
-
-
-
-
-@_dc.dataclass(frozen=True)
-class Family:
-    """One derived family, for the census (§16f (3))."""
-
-    id: str
-    unit: str
-    members: tuple[str, ...]
-    bodies: int
-    contacts: int
-    #: the family's ONE zero plane, in world height
-    zero_z: float
-    #: the ``building`` pad it seated on, or ``""`` for the median ground
-    pad: str
-    #: the per-body zero spread BEFORE the bind and AFTER it
-    spread_before_m: float
-    spread_after_m: float
-    #: members of the unit that stood APART and were left on their own
-    #: ground (§16f (2)), by resource
-    apart: tuple[str, ...]
-
-    def line(self) -> str:
-        where = (f"pad {self.pad}" if self.pad else "the median ground")
-        return (f"{self.id}: {len(self.members)} member(s), {self.bodies} "
-                f"footed body(ies), {self.contacts} contact(s) -> one zero "
-                f"{self.zero_z:.2f} on {where}; per-body zero spread "
-                f"{self.spread_before_m:.2f} -> {self.spread_after_m:.2f} m; "
-                f"{len(self.apart)} member(s) cut apart")
-
 
 def bodies_of_plan(plan: _t.Any, parted: "_t.Mapping[int, int] | None" = None,
                    cut: _t.AbstractSet[int] = frozenset(),
@@ -850,98 +799,10 @@ def pad_plurality(cands: _t.Sequence[tuple[float, float, float, float]],
     return _ar.fold_pad_ref(pads, won.ref) or won
 
 
-def _all_on_pavement(cc: _t.Sequence[tuple[float, float, float, float]],
-                     surface: _ar.Surface) -> bool:
-    """§16f (5) PAVEMENT IS KING: does EVERY ground contact of this body
-    stand on a face the aircraft ROLLS on?  §17's own reading, through
-    ``anchor_rule._all_on_rolled`` — one implementation, and a caller
-    whose surface carries no roles reads FALSE (no reading is no
-    evidence) and the body stays in its family."""
-    return bool(_ar._all_on_rolled(cc, surface, None, None))
-
-
-def _pad_groups(order: _t.Sequence[int], pad_of: _t.Mapping[int, str],
-                adj: _t.Mapping[int, _t.AbstractSet[int]]
-                ) -> dict[str, list[int]]:
-    """§16f (4): the family's bodies partitioned into ONE GROUP PER PAD.
-
-    A body on a pad seeds that pad's group; a body on NO pad joins the
-    group it TOUCHES (§16c (6) contact), by a multi-source breadth-first
-    walk out of the seeds so the nearest group in the contact graph wins
-    and the tie goes to the lower pad ref; a body touching no group at
-    all is left out and cut to its own ground (§16c)."""
-    groups: dict[str, list[int]] = {}
-    seen: dict[int, str] = {}
-    frontier: list[int] = []
-    for i in sorted(order, key=lambda i: (pad_of.get(i, ""), i)):
-        ref = pad_of.get(i, "")
-        if ref:
-            groups.setdefault(ref, []).append(i)
-            seen[i] = ref
-            frontier.append(i)
-    live = set(order)
-    while frontier:
-        nxt: list[int] = []
-        for i in sorted(frontier, key=lambda i: (seen[i], i)):
-            for j in sorted(adj.get(i, ())):
-                if j in seen or j not in live:
-                    continue
-                seen[j] = seen[i]
-                groups[seen[i]].append(j)
-                nxt.append(j)
-        frontier = nxt
-    return {k: sorted(v) for k, v in sorted(groups.items())}
-
-
-def _contacts_of(c: _t.Any, st: _t.Any, surface: _ar.Surface
-                 ) -> list[tuple[float, float, float, float]]:
-    """One footed candidate's ground contacts as
-    ``(lat, lon, authored y, surface z)`` — the same reading
-    :func:`anchor_rule.anchor_for` takes."""
-    grp = st.groups[c.group] if 0 <= c.group < len(st.groups) else ()
-    out = []
-    for i in grp:
-        for f in st.raw[i][3]:
-            z = surface(f[0], f[1])
-            if z is not None:
-                out.append((float(f[0]), float(f[1]), float(f[2]), float(z)))
-    return out
-
-
 def _median(xs: _t.Sequence[float]) -> float:
     s = sorted(xs)
     n = len(s)
     return s[n // 2] if n % 2 else 0.5 * (s[n // 2 - 1] + s[n // 2])
-
-
-def cluster_plane(boxes: _t.Sequence[tuple[float, float, float, float]],
-                  pads: _t.Sequence[_ar.PadRing]
-                  ) -> "tuple[float | None, tuple[str, ...]]":
-    """§16f (7) / §30 (4): THE CLUSTER PAD'S LEVEL — the median of the
-    graded ring heights of EVERY emitted ``building`` pad the cluster's
-    footprint union stands on, and the refs of those pads.
-
-    The design surface priced those faces as ONE plane
-    (``constraints.pads._plane_groups``), so their vertices are one
-    plane's and the median is that plane's level whatever the sampling.
-    ``(None, ())`` where the caller read no pads with their heights (the
-    twins that build a pad by hand) — the caller then falls back to the
-    median ground under the cluster's own contacts, as §16f (2) does."""
-    if not pads or not boxes:
-        return None, ()
-    zs: list[float] = []
-    refs: list[str] = []
-    for p in pads:
-        if not p.z or len(p.ring) < 3:
-            continue
-        pb0 = (min(v[0] for v in p.ring), min(v[1] for v in p.ring),
-               max(v[0] for v in p.ring), max(v[1] for v in p.ring))
-        if any(_pb.box_gap_m(pb0, b) <= 0.0 for b in boxes):
-            zs.extend(float(q) for q in p.z)
-            refs.append(p.ref)
-    if not zs:
-        return None, ()
-    return _median(zs), tuple(sorted(set(refs)))
 
 
 # ── §16f (3): THE CENSUS ─────────────────────────────────────────────────

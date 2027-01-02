@@ -40,15 +40,13 @@ import O4_Cfg_Vars
 import O4_File_Names as FNAMES
 import O4_Text_Files as TEXT
 
-__all__ = ["GLOBAL_CFG_NAME", "ORTHO4XP_GLOBAL_CFG_NAME", "TILE_CFG_PREFIX",
+__all__ = ["GLOBAL_CFG_NAME", "TILE_CFG_PREFIX",
            "ORTHO4XP_TILE_CFG_PREFIX", "PRE_STAMP_BACKUP_SUFFIX",
            "tile_cfg_name", "ortho4xp_tile_cfg_name", "tile_cfg_path",
            "global_cfg_path", "adopt_tile_cfg"]
 
 #: This app's global config, in the data root.
 GLOBAL_CFG_NAME = "XPTerrainBuilder.cfg"
-#: Ortho4XP's global config: never read, written or moved.
-ORTHO4XP_GLOBAL_CFG_NAME = "Ortho4XP.cfg"
 #: ``XPTerrainBuilder_+XX+YYY.cfg`` — this app's tile config.
 TILE_CFG_PREFIX = "XPTerrainBuilder_"
 #: ``Ortho4XP_+XX+YYY.cfg`` — Ortho4XP's tile config.

@@ -33,13 +33,7 @@ import typing as _t
 from ..law import Law
 from ..model.planar import PlanarMap
 
-__all__ = ["road_coverage_joins", "with_road_coverage_join", "with_pin_yield",
-           "JOIN_RULING"]
-
-#: The ruling head the generator stamps (``solve.design.ruling_head``).
-JOIN_RULING = ("roads.coverage_edge join "
-               "(owner 2026-09-13be; spec §37 (9))")
-
+__all__ = ["road_coverage_joins", "with_road_coverage_join", "with_pin_yield"]
 
 #: Halvings used to locate the coverage crossing on the exit segment
 #: (S.2 (c)).  40 resolves a 20 m station to well under a micrometre.

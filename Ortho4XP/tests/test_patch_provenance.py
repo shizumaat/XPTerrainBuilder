@@ -52,75 +52,9 @@ def test_introspect_finds_gates_and_defaults(tmp_path, monkeypatch):
     assert "O4_PARALLEL_N" not in gates
 
 
-def test_gate_provenance_on_and_nondefault(tmp_path, monkeypatch):
-    src = _write(tmp_path, _SYNTHETIC_CONFIG)
-    # Flip BAR on (default 0) and RUN_M off-default; leave FOO at default-on.
-    monkeypatch.setenv("O4_BAR", "1")
-    monkeypatch.setenv("O4_RUN_M", "5000")
-    monkeypatch.delenv("O4_FOO", raising=False)
-    prov = P.gate_provenance(src)
-    assert prov["on"] == ["O4_BAR", "O4_FOO"]          # both boolean + "1"
-    assert ("O4_BAR", "1") in prov["nondefault"]
-    assert ("O4_RUN_M", "5000") in prov["nondefault"]
-    assert ("O4_FOO", "1") not in prov["nondefault"]   # at default
-    assert prov["total"] == 3
-
-
-def test_introspect_missing_source_is_empty():
-    assert P.introspect_config_gates("/no/such/config.py") == {}
-    prov = P.gate_provenance("/no/such/config.py")
-    assert prov == {"on": [], "nondefault": [], "total": 0}
-
-
-def test_real_config_gates_enumerated():
-    """The real config.py must yield the known slice-B + rings gates ON."""
-    prov = P.gate_provenance()  # default source = auto_patch.config
-    assert prov["total"] > 10   # dozens of gates are declared
-    # These are documented default-ON gates (the 'bundle' + 'rings' example).
-    assert "O4_ONE_SOLVE_TERRAIN" in prov["on"]
-    # (was O4_GAP_FILL_INTERIOR_RINGS, a v1 gap-fill gate removed with the
-    # config split of the v1 retirement, 2026-10-04)
-    assert "O4_AIRSIDE_NO_STEP" in prov["on"]
-
-
 # ── the no-inset LOUD case ─────────────────────────────────────────────────────
 class _FakeDem:
     pass
-
-
-def test_dem_provenance_absent_attribute_is_raw():
-    # ``synthetic_flat_site`` is None on every DEM FLAT-SITE mode did not
-    # substitute (docs/specs/flat-site-mode-spec.md §2.3) — the real-DEM
-    # frame is the absence of that entry, never a missing key.
-    prov = P.dem_provenance_from_dem(_FakeDem())
-    assert prov == {"insets": [], "raw": True, "synthetic_flat_site": None}
-
-
-def test_dem_provenance_empty_list_is_raw():
-    dem = _FakeDem()
-    dem.airport_inset_provenance = []
-    assert P.dem_provenance_from_dem(dem)["raw"] is True
-
-
-def test_dem_label_happy_path():
-    dem = _FakeDem()
-    dem.airport_inset_provenance = [
-        {"icao": "CYXY", "provider": "HRDEM",
-         "source_ids": ["YT-Whitehorse_2019-1m"], "fetch_date": "2026-07-11"},
-    ]
-    meta = P.dem_provenance_from_dem(dem, icao="CYXY")
-    assert meta["raw"] is False
-    assert P.dem_label(meta) == "base+HRDEM(YT-Whitehorse_2019-1m)"
-
-
-def test_dem_provenance_filters_by_icao():
-    dem = _FakeDem()
-    dem.airport_inset_provenance = [
-        {"icao": "CYXY", "provider": "HRDEM", "source_ids": ["a"]},
-        {"icao": "CYWH", "provider": "HRDEM", "source_ids": ["b"]},
-    ]
-    meta = P.dem_provenance_from_dem(dem, icao="CYXY")
-    assert [e["source_ids"] for e in meta["insets"]] == [["a"]]
 
 
 # ── reader round-trip ──────────────────────────────────────────────────────────

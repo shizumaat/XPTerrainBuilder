@@ -40,11 +40,7 @@ from .dsf import row_of
 from .obj8_split import seat_owned_in_file
 from .one_zero import tag_of
 
-__all__ = ["REASONS", "count", "group_index", "summary_line"]
-
-#: the five §5.3 reasons (``warp`` / ``bend`` are one row of the table)
-REASONS = ("multi_group", "excepted_part", "warp", "bend", "terrain_differs",
-           "seat_directive")
+__all__ = ["count", "group_index", "summary_line"]
 
 #: own-seat tags (``one_zero.CLASSES``) that leave a body as its own part
 _EXCEPTED_TAGS = ("long_connector", "bridge", "pit", "shell")

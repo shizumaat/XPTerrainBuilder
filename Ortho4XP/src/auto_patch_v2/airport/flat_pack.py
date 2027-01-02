@@ -49,13 +49,11 @@ from ..law.inset_class import dem_source_class
 from ..law.tables import flat_pack, flat_relief_floor_m, flat_site
 from ..model.airport import Airport, FlatPackVerdict
 
-__all__ = ["VERDICTS", "detect", "drawn_level", "record", "log_line"]
+__all__ = ["detect", "drawn_level", "record", "log_line"]
 
 FLAT_ASSUMED = "flat_assumed"
 FOLLOWS_TERRAIN = "follows_terrain"
 NO_DATA = "no_data"
-VERDICTS = (FLAT_ASSUMED, FOLLOWS_TERRAIN, NO_DATA)
-
 #: Percentiles of the relief measure (p95 − p5, the flat-site detector's).
 _P_LO, _P_HI = 5.0, 95.0
 

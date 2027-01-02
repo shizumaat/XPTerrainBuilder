@@ -29,7 +29,7 @@ from ..model.planar import NO_SHAPE, PlanarMap
 
 __all__ = ["_Reduction", "_reduce", "_face_triangles", "_cotangent_laplacian",
            "_Rows", "_Side", "_law_sides", "_violation", "_zone_weights",
-           "_one_matrix", "_sheet_components", "_role_bodies", "_plane_targets",
+           "_one_matrix", "_sheet_components", "_plane_targets",
            "_plane_rows", "_level_free_columns", "_level_row_columns",
            "apply_level_belt"]
 
@@ -567,14 +567,6 @@ def apply_level_belt(pm: PlanarMap, rows: "_Rows", body: "_Rows | None",
             if rows.add(((vid, 1.0),), target, weight, ("level_belt", root)):
                 added += 1
     return added
-
-
-def _role_bodies(pm: PlanarMap, roles: _t.AbstractSet[str], red: _Reduction,
-                 skip: _t.AbstractSet[int] = frozenset()) -> list[list[int]]:
-    """The connected BODIES of the faces of ``roles`` (faces sharing a
-    vertex), each as its unknown vertices carrying a DEM sample; the face
-    ids in ``skip`` take no part."""
-    return [vs for vs, _fs in _role_bodies_faced(pm, roles, red, skip)]
 
 
 def _role_bodies_faced(pm: PlanarMap, roles: _t.AbstractSet[str],

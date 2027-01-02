@@ -80,7 +80,7 @@ from .surface import GradedSurface
 __all__ = ["SIDECAR_KEYS", "PatchPaths", "PatchFiles", "write_patch", "render_patch",
            "render_patch_body", "root_attrs", "patch_text", "render_patch_files",
            "write_rendered", "render_tile_pieces", "piece_dir", "piece_header",
-           "render_sidecar", "tile_of_face", "write_tile_pieces",
+           "render_sidecar", "tile_of_face",
            "WeldReport", "shore_edges_of", "weld_to_shore", "merge_sub_spacing",
            "survivor_key", "SURVIVOR_IS_MINIMUM"]
 
@@ -1501,13 +1501,3 @@ def piece_header(header: _t.Mapping[str, str] | None,
                  tile: tuple[int, int]) -> dict[str, str]:
     """A tile piece's header: the patch's, plus ``o4_tile``."""
     return {**(header or {}), "o4_tile": f"{tile[0]:+03d}{tile[1]:+04d}"}
-
-
-def write_tile_pieces(surface: GradedSurface, law: Law, out_dir: str | Path,
-                      sidecar: _t.Mapping[str, _t.Any] | None = None,
-                      header: _t.Mapping[str, str] | None = None,
-                      face_tags: _t.Mapping[int, _t.Mapping[str, str]] | None = None
-                      ) -> dict[tuple[int, int], PatchPaths]:
-    """:func:`render_tile_pieces`, written under ``out_dir``."""
-    return {k: write_rendered(f, Path(out_dir) / piece_dir(k), piece_header(header, k))
-            for k, f in render_tile_pieces(surface, law, sidecar, face_tags).items()}

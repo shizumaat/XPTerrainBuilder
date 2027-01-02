@@ -231,9 +231,6 @@ def test_package_imports_and_stubs():
     assert not hasattr(api, "solve") and not hasattr(api, "Weights")
     osm = importlib.import_module("auto_patch_v2.emit.osm_adapter")
     assert callable(osm.write_patch)                # M2: implemented
-    s2 = importlib.import_module("auto_patch_v2.emit.s2_adapter")
-    with pytest.raises(NotImplementedError):
-        s2.rasterise(None, (), 1.0)
 
 
 def test_no_v1_import_no_env_gate_no_geometry_in_model():

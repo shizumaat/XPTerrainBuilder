@@ -62,7 +62,7 @@ __all__ = ["is_elevated", "coarsen", "bind_plan_overlaps", "Candidate",
 # reads it as this module's.
 from .placement_boxes import (                           # noqa: E402
     FOOT_BOXES_MAX, GROUND_OFF_FEET_MAX, anchor_ground_off, box_area_m2,
-    any_gap_within, box_gap_m, box_of, fill_of, foot_boxes, ground_at_box,
+    any_gap_within, box_gap_m, box_of, fill_of, foot_boxes,
     ground_samples, CONTACT_PTS_MAX, contact_ground, foot_box_index, ground_under,
     hull_of, overlap,
     overlap_m2, parts_overlap,

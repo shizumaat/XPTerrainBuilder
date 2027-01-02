@@ -30,7 +30,7 @@ from auto_patch_v2.airport.pack_identity import pack_signature  # the one deriva
 
 from . import FORMAT
 
-__all__ = ["NOT_PROFILE", "MATCHED_NOT_REFUSED", "LOCATION_ENVS", "mesh_profile",
+__all__ = ["NOT_PROFILE", "MATCHED_NOT_REFUSED", "mesh_profile",
            "profile_deviations", "without_locations", "xplane_root", "pack_root",
            "pack_signature", "graded_airports", "airport_signatures", "key_parts",
            "bundle_key", "first_difference"]
@@ -66,11 +66,6 @@ def profile_deviations(profile: dict) -> list:
             and value != repr(CFGVARS.cfg_vars[name].get("default"))]
 
 
-#: ``O4_`` variables the auto-patch configuration digest reads that say
-#: WHERE a cache is kept, not what it holds; a bundle's key must not name
-#: the machine (``auto_patch.provenance_env.CACHE_LOCATIONS``, the one
-#: list, shared with the library's airport entries).
-LOCATION_ENVS = _env.CACHE_LOCATIONS
 without_locations = _env.without_cache_locations
 
 

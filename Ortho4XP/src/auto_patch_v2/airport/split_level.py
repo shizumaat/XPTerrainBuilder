@@ -201,16 +201,6 @@ def wall_box(v: np.ndarray, t: np.ndarray) -> "list[tuple[float, float]] | None"
             ((x0, z0), (x1, z0), (x1, z1), (x0, z1))]
 
 
-def _covered_plan(v: np.ndarray, t: np.ndarray, close_m: float, min_hole_m2: float
-                 ) -> "Polygon | None":
-    """The plan the solids ``(v, t)`` COVER (authored ``(x, z)``): the union
-    of their non-vertical faces' plan triangles, closed by ``close_m``
-    (walls a door apart are one building), holes under ``min_hole_m2``
-    filled; the largest part, or ``None``."""
-    parts = _covered_parts(v, t, close_m, min_hole_m2)
-    return parts[0] if parts else None
-
-
 def _covered_parts(v: np.ndarray, t: np.ndarray, close_m: float, min_hole_m2: float
                    ) -> list[Polygon]:
     """Every part of the covered plan (:func:`_covered_plan`), the largest

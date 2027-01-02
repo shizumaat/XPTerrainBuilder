@@ -33,18 +33,14 @@ import typing as _t
 from shapely.geometry import LineString, Point, Polygon
 from shapely.strtree import STRtree
 
-from ..geom import exact
 from ..law import Law
 from ..law.tables import family, role_cap
 from ..model.planar import PlanarMap
 from .geometry import long_axis
 from .precedence import View, view
 
-__all__ = ["Station", "station_caps", "road_station_caps", "cap_at",
+__all__ = ["Station", "station_caps", "road_station_caps",
            "face_station_cap"]
-
-GEN = "contiguity"
-
 
 @_dc.dataclass(frozen=True)
 class Station:
@@ -208,17 +204,6 @@ def road_station_caps(planar: PlanarMap, law: Law, airport=None,
         _CACHE.clear()
     _CACHE[key] = (planar, law, airport, out)
     return out
-
-
-def cap_at(stations: _t.Sequence[Station], x: float, y: float) -> float | None:
-    """The cap governing ``(x, y)``: its NEAREST station's (v1 ``cap_at``
-    — the one join convention)."""
-    best: tuple[float, float | None] | None = None
-    for st in stations:
-        d = exact.sq(st.xy[0] - x) + exact.sq(st.xy[1] - y)
-        if best is None or d < best[0]:
-            best = (d, st.cap)
-    return None if best is None else best[1]
 
 
 def face_station_cap(stations: _t.Sequence[Station]) -> float | None:

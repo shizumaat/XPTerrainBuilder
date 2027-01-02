@@ -582,7 +582,6 @@ def edit_dump(text: str, plan: PlacementPlan,
 # The launch itself is ``O4_DSFTool.run`` — the one launcher, shared with
 # the overlay step (#591); the names below are this module's handles on it.
 _run = _dsftool.run
-_exit_in_words = _dsftool.exit_in_words
 #: The module the launcher spawns through — where a twin stands in for
 #: the DSFTool child (``monkeypatch.setattr(dsf_write.subprocess, "run", …)``).
 subprocess = _dsftool.subprocess

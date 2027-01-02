@@ -80,7 +80,7 @@ from .flex import _held_at_ref, runway_columns, runway_stage_roles, stage_one  #
 from .project import ProjectionReport, ZoneClampReport, project_after_solve
 from .rows import (_cotangent_laplacian, _face_triangles, _law_sides, _level_free_columns,
                    _one_matrix,
-                   apply_level_belt, _plane_rows, _plane_targets, _reduce, _Reduction, _role_bodies,
+                   apply_level_belt, _plane_rows, _plane_targets, _reduce, _Reduction,
                    _role_bodies_faced, _Rows, _shape_bodies,
                    _sheet_components, _Side, _violation, _zone_weights)
 

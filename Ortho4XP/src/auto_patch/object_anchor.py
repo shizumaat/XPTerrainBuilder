@@ -78,25 +78,6 @@ GROUND_SPAN_SKIP_REASON_PHRASE = "exceeds the rigid-seat limit"
 # :func:`structure_deltas` must stay in lockstep.
 SUPPORTER_FATE_SKIP_REASON_PHRASE = "supporter skipped"
 
-# Stable phrase carried in the ``skip_reason`` of a seating unit left at
-# its authored elevations because its required correction never reached
-# ``DSF_OBJECT_BAKE_MIN_DELTA_M`` (docs/specs/object-reseat-threshold-
-# spec.md section 2.1).  This is NOT a refusal: the unit is fine where
-# the author put it, the pack is deliberately not modified, and the
-# terrain adapts to it instead (section 2.2's pad requests).
-# ``post_mesh`` matches on this phrase for the per-airport summary count,
-# so the phrase and the reason text built below must stay in lockstep.
-BELOW_BAKE_THRESHOLD_SKIP_REASON_PHRASE = "below_bake_threshold"
-
-# The same phrase TAGGED with the unit it decided about.  A structure all
-# of whose clusters fall below the threshold echoes its first cluster's
-# reason (that is how supporter fate reaches its inheritors), so the
-# per-airport summary would count one unit twice if it matched the bare
-# phrase on both.  The plain-structure path carries this tag and the
-# cluster path does not, so the two populations add up exactly once.
-BELOW_BAKE_THRESHOLD_STRUCTURE_TAG = "below_bake_threshold[structure]"
-
-
 @dataclass(frozen=True)
 class ObjectPool:
     """Objects whose geometry must be partitioned together because their

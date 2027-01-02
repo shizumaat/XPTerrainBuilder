@@ -57,7 +57,7 @@ from ..law.tables import (FLAT_CLASS_COARSE, FLAT_CLASS_LIDAR, flat_declared,
                           flat_relief_floor_m, flat_site, flat_source_class)
 from ..model.airport import Airport, FlatVerdict
 
-__all__ = ["VERDICTS", "detect", "log_line", "record", "from_record",
+__all__ = ["detect", "log_line", "record", "from_record",
            "region_polygon", "dem_relief", "seat_consensus"]
 
 #: The five verdicts (v1 ``VERDICT_*``).
@@ -66,8 +66,6 @@ NOT_FLAT = "not_flat"
 LIDAR_CREDIBLE = "lidar_credible"
 NO_DATA = "no_data"
 FLAT_DECLARED = "flat_declared"
-VERDICTS = (FLAT_CANDIDATE, NOT_FLAT, LIDAR_CREDIBLE, NO_DATA, FLAT_DECLARED)
-
 #: Degeneracy guards, not law (v1 ``_MIN_DEM_SAMPLES``): a plane fit needs
 #: three non-collinear samples and a p95−p5 over a handful of cells is
 #: noise; fewer valid cells than this reports ``no_data``.

@@ -39,29 +39,7 @@ remedy" knowledge, so no call site invents its own.
 """
 import numpy as np
 
-__all__ = ["GeomSafeError", "min_rotated_rect"]
-
-
-class GeomSafeError(RuntimeError):
-    """A shapely/GEOS operation could not be made to yield a VALID
-    result on any attempt.
-
-    Raised rather than returning invalid geometry: an invalid polygon
-    written into the layout does not fail where it is minted, it fails
-    hundreds of passes later inside somebody else's ``unary_union``
-    (the KDFW class this module's ``safe_difference`` exists for).
-    """
-
-
-#: Precision grids retried, FINEST FIRST, when GEOS returns an invalid
-#: result for valid inputs.  1e-9 m is a nanometre — eleven orders of
-#: magnitude below the builder's smallest real tolerance (the 0.05 m
-#: touch tolerance), so a successful retry is geometrically identical
-#: to the answer GEOS should have given.  The coarser grids exist only
-#: so a pathological pair still gets an answer instead of a build
-#: failure; 1e-4 m (0.1 mm) is still far below the 1 mm the geometry
-#: guard treats as a real vertex move.
-_OVERLAY_RETRY_GRIDS = (1e-9, 1e-7, 1e-4)
+__all__ = ["min_rotated_rect"]
 
 
 def min_rotated_rect(geom):

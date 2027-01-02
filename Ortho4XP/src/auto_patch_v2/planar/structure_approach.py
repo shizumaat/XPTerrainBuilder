@@ -32,9 +32,6 @@ from ..airport.wall_mouth import WallField
 from ..geom.vector import unit_vector
 from ..model.road_clearance import carriageway_width_m, design_clearance_m
 
-_MITRE = dict(join_style="mitre", mitre_limit=2.0)
-
-
 __all__ = ["carriageway_width_m", "pavement_half_widths", "Bore", "Mouth", "chains", "approach",
            "resample",
            "mouths", "FieldRegion", "cover_polygons", "standing_cover", "cut_gap_cells", "wall_field", "ApproachCorridor", "RunwayViewBand", "approach_corridor_of", "runway_band_of", "field_region_for", "mouth_reports", "under_cover", "merge_duals", "unit", "is_tunnel", "is_bridge",

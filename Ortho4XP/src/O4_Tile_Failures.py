@@ -57,7 +57,7 @@ __all__ = [
     "render", "from_unpatched", "from_substitutions", "from_unmounted",
     "closing_lines",
     "is_proxy_refusal",
-    "SEVERITIES", "DOMAINS", "SEVERITY_LABELS", "severity_of", "from_degraded",
+    "SEVERITY_LABELS", "severity_of", "from_degraded",
 ]
 
 
@@ -76,23 +76,6 @@ class Entry(NamedTuple):
     severity: str = "blocking"
     domain: str = ""
 
-
-#: ``blocking``: the tile was not built (for an airport code: the airport
-#: has no patch).  ``degraded``: built, but an output is not what was
-#: asked.  ``info``: built as asked, with something worth knowing.
-SEVERITIES = ("blocking", "degraded", "info")
-
-#: The part of the build a code belongs to.
-DOMAINS = ("airport", "pack", "elevation", "map", "mesh", "masks",
-           "imagery", "scenery", "overlay", "network", "system", "app")
-
-#: A code's first word that is not itself a domain -> its domain.
-_WORD_DOMAINS = {
-    "road": "map", "texture": "imagery", "output": "system",
-    "proxy": "network", "disk": "system", "no": "system", "out": "system",
-    "file": "system", "earlier": "app", "worker": "app", "step": "app",
-    "unexpected": "app", "inset": "elevation", "mask": "masks",
-}
 
 #: How both apps label a wire ``severity`` (identical to the mac app's
 #: ``O4TileFailureCopy.severityLabel``).

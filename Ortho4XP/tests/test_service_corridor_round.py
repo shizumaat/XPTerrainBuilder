@@ -59,17 +59,6 @@ class TestSources:
         """Owner 2026-08-12b: service roads are ENABLED AND BUILT."""
         assert CFG.ENABLE_SERVICE_ROADS is True
 
-    def test_the_kill_switch_is_an_o4_gate_in_the_provenance(self):
-        """The switch must be readable off a shipped patch, so it has to be
-        an ``O4_`` env gate the config introspection can see — a bare
-        module constant would be invisible."""
-        from auto_patch import provenance
-        gates = provenance.introspect_config_gates()
-        assert "O4_ENABLE_SERVICE_ROADS" in gates
-        assert gates["O4_ENABLE_SERVICE_ROADS"]["default"] == "1"
-        assert "O4_ENABLE_SERVICE_ROADS" in provenance.gate_provenance()["on"]
-
-
 # ══════════════════════════════════════════════════════════════════════
 # 2 — MINTING: rects + junction fill, pavement-clear
 # ══════════════════════════════════════════════════════════════════════

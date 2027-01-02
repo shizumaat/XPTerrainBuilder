@@ -44,11 +44,9 @@ from O4_Scenery_Links import _is_link, _remove_link
 
 __all__ = ["UnmountedLink", "ElevationLinkBroken", "check_elevation_folder",
            "dangling_link", "volume_of", "clean_target",
-           "check_output", "unmounted_packs", "remove_link", "FAILURE_CODE",
-           "READ_FAILURE_CODE"]
+           "check_output", "unmounted_packs", "remove_link", "FAILURE_CODE"]
 
 FAILURE_CODE = "output_link_unmounted"
-READ_FAILURE_CODE = "airport_pack_unmounted"
 ELEVATION_FAILURE_CODE = "elevation_link_broken"
 _CUSTOM_SCENERY = "Custom Scenery"
 _APT_DAT_RE = re.compile(r"""o4_apt_dat=['"]([^'"]*)['"]""")

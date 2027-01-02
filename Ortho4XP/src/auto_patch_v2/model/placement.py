@@ -34,7 +34,7 @@ __all__ = [
     "PLAN_VERSION", "PLAN_FILENAME", "BACKUP_SUFFIX", "PROVENANCE_FILENAME",
     "CUT_MARK",
     "KIND_ON_GROUND", "KIND_MSL", "KIND_AGL", "CONVERTIBLE_KINDS",
-    "BODY_CLASSES", "Provenance", "Conversion", "Anchor", "PlacementRef",
+    "Provenance", "Conversion", "Anchor", "PlacementRef",
     "Body", "Split", "Kept", "PlacementPlan", "MslSeat", "Rider",
     "FacadeSeat",
     "AgpSeat",
@@ -71,12 +71,6 @@ KIND_MSL = "OBJECT_MSL"
 KIND_AGL = "OBJECT_AGL"
 #: What §5 converts (both carry an elevation column).
 CONVERTIBLE_KINDS = (KIND_MSL, KIND_AGL)
-
-#: ``Body.body_class`` (§2, §6).  Serialised under the JSON key
-#: ``"class"`` — ``class`` is a Python keyword, so the field is not.
-BODY_CLASSES = ("building", "skirted", "basin", "line_segment", "deck",
-                "plate_only", "other")
-
 
 def _f(x: _t.Any) -> float:
     return float(x)

@@ -92,7 +92,7 @@ from .placement_motion import lowest_contact_feet
 from ..model.foot_seat import seat
 
 __all__ = ["REFUSALS", "ISO_PREFIX", "outlines", "shares", "welded", "vacate",
-           "ground_sheet", "group_witness"]
+           "ground_sheet"]
 
 #: every refusal reason, in the order the witness asks them
 REFUSALS = ("not_isolated", "structure", "span", "building_file", "walled",
@@ -252,48 +252,6 @@ def _surface(surface: _ar.Surface, pts: _t.Sequence[tuple]) -> list:
         return [None if z is None or z != z else float(z)
                 for z in many([p[0] for p in pts], [p[1] for p in pts])]
     return [None if (z := surface(p[0], p[1])) is None else float(z) for p in pts]
-
-
-def group_witness(parts: _t.Sequence[_t.Any], members: _t.Sequence[_t.Any],
-                  unit_of: _t.Mapping[str, tuple[str, float]], open_frames: _t.Container[str], *,
-                  adapted: frozenset = frozenset(), span_max_m: float, split_tol_m: float,
-                  step_m: float, wall_min_h_m: float, base_min_fraction: float,
-                  sheet_max_aspect: float, reach_m: float) -> "str | None":
-    """THE SURFACE-FREE WITNESSES of one GROUP record (review
-    beta12-r2-review-20261207 §3; I1's reach is the group view itself):
-    ``None`` when the group stands apart on its lowest contact feet, else
-    the first refusal -- I2 ``structure`` (a member :func:`_structure`
-    names, or one of an OPEN STRUCTURE's frame, ``open_frames`` by member
-    id), I3 ``span``, I8 ``walled`` / I7 ``building_file`` (A1), I4
-    ``no_feet`` / ``off_author_ground`` (each plan unit's share: its lowest
-    authored ``y`` within ``split_tol_m`` of ``-agl``; ``unit_of``: member
-    id -> ``(unit id, agl)``), I9 ``sheet``.  ``parts``: the group's parts, line parts left out
-    here.  The surface witnesses (I5, I6) are the seat's, at publication."""
-    solid = [p for p in parts if not p.line]
-    if not solid:
-        return "no_feet"
-    if any(str(m.id) in open_frames or _structure(m, (), frozenset(), adapted, frozenset())
-           for m in members):
-        return "structure"
-    if span_max_m > 0.0 and _span_m(solid) > span_max_m:
-        return "span"
-    if wall_min_h_m > 0.0 and base_min_fraction > 0.0:
-        if _walled_base(solid, wall_min_h_m, base_min_fraction):
-            return "walled"
-        if building_files(members, reach_m, wall_min_h_m, base_min_fraction):
-            return "building_file"
-    if not any(p.feet for p in solid):
-        return "no_feet"
-    pid_of = {p.pid: str(m.id) for m in members for p in m.parts}
-    lows: dict[tuple, float] = {}
-    for p in solid:
-        u = unit_of.get(pid_of.get(p.pid, ""), ("", 0.0))
-        lows[u] = min(lows.get(u, p.base_y), p.base_y)
-    if any(abs(lo + float(u[1])) > split_tol_m for u, lo in lows.items()):
-        return "off_author_ground"
-    if ground_sheet(solid, step_m, sheet_max_aspect, wall_min_h_m):
-        return "sheet"
-    return None
 
 
 def _refuse(counts: dict, why: str, n: int = 1) -> None:

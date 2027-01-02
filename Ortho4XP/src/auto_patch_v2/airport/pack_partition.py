@@ -179,9 +179,6 @@ class PackPartition:
     #: once here and cached with the partition; ``None`` on a screened read
     footprint: _t.Any = _dc.field(default=None, compare=False)
 
-    def member_at(self, key: tuple[int, int]) -> Member:
-        return self.units[key[0]].members[key[1]]
-
     # ── the filter ──────────────────────────────────────────────────────
 
     def filtered(self, screen: Screen, law: Law) -> "PackPartition":

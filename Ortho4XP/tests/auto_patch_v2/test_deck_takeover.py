@@ -202,54 +202,6 @@ def test_take_frames_leaves_an_object_floors_frame_alone(monkeypatch):
     assert seen["ids"] == ["x"] and got[0] is objs and got[2] == ()
 
 
-def _frames_fixture(monkeypatch, gen_rings):
-    """``takeovers`` over a stubbed pack read: one frame of two walled
-    bridges (placements o, o2) and generated decks at ``gen_rings``."""
-    hd = types.SimpleNamespace(is_empty=False)
-    objs = [types.SimpleNamespace(id="o", path="frame.obj", xy=(0.0, 0.0), resolved=None,
-                                  hard_deck=hd),
-            types.SimpleNamespace(id="o2", path="bed.obj", xy=(0.0, 0.0), resolved=None,
-                                  hard_deck=None),
-            types.SimpleNamespace(id="x", path="other.obj", xy=(500.0, 0.0), resolved=None,
-                                  hard_deck=None)]
-    seen = {}
-    monkeypatch.setattr(dt, "_frames", lambda o, tol: [([objs[0]], objs[:2])])
-    monkeypatch.setattr(dt, "_pieces", lambda decks: 2)
-    monkeypatch.setattr(dt, "deck_bridges", lambda *a, **k: ((_deck(0.0), _deck(60.0)), []))
-    monkeypatch.setattr(dt, "_trenches", lambda *a: [])
-    monkeypatch.setattr(dt, "_paved_over", lambda cl, hidden, law, airport=None: (cl, []))
-
-    monkeypatch.setattr(dt, "roads_under", lambda spans, ap, law: [])
-
-    def gen(cl, ap, law, taken, blocked, objects, cache, covered=()):
-        seen["objects"] = [o.id for o in objects]
-        return tuple(_gen(s, str(k)) for k, s in enumerate(gen_rings)), []
-    monkeypatch.setattr(dt, "generated_decks", gen)
-    airport = types.SimpleNamespace(
-        frame=types.SimpleNamespace(
-            transformers=lambda: (None, lambda x, y: (41.0 + y, -87.0 + x))),
-        pack=types.SimpleNamespace(name="Some Pack"), dem=None)
-    return objs, airport, seen
-
-
-def test_takeovers_hide_a_frame_every_bridge_of_which_a_generated_deck_takes(monkeypatch):
-    objs, airport, seen = _frames_fixture(monkeypatch, (0.0, 60.0))
-    takes, notes = dt._takeovers(objs, object(), types.SimpleNamespace(cells=(1,)), airport,
-                                load_default())
-    assert seen["objects"] == ["x"]                 # the probe reads the pack without it
-    (t,) = takes
-    assert [m[0] for m in t.members] == ["o", "o2"] and t.members[0][2] == (-87.0, 41.0)
-    assert any("HIDDEN" in n for n in notes)
-    assert sum("multi-bridge frame hidden: pack Some Pack" in n for n in notes) == 2
-
-
-def test_takeovers_keep_a_frame_one_bridge_of_which_no_generated_deck_takes(monkeypatch):
-    objs, airport, _seen = _frames_fixture(monkeypatch, (0.0,))
-    takes, notes = dt._takeovers(objs, object(), types.SimpleNamespace(cells=(1,)), airport,
-                                load_default())
-    assert takes == () and any("KEPT" in n for n in notes)
-
-
 def test_roads_under_take_only_a_way_crossing_the_bridge_midline():
     """The road under a bridge crosses its midline (``deck_bores``'
     reading); a short link ending under the deck short of it is not one."""

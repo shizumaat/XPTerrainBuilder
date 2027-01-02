@@ -55,10 +55,6 @@ import O4_UI_Utils as UI
 from auto_patch.dsf_reader import ensure_dsf_text_path
 
 
-# A triangle vertex is (longitude, latitude).
-_Vertex = "tuple[float, float]"
-_Triangle = "tuple[tuple[float, float], tuple[float, float], tuple[float, float]]"
-
 # Patch-flag bit that marks a physical (base-mesh) patch.  Overlay patches
 # (flag 2) draw above the physical layer and are ignored: their terrain is a
 # decorative border blend, not the exactly-once base coverage this map needs.

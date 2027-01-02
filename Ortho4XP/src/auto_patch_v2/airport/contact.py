@@ -864,10 +864,3 @@ def extend(n_base_parts: int, n_base_members: int,
     out = [_dc.replace(p, pid=n_base_parts + p.pid, member=n_base_members + p.member)
            for p in fresh]
     return tuple(_grounded(out, elevated_base_m))
-
-
-class BaseIndex:
-    """NAME ONLY (stage 4 deleted the contact passes that queried it): a
-    capture or frame pickled before stage 4 carries the base-part index in
-    its ``pack_partition._LoadGeom``, and unpickling needs the class by
-    name.  Nothing reads it; a capture taken today never writes one."""

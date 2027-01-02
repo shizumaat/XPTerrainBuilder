@@ -832,10 +832,6 @@ def withdraw_against_senior(rows: list[Row], law: Law) -> tuple[list[Row], int]:
 # which is also why it runs AFTER both are published (``pipeline/build``),
 # so neither claim is re-opened by the other's absence.
 
-#: The reach withdrawal's own record, published as ``report.load.eat_reach``.
-REACH: dict[str, _t.Any] = {}
-
-
 def _chain_frames(pm: PlanarMap, chains) -> list[dict[str, _t.Any]]:
     """Per chain, the segment arrays a point is projected onto: the
     segment starts, the segment vectors, their squared lengths and the

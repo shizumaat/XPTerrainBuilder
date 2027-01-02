@@ -33,10 +33,6 @@ FAMILY_CREST = "channel_crest_at_edge"
 FLOOR_REF = "channel_floor:"
 WALL_REF = "channel_wall:"
 
-#: The materiality both families judge at (§45 C14: "± 0.01").
-TOL_M = 0.01
-
-
 def _floors(p: Patch) -> list[Shape]:
     return [sh for sh in p.shapes
             if sh.role == "tunnel_trench" and sh.ref.startswith(FLOOR_REF)]

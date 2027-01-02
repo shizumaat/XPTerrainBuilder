@@ -36,14 +36,10 @@ __all__ = ["airside_zeros", "airside_pavement", "floor_plane", "ground_plane", "
            "stands_in",
            "STAND_M",
            "TOUCH_M",
-           "AIRSIDE_SOURCE", "PLANE_SHARE", "PLANE_BAND_M"]
+           "PLANE_SHARE", "PLANE_BAND_M"]
 
 #: 22o / 22q: "touch or lie within 1 m of airside pavement or an apron"
 TOUCH_M = 1.0
-#: the source word a group seated here publishes
-AIRSIDE_SOURCE = "airside contact"
-
-
 def _probes(la: float, lo: float, ml: float, mo: float
             ) -> list[tuple[float, float]]:
     d_la, d_lo = TOUCH_M / ml, TOUCH_M / mo

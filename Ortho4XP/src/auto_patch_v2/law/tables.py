@@ -31,10 +31,10 @@ __all__ = [
     "runway_zone_edge_offset_m", "zone_edge_offset_m", "runway_safety_area_length_m",
     "runway_end_zone_length_m", "EndProfile", "runway_end_profile", "end_profile_noise_m", "family", "families_for_role",
     "road_family_roles",
-    "chord_cap_m", "identity_dp", "input_quantum_m", "materiality_m", "snap_margin_m",
+    "chord_cap_m", "identity_dp", "input_quantum_m", "snap_margin_m",
     "gap_standoff_m",
     "Cockpit", "cockpit", "cliff_grade", "rolled_on_roles",
-    "is_governed", "governed_roles", "ungoverned_roles", "tiers", "role_tier",
+    "is_governed", "governed_roles", "ungoverned_roles", "tiers",
     "role_preferred_cap",
     "runway_transverse_max", "runway_transverse_bound", "runway_crown_floor",
     "runway_shoulder_cap",
@@ -44,7 +44,7 @@ __all__ = [
     "runway_end_zone_cap", "runway_end_zone_grade_change", "runway_mean_slope_max",
     "flat_site", "flat_datum_group", "flat_declared", "flat_pack", "runway_ends",
     "flat_source_class", "flat_relief_floor_m", "design",
-    "design_weight", "sliver_area_factor", "group_span_max_m",
+    "sliver_area_factor", "group_span_max_m",
     "bend_class", "apron_roles", "PadAdmission", "pad_admission",
 ]
 
@@ -660,14 +660,6 @@ def tiers(law: Law) -> tuple[tuple[str, ...], ...]:
     return tuple(tuple(t) for t in out)
 
 
-def role_tier(law: Law, role: str) -> int:
-    """The tier index of ``role`` (see :func:`tiers`)."""
-    for k, t in enumerate(tiers(law)):
-        if role in t:
-            return k
-    raise KeyError(f"role {role!r} is not registered in precedence.toml")
-
-
 # ── adjacent-ground zones (RULINGS 2026-08-01) ───────────────────────────
 
 def zone_class(law: Law, role: str) -> ZoneClass | None:
@@ -1152,11 +1144,6 @@ def gap_standoff_m(law: Law) -> float:
         + snap_margin_m(law) + float(law.tables.emit.identity.min_distinct_spacing_m)
 
 
-def materiality_m(law: Law) -> float:
-    """The elevation residual floor (owner 2026-08-02)."""
-    return law.tables.emit.materiality.elevation_m
-
-
 def cockpit(law: Law) -> Cockpit:
     """THE COCKPIT FRAME (owner RULINGS 2026-09-12x/12y; design-surface-spec
     §31, object-placement-spec §17) — ONE derivation site for the three
@@ -1288,11 +1275,6 @@ def design(law: Law):
     """``emit.toml [design]``: THE DESIGN SURFACE's objective weights
     (owner RULINGS 2026-09-08t; ``solve/design.py``)."""
     return law.tables.emit.design
-
-
-def design_weight(law: Law, term: str) -> float:
-    """The weight of one objective term (``law/design_schema.DESIGN_TERMS``)."""
-    return law.tables.emit.design.weight(term)
 
 
 def sliver_area_factor(law: Law) -> float:

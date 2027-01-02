@@ -38,9 +38,6 @@ from shapely.geometry import LineString, box
 
 __all__ = ["attach_deck_routes"]
 
-XY = tuple[float, float]
-
-
 class _Way:
     """A feed way in the frame: what ``bridge_end_state._Graph`` reads."""
 

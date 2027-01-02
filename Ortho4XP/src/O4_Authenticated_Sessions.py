@@ -146,16 +146,6 @@ class CredentialStoreUnavailable(LoginError):
     """No usable platform secret store (keyring missing or backend-less)."""
 
 
-def register_login_flow(name):
-    """Decorator adding a login flow to the registry (see LOGIN_FLOWS)."""
-
-    def _register(flow):
-        LOGIN_FLOWS[name] = flow
-        return flow
-
-    return _register
-
-
 # =====================================================================
 # Cookie-file persistence (Netscape format, shared with GDAL /vsicurl)
 # =====================================================================

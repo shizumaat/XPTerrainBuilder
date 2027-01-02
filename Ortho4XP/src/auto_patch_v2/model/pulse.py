@@ -73,15 +73,3 @@ def mark(stage: str) -> None:
             fn(stage)
         except Exception:
             pass
-
-
-def listen(fn: _t.Callable[[str], None]) -> _t.Callable[[], None]:
-    """Register a :func:`mark` listener; returns its remover."""
-    _listeners.append(fn)
-
-    def _remove() -> None:
-        try:
-            _listeners.remove(fn)
-        except ValueError:
-            pass
-    return _remove

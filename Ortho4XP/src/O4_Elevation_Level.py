@@ -2841,9 +2841,6 @@ def read_approach_ring_stamp(lat, lon):
     return _read_coastline_band_stamp(FNAMES.approach_ring_index(lat, lon))
 
 
-#: The stamp's date-of-derivation key; a change in it alone never rewrites.
-APPROACH_RING_STAMP_DATE_KEY = "checked"
-
 #: THE STAMP'S CONTENT: the planned cells and each one's outcome (the
 #: rasters themselves are the data; ``ok`` / ``no-coverage`` is all any
 #: reader takes from the file -- :func:`approach_ring_frame_problem`,

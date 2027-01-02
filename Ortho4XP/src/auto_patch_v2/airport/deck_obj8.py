@@ -238,22 +238,6 @@ def _uvs(tile: "XY | None", box, depth: float, origin_x: float = 0.0):
     return (lambda x, z: _region_uv(_tex.CONCRETE_UV, x, z, box)), side
 
 
-def _plates(m: _Mesh, poly: Polygon, top_y: _t.Callable[[float, float], float],
-            thickness_m: float, tile: "XY | None" = None, origin_x: float = 0.0
-            ) -> tuple[int, int]:
-    """Top and underside triangles; returns ``(top index count, all)``.
-    ``tile``: the ``(width, height)`` metres one repeat of a TILED texture
-    covers (u across the route, v along it), else the atlas regions."""
-    box = poly.bounds
-    hor, _side = _uvs(tile, box, thickness_m, origin_x)
-    n0 = len(m.idx)
-    _cap(m, poly, top_y, True, hor)
-    n_top = len(m.idx) - n0
-    under = hor if tile else (lambda x, z: _region_uv(_tex.FASCIA_UV, x, z, box))
-    _cap(m, poly, lambda x, z: top_y(x, z) - thickness_m, False, under)
-    return n_top, len(m.idx) - n0
-
-
 def _fascia(m: _Mesh, poly: Polygon, top_y, thickness_m: float,
             tile: "XY | None" = None) -> None:
     """The slab's edge faces, ``thickness_m`` deep (:func:`_sides`)."""

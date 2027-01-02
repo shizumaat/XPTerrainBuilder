@@ -55,7 +55,6 @@ _ALONG = {"N": ("W", "E"), "S": ("W", "E"), "E": ("S", "N"), "W": ("S", "N")}
 _OPPOSITE = {"N": "S", "S": "N", "E": "W", "W": "E"}
 #: The field's samples per texture edge (``O4_Color_Harmonization.FIELD_SIZE``).
 FIELD_SIZE = 256
-RGB = Tuple[float, float, float]
 #: A side's value at a point: ``(b_r, b_g, b_b, k_r, k_g, k_b)``, the
 #: term ``k*x + b`` per channel.
 Term = Tuple[float, ...]

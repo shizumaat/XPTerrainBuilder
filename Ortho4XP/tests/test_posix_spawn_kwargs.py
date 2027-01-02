@@ -35,10 +35,6 @@ _LAUNCHES = ("run", "Popen", "call", "check_call", "check_output")
 _EXEMPT_LAUNCHES = {
     "O4_OSM_Extract_Filter.py:_run_osmium_extract":
         "spawn_kwargs is the caller's; O4_OSM_Extracts (its one src caller) passes the helper",
-    "Unused/O4_Forest.py:build_forest":
-        "dead code under src/Unused — imported by nothing",
-    "Unused/Earth_Orbit_Textures.py:<module>":
-        "dead code under src/Unused — imported by nothing",
 }
 
 
@@ -89,9 +85,7 @@ _BARE_NAME_OPEN: dict[str, str] = {}
 
 #: Launchers outside ``subprocess`` that fork or shell out.
 _OTHER_LAUNCHERS = ("system", "popen", "fork", "forkpty", "spawnv", "spawnvp")
-_EXEMPT_OTHER = {
-    "O4_Geotag.py:<os.system>": "standalone script, imported by nothing",
-}
+_EXEMPT_OTHER: dict[str, str] = {}
 
 
 def _is_helper_call(node) -> bool:
@@ -218,11 +212,8 @@ def _trees():
 def test_no_launch_can_fork_on_a_bare_program_name():
     found = set()
     for relative, tree in _trees():
-        if not relative.startswith("Unused/"):
-            found.update(bare_name_launches(relative, tree))
-    recorded = set(_PATH_ARGV) | set(_BARE_NAME_OPEN) | (
-        set(_EXEMPT_LAUNCHES) - {k for k in _EXEMPT_LAUNCHES
-                                 if k.startswith("Unused/")})
+        found.update(bare_name_launches(relative, tree))
+    recorded = set(_PATH_ARGV) | set(_BARE_NAME_OPEN) | set(_EXEMPT_LAUNCHES)
     assert found == recorded, (
         "pass the argv: **UI.%s(command), or record why argv[0] is a path; "
         "new or stale: %s" % (HELPER, sorted(found ^ recorded)))
@@ -231,8 +222,7 @@ def test_no_launch_can_fork_on_a_bare_program_name():
 def test_no_launch_outside_subprocess_forks():
     found = set()
     for relative, tree in _trees():
-        if not relative.startswith("Unused/"):
-            found.update(other_launchers(relative, tree))
+        found.update(other_launchers(relative, tree))
     assert found == set(_EXEMPT_OTHER), sorted(found ^ set(_EXEMPT_OTHER))
 
 

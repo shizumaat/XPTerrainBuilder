@@ -20,7 +20,7 @@ from __future__ import annotations
 import dataclasses as _dc
 import typing as _t
 
-__all__ = ["CLASSES", "EXCEPTED", "RELATIONS", "WITNESSES", "Member", "Level",
+__all__ = ["CLASSES", "EXCEPTED", "Member", "Level",
            "Stretch", "DoorLine", "End", "Ends", "Piece", "GroupRecord", "records_of",
            "class_counts", "root_levels"]
 
@@ -29,11 +29,6 @@ CLASSES = ("building", "long_connector", "free_line", "soft", "pit", "shell", "b
            "isolated")
 #: the classes that take no group zero (12-04a (5)/(6), 12-04c/d, 12-03d, 12-04b (3))
 EXCEPTED = CLASSES[1:]
-#: how a member row stands in its group (§2.1 ``members``)
-RELATIONS = ("rigid", "rides", "connects", "bends", "inside", "structure")
-#: what may witness a level (§3.4; ``none``: the model alone)
-WITNESSES = ("none", "terrain", "pavement", "airside", "connector", "author")
-
 LL = tuple[float, float]
 
 

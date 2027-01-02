@@ -16,7 +16,7 @@ __all__ = ["LEGEND_FULL", "LEGEND_MESH", "LEGEND_DRAPE", "LEGEND_PLACEHOLDER",
            "LEGEND_OTHER_TOOL", "LEGEND_CUSTOM_PATCH",
            "COLUMN_TITLE", "STATE_WORDS", "MESH_WORDS", "ORIGIN_WORDS",
            "SOURCE_WORDS", "LEAN_ON_DRIVE", "ON_DRIVE", "cell_text",
-           "PANE_ROW_TITLE", "PANE_BUILT", "PANE_WHAT", "PANE_MESH",
+           "PANE_BUILT", "PANE_WHAT", "PANE_MESH",
            "PANE_PLACEHOLDER", "TITLE_IN_WORLD", "REBUILD_BUTTON",
            "REMOVE_BUTTON", "REMOVE_TITLE", "REMOVE_MESSAGE",
            "REMOVE_CONFIRM", "REMOVED", "REMOVED_NO_PACKAGE",
@@ -65,9 +65,6 @@ PHOTO_WORDS = "photo: {provider}"
 LEAN_ON_DRIVE = "low-res copy here, full imagery on {volume}"
 
 
-# --- The tile pane's "World pack" row (owner 2026-11-12T20:23Z: a tile
-# fully built in the World pack must not read "not built") ---
-PANE_ROW_TITLE = "World pack"
 PANE_BUILT = "Built (in the World pack): {what}"
 PANE_WHAT = {
     "full": "mesh + full imagery",

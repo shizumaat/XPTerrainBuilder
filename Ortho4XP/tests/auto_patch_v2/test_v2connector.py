@@ -253,6 +253,7 @@ def test_the_authored_unit_is_the_shared_dsf_origin_and_heading():
     that separates two siblings raises ``unit_split_authored`` (WARN).
     SPJC's eleven ``LIMANUEVA`` rows are one such group."""
     from auto_patch_v2.airport import footprint_unit as FU
+    from auto_patch_v2.airport import footprint_connector as FC
     a0 = _PMember("objects/a0.obj", [_PPart(1, _blk(_lat(0), _lat(40)))],
                   heading=154.4097)
     a1 = _PMember("objects/a1.obj", [_PPart(2, _blk(_lat(40), _lat(80)))],
@@ -265,7 +266,7 @@ def test_the_authored_unit_is_the_shared_dsf_origin_and_heading():
     plan = _PPlan([_PUnit("unit:0", [a0, a1, far],
                           anchor=(-12.029084649, -77.11676585)),
                    _PUnit("unit:1", [other], anchor=(-12.0, -77.0))], [(1, 2)])
-    au = FU.authored_units(plan)
+    au = FC.authored_units(plan)
     assert au[(0, 0)] == au[(0, 1)] == au[(0, 2)]        # one DSF origin
     assert au[(1, 0)] != au[(0, 0)]                      # a different row
     # a0/a1 touch and are one footprint unit; `far` is 5 km away and
@@ -273,12 +274,12 @@ def test_the_authored_unit_is_the_shared_dsf_origin_and_heading():
     units = FU.plan_units(plan, 0.5)
     pid_units = {q: (u.id, 0.0, "", "ground", ("", ""))
                  for u in units for q in u.pids}
-    c = FU.authored_unit_census(plan, pid_units)
+    c = FC.authored_unit_census(plan, pid_units)
     assert c["unit_split_authored"] == 0 and c["authored_units"] == 2
     # ... and a partition that DOES separate two siblings is the WARN
     split = dict(pid_units)
     split[2] = ("fu:9:9", 0.0, "", "ground", ("", ""))
-    assert FU.authored_unit_census(plan, split)["unit_split_authored"] == 1
+    assert FC.authored_unit_census(plan, split)["unit_split_authored"] == 1
 
 
 def test_one_unit_and_open_ground_beyond_the_span_is_a_connector():

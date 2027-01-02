@@ -100,30 +100,6 @@ class BuildProgress:
         # report; one lock keeps the percent monotonic across them
         self._report_lock = _threading.Lock()
 
-    def set_time_model(self, predicted_total_s, predicted_phase_s=None):
-        """Attach the complexity-based prediction (both may be ``None``).
-
-        When the prediction covers this build's phases it also REWEIGHTS
-        THE BAR: the static PHASE_WEIGHTS split drifts as the pipeline
-        evolves (2026-07-10: the elevation solve fell from ~70% to ~7%
-        of a CYXY build while the emit phase grew to ~90% — the bar
-        sprinted to the last phase in seconds and stalled there), while
-        recorded per-phase times from past builds are ground truth for
-        this airport's bar.  A small floor keeps every phase visible.
-        """
-        self._predicted_total_s = predicted_total_s
-        self._predicted_phase_s = dict(predicted_phase_s or {}) or None
-        if self._predicted_phase_s:
-            w = [max(0.0, self._predicted_phase_s.get(label, 0.0))
-                 for label in self.labels]
-            s = sum(w)
-            if s > 0:
-                floor = 0.005
-                w = [max(v / s, floor) for v in w]
-                s = sum(w)
-                self.weights = [v / s for v in w]
-        self._refresh_estimate(0.0)
-
     def phase_seconds(self):
         """Measured per-phase wall times, including the phase still
         running (so the recorder called right before the build returns
@@ -257,23 +233,6 @@ class BuildProgress:
             console="   Auto-patch: {} [{}/{}] {}".format(
                 self.icao, self._done, self.total, label))
 
-    def substep(self, frac, detail=None):
-        """Report fractional progress WITHIN the current phase.
-
-        ``frac`` in [0, 1] — how far through the current phase; the bar
-        moves to ``done-weights + frac·current-weight``.  GUI-only (no
-        console banner; sub-phases would spam the log).  ``detail``
-        optionally replaces the bar's label line.  Monotonic and
-        clamped, so a mis-ordered call can never move the bar backward.
-        """
-        if not self.enabled or self._done == 0:
-            return
-        frac = max(0.0, min(1.0, float(frac)))
-        self._refresh_estimate(frac)
-        base = sum(self.weights[: self._done - 1])
-        pct = 100.0 * (base + frac * self.weights[self._done - 1])
-        self._report(pct, detail or self.labels[self._done - 1])
-
     def running_step(self):
         """``(index, label)`` of the step running now (``(0, None)`` before
         the first :meth:`step`) — the heartbeat's notion of "a new step"."""
@@ -292,11 +251,6 @@ class BuildProgress:
                          self.icao, self._done, self.total, text))
 
 
-# Ordered phase labels for a full build (``compute_elevations=True``).
-# ``build_airport_pavement`` calls :meth:`BuildProgress.step` once per
-# entry, in this order.  A geometry-only build uses just the first
-# ``GEOMETRY_PHASES`` of these.
-GEOMETRY_PHASES = 4
 PHASE_LABELS = [
     "Loading apt.dat & runway geometry",
     "Assembling pavement & runway shoulders",
@@ -305,19 +259,6 @@ PHASE_LABELS = [
     "Solving elevations (FAA grade compliance)",
     "Emitting terrain features & finalizing",
 ]
-# Typical share of build TIME per phase (measured CYXY 2026-07-10:
-# ~175 s total — geometry phases ~3 s, elevation solve ~12 s, emit
-# ~160 s; the one-solve/node-diet work shrank the solve while the
-# terrain-feature emitters — bands, gap fill, weld, decimation — grew
-# the emit phase into the dominant cost).  This static split is only
-# the FALLBACK for an airport with no recorded builds:
-# ``set_time_model`` reweights the bar from recorded per-phase times
-# (``build_time_model``) as soon as they exist.  Re-measure here if
-# the pipeline's split drifts again (previous split 2026-07-03:
-# [2, 5, 7, 5, 70, 11] — solve-dominated).
-PHASE_WEIGHTS = [1, 1, 1, 1, 7, 89]
-
-
 # Process-wide current reporter (one airport builds at a time per process;
 # pool workers each hold their own module state).  ``substep`` is the
 # fire-and-forget hook for deep build phases.

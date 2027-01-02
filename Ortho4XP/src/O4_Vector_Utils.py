@@ -86,7 +86,6 @@ class Edge_Index(index.Index):
 # a metric for that purpose. We assume the base coordinates are orthogonal and
 # simple potentially have different scales.
 scalx = 1
-scaly = 1
 # These parameters are meant to be updated at runtime by the program, typically
 # with scaly=1 and scalx=cos(lat*pi/180).
 
@@ -612,63 +611,6 @@ class Vector_Map:
                 and (alpha0, alpha1, beta0, beta1)
             )
     
-    def are_encroached_old(self, a, b, c, d):
-        # A crucial one !
-        # returns False if the only mutual points of the closed segments a->b
-        #    and c->d are in {a,b,c,d}
-        # returns [alpha,beta] where (1-alpha)*a * alpha*b =
-        #    (1-beta)*c+beta*d otherwise and if the segments otherwise cut each
-        #    other transversally (possibly only in one point)
-        # returns [alpha0,alpha1,beta0,beta1] where
-        #    alpha0*(a-b)=(a-c), alpha1*(a-b)=(a-d),
-        #    beta0*(c-d)=(c-a), beta1*(c-d)=(c-b)
-        #    otherwise and if the segments are colinear.
-        # In the last case we hence have :
-        #    c=(1-alpha0)*a+alpha0*b, d=(1-alpha1)*a+alpha1*b,
-        #    a=(1-beta0)*c+beta0*d, b=(1-beta1)*c+beta1*d
-        # First a speed check when a==d (should happen for any new edge within
-        # insert_way) or when (b==c) (should happen once at closing within
-        # insert_way)
-        if ((a == d).all() or (b == c).all()) and numpy.dot(b - a, c - d) / (
-            numpy.linalg.norm(b - a) * numpy.linalg.norm(c - d)
-        ) < 0.999:
-            return False
-        if ((a == c).all() or (b == d).all()) and numpy.dot(b - a, d - c) / (
-            numpy.linalg.norm(b - a) * numpy.linalg.norm(c - d)
-        ) < 0.999:
-            return False
-        eps = 1e-14
-        A = numpy.column_stack((b - a, c - d))
-        F = c - a
-        if abs(numpy.linalg.det(A)) > eps:
-            [alpha, beta] = numpy.linalg.solve(A, F)
-            enc_lim = 1e-7
-            return (
-                (alpha >= 0 and alpha <= 1)
-                and (beta >= 0 and beta <= 1)
-                and (
-                    (alpha > enc_lim and alpha < 1 - enc_lim)
-                    or (beta > enc_lim and beta < 1 - enc_lim)
-                )
-                and [alpha, beta]
-            )
-        elif abs(numpy.linalg.det(numpy.column_stack((b - a, c - a)))) > eps:
-            return False
-        else:
-            g_idx = numpy.argmax(abs(a - b))
-            d_idx = numpy.argmax(abs(c - d))
-            alpha0, alpha1 = (a - c)[g_idx] / (a - b)[g_idx], (a - d)[g_idx] / (
-                a - b
-            )[g_idx]
-            beta0, beta1 = (c - a)[d_idx] / (c - d)[d_idx], (c - b)[d_idx] / (
-                c - d
-            )[d_idx]
-            return (
-                (alpha0 > 0 or alpha1 > 0)
-                and (alpha0 < 1 or alpha1 < 1)
-                and [alpha0, alpha1, beta0, beta1]
-            )
-
     def encode_MultiPolygon(
         self,
         multipol,

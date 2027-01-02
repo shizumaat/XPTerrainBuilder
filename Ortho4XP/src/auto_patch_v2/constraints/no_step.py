@@ -107,11 +107,6 @@ __all__ = ["route_roles", "no_step_pairs",
            "FLEX_RULING"]
 
 GEN = "no_step"
-#: The §1.1 pair rows' ruling prefix (both the pavement and the pad-contact
-#: pairs): the yielding transform selects them by it (``constraints/yielding.py``).
-PAIR_RULING_PREFIX = "airside_no_step §1.1"
-
-
 def _airside_vertices(vw: View, roles: frozenset[str]) -> dict[int, float]:
     """Vertex -> strictest airside cap over its no-step faces."""
     out: dict[int, float] = {}

@@ -213,24 +213,11 @@ import O4_Scenery_Packs as _scenery_packs
 from auto_patch_v2.airport.cifp import xplane_root_from_cifp_path
 from .build_support import pair_runways
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Constants
-# ──────────────────────────────────────────────────────────────────────────────
-FT_TO_M = 0.3048  # left over from the dead surface-patches code (slice 0)
-
-# FAA AC 150/5300-13B grade limits for Approach Category C-E airports.
-MAX_TAXIWAY_GRADE = 0.015     # 1.5% max longitudinal grade for taxiways
-
 # FAA vertical-curve rules — taxiway counterpart of the runway value.
 # Value lives in config.py (single source of truth); re-exported here under
 # the historical local name.
 from .config import TAXIWAY_MAX_GRADE_CHANGE_PER_M as \
     MAX_TAXIWAY_GRADE_CHANGE_PER_M  # noqa: E402
-
-DEFAULT_STEEPNESS = 2
-# Maximum number of runway chunks for a single patch polygon
-MAX_NODE_ID = -1  # will be decremented for each new node
-
 
 # The runway-segment re-export block that stood here (DEFAULT_CELL_SIZE,
 # DEFAULT_PROFILE, DEG_TO_M, GRADE_RELAX_ITERATIONS, MAX_RUNWAY_GRADE,

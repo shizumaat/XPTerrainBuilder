@@ -71,7 +71,7 @@ __all__ = ["BodyClass", "Anchor", "Datum", "PadRing", "RimRing", "classify_body"
            "anchor_for", "roof_on_posts", "datum_of", "keep_off_row", "rim_of", "ring_of_part", "rim_anchor_point",
            "rim_point",
            "pad_majority", "fold_pad_ref", "pad_contains",
-           "water_level_under", "hangs_over_water", "box_points",
+           "water_level_under",
            "BUILDING", "SKIRTED", "BASIN", "LINE_SEGMENT", "DECK", "PLATE_ONLY", "OTHER"]
 
 BUILDING = "building"
@@ -1185,21 +1185,6 @@ def _all_on_water(feet: _t.Sequence[tuple], surface: Surface) -> bool:
 WATER_BOXES_MAX = 64
 
 
-def box_points(boxes: _t.Iterable[_t.Sequence[float]]) -> list[tuple[float, float]]:
-    """The corners and centre of each plan box ``(lat0, lon0, lat1, lon1)``
-    — a body's plan read part by part (its part boxes), never through one
-    hull, which for a rotated slab reaches ground the body does not cover
-    (PAKT's 110 m float-dock deck at 43 deg: its hull takes in the shore)."""
-    bs = list(boxes)
-    step = max(1, len(bs) // WATER_BOXES_MAX)
-    out: list[tuple[float, float]] = []
-    for q in bs[::step]:
-        la0, lo0, la1, lo1 = (float(v) for v in q)
-        out += [(la0, lo0), (la0, lo1), (la1, lo0), (la1, lo1),
-                (0.5 * (la0 + la1), 0.5 * (lo0 + lo1))]
-    return out
-
-
 def _water_samples(pts: _t.Iterable[_t.Sequence[float]], surface: Surface
                    ) -> list[tuple[float, bool]]:
     """``(z, on water)`` at each point ``(lat, lon, ...)`` that reads a
@@ -1224,42 +1209,6 @@ def water_level_under(pts: _t.Iterable[_t.Sequence[float]], surface: Surface
         return None
     zs = sorted(z for z, wet in _water_samples(pts, surface) if wet)
     return zs[len(zs) // 2] if zs else None
-
-
-def hangs_over_water(feet: _t.Sequence[tuple], surface: Surface, zero: float,
-                     gap_m: float, plan_pts: _t.Sequence[_t.Sequence[float]] = ()
-                     ) -> bool:
-    """#1896: would a body seated at ``zero`` HANG OVER WATER?  True where
-    drawn water lies under it, NOTHING under it — no ground-contact foot
-    ``(lat, lon, authored y)`` and no point of its plan ``plan_pts`` (its
-    written geometry's samples, or :func:`box_points` of its part boxes) —
-    stands more than ``gap_m`` over that water's level (a water triangle,
-    or ground the mesh keeps at the water's level), and at ``zero`` every
-    foot stands more than ``gap_m`` above the surface under it
-    (``zero + y - surface > gap_m``).
-
-    Water is a datum, not ground (R12 amendment 1): such a body has nothing
-    under it but the water.  PAKT's float-dock deck, pulled by box proximity
-    to the shore unit's 5.68, stood 6.0-6.5 m over Tongass Narrows with
-    every point of its plan at the water's level.  A pier's piles, a
-    seawall's footing or anything authored INTO the water reaches the
-    surface at that zero; a body with land under any part of its plan (an
-    island's quay, a bridge reaching its banks) has ground: neither hangs,
-    and both stay with their group where the author placed them (owner
-    RULINGS 2026-11-13r).  The cheap test (every foot clear) runs before the
-    water is read."""
-    if gap_m <= 0.0 or not feet or getattr(surface, "water", None) is None:
-        return False
-    for f in feet:
-        z = surface(f[0], f[1])
-        if z is None or float(zero) + float(f[2]) - float(z) <= gap_m:
-            return False
-    got = _water_samples(list(feet) + list(plan_pts), surface)
-    wet = sorted(z for z, w in got if w)
-    if not wet:
-        return False
-    level = wet[len(wet) // 2]
-    return max(z for z, _w in got) <= level + gap_m
 
 
 def _wet_body_anchor(body_class: BodyClass, geom: BodyGeometry,

@@ -677,11 +677,6 @@ def _plane_groups(planar: PlanarMap, law: Law, airport: Airport | None,
 #: a well-spread subset witnesses the plane and the row count stays O(n).
 _CROSS_MAX = 40
 
-#: What :func:`cluster_pairs` last counted, for the generator's own stats
-#: line (``constraints.generate`` publishes ``pads.<key>``).
-STATS: dict[str, int] = {}
-
-
 #: §16g (8): per cluster, the REFERENCE face its other pads are derived
 #: from, and the per-pad authored floor the derivation used — read by the
 #: publication so the report names the plane it built.

@@ -118,14 +118,6 @@ FLAT_RULING = "structures.building_pad flat"
 #: airside mover: ``--why-at`` named exactly one binding row on it, this
 #: plate at cap 0 with dual 3.61, over a vertex the apron owns.
 FLAT_AIRSIDE_LED_RULING = "structures.building_pad flat airside-led"
-#: §16g (10) (8) THE PAD IS DROPPED AT THE RIM (owner RULINGS
-#: 2026-09-14aj): the head a pad row carries when ONE of its two vertices
-#: belongs to an AIRSIDE face.  It is in ``[design] one_way_rulings`` —
-#: the airside vertex is the LEADER and never moves for a pad — and in
-#: ``hard_rulings``, because what the row states is the pad's own SLOPE
-#: CEILING (``pad_slope_max``, 1 %) reaching down to a pinned edge: a
-#: BENT SKIRT, not a step and not a free edge.
-AIRSIDE_RULING = "structures.building_pad airside skirt"
 #: The ruling HEAD ``[design] hard_rulings`` names for the 1 % tilt ceiling.
 CEILING_RULING = "structures.building_pad pad_slope_max ceiling"
 #: THE SAME CEILING over a pad on a SLOPED BASE (owner RULINGS 2026-11-19o
@@ -152,12 +144,6 @@ LEVEL_RULING = "structures.building_pad frontage_level"
 #: ``one_way_rulings`` and ``pad_level_rulings``, NOT by
 #: ``pad_flat_rulings``.
 LEVEL_JUNIOR_RULING = "structures.building_pad frontage_level junior"
-
-#: The basis triangle must be at least this wide and this tall (metres)
-#: for its barycentric coordinates to carry a plane.  A SOLVER
-#: CONDITIONING guard, not a law value: a pad whose rim is a collinear
-#: sliver has no plane to fit and keeps the pairwise FLAT target instead.
-_PLANE_MIN_SPAN_M = 1.0
 
 #: §16g (10) (11) (a): how many vertices of its OWN (not shared with an
 #: airside face) a pad must carry before its plate's airside pairs are

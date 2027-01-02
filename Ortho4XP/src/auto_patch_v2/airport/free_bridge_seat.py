@@ -43,12 +43,8 @@ import typing as _t
 from ..model.free_bridge import FREE_PLATE
 from . import anchor_rule as _ar
 
-__all__ = ["PLATED_KINDS", "REASON", "free_bridge_zeros", "free_bridge_seat",
+__all__ = ["REASON", "free_bridge_zeros", "free_bridge_seat",
            "free_member", "bridge_groups"]
-
-#: a member carrying one of these plates is seated by that plate's own
-#: reader (``airside_deck_seat._plate_zero``, ``anchor_rule.datum_of``)
-PLATED_KINDS = frozenset({"deck", "overpass", "edge", "walled", "split_level"})
 
 #: the reason prefix :func:`free_bridge_seat` writes
 REASON = "one free-standing bridge at its deck's end lines"

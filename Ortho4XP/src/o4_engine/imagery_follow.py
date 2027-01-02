@@ -204,10 +204,6 @@ def _is_sharp(row: dict) -> int:
     return int(PLAN.tier_of_width(row["tier_px"]) == _FINEST)
 
 
-def _key(row: dict) -> str:
-    return f"{row['tile']}/{row['name']}"
-
-
 class _InFlight(_t.NamedTuple):
     future: _futures.Future
     fetch: PLAN.Fetch

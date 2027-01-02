@@ -88,8 +88,6 @@ OBJECT_CUT_RIM_FEATURES = frozenset({"structure_rim"})
 #: unroled rim row raised ``KeyError: ''`` and failed the VHHH build.
 RIM_ROLE = "retaining_wall"
 
-#: §34 (5) (b) / §41 (2): the strip families, as ``role_family`` names them.
-_STRIP_FAMILIES = ("runway", "taxi")
 #: The ``zone_edge_offset_m`` key each strip family is declared under
 #: (``check_grade._strip_half_width_m``).
 _STRIP_KEY = {"runway": "runway", "taxi": "junction"}

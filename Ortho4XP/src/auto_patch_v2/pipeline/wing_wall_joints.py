@@ -33,10 +33,7 @@ from ..constraints.wing_cut import floor_zeros
 from ..law import Law
 from ..model.planar import PlanarMap
 
-__all__ = ["wing_wall_joints", "retaining_levels", "wing_walls", "LABEL"]
-
-#: the joint's shape label (``wing_wall:<ramp>``, the plan's own ref)
-LABEL = "wing_wall"
+__all__ = ["wing_wall_joints", "retaining_levels", "wing_walls"]
 
 #: the patch writes elevations to the centimetre (``publication._EMIT_Z_ROUND_M``)
 _EMIT_Z_ROUND_M = 0.01

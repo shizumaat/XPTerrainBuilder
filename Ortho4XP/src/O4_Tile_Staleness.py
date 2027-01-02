@@ -45,11 +45,8 @@ import O4_Disk_Memo
 import O4_Scenery_Packs as SCENERY_PACKS
 import O4_Tile_Build_Log as TILELOG
 
-__all__ = ["REASONS", "record_airports",
+__all__ = ["record_airports",
            "check_tiles"]
-
-#: Why a tile is stale for one airport, in the order they are judged.
-REASONS = ("gone", "disabled", "superseded", "changed", "package")
 
 #: A build's apt.dat choice (``auto_patch.build_support``).
 _PAV = re.compile(r"\[pav-builder\] ([A-Z0-9]{3,7}): apt\.dat (.+?)\s*$")

@@ -178,11 +178,6 @@ def _multibridge_frames(decks: _t.Sequence[DeckBridge], gap: float, trenches=()
     return out
 
 
-def _pieces(decks) -> int:
-    u = unary_union([q.hard_deck for q in decks])
-    return sum(1 for p in getattr(u, "geoms", [u]) if p.geom_type == "Polygon" and p.area >= 1.0)
-
-
 def _plan(o, cache, law) -> "tuple | None":
     """``o``'s plan (frame ring): the hull of its drawn solid -- neither
     animated nor drawn under the terrain -- or ``None``."""

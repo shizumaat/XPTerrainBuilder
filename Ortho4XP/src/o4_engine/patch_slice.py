@@ -39,11 +39,6 @@ GAP_M = 0.5
 
 _M_PER_DEG_LAT = 111320.0
 
-#: A ring entry in a :class:`Cut`: a node id, or ``(k, side)`` for the
-#: copy of cut point ``k`` on ``side`` ("L" or "R").
-Label = _t.Union[int, _t.Tuple[int, str]]
-
-
 class SliceRefused(ValueError):
     """The cut is not one this shape can take; the message says why."""
 

@@ -459,14 +459,6 @@ def projection_quantum() -> float:
     return _PROJ_Q
 
 
-def record_projection(lon: float, lat: float, x: float, y: float) -> None:
-    """One ``to_xy`` evaluation, keyed by its exact input."""
-    if _PROJ is None:
-        return
-    _PROJ[(float(lon).hex(), float(lat).hex())] = (float(x).hex(),
-                                                   float(y).hex())
-
-
 # ---------------------------------------------------------- the probes
 
 #: Degree offsets from the frame origin for the synthetic LATTICE probe.

@@ -38,7 +38,7 @@ for _path in (os.path.join(_ROOT, "src"), _ROOT):
         sys.path.insert(0, _path)
 
 import O4_Airport_Elevation_Insets as INSETS  # noqa: E402
-from auto_patch import config, flat_site_mode, provenance  # noqa: E402
+from auto_patch import config, flat_site_mode  # noqa: E402
 from auto_patch_v2.airport import flat_site as V2FLAT  # noqa: E402
 from auto_patch_v2.airport import flat_site_prep as PREP  # noqa: E402
 from auto_patch_v2.law import Law as _Law  # noqa: E402
@@ -510,59 +510,6 @@ def test_the_bake_does_not_carry_the_substitution(monkeypatch):
 
     assert sha(dem.alt_dem) == before
     assert not hasattr(dem, "synthetic_flat_site_provenance")
-
-
-# ──────────────────────────────────────────────────────────────────────
-# Fixture 4 — the provenance entry
-# ──────────────────────────────────────────────────────────────────────
-def test_overlay_stamps_synthetic_flat_site_provenance(monkeypatch):
-    wire_airport(monkeypatch)
-    dem = flat_dem()
-    tile = make_tile(dem)
-
-    INSETS.overlay_flat_site_insets(tile, {"TEST": {"key_type": "icao"}})
-
-    stamped = dem.synthetic_flat_site_provenance
-    assert len(stamped) == 1
-    entry = stamped[0]
-    assert entry["icao"] == "TEST"
-    assert entry["kind"] == "synthetic_flat_site"
-    assert entry["z0_m"] == pytest.approx(3.96)
-    assert entry["feather_m"] == FEATHER_M
-    assert len(entry["extent_wgs84"]) == 4
-    assert entry["record"]["verdict"] == V2FLAT.FLAT_CANDIDATE
-    # THE ONE DECISION rides on the DEM for the build (issue #932)
-    assert dem.flat_site_decisions["TEST"] is entry["record"]
-    assert entry["record"]["plateau"] is True
-
-    meta = provenance.dem_provenance_from_dem(dem, icao="TEST")
-    assert meta["synthetic_flat_site"]["z0_m"] == pytest.approx(3.96)
-    assert meta["raw"] is True            # no FETCHED inset baked here
-    assert "FLAT_SITE(Z0=3.96 m)" in provenance.dem_label(meta)
-
-
-def test_provenance_selects_this_airports_entry_on_a_multi_airport_dem():
-    dem = flat_dem()
-    dem.synthetic_flat_site_provenance = [
-        {"icao": "AAAA", "kind": "synthetic_flat_site", "z0_m": 1.0},
-        {"icao": "BBBB", "kind": "synthetic_flat_site", "z0_m": 2.0},
-    ]
-
-    assert provenance.dem_provenance_from_dem(
-        dem, icao="BBBB")["synthetic_flat_site"]["z0_m"] == 2.0
-    assert provenance.dem_provenance_from_dem(
-        dem, icao="CCCC")["synthetic_flat_site"] is None
-
-
-def test_provenance_without_a_substitution_reads_exactly_as_before():
-    """The real-DEM frame is unchanged: a None key, and the old label."""
-    dem = flat_dem()
-
-    meta = provenance.dem_provenance_from_dem(dem, icao="TEST")
-
-    assert meta["synthetic_flat_site"] is None
-    assert meta["raw"] is True
-    assert provenance.dem_label(meta) == "base RAW (no inset baked)"
 
 
 # ──────────────────────────────────────────────────────────────────────

@@ -41,21 +41,9 @@ RIGID_REACH_COMPONENTS_MAX = 64
 #: at this cap, 64.45 s at 100 m and 63.46 s with the reach disarmed.
 RIGID_CLUSTER_SPAN_MAX_M = 1200.0
 
-#: §16c (7): a UNIT-WIDE contact cluster never grows wider than this in
-#: PLAN.  The unit's ε-contact graph is not the member's: it chains 90 of
-#: LEMD's 327 members into one component through unit 25's 11,365
-#: cross-member pairs, and at ``RIGID_CLUSTER_SPAN_MAX_M`` it made
-#: clusters 1,190 m wide that collapsed a 10.46 m range of honest terrain
-#: readings onto ONE zero (measured, this lane).  What (7) is FOR is a
-#: building — "walls + roofs + skylights in contact is one building" —
-#: and a building is the scale this bounds.  Measured at LEMD: 1,200 m
-#: collapses fences and grass mats, 100 m leaves the T2 block in two
-#: clusters; 300 m is the block whole and nothing larger.
-UNIT_CLUSTER_SPAN_MAX_M = 300.0
-
 __all__ = ["comp_of", "comp_cluster", "comp_blocks",
            "RIGID_REACH_COMPONENTS_MAX",
-           "RIGID_CLUSTER_SPAN_MAX_M", "UNIT_CLUSTER_SPAN_MAX_M"]
+           "RIGID_CLUSTER_SPAN_MAX_M"]
 
 
 def comp_of(cut, tris) -> "list[int]":
@@ -247,9 +235,3 @@ def comp_blocks(cut, tris) -> "list[list[int]]":
             blocks.setdefault(cl[ci] if ci < len(cl) else ci,
                               []).append(i)
     return [blocks[k] for k in sorted(blocks)] + loose
-
-
-#: the reason prefix of a §16c (7) bound body (read back by
-#: :func:`_take_senior` when the body follows a moved senior)
-_BOUND = "§16c (7) bound to "
-

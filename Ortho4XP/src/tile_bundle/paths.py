@@ -27,12 +27,8 @@ import os
 import re
 import urllib.parse
 
-__all__ = ["TOKENS", "roots", "tokenise_text", "detokenise_text",
+__all__ = ["roots", "tokenise_text", "detokenise_text",
            "transform_file_bytes", "leftovers"]
-
-#: The token names, outermost root last (a longer root is replaced first).
-TOKENS = ("build", "patches", "masks", "mod_cache", "custom_scenery",
-          "xplane", "data")
 
 #: The spellings of a path, by token suffix.
 _SPELLINGS = {

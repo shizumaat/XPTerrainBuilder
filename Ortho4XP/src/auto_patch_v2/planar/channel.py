@@ -78,8 +78,6 @@ WITNESS_BRIDGE = "bridge"      # (a) a bridge=yes taxied aeroway over the way
 WITNESS_NECK = "neck"          # (b) a paved neck across an unpaved corridor
 WITNESS_PACK = "pack"          # (c) the pack's wall / floor objects
 
-_MITRE = dict(join_style="mitre", mitre_limit=2.0)
-
 @_dc.dataclass
 class ChannelStats:
     """What the pass read, for the report and the structure replay."""

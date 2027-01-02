@@ -372,30 +372,6 @@ def test_a_pre_ladder_fill_sidecar_reads_no_holes():
     assert "predates" in INSETS.inset_fill_summary_text(summary)
 
 
-def test_water_detection_skips_filled_holes(tmp_path):
-    """Consumer (spec §5 water-supplement row, generalised): a filled
-    hole is an upsampled coarser rung -- never read as a measured
-    surface by the hydro-flat detector."""
-    inset = tmp_path / "KGEG_x.tif"
-    hole_box = [WEST + 0.001, SOUTH + 0.001, WEST + 0.002, SOUTH + 0.002]
-    with open(tmp_path / "KGEG_x.json", "w", encoding="utf-8",
-              newline="\n") as handle:
-        json.dump({"holes": [{"cells": 100, "bounding_box_wgs84": hole_box,
-                              "filled_by": TEN}]}, handle)
-    size = 100
-    transform = (WEST, (EAST - WEST) / size, 0.0, NORTH, 0.0,
-                 -(NORTH - SOUTH) / size)
-    valid = numpy.ones((size, size), dtype=bool)
-    kept = INSETS._restrict_to_inset_core_box(str(inset), valid, transform)
-    xs = WEST + (numpy.arange(size) + 0.5) * transform[1]
-    ys = NORTH + (numpy.arange(size) + 0.5) * transform[5]
-    inside = ((ys >= hole_box[1]) & (ys <= hole_box[3]))[:, None] & (
-        (xs >= hole_box[0]) & (xs <= hole_box[2]))[None, :]
-    assert inside.any()
-    assert not kept[inside].any()
-    assert kept[~inside].all()
-
-
 def test_a_box_edge_sliver_beyond_every_rung_never_runs_the_ladder_out(
         tmp_path):
     """KASE witness: the 1/3" rung warped to its own 10 m grid stops a

@@ -37,7 +37,6 @@ import O4_World_Pack as _world_pack
 __all__ = [
     "PackAirport",
     "SceneryPack",
-    "PACK_KINDS",
     "disabled_pack_names",
     "airport_points_by_tile",
     "folder_state",
@@ -53,11 +52,6 @@ __all__ = [
     "imagery_from_file_names",
     "TEXTURE_STEM_RE",
 ]
-
-# Pack kinds, mirroring the macOS app's PackKind (Sources/SceneryKit/
-# Models.swift) so the two front ends classify the same install the same
-# way.  Classification is CONTENT-first; the name only breaks ties.
-PACK_KINDS = ("airport", "ortho", "mesh", "landmark", "library", "other")
 
 # Laminar's own packs, which never draw as third-party scenery.
 _SKIPPED_PACKS = frozenset({"Global Airports"})

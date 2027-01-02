@@ -28,10 +28,6 @@ __all__ = [
 ]
 
 
-DEFAULT_TAXIWAY_WIDTH = 15.0  # meters - typical taxiway width
-MAX_TAXIWAY_GRADE = 0.015     # 1.5% max grade for taxiways
-
-
 def extract_taxiway_info(airport_layer, dico_airports, tile):
     """Extract taxiway centerline data from the OSM airport layer.
 

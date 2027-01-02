@@ -46,7 +46,7 @@ from __future__ import annotations
 import math as _math
 import typing as _t
 
-__all__ = ["ApproachCorridor", "corridor_rings", "CorridorEnd",
+__all__ = ["ApproachCorridor", "CorridorEnd",
            "RunwayViewBand"]
 
 XY = _t.Tuple[float, float]
@@ -224,10 +224,3 @@ class ApproachCorridor(_EndSet):
     # the corridor and §29 (7)'s runway band are the same geometry read
     # with different numbers, and a second copy of that arithmetic is a
     # second region.
-
-
-def corridor_rings(axes: _t.Iterable[_t.Sequence], approach_m: float,
-                   half_width_m: float) -> list[_t.Tuple[XY, XY, XY, XY]]:
-    """``ApproachCorridor(...).rings()`` — the shorthand for a caller that
-    only wants the polygons."""
-    return ApproachCorridor(axes, approach_m, half_width_m).rings()

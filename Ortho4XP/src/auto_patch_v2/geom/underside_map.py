@@ -63,7 +63,7 @@ import numpy as np
 
 __all__ = ["framed_map", "CELL_M", "MAX_CELLS", "SKIN_M", "SHEET_STEP_M", "BEHIND_M", "WALL_M",
            "SKIRT_M", "FLOOR_SUNKEN_MIN_M", "ROOFED_COVER_MIN", "FLAT_M",
-           "KINDS", "Layers", "UndersideMap", "rasterise_layers",
+           "Layers", "UndersideMap", "rasterise_layers",
            "cell_samples", "compose", "plan_grid", "ground_sheet", "interior_cells",
            "relief", "underside", "ground_line", "root_level"]
 
@@ -91,8 +91,6 @@ INTERIOR_MIN_CELLS = 4
 ROOFED_COVER_MIN = 0.9
 #: a unit whose contact relief is at most this is FLAT (m)
 FLAT_M = 0.5
-#: the station kinds, by code
-KINDS = ("open", "sheet", "wall", "skirt")
 _OPEN, _SHEET, _WALL, _SKIRT = range(4)
 
 

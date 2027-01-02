@@ -20,16 +20,7 @@ import typing as _t
 
 XY = tuple[float, float]
 
-__all__ = ["RiderAnchor", "JetwayStrip", "StripSet", "STRUCK_KINDS"]
-
-#: Why a vertex inside (or beside) a strip is never moved by the strip:
-#: ``taxi`` a vertex the taxi / runway family carries; ``coupled`` an
-#: apron vertex a taxi-family no-step row pairs with a taxi vertex (13cc
-#: (i)); ``pad`` a vertex another pad owns; ``pin`` a pinned vertex (the
-#: runway thresholds, the §38 seam).  The first three are the §30 (4)
-#: strike set (``constraints.jetway_strip.strike_set``, one derivation).
-STRUCK_KINDS = ("taxi", "coupled", "pad", "pin")
-
+__all__ = ["RiderAnchor", "JetwayStrip", "StripSet"]
 
 @_dc.dataclass(frozen=True)
 class RiderAnchor:

@@ -63,10 +63,7 @@ from .geometry import project_to_chain
 
 #: the module's interface is the design; the record types, the junction
 #: reader and the solver are read through it (and by the tests)
-__all__ = ["design", "RULING"]
-
-#: the ``Source.ruling`` text a junction row cites beside its hard head
-RULING = "RULINGS 2026-10-26n a steep runway flattens where taxiways join it"
+__all__ = ["design"]
 
 #: the designed curve is this much GENTLER than the K the rows allow, so a
 #: vertical-curve row never holds the design at its own bound

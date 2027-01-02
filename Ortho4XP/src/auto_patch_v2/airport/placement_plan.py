@@ -85,7 +85,7 @@ from .placement_targets import weld_own_ground as _weld_own_ground
 # and every twin — ``engine_v2``, ``obj8_split_report``, the replay —
 # reads them as this module's names, which they remain.
 from .placement_read import (PAD_FACE_ROLE, RIM_BREAKLINE_KIND,  # noqa: F401
-                             DECK_REF_PREFIX, decks_from_graded,
+                             DECK_REF_PREFIX,
                              decks_from_graded_doc,
                              pads_rims_from_graded,
                              pads_rims_from_graded_doc, plan_units_with,
@@ -1719,18 +1719,6 @@ def build_splits(plan: RebakePlan, surface: _ar.Surface,
                     touch_table=_touch)
 
 
-
-
-def _unit_roots(pids: _t.Iterable[int], plan_wide: _t.Mapping[int, tuple]) -> set[str]:
-    """The connected units (§16g roots) the parts ``pids`` are seated in.
-    Each seat is read once and its root through :func:`_root_of` (#412:
-    10.5 M root spellings, 12 s of the HECA plan stage)."""
-    out: set[str] = set()
-    for q in pids:
-        w = plan_wide.get(q)
-        if w and w[0]:
-            out.add(_root_of(w[0]))
-    return out
 
 
 #: :func:`open_frame_seat.unit_root` memoised — a pure function of the

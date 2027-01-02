@@ -43,7 +43,6 @@ reports RAW even when an inset is sitting in the cache.
 
 from __future__ import annotations
 
-import datetime
 import hashlib
 import os
 import re
@@ -191,34 +190,6 @@ def introspect_config_gates(source_path: str | None = None) -> dict:
     return gates
 
 
-def gate_provenance(source_path: str | None = None) -> dict:
-    """Compute the active gate configuration from config introspection.
-
-    Returns ``{"on": [names], "nondefault": [(name, value)], "total": int}``:
-
-    * ``on`` — boolean gates whose live value is ``"1"`` (the active feature
-      set), sorted.
-    * ``nondefault`` — every gate (boolean or not) whose live value differs
-      from its in-source default, as ``(name, value)`` pairs, sorted.  This is
-      the actionable drift signal: a build that silently ran with a gate
-      flipped shows here.
-    * ``total`` — how many gates were enumerated (0 signals introspection
-      failed, so a reader can distinguish "no gates on" from "could not read").
-    """
-    gates = introspect_config_gates(source_path)
-    on = sorted(
-        name
-        for name, info in gates.items()
-        if info["is_boolean"] and info["value"] == "1"
-    )
-    nondefault = sorted(
-        (name, info["value"])
-        for name, info in gates.items()
-        if info["value"] != info["default"]
-    )
-    return {"on": on, "nondefault": nondefault, "total": len(gates)}
-
-
 # ──────────────────────────────────────────────────────────────────────────────
 # Facet 3 — elevation / inset provenance
 # ──────────────────────────────────────────────────────────────────────────────
@@ -227,177 +198,6 @@ def gate_provenance(source_path: str | None = None) -> dict:
 # empty); ABSENT entirely when no bake step ran on this DEM (the standalone
 # raw-load path), which reads as RAW.
 DEM_INSET_PROVENANCE_ATTR = "airport_inset_provenance"
-
-# Attribute name under which ``O4_Airport_Elevation_Insets._overlay_flat_site_
-# insets`` records the SYNTHETIC CONSTANT INSETS it blended in (FLAT-SITE mode,
-# docs/specs/flat-site-mode-spec.md section 2.3).  A list of per-airport dicts;
-# ABSENT when the mode never fired.  A flat-mode patch and a real-DEM patch are
-# DIFFERENT FRAMES, so this travels with the inset record and never inside it.
-DEM_SYNTHETIC_FLAT_SITE_ATTR = "synthetic_flat_site_provenance"
-
-# Attribute name under which the same bake records the insets it REFUSED for
-# holding (almost) no valid pixels — R11-3, docs/specs/round11-kmci-flat-claim-
-# spec.md.  These never touched the raster, so they stay OUT of the inset list
-# and out of ``raw``: the patch WAS graded on the base DEM and must say so.
-DEM_INSET_NODATA_REFUSAL_ATTR = "airport_inset_nodata_refusals"
-
-#: The approach-ring bake's record on the DEM object (ring spec §3.2).
-DEM_APPROACH_RING_ATTR = "approach_ring_provenance"
-
-
-def dem_provenance_from_dem(dem_obj, icao: str | None = None) -> dict:
-    """Read elevation provenance off the DEM object the solve graded against.
-
-    Returns ``{"insets": [ {provider, source_ids, fetch_date, ...}, ... ],
-    "raw": bool, "synthetic_flat_site": entry | None}``, plus
-    ``"nodata_refused": [ {..., nodata_fraction, fallback}, ... ]`` when — and
-    only when — an inset was refused for holding no data (R11-3).  The key is
-    absent otherwise, so a record with nothing to report is the record every
-    existing reader already knows.  ``raw`` is True when no inset baked into
-    this DEM — either the bake step never ran (standalone raw-load path: the
-    attribute is absent) or it ran and baked nothing (empty list).  Either way
-    the patch was graded on the base DEM, which the log/stamp must announce
-    loudly.
-
-    ``raw`` keeps its meaning — it is about FETCHED insets.  A synthetic
-    flat-site surface is not an inset of anything and is reported on its own
-    key: Z0, the detector's evidence record and the extent it covers.  So is a
-    raster that was FETCHED and held no data: it is not an inset either, it is
-    the reason the base DEM is what graded this airport, and ``raw`` stays
-    True beside it.
-
-    A production ``tile.dem`` is shared by every airport on the tile and carries
-    all their baked insets; ``icao`` filters the record to the insets fetched
-    for THIS airport (matched on the ICAO the bake parsed from the cache file
-    name).  Entries with no ICAO field, or when ``icao`` is None, are kept.
-    """
-    synthetic = _synthetic_flat_site_from_dem(dem_obj, icao=icao)
-    refused = _entries_for_icao(
-        getattr(dem_obj, DEM_INSET_NODATA_REFUSAL_ATTR, None), icao)
-    insets = getattr(dem_obj, DEM_INSET_PROVENANCE_ATTR, None)
-    normalised = _entries_for_icao(insets, icao) if insets else []
-    out = {"insets": normalised, "raw": len(normalised) == 0,
-           "synthetic_flat_site": synthetic}
-    if refused:
-        out["nodata_refused"] = refused
-    rings = getattr(dem_obj, DEM_APPROACH_RING_ATTR, None)
-    if isinstance(rings, dict) and rings.get("layers"):
-        # THE APPROACH RINGS (ring spec §3.2, consumer census row 17).
-        # An ADDITIVE field with ONE decoder: the key is absent when the
-        # tile has no ring plan, so a record with nothing to report is
-        # the record every existing reader already knows.  ``raw`` keeps
-        # its meaning -- a ring is not an inset of this airport, it is
-        # the base terrain the inset baked over.
-        out["rings"] = {
-            "plan_stamp": rings.get("plan_stamp"),
-            "layers": [
-                {"class_m": entry.get("class_m"), "ring": entry.get("ring"),
-                 "providers": list(entry.get("providers") or []),
-                 "cells": entry.get("cells"),
-                 "feather_m": entry.get("feather_m")}
-                for entry in rings["layers"]],
-        }
-    return out
-
-
-def rings_label(dem_meta: dict) -> str:
-    """The ``rings=`` stamp value: ``10.31m:USGS3DEP:9cell`` per layer,
-    finest first, or ``""`` when this tile baked no ring."""
-    rings = (dem_meta or {}).get("rings") or {}
-    layers = sorted(rings.get("layers") or [],
-                    key=lambda entry: float(entry.get("class_m") or 0.0))
-    return ",".join(
-        "%sm:%s:%dcell" % (entry.get("class_m"),
-                           "/".join(entry.get("providers") or ["?"]),
-                           int(entry.get("cells") or 0))
-        for entry in layers)
-
-
-def _entries_for_icao(entries, icao: str | None) -> list:
-    """The dict entries of a per-DEM record belonging to ``icao`` (all of
-    them when ``icao`` is None or an entry carries no ICAO)."""
-    out = []
-    for entry in entries or ():
-        if not isinstance(entry, dict):
-            continue
-        if icao is not None and entry.get("icao"):
-            if str(entry["icao"]).upper() != str(icao).upper():
-                continue
-        out.append(entry)
-    return out
-
-
-def _synthetic_flat_site_from_dem(dem_obj, icao: str | None = None):
-    """This airport's ``synthetic_flat_site`` entry on the DEM, or None.
-
-    A multi-airport tile can carry several; ``icao`` selects the one whose
-    surface this patch was graded on.  With no ``icao`` the FIRST entry is
-    returned, which is the whole record on a single-airport DEM.
-    """
-    entries = getattr(dem_obj, DEM_SYNTHETIC_FLAT_SITE_ATTR, None)
-    if not entries:
-        return None
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        if icao is not None and entry.get("icao"):
-            if str(entry["icao"]).upper() != str(icao).upper():
-                continue
-        return entry
-    return None
-
-
-def _inset_label(entry: dict) -> str:
-    """Render one baked inset as ``PROVIDER(source_id[,source_id])``."""
-    provider = entry.get("provider") or "?"
-    source_ids = entry.get("source_ids") or []
-    if source_ids:
-        return f"{provider}({','.join(str(s) for s in source_ids)})"
-    return str(provider)
-
-
-def dem_label(dem_meta: dict) -> str:
-    """Human ``dem=`` value: ``base+PROVIDER(source)`` or the loud RAW form.
-
-    A FLAT-SITE substitution is appended as its own clause: the patch was
-    not graded on the raster the inset clause names, and a reader comparing
-    two patches must see that before it compares any number.
-    """
-    if not dem_meta:
-        return "base RAW (no inset baked)"
-    if dem_meta.get("raw", True):
-        label = "base RAW (no inset baked)"
-    else:
-        label = "base+" + "+".join(
-            _inset_label(e) for e in dem_meta.get("insets", []))
-    synthetic = dem_meta.get("synthetic_flat_site")
-    if synthetic:
-        label += " +FLAT_SITE(Z0=%s m)" % synthetic.get("z0_m")
-    return label
-
-
-def build_timestamp() -> str:
-    """The ``built`` stamp: whole-second ISO time, or the pinned clock.
-
-    The stamp is the ONE wall-clock value on the patch's ``<osm>`` root, so
-    two emissions of the same layout straddling a second boundary differ in
-    exactly one byte (issue #115: ``...T16:30:50`` vs ``...T16:30:51`` broke
-    ``test_divergence_census_is_write_only`` ~1 run in 10, more under
-    load).  ``SOURCE_DATE_EPOCH`` (the reproducible-builds convention, an
-    integer Unix time, interpreted as UTC) pins it, so an emission frame
-    that wants byte identity sets the clock instead of masking the header.
-    Unset or unparseable → the live local clock, as before.
-    """
-    pinned = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
-    if pinned:
-        try:
-            return (datetime.datetime.fromtimestamp(
-                int(pinned), tz=datetime.timezone.utc)
-                .replace(tzinfo=None).isoformat())
-        except (ValueError, OverflowError, OSError):
-            pass
-    return datetime.datetime.now().replace(microsecond=0).isoformat()
-
 
 def _quote(value: str) -> str:
     """Percent-encode a tag value so it never contains a quote/space/newline."""
@@ -462,34 +262,6 @@ def source_label(git: dict | None) -> str:
     return (build_sha(git) + " app=" + app_version()
             + " version=" + engine_version()
             + " code=" + provenance_code.code_digest())
-
-
-def format_log_line(prov: dict) -> str:
-    """One-line human summary logged per airport at patch completion.
-
-    Compact by design: the full gate lists live in the tags/reader.  The line
-    shows the sha (with a ``*`` dirty marker; the engine version when no
-    checkout supplies a sha — :func:`source_label`), the count of ON gates plus any
-    non-default deviations (the actionable drift), and the DEM label.  The
-    no-inset case is rendered as a WARNING so it stands out in the build log.
-    """
-    icao = prov.get("icao") or "????"
-    git = prov.get("git") or {}
-    gates = prov.get("gates") or {}
-    dem = prov.get("dem") or {}
-    sha = source_label(git)
-    on_count = len(gates.get("on", []))
-    nondefault = gates.get("nondefault", [])
-    if nondefault:
-        drift = ",".join(f"{n}={v}" for n, v in nondefault)
-        gate_str = f"{on_count}on nondefault=[{drift}]"
-    else:
-        gate_str = f"{on_count}on"
-    dem_str = dem_label(dem)
-    line = f"  [provenance] {icao} patch: sha={sha} gates={gate_str} dem={dem_str}"
-    if dem.get("raw", True):
-        line += "  ← WARNING: graded on base DEM, no airport-elevation inset"
-    return line
 
 
 # ──────────────────────────────────────────────────────────────────────────────

@@ -28,13 +28,10 @@ from ..geom.place_matrix import authored_ll
 
 __all__ = ["AgpFile", "read_agp", "placed_pieces", "draped_pieces",
            "ground_point",
-           "lifted_text", "MOVABLE", "FIXED_ON_GROUND"]
+           "lifted_text", "MOVABLE"]
 
 #: the placement keyword a datum lift moves (its 4th field is the height)
 MOVABLE = "OBJ_DELTA"
-#: placements X-Plane lays ON the terrain whatever the datum: a lift
-#: leaves them where they are and is still the group's lift
-FIXED_ON_GROUND = frozenset({"OBJ_DRAPED", "TREE", "TREE_LINE"})
 #: every other AGP placement keyword a lift could not move by a height
 _OTHER = frozenset({"FAC", "FACADE", "OBJ_GRADED", "OBJ_SCRAPER", "AUTOGEN",
                     "AUTOGEN_STRING", "SPELLING"})

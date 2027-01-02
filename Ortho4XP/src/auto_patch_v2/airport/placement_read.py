@@ -21,7 +21,7 @@ from ..model.rebake import RebakePlan
 from . import anchor_rule as _ar
 
 __all__ = ["read_plan", "pads_rims_from_graded", "pads_rims_from_graded_doc",
-           "decks_from_graded_doc", "decks_from_graded",
+           "decks_from_graded_doc",
            "PAD_FACE_ROLE", "RIM_BREAKLINE_KIND", "DECK_REF_PREFIX", "CUT_RINGS_KEY"]
 
 
@@ -107,12 +107,6 @@ def agp_groups_from_graded_doc(d: _t.Mapping[str, _t.Any]
     if "agp_groups" not in prov:
         return None
     return tuple(dict(g) for g in prov.get("agp_groups") or ())
-
-
-def decks_from_graded(path: str) -> tuple[_ar.DeckFace, ...]:
-    """:func:`decks_from_graded_doc` of the file at ``path``."""
-    with open(path, encoding="utf-8") as fh:
-        return decks_from_graded_doc(json.loads(fh.read()))
 
 
 def pads_rims_from_graded_doc(d: _t.Mapping[str, _t.Any]

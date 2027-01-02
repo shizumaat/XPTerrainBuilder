@@ -22,11 +22,9 @@ from __future__ import annotations
 import numpy
 import O4_Cliff_Faces as FACES
 
-__all__ = ["DEFAULT_BANDS", "LAYERS", "band_alphas", "dominant_layers",
+__all__ = ["DEFAULT_BANDS", "band_alphas", "dominant_layers",
            "node_bands"]
 
-#: Draw order of the layers, bottom first.
-LAYERS = ("base", "hill", "cliff")
 #: ``(hill lo, hill hi, cliff lo, cliff hi)`` degrees where a region's
 #: landclass gives none (X-Plane's common landclass rows).
 DEFAULT_BANDS = (35.0, 40.0, 57.0, 62.0)

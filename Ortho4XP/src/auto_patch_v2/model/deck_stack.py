@@ -20,7 +20,7 @@ import typing as _t
 from .frame import XY
 
 __all__ = ["StackDeck", "DeckStack", "StackEnd", "XY3", "STACK_PREFIX", "FLOOR_FACE_PREFIX",
-           "FLOOR_WALL_PREFIX", "floor_level", "TRENCH", "FREE", "KEPT", "END_STATES",
+           "FLOOR_WALL_PREFIX", "floor_level", "TRENCH", "FREE", "KEPT",
            "LAND_ENDS", "live_stacks"]
 
 XY3 = tuple[float, float, float]
@@ -38,14 +38,6 @@ FLOOR_WALL_PREFIX = "object_floor_wall:"
 #: bridge's (its zero the land ends', R2) or a KEPT all-deck frame's (its
 #: zero the predicted 22d / 22p seat, RULINGS 2026-11-14d)
 TRENCH, FREE, KEPT = "trench", "free", "kept"
-#: a land end's states (A3 rule 3): ``flush`` (gap within ``deck_flush_m``),
-#: ``graded`` (the terrain grades up to it), ``held`` (built as today: a
-#: standing solid of another frame on its path, the pack stage's face
-#: read), ``listed`` (nothing built, question B (a)), ``governing`` (a kept
-#: bridge's seat end: no row, no ground), ``unread`` (no ground read: the
-#: terrain holds it, rule 10), ``joined`` (#2090 B3: the end meets an AGP
-#: follower's floor — a governing end: no row, no ground)
-END_STATES = ("flush", "graded", "held", "listed", "governing", "unread", "joined")
 #: the states of a LAND end (owner RULINGS 2026-12-18a B3): the bridge code
 #: welds the ground and the road to it; ``held`` / ``joined`` and a listed
 #: stub (:data:`_STUB`) run into something else

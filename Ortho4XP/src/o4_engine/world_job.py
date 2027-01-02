@@ -100,7 +100,7 @@ import O4_World_Window as WINDOW
 from O4_Imagery_Follow_Motion import MotionTracker
 
 __all__ = ["KINDS", "ESTIMATE_S", "SPREAD", "MOVING_MS",
-           "PARKED_ASSUMED_MS", "SWAP_SPACING_S", "MAX_ATTEMPTS", "QUICK_PX",
+           "SWAP_SPACING_S", "MAX_ATTEMPTS", "QUICK_PX",
            "WorldJob", "drape_estimate"]
 
 #: The intermediate kind the job builds: D1 decided ``drape`` (spec §17,
@@ -120,8 +120,6 @@ SPREAD = (0.75, 1.5)
 #: Faster than this the aircraft has a track to run (spec §9: airborne
 #: is 25 m/s).
 MOVING_MS = 25.0
-#: Parked: the ring's deadlines assume this speed (120 kt).
-PARKED_ASSUMED_MS = 61.7
 #: Seconds between two swaps (spec §10).
 SWAP_SPACING_S = 10.0
 #: Attempts per tile (spec §11 convergence guard).

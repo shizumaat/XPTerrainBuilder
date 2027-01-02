@@ -50,7 +50,7 @@ import tarfile
 import zlib
 
 __all__ = ["FORMAT", "PACKAGE_FORMAT", "PACKAGE_SUFFIX", "LEGACY_SUFFIX",
-           "SUFFIXES", "READ_ERRORS", "BundleRefused"]
+           "READ_ERRORS", "BundleRefused"]
 
 #: The tile bundle format this engine still reads (and the gate writes).
 FORMAT = "xptb-1"
@@ -61,9 +61,6 @@ PACKAGE_FORMAT = "xptb-2"
 #: A package's file name ends so; a tile bundle's so.
 PACKAGE_SUFFIX = ".xptb"
 LEGACY_SUFFIX = ".xptbundle"
-
-#: Every suffix the apps hand to the package install.
-SUFFIXES = (PACKAGE_SUFFIX, LEGACY_SUFFIX)
 
 #: What reading a damaged package raises: the decompressors' own errors
 #: (``lzma.LZMAError``, ``zlib.error``, ``EOFError`` on a cut stream)

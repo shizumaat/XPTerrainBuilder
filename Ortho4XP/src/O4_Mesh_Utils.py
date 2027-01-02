@@ -52,7 +52,6 @@ else:
     unzip_cmd = "7z "
 
 
-community_server = False
 if os.path.exists(FNAMES.resource_path("community_server.txt")):
     try:
         with TEXT.open_supplied(
@@ -113,10 +112,6 @@ if os.path.exists(FNAMES.resource_path("community_server.txt")):
 # the tiles it fires on); ``=off`` skips the audit entirely.
 ####################################################################################
 
-#: THE PARALLEL GATE IS WITHDRAWN (owner RULINGS 2026-09-13bu): KCLT's two
-#: cascades stand at 29.08 and 89.20 deg — the catching predicate is
-#: angle-free.  The constant stays only so an old caller fails loudly.
-HAIRLINE_PARALLEL_DEG = None
 #: A node pair, a constrained segment or a bent chord CLOSER than this is
 #: unmeshable whatever its neighbourhood — KCLT 13bu's own bar
 #: ("constrained segments under 10 mm 28 -> 0"), which also catches VMMC's
@@ -756,20 +751,6 @@ def build_curv_tol_weight_map(tile, weight_array, fit=False):
     return fitted, even
 
 
-################################################################################
-# Triangle's .ele format declares the triangle ATTRIBUTE column REAL, and
-# Triangle4XP does write a genuine float in it when it had to mesh inside a
-# degenerate sliver: tile +25+051 came back with two triangles carrying the
-# attribute 1.4375, whose four corners are one and the same point down to the
-# 11th decimal.  Vertex index columns are always ints and keep being read as
-# such; only the attribute needs the real reading.  A NON-integral attribute
-# is a measured degeneracy -- no combination of the dico_attributes bits can
-# be meant by it -- so the triangle gets the dummy attribute, which asks for
-# no post-treatment at all.  For a sliver whose corners are the same point to
-# within a micron that is not an approximation, it is exact.
-ATTRIBUTE_INTEGRAL_TOL = TRI_IO.ATTRIBUTE_INTEGRAL_TOL
-
-
 def read_triangle_attribute(text):
     """Read one triangle attribute column: (attribute, is_integral).
 
@@ -787,38 +768,6 @@ def read_triangle_attribute(text):
         [float(text)], VECT.Vector_Map.dico_attributes["DUMMY"])
     return (int(attribute[0]), bool(integral[0]))
 
-
-################################################################################
-# R18-1b — NO VERTEX INSIDE A PATCH FACE ANSWERS WITH DEM
-# (Fable lead amendment 1, 2026-08-12, docs/specs/round18-heca-mesh-and-
-# pads-spec.md, on the round-18 refutation of the seeding hypothesis).
-#
-# THE DEFECT, measured interventionally on +30+031: every one of the
-# 3,204 faces in HECA's patch coverage is INTERP_ALT-seeded (the round's
-# sub-cell seeding pass adds ZERO), and the hill at 30.1170578,
-# 31.4098155 still stood at 98.05 m inside an 86 m apron, with 54 free
-# interior vertices more than 3 m above their 8 nearest patch nodes.
-# The cause is the treatment itself: for an INTERP_ALT triangle the loop
-# below assigns each vertex ITS OWN carried vector altitude
-# (``vertices[6v+2] = vertices[6v+5]``).  For a vertex the vector map
-# authored — a patch ring node, a road ribbon node — that value IS the
-# patched surface.  For a FREE INTERIOR vertex, one Triangle4XP inserted
-# to refine the face, it is the DEM the mesher sampled.  So the flood
-# marks the face correctly and then hands its interior back to the DEM.
-#
-# THE LAW: such a vertex takes its altitude INTERPOLATED FROM THE
-# PATCH-VALUED VERTICES of its face.  Implemented as the discrete
-# HARMONIC extension over the INTERP_ALT sub-mesh: the authored vertices
-# are Dirichlet data, every free vertex is the MEAN VALUE weighted mean of
-# its neighbours (``mean_value_weights``: by POSITION, never by count — a
-# count average slides towards whichever side has more vertices, 1 m
-# beside KPHX's runway), solved exactly as one sparse linear system.
-# That reproduces a planar face exactly, never leaves the range of the
-# authored data, is deterministic, and costs one solve over the free
-# vertices alone.
-# No new marker, no new attribute, nothing written for any vertex the
-# vector map authored.
-_INTERPOLATED_INTERIOR_REPORT = {}
 
 #: Half angles are held this far (radians) from 0 and from pi/2, so every
 #: edge weight is finite and strictly positive on a degenerate triangle.
@@ -1274,13 +1223,6 @@ def patch_segment_split_values(tile, vertices, triangles, patch_valued,
 #: real grid — and reading it is how the KCLT hairline class was thought
 #: to be impossible.
 BANK_RING_MATCH_TOLERANCE = 1.0e-6
-
-#: The widest bank, in metres (converted per call: the degree scale
-#: constant is defined further down this module).  It WAS the law key
-#: ``emit.design.bank_max_width_m``; the key went with v2's bank pass
-#: (RULINGS 2026-10-04c (3)) and this constant is now the only spelling.
-BANK_MAX_WIDTH_M = 200.0
-
 
 #: THE LOUD BAR (owner RULINGS 2026-09-13cp).  An airport that HAS a bank
 #: foot and whose annulus comes out valued below this fraction of its own

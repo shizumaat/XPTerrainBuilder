@@ -33,10 +33,6 @@ import typing as _t
 __all__ = ["level_zeros"]
 
 
-def _spread(zs: _t.Sequence[float]) -> float:
-    return max(zs) - min(zs) if zs else 0.0
-
-
 def level_zeros(pieces: _t.Mapping[str, tuple[str, float, float, float]],
                 storey_m: float, counts: dict) -> dict[str, float]:
     """``{piece id: its new zero}`` (module doc).  ``pieces`` maps a pad

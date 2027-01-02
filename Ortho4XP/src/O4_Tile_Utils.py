@@ -12,9 +12,6 @@ import O4_Geo_Utils as GEO
 import O4_Rebuild_Cache as REBUILD
 import O4_Imagery_Utils as IMG
 import O4_Imagery_Placeholder as PLACEHOLDER
-import O4_Vector_Map as VMAP
-import O4_Mesh_Utils as MESH
-import O4_Mask_Utils as MASK
 import O4_DSF_Utils as DSF
 import O4_Proj_Runtime as PROJRT
 import O4_Held_File as HELD
@@ -830,31 +827,6 @@ def activate_dsf(dsf_file_name):
         return False
     return True
 
-
-################################################################################
-def build_all(tile):
-    if _refuse_on_broken_proj():
-        return 0
-    UI.reset_total_elapsed()
-    VMAP.build_poly_file(tile)
-    if UI.red_flag:
-        UI.exit_message_and_bottom_line("", code=None)
-        return 0
-    MESH.build_mesh(tile)
-    if UI.red_flag:
-        UI.exit_message_and_bottom_line("", code=None)
-        return 0
-    MASK.build_masks(tile)
-    if UI.red_flag:
-        UI.exit_message_and_bottom_line("", code=None)
-        return 0
-    build_tile(tile)
-    if UI.red_flag:
-        UI.exit_message_and_bottom_line("", code=None)
-        return 0
-    UI.is_working = 0
-    UI.total_bottom_line(tile.lat, tile.lon)
-    return 1
 
 ################################################################################
 def remove_unwanted_textures(tile):

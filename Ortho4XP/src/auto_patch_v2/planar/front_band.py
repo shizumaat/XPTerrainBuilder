@@ -34,7 +34,6 @@ from .mouth_opening import axis_left_normal, opening_halves
 
 __all__ = ["front_halves", "halves_fn", "lateral_fit"]
 
-XY = tuple[float, float]
 Halves = tuple[float, float]
 
 #: the fit's iteration cap (R4 (3)); at the cap the opening's halves stand

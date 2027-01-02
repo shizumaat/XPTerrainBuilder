@@ -38,7 +38,7 @@ for _path in (os.path.join(_ROOT, "src"), _ROOT):
 
 import O4_Airport_Elevation_Insets as INSETS  # noqa: E402
 from elevation_access import warp as ea_warp
-from auto_patch import config, flat_site_mode, post_mesh, provenance  # noqa: E402
+from auto_patch import config, flat_site_mode, post_mesh  # noqa: E402
 
 R_EARTH = 6378137.0
 TILE_LAT, TILE_LON = 0, 0
@@ -421,42 +421,6 @@ def _install_cached_insets(monkeypatch, paths):
         lambda lat, lon, provider_codes=None: list(paths))
     monkeypatch.setattr(INSETS, "insets_enabled_for_tile", lambda tile: True)
     ea_warp._inset_valid_fraction_cache.clear()
-
-
-def test_an_all_nodata_inset_reports_no_coverage_and_falls_back(
-        monkeypatch, capsys, tmp_path):
-    """R11-3: the KMCI raster — structurally perfect, 100 % nodata.  No
-    coverage, no bake, ``nodata_fraction`` 1.0, a loud line naming the
-    file and its source project, and the DEM stays RAW."""
-    empty = _write_inset(tmp_path, "KMCI_usgs3dep.tif", 0.0,
-                         project="USGS 1 Meter KS_Statewide_2018_A18")
-    _install_cached_insets(monkeypatch, [empty])
-
-    assert ea_warp.inset_valid_fraction(empty) == 0.0
-    assert INSETS.inset_is_effectively_empty(empty) == (True, 0.0)
-
-    dem = _FakeDEM(constant=300.0)
-    tile = types.SimpleNamespace(lat=TILE_LAT, lon=TILE_LON, dem=dem,
-                                 airport_elevation_inset_feather_m=60.0)
-    coverage, finest_pixel_m = INSETS.inset_coverage_of_airport_mask(
-        tile, box(0.4, 0.4, 0.6, 0.6))
-    assert coverage == 0.0 and finest_pixel_m is None
-
-    INSETS.bake_airport_insets_into_alt_dem(tile)
-    printed = capsys.readouterr().out
-
-    assert dem.airport_inset_provenance == []
-    refused = dem.airport_inset_nodata_refusals
-    assert len(refused) == 1
-    assert refused[0]["nodata_fraction"] == 1.0
-    assert refused[0]["fallback"].startswith("base DEM")
-    assert np.all(dem.alt_dem == 300.0)      # the base DEM, untouched
-    assert "KMCI_usgs3dep.tif holds 0.00 % valid pixels" in printed
-    assert "KS_Statewide_2018_A18" in printed
-
-    meta = provenance.dem_provenance_from_dem(dem, icao="KMCI")
-    assert meta["raw"] is True
-    assert meta["nodata_refused"][0]["nodata_fraction"] == 1.0
 
 
 def test_a_half_valid_inset_stays_an_inset_at_half_coverage(

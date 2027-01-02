@@ -1321,10 +1321,6 @@ class ProductionDem:
         """
         return (int(lat), int(lon)) in self.declared_tiles
 
-    def _inset_selection_provenance(self, tile: _t.Any) -> str:
-        return "mode=%s admitted=%s" % (_inset_mode_of(tile),
-                                        self._expects_inset(tile))
-
     def _expects_inset(self, tile: _t.Any) -> bool:
         """Does the INSET selection admit this airport on this tile?
 

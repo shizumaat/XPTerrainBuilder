@@ -33,7 +33,7 @@ import json
 import os
 
 __all__ = ["OSM_WIRE_RATIO", "OVERPASS_SECONDS_PER_LAYER", "OVERLAP_PER_SOURCE",
-           "CLASSES", "left_out"]
+           "left_out"]
 
 #: gzip-encoded Overpass XML over the cached bz2 (module doc: measured).
 OSM_WIRE_RATIO = 1.28
@@ -44,9 +44,6 @@ OSM_WIRE_RATIO = 1.28
 OVERPASS_SECONDS_PER_LAYER = 30.0
 #: A windowed read's extra share per overlapping source (module doc).
 OVERLAP_PER_SOURCE = 0.5
-
-#: The classes, in the order the estimate lists them.
-CLASSES = ("osm", "base", "inset", "ring", "band", "sidecar")
 
 _RECORDED = ("bytes_fetched", "prefetched_whole_bytes")
 

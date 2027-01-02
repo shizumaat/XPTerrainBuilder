@@ -60,7 +60,7 @@ import O4_File_Names as FNAMES
 from . import kinds as _kinds
 from . import rings as _rings
 
-__all__ = ["ALLOWED", "DATA_ROOTS", "INSET_INDEX", "INSET_STAMP", "files",
+__all__ = ["ALLOWED", "DATA_ROOTS", "INSET_INDEX", "files",
            "own_files", "destination", "member_icao", "user_files"]
 
 #: The file kinds a package may hold: OSM layers and patches, elevation
@@ -79,9 +79,6 @@ DATA_ROOTS = {"OSM_data": "OSM_dir", "Elevation_data": "Elevation_dir"}
 #: (``O4_File_Names.airport_inset_index``, ``O4_Airport_Elevation_Insets.
 #: inset_completion_stamp_path``), as member-name endings.
 INSET_INDEX = "_airport_insets/index.json"
-INSET_STAMP = "_airport_insets/complete.json"
-
-
 def _allowed(name: str) -> bool:
     """Whether a member or file ``name`` is a kind a package carries."""
     low = name.lower()

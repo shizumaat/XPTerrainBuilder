@@ -18,10 +18,8 @@ import typing as _t
 
 from .frame import LL
 
-__all__ = ["DeckPiece", "SPAN_TAGS", "RIDER"]
+__all__ = ["DeckPiece", "RIDER"]
 
-#: the tags of a witnessed span (W2 (a) airside, W2 (b) a road deck)
-SPAN_TAGS = ("airside", "road")
 #: the tag of a piece no witness holds (W2 (c))
 RIDER = "rider"
 

@@ -50,10 +50,6 @@ from .lidar_breaks import slope_breaks
 __all__ = ["read_edges", "decide_edges", "SIDES"]
 
 SIDES = ("left", "right", "end_a", "end_b")
-#: stations per imagery patch (a long diagonal edge pays for its strip);
-#: the method reads the whole edge's stations together (a graded edge is a
-#: line), so the chunks only bound the patch, never the reading
-_CHUNK = 12
 #: a road centreline's half-width when a probe is tested against it
 _ROAD_HALF_M = 4.0
 #: the pavement a probe must clear (the zone yields to pavement: its edge

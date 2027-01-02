@@ -30,7 +30,7 @@ import O4_Flight_Schedule as SCHEDULE
 from .patch_file import write_atomic
 
 __all__ = [
-    "FlightRecord", "TileRow", "STATES", "SOURCE_KINDS", "PROFILE_BASES",
+    "FlightRecord", "TileRow", "SOURCE_KINDS",
     "flight_id", "from_plan", "flights_dir", "save", "load", "list_flights",
     "active_flight", "close_orphans", "ENGINE_SESSION",
     "DEFAULT_CORRIDOR_KM", "plan_of",
@@ -44,16 +44,9 @@ ENGINE_SESSION = uuid.uuid4().hex
 #: §5.5 ``fly_corridor_km`` default.
 DEFAULT_CORRIDOR_KM = 20.0
 
-#: ``state`` (the ``FlightStatus`` vocabulary, §5.3).
-STATES = ("preparing", "ready", "flying", "arrived", "closed", "error")
 #: States of a flight that is still the active one.
 ACTIVE_STATES = frozenset({"preparing", "ready", "flying"})
 SOURCE_KINDS = ("simbrief", "fms", "lnmpln", "none")
-#: ``profile.basis``: the plan's own speed or times, the last flight with
-#: this aircraft, the 250 kt default, or the pilot's entry on the card.
-PROFILE_BASES = ("plan", "aircraft", "default", "pilot")
-
-
 @dataclass
 class TileRow:
     """One tile of the flight (§6.1 ``tiles``)."""

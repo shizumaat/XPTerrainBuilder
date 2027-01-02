@@ -314,29 +314,6 @@ def test_intertidal_flag_parses_from_real_registry():
         INSETS.elevation_providers_dict = saved
 
 
-def test_select_bathymetry_returns_only_bathymetry_role(monkeypatch):
-    """The dedicated entry point returns the covering bathymetry provider."""
-    _install_registry(
-        monkeypatch,
-        [_bathymetry_definition(), _airport_inset_definition()],
-    )
-    # Kauai tile (+22-160): both providers' coverage boxes reach it.
-    winner = INSETS.select_bathymetry_definition(22, -160)
-    assert winner is not None
-    assert winner["code"] == "CUDEMHAWAII"
-    assert winner["role"] == ea_definitions.ROLE_BATHYMETRY
-
-
-def test_select_bathymetry_none_off_coverage(monkeypatch):
-    """No bathymetry provider covers a mainland-Europe tile."""
-    _install_registry(
-        monkeypatch,
-        [_bathymetry_definition(), _airport_inset_definition()],
-    )
-    # A tile over France (+48+002) -- far outside the Hawaii box.
-    assert INSETS.select_bathymetry_definition(48, 2) is None
-
-
 def test_bathymetry_never_selected_as_airport_inset(monkeypatch):
     """Airport-inset selection excludes the bathymetry provider."""
     _install_registry(

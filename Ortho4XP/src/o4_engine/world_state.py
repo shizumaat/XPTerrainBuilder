@@ -62,7 +62,7 @@ import O4_World_Pack as WP
 import O4_World_Pack_Off as WOFF
 
 __all__ = ["FULL", "MESH_LOWRES", "DRAPE", "PLACEHOLDER", "OFF", "NOTHING", "STATES",
-           "SOURCE_ORIGINALS", "SOURCE_LEAN", "SOURCE_DRIVE", "SOURCES",
+           "SOURCE_ORIGINALS", "SOURCE_LEAN", "SOURCE_DRIVE",
            "WorldTile", "iter_world", "read_world", "read_tile",
            "journal_record"]
 
@@ -78,8 +78,6 @@ STATES = (FULL, MESH_LOWRES, DRAPE, PLACEHOLDER, OFF, NOTHING)
 SOURCE_ORIGINALS = "originals"
 SOURCE_LEAN = "lean"
 SOURCE_DRIVE = "drive"
-SOURCES = (SOURCE_ORIGINALS, SOURCE_LEAN, SOURCE_DRIVE)
-
 _PREFIX = "zOrtho4XP_"
 _LEAN_DIR = "lean"
 

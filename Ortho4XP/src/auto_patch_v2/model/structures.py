@@ -31,7 +31,7 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
            "profile_z", "deck_z_on_faces", "deck_reach", "deck_floor_z", "DECK_GROUND_REF",
            "DECK_APRON_REF", "is_deck_apron_ref",
            "CHANNEL_FLOOR_ROLE", "GENERATED_WITNESS", "AUTHOR_WITNESS", "is_generated", "is_carved",
-           "CHANNEL_WALL_ROLE", "CREST_DESIGN", "CREST_DEM", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
+           "CHANNEL_WALL_ROLE", "CREST_DESIGN", "SKIRT_ROLE", "OBJECT_FLOOR_REF",
            "OBJECT_FLOOR_WALL_REF", "AUTHORED_MARK", "AUTHORED", "UNDER_ROAD",
            "AUTHORED_CONTACT", "AUTHORED_LEVEL", "BRIDGE_GEN", "MODELS_CONTACT",
            "authored_floor_of", "on_pack_ground"]
@@ -44,10 +44,6 @@ __all__ = ["Deck", "Tunnel", "DeckAnchor", "DeckBridge", "Basin", "Channel", "Ch
 #: "prefer none").
 CHANNEL_FLOOR_ROLE = "tunnel_trench"
 CHANNEL_WALL_ROLE = "retaining_wall"
-#: §45 (5): the two crest laws.  ``"dem"`` is the BORE's (RULINGS
-#: 2026-09-03b, unchanged anywhere); ``"design"`` is the CHANNEL's — the
-#: solved surface of the governed cell at the corridor edge.
-CREST_DEM = "dem"
 CREST_DESIGN = "design"
 
 

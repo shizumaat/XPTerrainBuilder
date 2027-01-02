@@ -496,7 +496,6 @@ def names_soft_ground(path: str) -> bool:
 #: they stand only when the file names no layer group (see the gate).
 DECORATIVE_TOKENS = ("paint", "line", "marking", "light", "decal", "sign",
                      "logo", "grunge", "stain", "skid", "crack_line")
-THIRD_PARTY_SKIP = PAVEMENT_SKIP + SOFT_NAME_TOKENS + DECORATIVE_TOKENS
 #: A SHADE OF A MATERIAL (issue #1686): ``light`` names a light FIXTURE,
 #: but written against a material word it is the material's colour —
 #: ``ConcreteLight``, ``AsphaltLight``, ``DarkAsphaltLighter``,

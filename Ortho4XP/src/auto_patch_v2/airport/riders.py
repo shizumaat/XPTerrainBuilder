@@ -40,10 +40,7 @@ from . import obj8 as _obj8
 
 __all__ = ["rider_candidates", "agp_footprint_local",
            "agp_footprint_xy", "obj_half_extent_m",
-           "riders_for_dump", "rider_census", "SEAT_WHY"]
-
-#: §4 (1): how a rider row is seated.
-SEAT_WHY = ("on_ground", "msl_written", "no_host")
+           "riders_for_dump", "rider_census"]
 
 _EXTENT_MEMO: dict[str, float | None] = {}
 

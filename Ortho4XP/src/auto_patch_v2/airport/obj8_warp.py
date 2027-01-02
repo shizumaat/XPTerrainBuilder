@@ -55,21 +55,8 @@ import numpy as np
 
 from ..geom.authored_ground import Bend
 
-__all__ = ["Track", "Foot", "Line", "Grid", "FOOT_REACH_M", "Field", "Lines",
+__all__ = ["FOOT_REACH_M", "Field", "Lines",
            "warp_digest", "warp_rows"]
-
-#: the deck's track: ``("track", ((x, z, D), ...))`` (module doc)
-Track = tuple[str, tuple[tuple[float, float, float], ...]]
-
-#: one pier foot: ``("foot", x, z, y_max, drop)`` (module doc)
-Foot = tuple[str, float, float, float, float]
-
-#: one bent line component (module doc)
-Line = tuple[str, tuple[tuple[int, int, float], ...], tuple]
-
-#: the move over a cell grid of the plan (module doc)
-Grid = tuple[str, tuple[float, float, float], tuple[tuple[int, int, int], ...],
-             tuple[float, ...], float]
 
 #: a foot's bottom vertices are those within this of its point in plan, m
 FOOT_REACH_M = 1.5

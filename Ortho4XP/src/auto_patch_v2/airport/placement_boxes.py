@@ -20,7 +20,7 @@ from . import anchor_rule as _ar
 
 __all__ = ["hull_of", "box_of", "overlap", "overlap_m2", "box_area_m2",
            "box_gap_m", "fill_of", "foot_boxes", "parts_overlap",
-           "ground_at_box", "ground_samples", "ground_under", "contact_ground",
+           "ground_samples", "ground_under", "contact_ground",
            "foot_box_index", "CONTACT_PTS_MAX",
            "anchor_ground_off", "stands_over_rank", "FOOT_BOXES_MAX", "group_at_zero", "senior_of",
            "any_gap_within",
@@ -166,25 +166,6 @@ def parts_overlap(a: _t.Sequence[tuple[float, float, float, float]],
     summation double-counts parts that overlap each other, which can only
     raise a candidate that genuinely stands under the body."""
     return sum(overlap(p, q) for p in a for q in b)
-
-
-def ground_at_box(surface: _t.Callable[[float, float], "float | None"],
-                  box: tuple[float, float, float, float] | None) -> float | None:
-    """§16 (2)/(3): THE GROUND UNDER A BODY'S OWN GEOMETRY — the design
-    surface at the centre of the body's plan box, else at whichever of
-    its corners reads.  ONE point, read the same way by the law (which
-    refuses a carrier standing far from it) and by the census (which
-    prints ``zero - ground_under_geometry``); a second rule here would be
-    the census-wrapper defect."""
-    if not box or surface is None:
-        return None
-    pts = [(0.5 * (box[0] + box[2]), 0.5 * (box[1] + box[3])),
-           (box[0], box[1]), (box[0], box[3]), (box[2], box[1]), (box[2], box[3])]
-    for la, lo in pts:
-        z = surface(la, lo)
-        if z is not None:
-            return float(z)
-    return None
 
 
 def ground_samples(surface: _t.Callable[[float, float], "float | None"],

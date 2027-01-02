@@ -48,11 +48,9 @@ import O4_File_Names as FNAMES
 import O4_Imagery_OnDemand_Index as INDEX
 import O4_Imagery_Tier_Plan as PLAN
 
-__all__ = ["CORE_RING_S", "GRADED_SUFFIX", "airport_points", "base_zoom",
+__all__ = ["GRADED_SUFFIX", "airport_points", "base_zoom",
            "boundary_names", "core_names", "core_tier"]
 
-#: The core's radius in units of a square's S: the 1024 px crossing.
-CORE_RING_S = PLAN.CROSSING_S[1]
 #: The graded surface beside each airport's patch (``O4_Unpatched_
 #: Airports.PATCH_FAMILY``).
 GRADED_SUFFIX = ".graded.json"

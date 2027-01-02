@@ -5,14 +5,14 @@ changed place, delete the group if nothing is visibly worse. These patches are n
 the group's entry functions return their neutral answer at once, so the group does nothing while the rest
 of the engine is unchanged. The deletion is a separate commit, written once the comparison passes.
 
-All apply to `b1245d884` (1.0.657 source, the unused code removed, the rule census added) on
+All apply to `c4e1a2681` (1.0.657 source, the unused code removed, the rule census added, three functions put back) on
 `claude/project-thread-hlaqaf`. Each stands alone; they are not stacked.
 
 ## How to compare one
 
-    git worktree add --detach ../sw-02 b1245d884
+    git worktree add --detach ../sw-02 c4e1a2681
     git -C ../sw-02 apply docs/cloud-briefs/2027-01-02/switch-offs/02-open-channels.patch   # path from this branch
-    venv/bin/python tools/harness/quick_compare.py --base b1245d884 --candidate ../sw-02 --top 12
+    venv/bin/python tools/harness/quick_compare.py --base c4e1a2681 --candidate ../sw-02 --top 12
 
 The base side is computed once and reused by every group. "Solve" groups change nothing before the solve:
 compare them with `tools/v2_solve_replay.py --replay CAP --from constraints --judge` on both trees.

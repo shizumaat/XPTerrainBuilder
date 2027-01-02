@@ -2281,7 +2281,8 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
         ground = _authored.bridged(_undersides.with_pads(
             ground, areas, dem, float(pad.low_level_min_step_m),
             float(pad.complex_apart_m)), models, ends, law,
-                                   _authored.landed(roads, ground, osm_ways, dem, law), osm_ways)
+                                   _authored.landed(roads, ground, osm_ways, dem, law, models),
+                                   osm_ways)
         ground, line_ = _authored.grounded(ground, dem, law)
         said.append(line_)
         at = [p for p in ground.pads if p["level"] is not None]

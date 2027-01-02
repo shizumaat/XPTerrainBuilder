@@ -1164,7 +1164,8 @@ def road_onward(drawn: Ground, osm_ways, dem, law) -> _t.Callable:
     return onward
 
 
-def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
+def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law,
+           models: "Models | None" = None) -> _t.Callable:
     """Of a placed model (:class:`Placed`) the ``ends`` (:func:`road_ends`) of each
     of its decks that come down to the ground (:func:`_landed`): the bridge ends there
     where none is mapped across the far side of the landing laid at such an end.  One alone,
@@ -1174,9 +1175,16 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
     both, so they had none).  One the pack states no height for stands on the ground as
     placed, and is a road's only where a road bridge is mapped on its deck: a road below says
     as much of a railway (MEASURED KLAX 33.944346,-118.402268: 3 km of people mover on columns
-    had three ends 14 to 20 m up)."""
+    had three ends 14 to 20 m up).  No end is where the map carries the bridge on and one of
+    the ``models`` its deck, at its height, its own too: what is hard to drive on stops there,
+    the viaduct does not, however near the survey is (MEASURED KPHX 33.435877,-111.993804 and
+    33.435547,-111.993257: Terminal 4's, 5.3 m over the roads, got two blocks of ground)."""
     onward = road_onward(drawn, osm_ways, dem, law)
     spans = shapely.STRtree(road_bridges(osm_ways))
+    obj = law.tables.structures.tunnel.object
+    thick, level = float(obj.wall_face_max_thickness_m), float(obj.shell_rim_ground_m)
+    at_ = shapely.STRtree([shapely.Point(p.xy) for p in drawn.placed])
+    far = max((p.size for p in drawn.placed), default=0.0)
     landing = float(law.tables.structures.deck_gen.end_landing_m)
     of_models = Counter(p.group for p in drawn.placed)
     free = {k for k, n in of_models.items() if n == 1} - {s.structure for s in drawn.ground()}
@@ -1184,6 +1192,18 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
     def last(low: str, xy) -> bool:
         return not len(spans.query(shapely.LineString(
             xy + landing * outward(xy, low)), "intersects"))
+
+    def joint(p, low: str, xy, z) -> bool:
+        if models is None or last(low, xy):
+            return False
+        on, top = xy + thick * outward(xy, low), np.full(len(xy), -np.inf)
+        for q in (drawn.placed[k] for k in at_.query(shapely.LineString(on), "dwithin",
+                                                     distance=far)):
+            if shapely.LineString(on).dwithin(shapely.Point(q.xy), q.size) and len(
+                    t := models.driven(q.dsf, q.rows, drawn=True)):
+                t = t[np.abs(t[:, :, 2].mean(1) + q.z - p.z - np.median(z)) < storey_m(law)]
+                top = np.fmax(top, _tops(t, on) + q.z) if len(t) else top
+        return 2 * np.count_nonzero(np.abs(top - p.z - z) <= level) > len(xy)
 
     def of(p) -> list:
         decks: dict[tuple, list] = {}
@@ -1195,7 +1215,8 @@ def landed(ends: _t.Callable, drawn: Ground, osm_ways, dem, law) -> _t.Callable:
                 at, spans.geometries[np.unique(spans.query(at, "intersects")[1])]))}
         return [e for got in decks.values() for e in (
             got if p.group in free and len(got) > 1 and any(last(*e[:2]) for e in got) else
-            _landed(got, p.z, drawn, dem, law, onward, last))]
+            [e for e in _landed(got, p.z, drawn, dem, law, onward, last)
+             if not joint(p, *e[:3])])]
     return of
 
 

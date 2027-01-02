@@ -152,6 +152,28 @@ def test_the_end_of_a_piece_of_a_longer_bridge_stays_in_the_air():
     assert shapely.Polygon(ring).exterior.is_ccw
 
 
+@pytest.mark.parametrize("next_z, beyond, ends", [
+    (106.0, 60, 1),      # KPHX 33.435547,-111.993257: two pieces of a viaduct meet
+    (103.0, 60, 2),      # the next model is a road below
+    (106.0, 28, 2),      # the bridge ends here: what is drawn on is the road it meets
+])
+def test_where_the_next_piece_carries_the_deck_on_is_no_end(next_z, beyond, ends):
+    """A piece of a viaduct at the height of the survey, his road a storey under it."""
+    def box(y):
+        a, b, c, d = (-5, y, 6), (5, y, 6), (5, y + 60, 6), (-5, y + 60, 6)
+        return np.array([(a, b, c), (a, c, d)], float)
+    ring = ((-5.0, -30.0), (5.0, -30.0), (5.0, 30.0), (-5.0, 30.0))
+    at = [(low, np.array([(-5.0, y), (0.0, y), (5.0, y)]), np.full(3, 6.0), ring)
+          for low, y in (("left", -30.0), ("right", 30.0))]
+    here = Placed("a", (0,), "m.obj", 0.0, 0.0, (0.0, 0.0), 100.0, 0.0, 62.0, (0.0, 0.0), 0.0,
+                  True, 0.0, "fixed", 0)
+    near = [here._replace(rows=(n,), xy=(0.0, y), z=next_z - 6.0) for n, y in ((1, 60), (2, -60))]
+    models = N(driven=lambda _dsf, rows, drawn=False: box({0: -30, 1: 30, 2: -90}[rows[0]]))
+    got = AG.landed(lambda *_model: at, Ground("", "", "", (), {}, placed=(here, *near)), tuple(
+        _ways(beyond=beyond)), N(z_many=lambda x, y: np.full(np.shape(x), 106.0)), LAW, models)
+    assert len(got(here)) == ends
+
+
 def test_a_deck_of_long_sloping_faces_has_both_its_ends():
     """KDFW 32.873452,-97.041172: two faces 110 m long that climb 4 m.  Each was held against
     the height of the way at its middle, so neither counted and the bridge had no ends."""

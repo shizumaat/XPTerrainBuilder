@@ -3413,6 +3413,25 @@ def test_a_building_in_a_pit_of_the_survey_stands_on_the_ground_round_it(ground,
     assert got == pytest.approx(moves, abs=0.05)
 
 
+@pytest.mark.parametrize("asked, was, moves", [
+    ((0.0, 0.0), 0.0, 0.0),             # LSGG 46.244726,6.128591: a hill 150 m behind an end
+    ((-10.0, -9.0, 0.0), 0.0, -9.0),    # KRDU 35.872853,-78.800559: a terminal went 9 m up
+    ((0.0, 5.0), -4.0, 5.0),            # KPHX 33.435988,-111.986669: no deck in the ground
+    ((6.0, 0.0), 0.0, 0.0),             # LPPT 38.768036,-9.128440: one end left its road
+])
+def test_the_ends_of_a_bridge_never_take_it_farther_from_the_ground(asked, was, moves):
+    """Every end read 10 m wide, the ends 300 m apart: what the survey does past the road
+    that lands there says nothing, two of three ends outvote the third, and a seat that
+    brings the worst end no nearer is none."""
+    from auto_patch_v2.geom.authored_ground import Shape, _ends_terrain
+    at = 300.0 * np.arange(len(asked))
+    dem = SimpleNamespace(z_many=lambda x, y: np.asarray(asked)[
+        np.abs(np.subtract.outer(x, at)).argmin(1)] + np.clip(y - 150.0, 0.0, 50.0))
+    ends = [Shape("bridge end", 1, k, ((x, 0.0), (x + 10.0, 0.0)), (0.0, 0.0), low="right")
+            for k, x in enumerate(at)]
+    assert _ends_terrain(ends, dem, 0.015, 3.0, (was, 0.0))[0] == moves
+
+
 def test_a_landing_does_not_move_the_ground_it_is_laid_at():
     """KPHX's east bridge, all of it, stood 0.35 m lower: the landing hid the edges of his
     pads that said how far the survey lies off them."""

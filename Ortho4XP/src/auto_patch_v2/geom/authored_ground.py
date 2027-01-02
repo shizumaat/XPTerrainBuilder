@@ -25,8 +25,8 @@ import shapely
 from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Polygon
 
-from .fixed_overlay import canonical_union
 from .exact import hypot_array
+from .fixed_overlay import canonical_union
 from .line_walk import points_along
 from .parts import parts_met, polygon_parts_with_area
 from .rotated_rect import rectangle_axes
@@ -1026,7 +1026,8 @@ def ground_fit(g: Ground, dem, *, step: float, pad_floor: float, cap: float, sto
         a = np.array(rows)
         out[k] = _middle(dem.z_many(*a[:, :2].T) - a[:, 2])
     for k in g.bridges:
-        out[k] = _ends_terrain([e for e in g.bridge_ends if e.structure == k], dem, cap, storey)
+        out[k] = _ends_terrain([e for e in g.bridge_ends if e.structure == k], dem, cap,
+                               storey, out.get(k, (0.0, math.inf)))
     led = dict(g.led)
     return {k: out.get(led.get(k, k), (0.0, math.inf)) for k in g.moving()}
 
@@ -1106,31 +1107,33 @@ def _dug(own, dem, step: float, deep: float) -> bool:
         own.buffer(_ROUND_M), dem, step, np.nanmin) - deep
 
 
-def _outside(e: Shape, xy, span: float, dem, cap: float) -> np.ndarray:
-    """Per step out from the bridge end ``e``, as far as the bridge is long (``span``),
-    the height that pavement no steeper than a taxiway comes down to at each of ``xy``
-    from the survey there: at the end's edge the survey dips into the cut it spans
-    (MEASURED KDFW: 3 m)."""
-    far, out = np.arange(0.0, span + _END_STEP_M, _END_STEP_M), outward(e.pts, e.low)
-    return np.array([dem.z_many(*(np.array(xy) + d * out).T) - cap * d for d in far])
-
-
 def seat_of(zeros: _t.Sequence[float], storey: float) -> float:
-    """The height of a bridge whose ends ask for ``zeros``: their middle, and where they are
-    a ``storey`` or more apart the highest: a deck goes into no ground, which comes up to
-    its low end (``planar/author_pads``).  MEASURED KPHX 33.435988,-111.986669: 4.4 m."""
-    return float(max(zeros) if max(zeros) - min(zeros) >= storey else np.median(zeros))
+    """The height of a bridge whose ends ask for ``zeros``: their middle, and where that
+    meets none of them, two a ``storey`` or more apart, the highest: a deck goes into no
+    ground, which comes up to its low end (``planar/author_pads``).  MEASURED KPHX
+    33.435988,-111.986669: 4.4 m; KRDU 35.872,-78.800, two of three ends of a terminal agree:
+    the highest took it 9 m up."""
+    mid = float(np.median(zeros))
+    return float(max(zeros)) if min(abs(q - mid) for q in zeros) >= storey / 2.0 else mid
 
 
-def _ends_terrain(ends: _t.Sequence, dem, cap: float, storey: float) -> tuple[float, float]:
-    """``(shift, spread)`` over the ``ends`` of one bridge of how far the
-    pavement that meets each stands over the deck there: the highest that
-    :func:`_outside` says for the most of it."""
-    mid = np.array([np.mean(e.pts, axis=0) for e in ends])
-    span = float(hypot_array(*(mid[:, None] - mid).T).max())
-    off = [float(q) for e in ends for q in [np.nanmax(np.nanmedian(_outside(
-        e, e.pts, span, dem, cap), axis=1)) - np.mean(e.z)] if np.isfinite(q)]
-    return (seat_of(off, storey), float(np.ptp(off))) if off else (0.0, math.inf)
+def _ends_terrain(ends: _t.Sequence, dem, cap: float, storey: float,
+                  was: tuple[float, float]) -> tuple[float, float]:
+    """``(shift, spread)`` over the ``ends`` of one bridge of how far the pavement that meets
+    each stands over the deck there: the highest that pavement no steeper than a taxiway comes
+    down to, for the most of the end, from the survey as far outside as the end is wide: at
+    its edge the survey dips into the cut it spans (MEASURED KDFW: 3 m), and farther out it
+    is no ground of this road (MEASURED LSGG, eight bridges in one model: a hill 1 km behind
+    an end took them 44 m up).  ``was``, how far it moves without them, stays where they
+    bring its worst end no nearer."""
+    off = [float(q) for e in ends for q in [np.nanmax(np.nanmedian([
+        dem.z_many(*(np.array(e.pts) + d * outward(e.pts, e.low)).T) - cap * d
+        for d in np.arange(0.0, e.line.length + _END_STEP_M, _END_STEP_M)], axis=1))
+        - np.mean(e.z)] if np.isfinite(q)]
+    if not off:
+        return was
+    seat = min(was[0], seat_of(off, storey), key=lambda s: max(abs(q - s) for q in off))
+    return seat, float(np.ptp(off))
 
 
 def _middle(d: np.ndarray) -> tuple[float, float]:

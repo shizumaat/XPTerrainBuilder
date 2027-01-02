@@ -521,3 +521,16 @@ def test_a_strip_stays_only_along_the_face_it_was_drawn_at():
     assert new[0].symmetric_difference(old[0]).area < 1e-6
     z = {v.id: v.z for v in held.surface.vertices}
     assert [{z[i] for i in f.ring} for f in held.surface.faces] == [{0.0}, {3.0}]
+
+
+def test_a_folded_face_is_gridded_as_the_area_it_covers():
+    """A face's hole written outside its ring (CYYZ, its pack's own patch): GEOS grids no such
+    shape ("unable to assign free hole to a shell"), and a sound one is gridded as it is."""
+    from shapely.geometry import Polygon
+
+    from auto_patch_v2.emit.wall_rim_out import _gridded
+    ring = [(0, 0), (9, 0), (9, 9), (0, 9)]
+    got = _gridded(Polygon(ring, [[(12, 2), (13, 2), (13, 3)]]))
+    assert got.is_valid and got.covers(Polygon(ring))
+    sound = Polygon(ring, [[(2, 2), (3, 2), (3, 3)]])
+    assert _gridded(sound).equals(sound)

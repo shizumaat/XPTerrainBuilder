@@ -43,6 +43,7 @@ from ..geom.cut_faces import _CutTriangles
 from ..geom.cut_lines import strip_faces
 from ..geom.dsf_cell import cell_diagonal_m
 from ..geom.parts import as_one, line_parts, polygon_parts_with_area
+from ..geom.valid_area import valid_area
 from ..geom.wall_lines import CutFace
 from ..law.tables import pavement_roles, road_terrain_cap, role_side
 from ..model.deck_carve import CARVE_REF
@@ -286,7 +287,10 @@ def _cut(run: _t.Sequence[int], gone: _t.Collection[tuple[int, int]]) -> list[li
 
 def _gridded(g) -> _t.Any:
     """``g`` on the grid, its next operations at full precision (GEOS buffers a shape that
-    is told its grid ON that grid: a narrow strip less half a cell came out empty)."""
+    is told its grid ON that grid: a narrow strip less half a cell came out empty).  A face
+    whose ring is folded is read as the area it covers, which GEOS can grid (CYYZ, 2027-01-02)."""
+    if not g.is_valid:
+        g = valid_area(g)
     return shapely.set_precision(shapely.set_precision(g, _GRID_M), 0.0)
 
 

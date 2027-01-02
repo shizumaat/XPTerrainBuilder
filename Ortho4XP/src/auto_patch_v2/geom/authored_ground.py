@@ -545,6 +545,9 @@ class Ground:
     #: off his models, which the simulator drops on ours: every pad is ours and nothing
     #: of it holds the airside
     stated: bool = True
+    #: whether that is the Ortho4XP patch the pack ships (``airport/pack_patch_witness``): a
+    #: model it places over the ground stands on his, and what else it places is read
+    patch: bool = False
     #: ... and the models whose shapes a file lists over their own zero (``airport/
     #: authored_ground.modelled``), per structure the DSF and the rows
     listed: _t.Mapping[int, tuple[str, tuple[int, ...]]] = _dc.field(default_factory=dict)
@@ -792,6 +795,15 @@ class Ground:
     def ground(self) -> tuple[Shape, ...]:
         """The pads and floors whose height the file states."""
         return tuple(s for s in self.of("pad", "floor") if s.z)
+
+    def airfield(self, runways: _t.Sequence) -> frozenset[int]:
+        """Of a patch (:attr:`patch`) the pieces of the shapes that one of ``runways`` (their
+        centrelines) lies on, by number: the one level, or the mesh, its author laid the
+        airfield on.  The airside is ours, so none of it is his."""
+        if not self.patch:
+            return frozenset()
+        on = {s.key for s in self.ground() if any(ln.intersects(s.polygon) for ln in runways)}
+        return frozenset(s.n for s in self.ground() if s.key in on)
 
     def under(self, k: int, dem, step: float) -> float:
         """How far the survey lies over the ground of the structure ``k``, cuts and

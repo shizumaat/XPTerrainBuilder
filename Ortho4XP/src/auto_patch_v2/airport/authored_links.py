@@ -1053,7 +1053,8 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
              roads: _t.Callable = lambda *_model: (), spans: _t.Sequence = (),
              rails: _t.Sequence = (), road_spans: _t.Sequence = (),
              driven: _t.Callable = lambda *_model: np.zeros((0, 3, 3)),
-             stood_on: _t.Callable = lambda ground: (ground, "")
+             stood_on: _t.Callable = lambda ground: (ground, ""),
+             runways: _t.Sequence = ()
              ) -> tuple[Ground, tuple[str, ...]]:
     """``(ground, log lines)``: ``ground`` with every
     shape and row numbered by its COMPLEX (module doc), its models
@@ -1066,7 +1067,9 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     ``road_spans``: the mapped road bridges (:func:`_road_banks`);
     ``driven``: the faces of a model one drives on (``Models.driven``);
     ``stood_on``: the ground with its outlines cut to where a deck on columns stands
-    on it, for what is nobody's."""
+    on it, for what is nobody's; ``runways``: their centrelines.  The
+    airfield of a patch (:meth:`Ground.airfield`) is nobody's, and what he cut into it that no
+    model is at is a complex alone (:func:`_cut_alone`)."""
     t1 = time.perf_counter()
     his = ground.height
     at_his = his(pack.xy)
@@ -1108,25 +1111,27 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     tips = shapely.points([q for ln in road_spans for q in (ln.coords[0], ln.coords[-1])]
                           or np.empty((0, 2)))
 
-    def numbered(ground: Ground) -> tuple:
+    field = ground.airfield(runways)
+
+    def numbered(ground: Ground, ours: _t.Collection[int] = ()) -> tuple:
         """:func:`_numbered` with the tracks that tilt: each round leaves out the tracks that
         do not part two levels (:func:`_ends`), which join what they touch, and the banks of
         roads that do not fit what is near (:func:`_road_banks`)."""
-        open_: set[int] = set()
+        open_ = set(ours)
         track = {k: t[0][1] for k, t in _tracks(
             pack, {k: q for k, q in stand.plans.items() if pack.fixed[k] or stands[k]},
             law, rails).items()}
         while True:
             got = _numbered(ground, pack, stand, stands, pad, storey_m(law), spans, track,
                             heights.ended, open_)
-            if banks := _road_banks(ground, pack, z, how, got, tips, his, dem, law):
+            if banks := _road_banks(ground, pack, z, how, got, tips, his, dem, law) - open_:
                 open_ |= banks
                 continue
             ends = _ends(ground, pack, stand, track, got[0], got[1], dem, law)
             if len(ends) == len(track):
                 return *got[:5], track, ends
             track = {k: met for k, met in track.items() if k in ends}
-    group, piece, alone, crossed, seated, track, ends = numbered(ground)
+    group, piece, alone, crossed, seated, track, ends = numbered(ground, field)
     ours = [s.polygon.area for s in ground.ground() if piece[s.n] < 0]
     # (what is nobody's holds round his standing objects alone, each part theirs, and so
     # does what a bridge alone holds: the road on either side of it is the public's)
@@ -1135,10 +1140,13 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     if nobodys:
         ground, decks = stood_on(ground)
         ground = _authored.cut_to_objects(ground, nobodys, float(pad.author_object_pad_m),
-                                          float(law.tables.structures.tunnel.object.wall_sample_m))
+                                          float(law.tables.structures.tunnel.object.wall_sample_m),
+                                          field)
     if ground is not whole:
         group, piece, alone, _c, seated, track, ends = numbered(ground)
     z[[*seated]] = [*seated.values()]
+    if ground.patch:
+        piece = _cut_alone(ground, group, piece)
     group = _off_what_is_not_kept(whole, ground, pack, stand, group, piece)
     ground, walls = _at_walls(ground, pack, stand, z, group, piece, ends, law)
     ground = _moving(ground, pack, group, piece, z, how,
@@ -1149,6 +1157,21 @@ def _grouped(ground: Ground, pack: _Pack, stand: _Stand, dem, law, *,
     return ground, (*((decks,) if decks else ()), *_said(ground, pack, alone, ours, loops, sorted(
         asked[np.isnan(z[asked])], key=lambda k: -pack.size[k]), law,
         (pack.took, time.perf_counter() - t1)))
+
+
+def _cut_alone(ground: Ground, group: np.ndarray, piece: _t.Mapping[int, int]) -> dict[int, int]:
+    """``piece`` with what of his ground goes with no model and has a cut in it, all that
+    touches, a complex of its own: an underpass, a tunnel's mouth, with the ramps to it."""
+    left = [s for s in ground.ground() if piece[s.n] < 0]
+    out, plans = dict(piece), [s.polygon for s in left]
+    of = _complexes(plans, NEAR_M) if left else []
+    first = max([*group.tolist(), *piece.values()], default=-1) + 1
+    for n in np.unique(of).tolist():
+        mine = [s for s, k in zip(left, of, strict=True) if k == n]
+        if any(s.cls == "cut" for s in mine):
+            out.update((s.n, first) for s in mine)
+            first += 1
+    return out
 
 
 def _off_what_is_not_kept(whole: Ground, ground: Ground, pack: _Pack, stand: _Stand,
@@ -2267,7 +2290,7 @@ def derived(icao: str, ground: Ground, root: str, texts: _t.Mapping[str, str], t
                                      rails=[ln for _w, ln in bridge_lines(
                                          osm_ways, lambda t: "railway" in t)],
                                      road_spans=_authored.road_bridges(osm_ways),
-                                     driven=models.driven,
+                                     driven=models.driven, runways=runways,
                                      stood_on=lambda g: _authored.stood_on(
                                          g, models, dem, ways, law))
             ground = _authored.walled(ground, models, dem, law)

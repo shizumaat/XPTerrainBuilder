@@ -588,6 +588,9 @@ class Ground:
     bridge_ends: tuple[Shape, ...] = ()
     #: ... and the decks between them
     decks: tuple[Deck, ...] = ()
+    #: ... and the ends that are none: no ground is at the deck's height there
+    #: (``airport/authored_ground.grounded``)
+    aloft: tuple[Shape, ...] = ()
     #: the ground of ours at the ends of a road's bridges, at the deck's or his level
     #: (``planar/author_pads``), by number
     landings: frozenset = frozenset()
@@ -1117,19 +1120,24 @@ def seat_of(zeros: _t.Sequence[float], storey: float) -> float:
     return float(max(zeros)) if min(abs(q - mid) for q in zeros) >= storey / 2.0 else mid
 
 
-def _ends_terrain(ends: _t.Sequence, dem, cap: float, storey: float,
-                  was: tuple[float, float]) -> tuple[float, float]:
-    """``(shift, spread)`` over the ``ends`` of one bridge of how far the pavement that meets
-    each stands over the deck there: the highest that pavement no steeper than a taxiway comes
-    down to, for the most of the end, from the survey as far outside as the end is wide: at
-    its edge the survey dips into the cut it spans (MEASURED KDFW: 3 m), and farther out it
-    is no ground of this road (MEASURED LSGG, eight bridges in one model: a hill 1 km behind
-    an end took them 44 m up).  ``was``, how far it moves without them, stays where they
-    bring its worst end no nearer."""
-    off = [float(q) for e in ends for q in [np.nanmax(np.nanmedian([
+def end_asks(e: Shape, dem, cap: float) -> float:
+    """How far the pavement that meets the bridge end ``e`` stands over the deck there: the
+    highest that pavement no steeper than a taxiway (``cap``) comes down to, for the most of
+    the end, from the survey as far outside as the end is wide: at its edge the survey dips
+    into the cut it spans (MEASURED KDFW: 3 m), and farther out it is no ground of this road
+    (MEASURED LSGG, eight bridges in one model: a hill 1 km behind an end took them 44 m up)."""
+    return float(np.nanmax(np.nanmedian([
         dem.z_many(*(np.array(e.pts) + d * outward(e.pts, e.low)).T) - cap * d
         for d in np.arange(0.0, e.line.length + _END_STEP_M, _END_STEP_M)], axis=1))
-        - np.mean(e.z)] if np.isfinite(q)]
+        - np.mean(e.z))
+
+
+def _ends_terrain(ends: _t.Sequence, dem, cap: float, storey: float,
+                  was: tuple[float, float]) -> tuple[float, float]:
+    """``(shift, spread)`` over the ``ends`` of one bridge of what each asks for
+    (:func:`end_asks`).  ``was``, how far it moves without them, stays where they bring its
+    worst end no nearer."""
+    off = [q for e in ends for q in [end_asks(e, dem, cap)] if np.isfinite(q)]
     if not off:
         return was
     seat = min(was[0], seat_of(off, storey), key=lambda s: max(abs(q - s) for q in off))

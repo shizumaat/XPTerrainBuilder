@@ -20,13 +20,13 @@ ONE TABLE decides it, read by ``main()`` before any pickle is opened:
 ``--workers`` is NOT in the table: it pins the work pool, which changes
 seconds and never a product (its own ``REPLAY ARM [pool]`` line stands).
 
-Pure: no engine import, no file read.  Twin:
+Pure: no engine import (but :func:`late_oracle`, on call), no file read.  Twin:
 ``tests/test_v2_solve_replay_arms.py``.
 """
 from __future__ import annotations
 
 __all__ = ["ARM_FLAGS", "CONTEXTS", "EFFECT", "PSEUDO_GENERATORS", "arm_gate",
-           "context_of", "drop_gate", "given_arms", "takes_effect"]
+           "context_of", "drop_gate", "given_arms", "late_oracle", "takes_effect"]
 
 #: every run the tool can make, in ``main()``'s own dispatch order
 #: (the first that matches wins): ``mode`` or ``mode/<--from stage>``
@@ -200,3 +200,37 @@ def drop_gate(drop, generators, heads) -> None:
             f"generator and no ruling head — it would drop nothing.  "
             f"Known generators: {', '.join(sorted(gens))}.  "
             f"Known ruling heads: {', '.join(sorted(heads)) or '-'}")
+
+
+def late_oracle(pm, report, law, airport) -> list[str]:
+    """THE LAST STAGE'S WINDOW AGAINST THE WHOLE MAP (``pipeline/late_append``):
+    every generator run on ``pm`` and on the window of the new faces must give
+    the same rows naming an unknown of the last stage (a car lot's own alone:
+    its stage takes no row that couples it to standing ground).  The lines: the
+    counts, then each generator that differs (none: the window reaches far
+    enough)."""
+    from collections import Counter
+
+    from auto_patch_v2.constraints import generate
+    from auto_patch_v2.model.planar import face_vertex_set, is_car_lot_ref
+    from auto_patch_v2.pipeline.late_append import window
+    from auto_patch_v2.pipeline.stage_one_map import row_vertices
+    added, fixed = report["added"], report["fixed"]
+    free = {v for f in added for v in face_vertex_set(pm, pm.faces[f])
+            if v not in fixed or added.issuperset(pm.vertices[v].incident_faces)}
+    lots = {v for f in added if is_car_lot_ref(pm.faces[f].ref)
+            for v in face_vertex_set(pm, pm.faces[f])}
+
+    def reads(vs) -> bool:
+        return not free.isdisjoint(vs) and (lots.isdisjoint(vs) or lots.issuperset(vs))
+
+    def rows(m) -> Counter:
+        return Counter((r.source.generator, repr(r)) for r in generate(m, law, airport)[0].rows()
+                       if reads(row_vertices(r)))
+    whole, near = rows(pm), rows(window(pm, added))
+    out = [f"LATE ORACLE: {sum(whole.values())} rows name one of {len(free)} unknowns on the "
+           f"whole map, {sum(near.values())} on the window of {len(added)} faces"]
+    for what, diff in (("missing from", whole - near), ("only on", near - whole)):
+        out.extend(f"LATE ORACLE DIFFERS: {n} row(s) of {gen} {what} the window"
+                   for gen, n in sorted(Counter(g for g, _r in diff.elements()).items()))
+    return out

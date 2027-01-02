@@ -320,7 +320,7 @@ def test_user_pick_outranks_a_late_scan_result(window):
 
 def _preset_shown(window, cover="ICAO"):
     """The preset card the Settings dialog marks current for this zoom,
-    with the global config holding Sharper airports' cover keys."""
+    with the global config holding Sharper' cover keys."""
     import O4_Settings_Presets as PRESETS
 
     values = dict(PRESETS.cfg_values(PRESETS.preset("sharper_airports")),
@@ -333,7 +333,7 @@ def _preset_shown(window, cover="ICAO"):
 def test_never_built_tile_after_a_built_one_shows_the_default(window):
     """#1539: selecting a ZL17 built tile used to write 17 into the
     default (prefs["zl"]), so a never-built tile selected next showed
-    ZL17 and no preset card — not Sharper airports."""
+    ZL17 and no preset card — not Sharper."""
     _write_tile_cfg(window, 48, -6, zoomlevel=17)
     window.map.set_selection({(48, -6)})
     assert window.build_zl == 17           # a built tile shows its own

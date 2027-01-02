@@ -65,12 +65,13 @@ def test_a_fetch_in_progress_in_another_process_is_waited_for(elevation):
             assert time.monotonic() < deadline, "the holder never started"
             time.sleep(0.02)
         t0 = time.monotonic()
-        FRAME_LOCK.await_settled(48, 2)
+        said = []
+        FRAME_LOCK.await_settled(48, 2, on_join=lambda: said.append(1))
         waited = time.monotonic() - t0
     finally:
         child.wait(timeout=30)
     assert child.returncode == 0
-    assert waited > 0.5
+    assert waited > 0.5 and said == [1]
 
 
 def test_a_lazily_composed_tile_waits_for_its_frame(monkeypatch):
@@ -90,7 +91,7 @@ def test_a_lazily_composed_tile_waits_for_its_frame(monkeypatch):
         raise _Stop
 
     monkeypatch.setattr(FRAME_LOCK, "await_settled",
-                        lambda lat, lon, should_stop=None: asked.append((lat, lon)))
+                        lambda lat, lon, **_kw: asked.append((lat, lon)))
     monkeypatch.setattr(dem_production.ProductionDem, "_core_tile", core_tile)
     monkeypatch.setattr(dem_production.ProductionDem, "_expects_inset",
                         expects_inset)

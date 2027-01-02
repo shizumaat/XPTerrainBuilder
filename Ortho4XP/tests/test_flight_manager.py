@@ -682,6 +682,8 @@ def test_automatic_on_a_flight_is_the_route_split(engine, monkeypatch):
     from o4_engine import flight_imagery_route as ROUTE
     session, _events, _builds, _folder = engine
     monkeypatch.setattr(WORLD_JOB, "_settings", lambda: {"default_zl": 16})
+    monkeypatch.setattr(AUTO.SOURCES, "check_one",
+                        lambda *a, **k: ("online", ""))
     region = {(53, -61): "NL", (53, -64): "BI"}       # CYYR's tile, DEST's
     monkeypatch.setattr(AUTO, "provider_for",
                         lambda lat, lon: region.get((lat, lon), "GO2"))

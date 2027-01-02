@@ -95,6 +95,24 @@ public struct O4PackTerrainObject: Sendable, Equatable, Identifiable {
     }
 }
 
+/// A check of the pack row's Adjust… that found nothing to change (engine
+/// `PackAdjust.clear`, #2372): `count` is the forests read, for `trees`.
+public struct O4PackAdjustClear: Sendable, Equatable, Identifiable {
+    public let key: String
+    public let count: Int
+    public var id: String { key }
+
+    public init(key: String, count: Int) {
+        self.key = key
+        self.count = count
+    }
+
+    /// The line the sheet shows; nil for a check this app does not know.
+    public var text: String? {
+        O4PackAdjustCopy.clearTexts[key]?.replacingOccurrences(of: "{n}", with: "\(count)")
+    }
+}
+
 /// A tile a pack answer still owes a rebuild (engine
 /// `o4_engine.tile_rebuild_pending`, `PackAdjust` `state` "pending" after a
 /// run): the terrain objects were hidden or shown after its vector step.
@@ -144,6 +162,8 @@ public struct O4PackAdjust: Sendable, Equatable, Identifiable {
     public let rebuild: Bool
     /// `state` "pending": the tiles still owed a rebuild.
     public let pending: [O4PackAdjustPending]
+    /// Adjust…: the checks that found nothing to change (#2372).
+    public let clear: [O4PackAdjustClear]
 
     /// One question per pack, tile and row set.
     public var id: String {
@@ -154,7 +174,8 @@ public struct O4PackAdjust: Sendable, Equatable, Identifiable {
                 items: [O4PackAdjustItem], files: [String], state: String,
                 error: String, steps: [O4PackOptimiseStep] = [],
                 stepsOn: [String] = [], rebuild: Bool = false,
-                pending: [O4PackAdjustPending] = []) {
+                pending: [O4PackAdjustPending] = [],
+                clear: [O4PackAdjustClear] = []) {
         self.pack = pack
         self.packRoot = packRoot
         self.lat = lat
@@ -167,6 +188,7 @@ public struct O4PackAdjust: Sendable, Equatable, Identifiable {
         self.stepsOn = stepsOn
         self.rebuild = rebuild
         self.pending = pending
+        self.clear = clear
     }
 
     /// The rows the user chooses (each checked when the question opens).
@@ -179,8 +201,10 @@ public struct O4PackAdjust: Sendable, Equatable, Identifiable {
     /// or the pack row's Adjust….
     public var asks: Bool {
         ((state == "found" || state == "ask") && !choices.isEmpty)
-            || (editing && (!choices.isEmpty || !steps.isEmpty))
+            || (editing && (!choices.isEmpty || !steps.isEmpty || !clearLines.isEmpty))
     }
+    /// The lines of the checks that found nothing to change.
+    public var clearLines: [String] { clear.compactMap(\.text) }
     public var titleText: String {
         editing ? O4PackAdjustCopy.editTitle(pack: pack) : O4PackAdjustCopy.title(pack: pack)
     }
@@ -245,6 +269,16 @@ public enum O4PackAdjustCopy {
     public static let editBody = "Change what the app does to this airport "
         + "package. Only what you change is written again, from the original files."
     public static let optimiseHeading = "Optimise pack:"
+    public static let clearHeading = "Checked, nothing to change:"
+    /// Per check with nothing to change: its line (#2372).
+    public static let clearTexts: [String: String] = [
+        "trees": "Trees: {n} forests, none to update to X-Plane 12 3D trees.",
+        "drapes": "Draped orthophotos: none found.",
+        "ground": "Large ground textures: none found.",
+        "terrain": "Terrain objects: none found when the tile was last built.",
+        "generic": "Generic X-Plane ground textures: none found.",
+        "optimise": "Optimise pack: nothing to optimise.",
+    ]
     // The terrain row's per-object choice (#2272, owner 2026-11-24T15:33Z).
     public static let terrainObjectsHeading = "Terrain objects to hide:"
     public static let terrainObjectMatched = "The tile’s detailed elevation "

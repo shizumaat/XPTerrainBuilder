@@ -153,6 +153,7 @@ def test_the_drape_reads_the_triangle_over_each_point():
 def test_no_fine_inset_no_box(monkeypatch):
     import O4_Airport_Elevation_Insets as INSETS
 
+    monkeypatch.setattr(SELECTED.SHARP, "sharp_layer", lambda tile: None)
     monkeypatch.setattr(INSETS, "baked_inset_boxes",
                         lambda tile: [((0.2, 0.2, 0.8, 0.8), 30.0, "x.tif")])
     tile = types.SimpleNamespace(
@@ -160,6 +161,50 @@ def test_no_fine_inset_no_box(monkeypatch):
     weights = numpy.ones((1001, 1001), dtype=numpy.float32)
     assert SELECTED.plan(tile, weights) == []
     assert (weights == 1.0).all()
+
+
+def test_the_sharp_ground_is_fitted_inside_its_area_only(monkeypatch):
+    """Two boxes over one area meet without a gap or an overlap, and only
+    points inside the area are open."""
+    monkeypatch.setattr(
+        SELECTED.ROCK_MESH, "_lidar_heights",
+        lambda paths, west, north, step, shape: numpy.zeros(shape))
+    tile = types.SimpleNamespace(lat=0, lon=0, dem=types.SimpleNamespace(
+        x0=0.0, x1=1.0, y0=0.0, y1=1.0, nxdem=11, nydem=11))
+    area = shapely.box(0.09, 0.06, 0.11, 0.07)
+    boxes = SELECTED._sharp_boxes(tile, "x.tif", area)
+    assert len(boxes) == 2
+    cells = 0
+    for box in boxes:
+        none = numpy.zeros(box.shape, dtype=bool)
+        SELECTED._set_target(box, numpy.ones(box.shape), numpy.ones(box.shape),
+                             none, none, numpy.ones(box.shape))
+        (row, col) = numpy.nonzero(box.open)
+        assert shapely.contains_xy(area, box.x[col], box.y[row]).all()
+        cells += len(row)
+        assert box.most == pytest.approx(
+            SELECTED.SHARP_POINTS_PER_KM2 * 1.236, rel=0.02)
+    assert cells * (STEP * SELECTED.SHARP_LATTICE_M / SELECTED.LATTICE_M
+                    ) ** 2 == pytest.approx(area.area, rel=0.01)
+
+
+def test_a_long_range_takes_no_more_than_its_own(monkeypatch):
+    """Boxes near each other are one range: only the one that takes more
+    points than a range may is fitted again; a lone rock keeps its own."""
+    def sharp(west, east, points):
+        return (types.SimpleNamespace(
+            area=shapely.box(west, 0, east, 1), scale=(1000.0, 1000.0),
+            most=10.0, chosen=numpy.ones(points, dtype=bool)), None)
+    (rock, one, two) = (sharp(0, 1, 90), sharp(5, 6, 90), sharp(6.4, 7, 90))
+    fitted = []
+    monkeypatch.setattr(SELECTED, "RANGE_POINTS", 100)
+    monkeypatch.setattr(SELECTED, "_tolerance_for", lambda boxes, most: None)
+    monkeypatch.setattr(SELECTED, "_fit_boxes", lambda boxes, most:
+                        fitted.append((boxes, most)))
+    SELECTED._fit_sharp([rock, one, two])
+    assert [boxes for (boxes, _most) in fitted] == [
+        [rock, one, two], [one, two]]
+    assert [most for (_boxes, most) in fitted] == pytest.approx([33, 110])
 
 
 def test_the_points_follow_the_given_vertices(tmp_path, monkeypatch):
@@ -252,11 +297,70 @@ def test_a_ridge_is_rounded_and_a_cliff_edge_is_not():
     edge = numpy.tile(numpy.minimum(200.0, 200.0 - (
         numpy.arange(200) - 100.0) * 6.3), (200, 1))
     kept = numpy.zeros((200, 200), dtype=bool)
-    rounded = SELECTED._rounded(_tile_box(ridge), ridge, kept)
-    assert 4.0 < ridge[100, 100] - rounded[100, 100] < 15.0
+    rounded = SELECTED._rounded(_tile_box(ridge), ridge, kept, 6.3)
+    assert 2.0 < ridge[100, 100] - rounded[100, 100] < 9.0
     assert abs(rounded - ridge)[:, :80].max() < 0.2     # the flanks stand
-    assert abs(SELECTED._rounded(_tile_box(edge), edge, kept)
+    assert abs(SELECTED._rounded(_tile_box(edge), edge, kept, 6.3)
                - edge).max() < 0.2
+
+
+@pytest.mark.parametrize("sharp, hole", (
+    (True, False), (True, True), (False, False)))
+def test_only_the_holes_of_the_lidar_have_their_ridges_rounded(
+        monkeypatch, sharp, hole):
+    """A measured rock fin keeps its teeth; a hole's guessed one is worn."""
+    ridge = numpy.tile(300.0 - 1.7 * numpy.abs(numpy.arange(200) - 100.0)
+                       * SELECTED.LATTICE_M, (200, 1))
+    box = _box(ridge)
+    if sharp:
+        (box.area, box.closed) = (shapely.box(0, 0, 1, 1),
+                                  numpy.zeros(ridge.shape, dtype=bool))
+    if hole:
+        box.lidar = box.lidar.copy()
+        box.lidar[60:140, 60:140] = numpy.nan
+    node = numpy.zeros((3, 6))
+    node[:, :2] = ((-2, -2), (-1, -2), (-2, -1))
+    monkeypatch.setattr(SELECTED.TRI_BIN, "read_node",
+                        lambda path: types.SimpleNamespace(values=node))
+    monkeypatch.setattr(
+        SELECTED.TRI_BIN, "read_ele", lambda path: types.SimpleNamespace(
+            triangles=numpy.array([[1, 2, 3]]), attributes=numpy.zeros((1, 1))))
+    monkeypatch.setattr(SELECTED.TRI_IO, "read_poly_segments",
+                        lambda path: (numpy.zeros((0, 2), int), numpy.zeros(0)))
+    monkeypatch.setattr(SELECTED, "_raster_window", lambda path, box: (
+        ridge, ridge, numpy.zeros(ridge.shape, dtype=bool)))
+    monkeypatch.setattr(SELECTED, "_drape", lambda box, corners: (
+        ridge, numpy.zeros(box.shape, int)))
+    monkeypatch.setattr(SELECTED, "_held_lines",
+                        lambda *a: numpy.zeros((0, 3)))
+    monkeypatch.setattr(SELECTED, "_fit_sharp", lambda sharp: None)
+    seen = []
+    monkeypatch.setattr(SELECTED, "_set_target",
+                        lambda box, raster, lidar, *rest: seen.append(lidar))
+    monkeypatch.setattr(SELECTED, "_fit_boxes", lambda boxes, most: None)
+    monkeypatch.setattr(SELECTED, "_faces_near", lambda *a: (
+        numpy.zeros((1, 3, 3)), numpy.zeros(1, int)))
+    SELECTED._choose([box], "", "", "", "", 0)
+    lost = ridge[100, 100] - seen[0][100, 100]
+    # 60 degrees each side, worn 10 m round: 10 / cos(60) - 10
+    assert lost == (pytest.approx(10.0, abs=3.0) if hole else 0.0)
+
+
+def test_weather_wears_what_stands_out_and_fills_nothing():
+    """A rock fin with a gully beside it: the crest is worn round, the walls
+    and the gully's floor stay."""
+    across = numpy.arange(200) * 3.0
+    ground = numpy.interp(across, (0, 270, 290, 310, 330, 420, 450, 480, 600),
+                          (0, 0, 80, 80, 0, 0, -30, 0, 0))
+    z = numpy.tile(ground, (60, 1))
+    worn = SELECTED._weathered(z, 3.0, 8.0, 1.0)[30]
+    assert (worn <= ground + 1e-9).all()
+    assert worn[150] == pytest.approx(-30.0)
+    assert worn[100] == pytest.approx(80.0, abs=2.0)
+    assert ground[97] - worn[97] > 1.0                      # its edge is round
+    steep = [numpy.abs(numpy.diff(g))[:115].max() for g in (ground, worn)]
+    assert steep[1] > 0.85 * steep[0]
+    assert (SELECTED._weathered(z, 3.0, 8.0, 0.0) == z).all()
 
 
 def test_a_road_on_a_ridge_keeps_its_ground():
@@ -264,7 +368,7 @@ def test_a_road_on_a_ridge_keeps_its_ground():
                        (200, 1))
     kept = numpy.zeros((200, 200), dtype=bool)
     kept[95:105] = True
-    rounded = SELECTED._rounded(_tile_box(ridge), ridge, kept)
+    rounded = SELECTED._rounded(_tile_box(ridge), ridge, kept, 6.3)
     assert (rounded[95:105] == ridge[95:105]).all()
 
 

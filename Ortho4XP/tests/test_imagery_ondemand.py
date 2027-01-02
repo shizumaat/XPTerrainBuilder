@@ -547,6 +547,23 @@ def test_update_imagery_never_deletes_a_texture_name(world, pinned):
     assert {r["state"] for r in INDEX.rows(conn)} == {"low"}
 
 
+def test_update_imagery_makes_the_sharper_squares_anew_too(world):
+    world.make(1).close()
+    tile = types.SimpleNamespace(lat=LAT, lon=LON, imagery_on_demand=True,
+                                 placeholder_zl_drop=3)
+    texture = str(world.build / "textures" / _name(0).replace(
+        "%s%d.dds" % (PROVIDER, ZL), "%s%d.dds" % (PROVIDER, ZL + 2)))
+    assert texture != str(world.build / "textures" / _name(0))
+    _land(texture, 512, 0x11)
+    assert PLACEHOLDER.keep(tile, texture)
+    assert not PLACEHOLDER.needs_build(tile, texture)
+    out = FRESH.discard_tile_imagery(
+        LAT, LON, str(world.build), PROVIDER, ZL,
+        providers={PROVIDER: {"code": PROVIDER, "imagery_dir": "normal"}})
+    assert out["placeholders"] == 2
+    assert DDS.is_whole(texture) and PLACEHOLDER.needs_build(tile, texture)
+
+
 def test_the_imagery_manifest_keeps_the_pin(tmp_path, monkeypatch):
     import O4_Tile_Utils as TILEU
     tile = types.SimpleNamespace(lat=LAT, lon=LON, build_dir=str(tmp_path),

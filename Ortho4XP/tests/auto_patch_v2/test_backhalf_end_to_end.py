@@ -72,11 +72,12 @@ def _run(root: Path | None, out_dir: Path, world=_late_world) -> dict:
     lines: list[str] = []
     design0 = solved.value.design
     pm, sol, rep = run_last_stages(
-        cl, airport, law, derive,
-        {"pm": pm0, "z": solved.value.sol.z, "pin_yield": list(design0.pin_yield or ()),
+        cl, airport, law,
+        {"pm": pm0, "cs": cs0, "road_profiles": derive.last.road_profiles,
+         "z": solved.value.sol.z, "pin_yield": list(design0.pin_yield or ()),
          "hard_conflict": list(design0.hard_conflict)},
         options=Options(), out=lines.append, records=late)
-    stage = dc.replace(derive.last.stage, pm=pm)
+    stage = dc.replace(rep["shape"], pm=pm)
     report: dict = {"joint_steps": joint_steps(pm, law, stage, sol.z)}
     wall: dict = {}
     lrep = types.SimpleNamespace(dsf_dump_path=None)
@@ -86,7 +87,7 @@ def _run(root: Path | None, out_dir: Path, world=_late_world) -> dict:
                            feather_m=60.0, **kw)
     em = ER.emit(fc, em_in, icao=ICAO, law=law, header_extra=None, out_dir=out_dir,
                  report=report, wall=wall, out=lines.append, pm=pm, sol=sol,
-                 cs=rep["cs_full"], strips=rep["strips"], design_rep=rep["design"],
+                 cs=rep["cs_full"], strips=strips0, design_rep=rep["design"],
                  hard_conflict=rep["hard_conflict"], late_report=late_report, **kw)
     rows = ER.verify(fc, em, pm_digest=em_in.get("final"),
                      airport_digest=em_in.get("airport"), icao=ICAO, pm=pm, law=law,
@@ -220,10 +221,8 @@ def test_a_second_build_in_another_process_hits_every_record(tmp_path):
     second = _arm_in_a_fresh_process(tmp_path, "b", "7", cache, out)
     for s in ("late.cut.1", "late.solve.1", "emit", "verify"):
         assert first["stages"].get(s) == "miss", (s, first["stages"])
-    # #2206: ONE late derive (the base's prefix is ``prefix1``, the one late
-    # map's ``prefix2``; no third)
-    assert any(k.endswith("@prefix2") for k in first["stages"]), first["stages"]
-    assert not any(k.endswith("@prefix3") for k in first["stages"]), first["stages"]
+    # the prefix runs once, for the base (owner 2026-12-24 "no step done twice")
+    assert not any(k.endswith("@prefix2") for k in first["stages"]), first["stages"]
     assert set(second["stages"].values()) == {"hit"}, \
         {k: v for k, v in second["stages"].items() if v != "hit"}
     assert first["final"] is not None and first["final"] == second["final"]

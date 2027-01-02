@@ -15,7 +15,7 @@ from auto_patch_v2.constraints.gap_follow import MEETS_RULING, RULING, reach_m
 from auto_patch_v2.constraints.pad_road_reach import pavement_windows
 from auto_patch_v2.constraints.road_ramp import RULING as RAMP, RULING_CEILING
 from auto_patch_v2.law import Law
-from auto_patch_v2.model.airport import OsmWay
+from auto_patch_v2.model.airport import Building, OsmWay
 from auto_patch_v2.model.constraints import ConstraintSet
 from auto_patch_v2.pipeline import connected_pavement as CP
 from auto_patch_v2.planar.build import build
@@ -33,11 +33,12 @@ def law():
     return Law.for_airport("ZZZZ")
 
 
-def _world(law, cells, ways, dem=None):
+def _world(law, cells, ways, dem=None, buildings=()):
     airport, r = _airport(law, dem or _Dem())
     (rw,) = airport.runways
     airport = _dc.replace(airport, runways=(_dc.replace(rw, ends=tuple(
-        _dc.replace(e, threshold_elev_m=GROUND) for e in rw.ends)),), osm_ways=tuple(
+        _dc.replace(e, threshold_elev_m=GROUND) for e in rw.ends)),),
+        buildings=tuple(buildings), osm_ways=tuple(
         OsmWay(-k, "airport_small_roads", tuple(pts), False, {"highway": "service"})
         for k, pts in ways.items()))
     pm, _st = build(airport, Classification((_cells(r)[0], *(
@@ -84,6 +85,17 @@ def test_a_road_passing_beside_a_pad_stays_on_its_ground(law):
     assert "b:" in line and "no entrance known" in line
 
 
+@pytest.mark.parametrize("cells", [[], [("building", "b", box(0, 300, 100, 400))]])
+def test_a_strip_without_road_or_lot_joins_nothing_and_says_so(law, cells):
+    """A grass strip of the default scenery: no pavement but its runway."""
+    airport, pm = _world(law, cells, {})
+    cs = generate(pm, law, airport)[0]
+    said: list[str] = []
+    CP.connected_pavement_rewrite(pm, law, airport, cs, {
+        v: pm.vertices[v].dem_z for v in airside_stage_vertices(pm, law)}, out=said.append)
+    assert said[0].startswith("connected pavement (12-12c): 0 rows")
+
+
 def test_the_road_that_enters_is_lifted_by_its_distance_alone(law):
     airport, pm = _beside(law, ENTERING)
     got, rep, target = _join(law, airport, pm, dict.fromkeys(_of(pm, "b"), HIGH))
@@ -98,6 +110,25 @@ def test_the_road_that_enters_is_lifted_by_its_distance_alone(law):
     for v, (z, _at) in rep["lifted"].items():
         w = rep["windows"][v]
         assert w.lo - 0.06 <= z <= w.hi + 1e-6
+
+
+def test_a_pad_moved_by_centimetres_moves_no_road_target_by_more(law):
+    """No choice between two levels (lane lsettle, 2026-12-24): a road held high at
+    its far end, and a pad that adds little to it: the targets follow the pad's
+    level, without a jump to the line of the ramps' grade (KMRY 36.582053,
+    -121.837936: 3 m over the survey for 0.3 m of a pad)."""
+    airport, pm = _beside(law, ENTERING)
+    pad, road = _of(pm, "b"), _of(pm, "small_roads:-1")
+    top = max(pm.vertices[v].xy[1] for v in road)
+    end = {v: GROUND + 18.0 for v in road if pm.vertices[v].xy[1] > top - 0.01}
+    step, was = 0.25, None
+    for k in range(9):
+        _got, _rep, target = _join(law, airport, pm, {
+            **dict.fromkeys(pad, GROUND + 4.0 + k * step), **end})
+        now = {v: target[v] for v in road & set(target)}
+        if was is not None:
+            assert max(abs(now[v] - was[v]) for v in now) <= step + 1e-6, k
+        was = now
 
 
 @pytest.mark.parametrize("dz, joins", [(1.0, True), (3.0, False)])
@@ -390,3 +421,64 @@ def test_a_weld_reads_the_pad_it_meets_never_the_pad_sharing_its_corner(law):
     assert {g.blocks for g, c in weld_groups(pm, groups, d)} == {("d",)}
     touched = touched_groups(pm, groups, (), rep["welds"])
     assert sorted((v, f) for _p, v, f in touched["d"]) == sorted((c.v, c.face) for c in d)
+
+
+OUTLINE = box(200, 300, 300, 400)
+LOW_ROAD = ("service_road", "small_roads:-1", box(192, 260, 200, 600))
+HIGH_ROAD = ("service_road", "small_roads:-2", box(300, 260, 308, 600))
+HIGH_APRON = ("apron", "apronA", box(300, 280, 420, 420), "airside")
+KERBS = {1: ((196.0, 260.0), (196.0, 600.0)), 2: ((304.0, 260.0), (304.0, 600.0))}
+
+
+class _Across(_Dem):
+    """A survey rising ``up`` metres eastward over the outline: a step along
+    its middle, or (``even``) one grade across it."""
+
+    def __init__(self, up, even=False, pixel=1.0):
+        super().__init__()
+        self.up, self.half, self.pixel = up, 50.0 if even else 2.0, pixel
+
+    def z(self, x, y):
+        return GROUND + self.up * min(1.0, max(0.0, (x - 250.0) / (2.0 * self.half) + 0.5))
+
+    def source_pixel_m(self):
+        return self.pixel, "inset"
+
+
+def _outlined(law, dem, *cells, sources=("osm",)):
+    return _world(law, [("building", "b", OUTLINE), *cells],
+                  {k: w for k, w in KERBS.items()
+                   if any(c[1] == f"small_roads:-{k}" for c in cells)}, dem,
+                  [Building(f"{s}:1", tuple(OUTLINE.exterior.coords)[:-1], (), s, None, None)
+                   for s in sources])
+
+
+@pytest.mark.parametrize("cells", [(), (LOW_ROAD, HIGH_ROAD), (LOW_ROAD, HIGH_APRON)],
+                         ids=["bare", "kerb roads at two levels", "low road, high apron"])
+def test_a_mapped_outline_over_a_step_is_no_flat_block(law, cells):
+    """RULINGS 2026-12-29a/30a (9): each side keeps its own level, the step lies
+    inside the outline.  One flat pad stood 3 m off both roads, or 6 m over the
+    low road beside the apron."""
+    airport, pm = _outlined(law, _Across(6.0), *cells)
+    assert not _of(pm, "b") and "b" not in pm.registries.held
+    sol, _design, _rep = _joined(law, airport, pm)
+    for _role, ref, *_c in cells:
+        off = [float(sol.z[v]) - pm.vertices[v].dem_z for v in _of(pm, ref)]
+        assert off and max(map(abs, off)) < 0.05, ref
+
+
+def test_a_mapped_outline_over_an_even_slope(law):
+    """A storey across it is two levels as well; under a storey the pad stands,
+    flat."""
+    assert not _of(_outlined(law, _Across(6.0, even=True))[1], "b")
+    airport, pm = _outlined(law, _Across(2.0, even=True))
+    sol, _design, _rep = _joined(law, airport, pm)
+    pad = [float(sol.z[v]) for v in _of(pm, "b")]
+    assert pad and max(pad) - min(pad) < 0.05
+
+
+@pytest.mark.parametrize("dem, sources", [
+    (_Across(6.0), ("osm", "dsf:object:building")), (_Across(6.0, pixel=30.0), ("osm",)),
+    (_Across(6.0), ())], ids=["the pack's building", "coarse survey", "no mapped outline"])
+def test_a_pad_the_step_does_not_govern_stands(law, dem, sources):
+    assert _of(_outlined(law, dem, sources=sources)[1], "b")

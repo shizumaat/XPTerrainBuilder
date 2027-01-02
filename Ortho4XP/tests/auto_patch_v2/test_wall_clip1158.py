@@ -69,7 +69,7 @@ def test_pavement_clear_of_the_wall_is_untouched():
     assert out == [("pav2", lower)] and st["wall_clip_polygons"] == 0
 
 
-def test_a_wall_at_most_the_clear_step_cuts_nothing():
-    low = WallComponent(WALL.pieces, 2.0, WALL.resource, 0, True)
+def test_a_wall_on_level_ground_cuts_nothing():
+    low = WallComponent(WALL.pieces, CFG.retaining_wall_level_m, WALL.resource, 0, True)
     assert cutting_walls(AP, [low], CFG) == []
     assert cutting_walls(AP, [WallComponent(WALL.pieces, 10.0, WALL.resource, 0, False)], CFG) == []

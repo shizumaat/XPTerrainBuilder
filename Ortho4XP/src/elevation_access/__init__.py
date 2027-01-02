@@ -65,7 +65,7 @@ WHAT A STRATEGY MAY USE (the shared modules beside this file)
 ``base_seam``       tying a substituted base cell to its neighbours
 
 A strategy module imports from those and never from the pipeline.  It
-does not import another strategy either, with five standing exceptions:
+does not import another strategy either, with seven standing exceptions:
 ``os_grid_bucket`` subclasses ``geojson_tile_index``;
 ``stac_dated_strips`` subclasses ``stac`` (same search, its own
 composite);
@@ -73,7 +73,9 @@ composite);
 parser; ``las_tile_index`` asks ``cwcb_lidar_api`` for the tile list of
 an ``index_format=cwcb`` provider; ``degree_cog_base_tile`` names and
 probes its cells with ``degree_named_cog`` (one bucket grammar, read as
-insets by one and as whole base tiles by the other).
+insets by one and as whole base tiles by the other), as do
+``degree_zipped_cog`` (cells inside archives) and ``tnm_cog`` (the
+seamless layer's blocks while no listing answers).
 
 THE RULE THAT MUST NOT BREAK: a failure that says nothing about
 coverage is RAISED, never returned as ``None``.  ``None`` is recorded as

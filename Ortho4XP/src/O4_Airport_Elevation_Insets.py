@@ -1988,6 +1988,18 @@ def _fetch_through_resolution_ladder(
                 partial = (index, rung_path, provenance, native)
                 _say(attempt, len(rungs))
                 continue
+            if (attempt["outcome"] == "delivered" and partial is not None
+                    and attempt["airport_valid_fraction"]
+                    < INSET_MIN_AIRPORT_COVER_FRAC):
+                # The box rule passed it, but it misses part of the
+                # airport too: the better airport cover of the two stays
+                # (KDLS: USGS 1 m covers 77 %, OREGONDOGAMI 25 %).
+                attempt["outcome"] = "partial"
+                if (attempt["airport_valid_fraction"]
+                        > attempts[partial[0]]["airport_valid_fraction"]):
+                    partial = (index, rung_path, provenance, native)
+                _say(attempt, len(rungs))
+                continue
             if index > 0 or attempt["outcome"] != "delivered":
                 _say(attempt, len(rungs))
             if attempt["outcome"] == "delivered":
@@ -4567,6 +4579,18 @@ def ladder_recheck(lat, lon, icao, provider_code, bounding_box,
     if selection is None:
         return None
     (sidecar, meta, ladder, labels, stored, finer) = selection
+    tried = ladder["rungs_tried"]
+    kept = next((attempt.get("airport_valid_fraction") for attempt in tried
+                 if attempt.get("rung") == ladder.get("delivered_rung")), None)
+    lost = [str(attempt["label"]) for attempt in tried
+            if kept is not None and attempt.get("outcome") == "partial"
+            and attempt["airport_valid_fraction"] > kept]
+    if lost:
+        # Delivered in place of a rung that held more of the airport
+        # (KDLS): the ladder runs again.
+        return {"rung": None, "rungs_checked": [],
+                "checked": datetime.date.today().isoformat(),
+                "result": "new-listing", "new_source_ids": lost}
     askable = [
         (label, rung_definition) for (label, rung_definition) in finer
         if _coverage_bbox_intersects(rung_definition, bounding_box)
@@ -8233,7 +8257,7 @@ def inset_cifp_files(tile):
 def _plan_threshold_corrections(tile):
     """Plan the #2089 correction of every bake-candidate inset of
     ``tile``: ``tile.dem.inset_threshold_plans = {inset_path: plan}`` for
-    the insets whose verdict is ``apply`` or ``refused`` (spec §2, §3).
+    the insets whose verdict is not ``none`` (spec §2, §3).
     A no-op on a header-only DEM."""
     from auto_patch import flat_site_mode as FLAT_SITE_MODE
     from elevation_access import threshold_correction as TC
@@ -8244,6 +8268,7 @@ def _plan_threshold_corrections(tile):
     plans = {}
     dem.inset_threshold_plans = plans
     dem.inset_threshold_corrections = {}
+    dem.inset_threshold_fields = {}
     paths = bake_candidate_inset_paths(tile)
     root = _threshold_xplane_root(tile) if paths else None
     if not root:
@@ -8261,7 +8286,10 @@ def _plan_threshold_corrections(tile):
             continue
         plan = dict(TC.verdict(readings), readings=readings, window=None,
                     base=None, inside_tile=False)
-        if plan["status"] == "none":
+        if plan["status"] == "none" or (
+                plan["status"] == TC.ONE_HEIGHT and _provider_dem_class(
+                    os.path.basename(inset_path)[:-4].rsplit("_", 1)[-1])
+                not in (None, "lidar")):
             continue
         if plan["status"] == "apply":
             _stash_base_window(tile, inset_path, plan)
@@ -8290,7 +8318,8 @@ def _threshold_corrected(tile, inset_path, bake_window, inset_values, valid,
                          mesh, distance_to_edge, pixel_m, metres_per_degree):
     """``inset_values`` with the planned #2089 correction added on its
     valid cells (unchanged when no plan applies), recording the
-    provenance on ``tile.dem.inset_threshold_corrections``."""
+    provenance on ``tile.dem.inset_threshold_corrections`` and the field
+    on ``tile.dem.inset_threshold_fields``."""
     from elevation_access import threshold_correction as TC
 
     plan = (getattr(tile.dem, "inset_threshold_plans", None)
@@ -8301,7 +8330,7 @@ def _threshold_corrected(tile, inset_path, bake_window, inset_values, valid,
     if records is None:
         records = tile.dem.inset_threshold_corrections = {}
     label = os.path.basename(inset_path)
-    if plan["status"] == "refused":
+    if plan["status"] != "apply":
         records[inset_path] = TC.provenance_record(plan)
         UI.vprint(0, "   [inset] %s NOT corrected to its runway thresholds: "
                      "%s. The raster is baked as fetched." % (label,
@@ -8330,6 +8359,12 @@ def _threshold_corrected(tile, inset_path, bake_window, inset_values, valid,
             else "no base witness" if base_fit is None
             else "the base does not reproduce the thresholds")
     records[inset_path] = record
+    # (the field itself, over the window's posts in degrees: the inset read at
+    # its own posting is corrected by it too, ``airport/dem.InsetSurvey``)
+    tile.dem.inset_threshold_fields[inset_path] = (
+        tile.lon + mesh[0][0, 0], tile.lat + mesh[1][-1, 0],
+        tile.lon + mesh[0][0, -1], tile.lat + mesh[1][0, 0],
+        field.astype(numpy.float32))
     UI.vprint(0, "   [inset] %s corrected to its runway thresholds (%s, "
                  "%s): %+.2f..%+.2f m." % (label, model, plan["why"],
                                           record["applied_m"][0],

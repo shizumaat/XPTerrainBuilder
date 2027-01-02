@@ -19,10 +19,18 @@ from __future__ import annotations
 import math
 import xml.etree.ElementTree as ET
 
+import numpy as np
 import pytest
+import shapely
 from shapely.geometry import Polygon
 
-from auto_patch_v2.emit.osm_adapter import WeldReport, merge_sub_spacing, render_patch
+from auto_patch_v2.emit import osm_adapter, ring_fold
+from auto_patch_v2.emit.osm_adapter import (
+    WeldReport,
+    merge_sub_spacing,
+    render_patch,
+    weld_to_shore,
+)
 from auto_patch_v2.emit.ring_fold import FAMILY_RING_FOLD, folded, ring_folds, ring_is_simple
 from auto_patch_v2.emit.surface import GradedSurface, SurfaceFace, SurfaceVertex
 from auto_patch_v2.law import Law
@@ -230,3 +238,68 @@ def test_a_projection_that_folds_nothing_still_lands():
     out, rep = _weld(pts)
     assert rep.weld_refused == 0 and rep.projected == 1
     assert ring_folds(out) == []
+
+
+def test_the_weld_reads_the_ring_at_the_decimals_the_patch_writes():
+    """KATL 33.6446489,-84.4190266: the bank's vertex projected onto the water edge its
+    next two are snapped to stands 1e-14 degrees off it, the ring simple in floats alone."""
+    import dataclasses as dc
+
+    from auto_patch_v2.emit.osm_adapter import weld_to_shore
+    a, b = (33.6446541, -84.4190281), (33.6446396, -84.4190239)
+    ll = [(33.64468132987, -84.41902245488), (33.644649, -84.419026), (33.6446541, -84.4190275),
+          (33.6446396, -84.4190233), (33.6446227, -84.4190116), (33.6446813, -84.41897)]
+    surf = _surface([(float(i), float(i * i)) for i in range(len(ll))], role="graded_strip")
+    surf = dc.replace(surf, origin=ll[0], vertices=tuple(
+        dc.replace(v, ll=q) for v, q in zip(surf.vertices, ll, strict=True)))
+    rep = WeldReport()
+    assert ring_folds(surf) == []
+    out = weld_to_shore(surf, Law.for_airport("ZZZZ"), [(a, b)], rep)
+    assert rep.snapped == 2 and rep.weld_refused == 1
+    assert ring_folds(out) == []
+
+
+def _hooked(seed: int, n: int, hooks: int) -> tuple[GradedSurface, list]:
+    """A round shape of ``n`` points 5 m apart with ``hooks`` small hooks in its
+    edge, and foreign edges beside it."""
+    rng = np.random.default_rng(seed)
+    t = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+    ring = 2.5 * n / np.pi * np.c_[np.cos(t), np.sin(t)] * (1.0 + 0.05 * np.sin(40.0 * t))[:, None]
+    at, pts = set(rng.choice(n, hooks, replace=False).tolist()), []
+    for i, p in enumerate(ring):
+        pts.append(p)
+        for _ in range(20 if i in at else 0):
+            hook = p + np.cumsum(rng.uniform(-0.45, 0.45, (4, 2)), axis=0)
+            if shapely.LineString([ring[i - 1], p, *hook, ring[(i + 1) % n]]).is_simple:
+                pts += list(hook)
+                break
+    s = _surface([tuple(p) for p in pts])
+    shore = [(s.vertices[k].ll, s.vertices[k + int(rng.integers(3, 9))].ll)
+             for k in range(0, len(pts) - 12, 10) if rng.random() < 0.3]
+    return s, shore
+
+
+def test_what_mends_a_fold_is_found_at_the_fold(law, monkeypatch):
+    """The merge or the move to refuse is sought among those at the place where the
+    ring meets itself: the one that trying each in turn on the whole ring finds."""
+    def done(seed):
+        s, shore = _hooked(seed, 150 + 30 * (seed % 4), 30)
+        rep = WeldReport()
+        out = merge_sub_spacing(weld_to_shore(s, law, shore, rep), law, rep)
+        return out, rep
+    got = [done(seed) for seed in range(30)]
+    assert sum(r.fold_refused > 0 for _s, r in got) > 5
+    assert sum(r.weld_refused > 0 for _s, r in got) > 5
+    for mod in (ring_fold, osm_adapter):
+        monkeypatch.setattr(mod, "crossed_at", lambda pts, surface: [])
+    assert got == [done(seed) for seed in range(30)]
+
+
+def test_a_long_ring_is_not_read_once_per_merge(law, monkeypatch):
+    """One ring of 4,000 points with 200 hooks: 19 s at twice that length."""
+    s, _shore = _hooked(3, 4000, 200)
+    read, simple = [], ring_fold.ring_is_simple
+    monkeypatch.setattr(ring_fold, "ring_is_simple", lambda xy: read.append(1) or simple(xy))
+    rep = WeldReport()
+    merge_sub_spacing(s, law, rep)
+    assert rep.fold_refused > 0 and len(read) < 60

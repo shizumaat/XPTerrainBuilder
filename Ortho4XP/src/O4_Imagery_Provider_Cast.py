@@ -311,12 +311,13 @@ def fetch_square(provider_code: str, til_x: int, til_y: int,
     name = PLACEHOLDER.jpeg_name(til_x, til_y, CAST_ZL, provider_code,
                                  CAST_DROP, provider)
     path = os.path.join(folder, name)
-    if not os.path.isfile(path):
+    if IMG.photo_state(path) == "absent":
         try:
             IMG.download_orthophoto_once(folder, name, til_x, til_y, CAST_ZL,
-                                         provider_code, drop=CAST_DROP,
-                                         require_complete=True)
+                                         provider_code, drop=CAST_DROP)
         except Exception:
+            return None
+        if IMG.photo_state(path) == "absent":
             return None
     try:
         with Image.open(path) as image:

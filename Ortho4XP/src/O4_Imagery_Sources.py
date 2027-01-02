@@ -38,7 +38,7 @@ import O4_Imagery_Placeholder as PLACEHOLDER
 import O4_Imagery_Utils as IMG
 
 __all__ = [
-    "STATUS_TIMEOUT_S", "STATUS_WORKERS", "check_status",
+    "STATUS_TIMEOUT_S", "STATUS_WORKERS", "check_one", "check_status",
     "imagery_sources", "is_previewable", "preview_max_zl", "preview_min_zl",
     "preview_tile_url",
     "tile_source",
@@ -536,7 +536,9 @@ def probe(url: str, headers, timeout: float = STATUS_TIMEOUT_S) -> tuple[str, st
     return "unknown", ""
 
 
-def _check_one(code, extent_code=None) -> tuple[str, str]:
+def check_one(code, extent_code=None, point=None) -> tuple[str, str]:
+    """:func:`probe` of one source, at ``point`` ``(lat, lon)`` or else at a
+    point it covers (:func:`_sample_point`)."""
     provider = IMG.providers_dict[code]
     if provider.get("session_name"):
         import O4_Authenticated_Sessions as SESSIONS
@@ -545,7 +547,8 @@ def _check_one(code, extent_code=None) -> tuple[str, str]:
         except Exception:
             return "unknown", ""          # no key yet: a build will ask for one
     try:
-        request = sample_request(provider, *_sample_point(provider, extent_code))
+        request = sample_request(
+            provider, *(point or _sample_point(provider, extent_code)))
     except Exception:
         return "unknown", ""
     if request is None:
@@ -574,7 +577,7 @@ def check_status(emit: Callable[[str, str, str], None],
 
         def one(code):
             try:
-                results[code] = _check_one(code, singles[code])
+                results[code] = check_one(code, singles[code])
             except Exception:
                 results[code] = ("unknown", "")
             if code in wanted and code not in combined:

@@ -26,13 +26,13 @@ OWN = f"{DECK_GROUND_REF}:o4gen_d"
 SEAT_Z, GROUND_Z = 31.5, 25.5
 
 
-def _pm(xy_of, faces, walls=()):
+def _pm(xy_of, faces, walls=(), datum=()):
     vx = {v: types.SimpleNamespace(xy=xy, dem_z=GROUND_Z, incident_faces=tuple(
         fid for fid, (_r, _ref, ring) in faces.items() if v in ring))
         for v, xy in xy_of.items()}
     fs = {fid: types.SimpleNamespace(id=fid, role=role, ref=ref, ring=tuple(ring), holes=())
           for fid, (role, ref, ring) in faces.items()}
-    deck = types.SimpleNamespace(object_id="o4gen_d", ring=RING, walls=walls)
+    deck = types.SimpleNamespace(object_id="o4gen_d", ring=RING, walls=walls, datum=datum)
     return types.SimpleNamespace(
         decks=(deck,), vertices=vx, faces=fs, edges={},
         ring_vertices=lambda ring: tuple(ring), roles_at=lambda v: ("graded_strip",))
@@ -45,8 +45,8 @@ FACES = {20: ("graded_strip", OWN, (7, 8, 9)), 21: ("graded_strip", OWN + "#1", 
          22: ("graded_strip", OWN + "#2", (7, 8, 2))}
 
 
-def _rows(walls=()):
-    pm = _pm(XY, FACES, walls)
+def _rows(walls=(), datum=(), faces=FACES):
+    pm = _pm(XY, faces, walls, datum)
     deck = pm.decks[0]
     es = [types.SimpleNamespace(terms=((1, 1.0),), deck=deck, depth=6.0,
                                 line=[(0.0, 0.0), (0.0, 20.0)]),
@@ -78,6 +78,14 @@ def test_the_open_stretch_past_the_run_on_takes_a_ceiling_only():
     # the at-grade ground 6 m under the deck violates nothing there
     z = {1: SEAT_Z, 2: SEAT_Z, 8: GROUND_Z, 9: GROUND_Z}
     assert all(_holds(r, z) for v in (8, 9) for r in by[v])
+
+
+def test_past_a_bridge_of_the_authors_the_cut_alone_levels_the_ground():
+    """KDFW 32.891244,-97.059500: the ceiling held one vertex of the bank 1.9 m under the
+    cut's level 1 m beside it."""
+    cut = {k: (role, "deck_carve:a:bank", ring) for k, (role, _ref, ring) in FACES.items()}
+    assert set(_rows(faces=cut)[1]) == {7, 8}
+    assert not _rows(datum=(SEAT_Z, 0), faces=cut)[1]
 
 
 def test_a_walled_decks_open_stretch_stays_flush():

@@ -1,7 +1,7 @@
 """THE SHEET'S GEOMETRY, ONCE PER STAGED SOLVE (#2206).
 
 ``solve/design_assemble.assemble`` runs once per stage solve -- stage 0, every
-stage-1 pass (a retarget, pass 1b, a pin-yield trial), the stage-2 shadow,
+stage-1 pass (a retarget, pass 1b, a pin-yield trial),
 stage 2 and the follower pass: seven at KATL.  Part of what it builds reads
 only the MAP and the stage's SHEET (which faces it triangulates), never the
 stage's reduction, its drop set's values or its constraint set: each face's

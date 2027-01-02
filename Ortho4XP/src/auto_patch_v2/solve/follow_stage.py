@@ -10,7 +10,9 @@ the caller: this layer may not import ``constraints``, M0 §1) names the
 followers' rows and every other vertex's stage-2 level as a constant; the
 pass is ONE solve on those constants (``fixed``, as the last stage's,
 ``design.solve_late_stage``), so nothing but a follower can move — the pad
-stays at its stage-2 level by construction and no loop can form.
+stays at its stage-2 level by construction and no loop can form.  A follower
+whose level the rewrite knows (the survey's) is a constant at it; with every
+follower one there is nothing to solve.
 
 The pass is KEPT only when its hard set is no worse than stage 2's own;
 otherwise stage 2's answer stands and the refusal is reported."""
@@ -34,6 +36,11 @@ def solve_follow(cs, sol2: Solution, rewrite: _t.Callable, solve: _t.Callable
         return sol2, {}
     cs_f, fixed, rep = got
     rep = dict(rep)
+    if len(fixed) == len(sol2.z):
+        z = [float(fixed[v]) for v in range(len(fixed))]
+        rep.update(kept=True, max_move_m=round(max(map(
+            lambda a, b: abs(a - b), z, sol2.z), default=0.0), 4))
+        return _dc.replace(sol2, z=tuple(z)), rep
     sol_f, rep_f = solve(cs_f, fixed)
     rep.update(rows=rep_f.rows, unknowns=rep_f.unknowns,
                lot_datum_rows=int(rep_f.lot_datum_rows),
@@ -45,8 +52,7 @@ def solve_follow(cs, sol2: Solution, rewrite: _t.Callable, solve: _t.Callable
     z = list(sol2.z)
     moved = 0.0
     for v in range(len(z)):
-        if v not in fixed:
-            moved = max(moved, abs(float(sol_f.z[v]) - z[v]))
-            z[v] = float(sol_f.z[v])
+        to = float(fixed[v] if v in fixed else sol_f.z[v])
+        moved, z[v] = max(moved, abs(to - z[v])), to
     rep.update(kept=True, max_move_m=round(moved, 4))
     return _dc.replace(sol2, z=tuple(z)), rep

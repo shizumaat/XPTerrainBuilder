@@ -106,7 +106,7 @@ def photo_source(tile=None) -> Tuple[str, int]:
     pane's "Photo source" (``fly_photo_source``) at the global
     ``default_zl`` (16 unset).  Its default, Automatic (#2018), chooses
     per ``tile`` (``O4_Imagery_Auto.choose``: the national service
-    covering it, else Bing); with no tile (the time estimates) it reads
+    covering it while its server answers, else Bing); with no tile (the time estimates) it reads
     Bing.  On a planned flight Automatic is the route's split instead
     (#2048, ``flight_imagery_route``): the departure tile's provider up
     to the route's midpoint, the destination's after it."""
@@ -125,7 +125,8 @@ def photo_source(tile=None) -> Tuple[str, int]:
         return AUTO.FALLBACK, zoomlevel
     split = ROUTE.active()
     if split is not None:
-        return AUTO.at_zoom(split.provider(tile), zoomlevel)
+        code = AUTO.answering(split.provider(tile), int(tile[0]), int(tile[1]))
+        return AUTO.at_zoom(code, zoomlevel)
     return AUTO.choose(int(tile[0]), int(tile[1]), zoomlevel)
 
 
@@ -178,6 +179,9 @@ class _SessionBuilder:
             if tile not in self._mine:
                 return
             self._mine.discard(tile)
+        if not event.ok:            # perhaps its photo source went silent
+            import O4_Imagery_Auto as AUTO
+            AUTO.ask_again()
         self._finish(tile, bool(event.ok))
 
     def _finish(self, tile, ok: bool) -> None:
@@ -284,11 +288,13 @@ def drape_tile(tile, provider: str, zoomlevel: int, core=None,
     of it are fetched again at full resolution (RULINGS 2026-11-12c (3)).
     The fetch runs in a process of its own (``world_drape_process``,
     #2037: on an engine thread it starved the follow job).  The build
-    folder goes once the tile is staged (the DDS are hard-linked).  True
-    when it verifies."""
+    folder goes once the tile is staged (the DDS are hard-linked).  A tile
+    whose photos did not all arrive is not drawn (:func:`_photos_missing`).
+    True when it verifies."""
     import shutil
 
     import O4_File_Names as FNAMES
+    import O4_Imagery_Auto as AUTO
     import O4_World_Drape as DRAPE
     import O4_World_Drape_Fetch as FETCH
     lat, lon = tile
@@ -303,14 +309,20 @@ def drape_tile(tile, provider: str, zoomlevel: int, core=None,
         provider=provider, drop=FETCH.drop_for_px(px),
         scenery_dir=WORLD.scenery_dir_or_default(""),
         water_wait_s=WATER_WAIT_S, route=_route_dict(),
+        answers=AUTO.answers(),
         core=None if core is None else (float(core[0]), float(core[1]),
                                         CORE_FULL_S))
+    if fetched.get("failed"):
+        with contextlib.suppress(OSError):
+            shutil.rmtree(fetched["tile"])
+        _photos_missing(tile, provider, fetched)
     work = _work_dir(staged)
     tool = WP.dsftool_path(engine)
     DRAPE.write_drape(lat, lon, int(zoomlevel), provider, fetched["textures"],
                       work, tool, water_layer=DRAPE.WATER_LAYER_GROUP)
     _record_drape(work, provider, zoomlevel, fetched.get("blend"))
     WORLD.write_log({"drape": WP.tile_name(lat, lon), "px": px,
+                     "provider": provider,
                      **{k: fetched.get(k) for k in (
                          "squares", "dds", "download_s", "convert_s",
                          "masked", "water_late", "water_fetch_s",
@@ -318,6 +330,29 @@ def drape_tile(tile, provider: str, zoomlevel: int, core=None,
     with contextlib.suppress(OSError):
         shutil.rmtree(fetched["tile"])
     return _stage_verified(work, staged, tile, tool)
+
+
+def _photos_missing(tile, provider: str, fetched: dict) -> None:
+    """Photos of a drape did not arrive (#2503): raise, so the tile is not
+    drawn with holes and the job tries it again.  Under Automatic that try
+    takes Bing (``O4_Imagery_Auto.note_failed``); a source the user picked
+    is kept, and a warning names it, once per ``ANSWER_S``."""
+    import O4_Imagery_Auto as AUTO
+    text = ("%d of the %s photos of background scenery %s did not arrive "
+            "from %s" % (fetched["failed"], fetched.get("squares"),
+                         WP.tile_name(*tile), provider))
+    news = AUTO.note_failed(provider)
+    if news and (not _automatic() or provider == AUTO.FALLBACK):
+        UI.loud_warning("WARNING: " + text + ". The tile is not drawn until "
+                        "they do; the Photo source in the Fly pane can be "
+                        "changed.")
+    raise RuntimeError(text)
+
+
+def _automatic() -> bool:
+    """Is the Fly pane's Photo source on Automatic?"""
+    import O4_Imagery_Auto as AUTO
+    return str(_settings().get("fly_photo_source") or AUTO.AUTO) == AUTO.AUTO
 
 
 def _work_dir(staged: str) -> str:
@@ -382,12 +417,10 @@ def _record_drape(staged: str, provider: str, zoomlevel: int,
     ``O4_World_Imagery_Record``): its provider and zoom, whether
     Automatic chose them, and the sides it blended (``blend``: the
     blend's record, ``None`` for none)."""
-    import O4_Imagery_Auto as AUTO
     import O4_World_Imagery_Record as IREC
-    auto = str(_settings().get("fly_photo_source") or AUTO.AUTO) == AUTO.AUTO
     IREC.write_staged(staged, {
         "provider": provider, "zl": int(zoomlevel), "kind": "drape",
-        "auto": auto, "blend": blend or {}, "at": _utc()})
+        "auto": _automatic(), "blend": blend or {}, "at": _utc()})
 
 
 def _merge_held(pack: str, staged: str, lat: int, lon: int,

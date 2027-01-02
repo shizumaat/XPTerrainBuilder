@@ -81,6 +81,23 @@ struct PackAdjustTests {
         #expect(!a.asks)
     }
 
+    /// #2372: the checks that found nothing to change are shown, and open
+    /// the sheet on their own; an unknown one is left out.
+    @Test func checksWithNothingToChangeAreListed() {
+        var event = fullEvent
+        event["state"] = "adjust"
+        event["items"] = [[String: Any]]()
+        event["clear"] = [["key": "trees", "count": 7], ["key": "drapes", "count": 0],
+                          ["key": "later", "count": 0]]
+        guard case .packAdjust(let a)? = O4Event.parse(object: event) else {
+            Issue.record("PackAdjust did not decode")
+            return
+        }
+        #expect(a.asks && a.choices.isEmpty)
+        #expect(a.clearLines == ["Trees: 7 forests, none to update to X-Plane 12 3D trees.",
+                                 "Draped orthophotos: none found."])
+    }
+
     @Test func absentFieldsDefaultSafely() {
         guard case .packAdjust(let a)? = O4Event.parse(object: ["event": "PackAdjust"]) else {
             Issue.record("PackAdjust did not decode")

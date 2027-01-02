@@ -281,8 +281,10 @@ def patch_header(airport, header_extra: _t.Mapping[str, str] | None,
     (``o4_osm``, the load's ``osm.feed_witness``; #880 — omitted when the
     build read no OSM root) and the CONTENT of the ways it read in the
     airport's box (``o4_osm_content``, ``osm_content.docs_content``;
-    #2050), the digest of the authored ground's ``shifts``
-    (``o4_authored_shift``; omitted without them), and the hosting tile
+    #2050), the digest of the authored ground's recorded ``shifts`` (MEASURED KPHX:
+    stamped with those a building was stood again on, every next build was a full one)
+    (``o4_authored_shift``; omitted without them), what the taxiway sizes
+    read of X-Plane's own airport (``o4_taxi_sizes``), and the hosting tile
     build's ``header_extra`` freshness stamps."""
     header = {"o4_apt_dat": airport.pack.apt_dat_path,
               "o4_pack": airport.pack.name,
@@ -298,6 +300,8 @@ def patch_header(airport, header_extra: _t.Mapping[str, str] | None,
     if shifts:
         from ..airport.authored_ground import shift_digest
         header["o4_authored_shift"] = shift_digest(shifts)
+    if stamp := getattr(airport.pack, "taxi_size_stamp", ""):
+        header["o4_taxi_sizes"] = stamp
     header.update(header_extra or {})
     return header
 
@@ -393,7 +397,7 @@ def emit(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     paths, pieces = install(icao, rec, patch_header(airport, header_extra,
                                                     getattr(lrep, "osm_witness", ""),
                                                     getattr(lrep, "osm_content", ""),
-                                                    pm.authored_shift),
+                                                    pm.authored_recorded or pm.authored_shift),
                             out_dir, report,
                             wall, out, t)
     return paths, pieces, rec, (live[0] if live else None)
@@ -481,6 +485,12 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # heights the pavement cannot join within grade -- the same path
     from ..constraints.group_seat import warnings_of as _seat_warnings
     report["warnings"] += _seat_warnings((design_rep.reach_seed or {}).get("group_seat"))
+    from .trench_publication import REPORT_KEY as _TR
+    from .trench_publication import short_lines
+    report["warnings"] += short_lines((design_rep.reach_seed or {}).get(_TR))
+    from ..solve.design_stage import refused_lines
+    report["warnings"] += refused_lines((design_rep.levels or {}).get("refused", ()),
+                                        airport.frame.transformers()[1])
     # owner 2026-12-20: the pack's authored ground, each structure's shift and
     # what the pavement could not meet (``constraints/authored_ground.record``)
     from ..constraints import authored_ground as _authored
@@ -517,13 +527,16 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # to a deck's pavement -- the census's ``deck_floor_pinch`` rows
     from ..verify.deck_pinch import pinch_records
     pub["deck_floor_pinch"] = pinch_records(pm, law, cs.rows(), airport.frame.transformers()[1])
+    from ..verify.way_step import way_lines
+    for _line in way_lines(icao, pub):
+        out(_line)
     # THE TERRAIN EDGE (owner RULINGS 2026-09-10b/10c, spec §19.3 C12):
     # the edge segments published as open ways over the vertices they
     # already run through — the owner's KML read of where ground ends
-    # THE FALL-AWAY SKIRT (owner 2026-12-11, #2434; amends 15g (B)): beyond
-    # the runway zone's outer edge, where it stands over the DEM, the ground
-    # falls to it at the bank slope — drawn after the solve, no solver row
-    from ..emit.fall_skirt import SkirtReport, with_fall_skirt
+    # THE SKIRT (owner 2026-12-11, #2434; 2026-12-23i/23k; amends 15g (B)):
+    # beyond a runway-zone, taxiway, apron or road edge off the DEM the
+    # ground slopes to it, down or up — drawn after the solve, no solver row
+    from ..emit.fall_skirt import SkirtReport, with_fall_skirt, with_pad_kerbs
     from ..emit.terrain_edge import edge_lines
     _skirt = SkirtReport()
     surf = with_fall_skirt(surf, airport, law, _skirt, edge_lines(pm))
@@ -549,7 +562,9 @@ def render(icao: str, *, pm, law: Law, airport, sol, cs, cl, strips, design_rep,
     # a walled cut onto the pack's own lines, after the merge that would
     # fold their short edges
     walled = wall_welded(surf_out, pm, airport, law, out)
-    surf_out = walled.surface
+    # (a kerb lies inside its pad's edge as that is drawn: made before the edge went to its
+    # wall it stood in front of the wall, KPHX 33.436037,-112.010616)
+    surf_out = with_pad_kerbs(walled.surface, pm, airport, law, out)
     # THE EMITTED RING IS SIMPLE (issue #1275): the mesh drops a closed way
     # that is not a valid polygon, so a folded ring is read HERE, on the
     # rings as written; the verify stage fails the airport on one
@@ -663,11 +678,18 @@ def _rebake(icao: str, pm, law: Law, surf, airport, objects_out, patch: PatchFil
         from ..model.rebake import RebakePlan
         rows = seat_rows(airport.authored_ground, pm.authored_shift,
                          {int(k): v for k, v in (authored or {}).get("alone", {}).items()},
-                         (authored or {}).get("lying", ()))
+                         (authored or {}).get("tracks", ()), (authored or {}).get("assumed", ()))
         n = sum(b - a + 1 for d in rows["dsfs"].values() for a, b, _s in d["runs"]
                 ) + sum(len(d["joined"]) for d in rows["dsfs"].values())
+        # ... but a tunnel's decks and what rides them: each on its end-line ground
+        # (``airport/trench_rows``)
+        from ..airport.object_floor import seat_records
+        from ..airport.rebake_plan import origin_tile
+        seats = seat_records(pm.object_floors, airport.frame.transformers()[1])
         plan = RebakePlan(icao, airport.pack.name, airport.pack.pack_root, (), (),
-                          {"authored_rows": n}, authored_ground=rows)
+                          {"authored_rows": n, **({"tunnel_rows": len(seats)} if seats else {})},
+                          authored_ground=rows, authored_seats=tuple(seats),
+                          origin_tile=origin_tile(airport) if seats else None)
         s = wall["rebake_plan"] = time.perf_counter() - t
         return Rebaked("plan", f"{icao}.rebake.json", plan.to_json(),
                        {"counts": dict(plan.counts), "skipped": 0},

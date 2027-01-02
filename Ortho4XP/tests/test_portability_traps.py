@@ -78,6 +78,10 @@ ALLOWED = {
         "posix_os_call": "dev kit for the world-pack experiment (process groups "
                          "for the on-the-fly build child); macOS only, never on Windows",
     },
+    "tools/harness/quick_compare.py": {
+        "posix_os_call": "dev comparison of two trees (process groups); never run on Windows",
+        "posix_signal": "dev comparison of two trees (process groups); never run on Windows",
+    },
     "tools/harness/bounded_run.py": {
         "posix_os_call": "POSIX-only lane wrapper (process groups); never run on Windows",
         "posix_signal": "POSIX-only lane wrapper (process groups); never run on Windows",

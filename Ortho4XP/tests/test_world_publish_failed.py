@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import errno
 import os
+import time
 
 import O4_Tile_Failures as FAIL
 import O4_World_Pack as WP
@@ -30,6 +31,7 @@ def _nothing_open(monkeypatch):
                         lambda _s: {"xplane_running": False, "loads": {}})
     yield
     SWEEP._WAITING.clear()
+    SWEEP._SWEEPER.clear()          # its lists are this test's
 
 
 def _broken_build(tmp_path):
@@ -115,3 +117,68 @@ def test_a_swap_the_sweep_is_refused_is_noted(world, tmp_path, monkeypatch):  # 
     assert entry["tile"] == "+45+007" and "a.ter" in entry["detail"]
     assert entry["why"].startswith("Files its scenery names were missing "
                                    "from the copy")
+
+
+class _Session:
+    """A session with one built tile; ``handlers`` get its events."""
+    _stepwise_run = False
+
+    def __init__(self, build):
+        self.build, self.handlers, self.emitted = build, [], []
+
+    def tile_build_dir(self, lat, lon):
+        return self.build
+
+    def subscribe(self, fn):
+        self.handlers.append(fn)
+
+    def _emit(self, event):
+        self.emitted.append(event)
+
+
+def _wait(done):
+    deadline = time.monotonic() + 20
+    while not done() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert done()
+
+
+def test_a_tile_the_app_closed_on_goes_in_at_the_next_start(
+        world, tmp_path, monkeypatch):  # noqa: F811
+    """#2516: the build ended, the app closed before the publish; the next
+    start finds the tile owed and publishes it, once."""
+    WORLD.world_install(world)
+    build = _build(tmp_path)
+    FAILED.owe("+45+007", build)
+    assert FAILED.owed() == {}              # this process still runs
+    monkeypatch.setattr(FAILED.LIVENESS, "alive", lambda pid, born=None: False)
+    assert FAILED.owed() == {"+45+007": build}
+    PUBLISH.watch(_Session(build), scenery_dir=lambda: world)
+    _wait(lambda: WP.holds_tile(world, 45, 7) and not FAILED.owed())
+
+
+def test_an_owed_tile_without_its_build_folder_is_forgotten(
+        world, tmp_path, monkeypatch):  # noqa: F811
+    WORLD.world_install(world)
+    FAILED.owe("+45+007", str(tmp_path / "gone"))
+    monkeypatch.setattr(FAILED.LIVENESS, "alive", lambda pid, born=None: False)
+    PUBLISH.watch(_Session(""), scenery_dir=lambda: world)
+    assert FAILED.owed() == {} and FAILED.entries() == ()
+
+
+def test_a_built_tile_is_owed_until_its_publish_ends(
+        world, tmp_path, monkeypatch):  # noqa: F811
+    """The record is on disk before the publish starts, and gone after it
+    (also when the tile is refused: that one is noted, not owed)."""
+    from o4_engine.events import BuildDone
+    WORLD.world_install(world)
+    build, seen = _broken_build(tmp_path), []
+    monkeypatch.setattr(FAILED, "RETRY_AFTER_S", 0)
+    monkeypatch.setattr(PUBLISH, "_sharpen", lambda *_a: seen.append(
+        FAILED._read(FAILED.OWED_NAME)))
+    session = _Session(build)
+    PUBLISH.watch(session, scenery_dir=lambda: world)
+    session.handlers[0](BuildDone(lat=45, lon=7, ok=True))
+    _wait(lambda: seen and not FAILED._read(FAILED.OWED_NAME))
+    assert seen[0]["+45+007"]["build_dir"] == build
+    assert [e["tile"] for e in FAILED.entries()] == ["+45+007"]

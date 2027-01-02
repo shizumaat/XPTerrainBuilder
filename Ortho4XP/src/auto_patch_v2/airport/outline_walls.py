@@ -36,29 +36,54 @@ import numpy as np
 
 from .outline_decks import _OFFS, Draw, _anchors, _around, _body_cells, _pieces, by_node
 
-__all__ = ["is_wall", "wall_file", "wall_nodes", "settle"]
+__all__ = ["is_wall", "may_be_wall", "wall_file", "wall_nodes", "settle"]
+
+#: the triangles whose plans are joined at a time (memory only)
+_JOINED = 100_000
+#: safely more than a box is wider for the millimetre a plan is grown by (m)
+_MARGIN_M = 0.01
 
 
-def is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
-            thick: float = 0.0) -> bool:
-    """Is the component of plan triangles ``tri`` ``(m, 6)``, from ``lo`` to
-    ``hi`` over its zero, a standing slab (module doc)?  ``thick``: it is at
-    least this thick (the box round it, for one that has to be straight)."""
-    import shapely
+def may_be_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
+                thick: float = 0.0) -> bool:
+    """What :func:`is_wall` asks before it joins a plan: high enough, begun low enough,
+    long enough, and no thicker than such a wall is."""
     h = hi - lo
     if h < float(og.wall_min_h_m) or lo > base_m or not len(tri):
         return False
+    if thick > _thickest(h, og):        # (a whole track's plan took minutes to join)
+        return False
     e = tri[:, 0::2].max() - tri[:, 0::2].min()
     n = tri[:, 1::2].max() - tri[:, 1::2].min()
-    if math.hypot(float(e), float(n)) < float(og.wall_min_len_m):
+    return math.hypot(float(e), float(n)) >= float(og.wall_min_len_m)
+
+
+def _thickest(h: float, og: _t.Any) -> float:
+    return max(float(og.wall_max_w_m), float(og.wall_w_per_h) * h)
+
+
+def is_wall(tri: np.ndarray, lo: float, hi: float, og: _t.Any, base_m: float,
+            thick: float = 0.0, long: float = 0.0) -> bool:
+    """Is the component of plan triangles ``tri`` ``(m, 6)``, from ``lo`` to
+    ``hi`` over its zero, a standing slab (module doc)?  ``thick``: it is at
+    least this thick (the box round it, for one that has to be straight).  ``long``: a part
+    of it that hangs together is at least this long."""
+    import shapely
+    if not may_be_wall(tri, lo, hi, og, base_m, thick):
         return False
-    plan = shapely.union_all(shapely.buffer(
-        shapely.convex_hull(shapely.linestrings(tri.reshape(-1, 3, 2))), 1e-3))
+    most = _thickest(hi - lo, og)
+    if 0.0 < thick <= most - _MARGIN_M and long >= float(og.wall_min_len_m):
+        # (its area over half its outline is no more than its box is wide, and that half no
+        # less than its longest part: no plan to join.  MEASURED KMRY: 30 s of joining)
+        return True
+    # (joined so many at a time: a model of millions, each a polygon, held 10 GB, RJTT)
+    plan = shapely.union_all([shapely.union_all(shapely.buffer(shapely.convex_hull(
+        shapely.linestrings(tri[k:k + _JOINED].reshape(-1, 3, 2))), 1e-3))
+        for k in range(0, len(tri), _JOINED)])
     half = shapely.length(shapely.get_exterior_ring(plan)) / 2.0 \
         if plan.geom_type == "Polygon" else float(shapely.length(plan)) / 2.0
     wide = max(float(plan.area) / max(half, 1e-9), thick)
-    return (half >= float(og.wall_min_len_m)
-            and wide <= max(float(og.wall_max_w_m), float(og.wall_w_per_h) * h))
+    return half >= float(og.wall_min_len_m) and wide <= most
 
 
 def wall_file(shape: _t.Any, og: _t.Any, base_m: float) -> bool:

@@ -49,7 +49,7 @@ from ..law.tables import runway_vertical_curve_bound
 from ..model.airport import Airport
 from ..model.planar import PlanarMap
 from .precedence import view
-from .runway_profile import RUNWAY_FAMILY, _axis, _end_vertex, ridge_chains
+from .runway_profile import RUNWAY_FAMILY, _end_vertex, ridge_chains
 
 __all__ = ["SeamThreshold", "RULING", "RULING_HEAD", "seam_thresholds",
            "yield_records"]
@@ -109,12 +109,12 @@ def seam_thresholds(planar: PlanarMap, law: Law, airport: Airport
         rate = runway_vertical_curve_bound(law, 1.0, rw.code_number, rw.code_letter)
         if not pins or not rate or rate <= 0.0:
             continue
-        _a, ux, uy = _axis(rw)
         all_ids = [v for ch in chs for v in ch]
         for end in rw.ends:
             if end.threshold_elev_m is None:
                 continue
-            v = _end_vertex(vw, all_ids, rw, end, ux, uy)
+            if (v := _end_vertex(vw, all_ids, rw, end)) is None:
+                continue
             dem = planar.vertices[v].dem_z
             if dem is None or v in seam:
                 continue

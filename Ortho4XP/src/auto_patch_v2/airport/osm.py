@@ -34,8 +34,10 @@ import dataclasses as _dc
 import hashlib
 import math
 import os
+import re
 import typing as _t
 import xml.etree.ElementTree as ET
+import zlib
 
 __all__ = ["OsmDoc", "RawWay", "RelationReport", "read_osm_file", "feed_path",
            "load_feed", "feed_witness", "TAGS_OF_INTEREST", "FEEDS", "RELATION_TYPES",
@@ -77,6 +79,9 @@ SHORE_FEED = "shore_structures"
 PARKING_FEED = "parking"
 FEEDS = ("airports", "airport_small_roads", "big_roads", SHORE_FEED,
          PARKING_FEED)
+
+#: A tile's name before its ways' own numbers (:func:`load_feed`).
+_TILE = re.compile(r"([+-]\d{2})([+-]\d{3})")
 
 #: The shore feed keeps ITS OWN tags and no others: a ``man_made=pier``
 #: that is also a ``highway=footway`` must not arrive a second time as a
@@ -269,6 +274,30 @@ def _stitch(chains: list[list[str]]) -> tuple[list[list[str]], list[list[str]]]:
             # relation's OTHER, closable rings.
             left.append(cur)
     return closed, left
+
+
+def way_id(wid: str, feed: str) -> int:
+    """The number of the way ``wid`` (``<tile>:<id>``, :func:`load_feed`) of ``feed``: one
+    way's alone among all the feeds of all the tiles, and the same in every build.  Each
+    file counts its own ways from -1 on, so the file is folded in, the way's own number
+    first (``-371`` of one file: ``-371`` and six digits).  MEASURED KPHX: 858 numbers
+    stood for several roads, and a through road was read as another's dead end
+    (33.437728,-112.016893).
+
+    A number of OpenStreetMap itself (positive) is one way's already.  A stitched relation
+    ring (``-2#0``) and a piece of a cut way (``airport/road_ways.off_ground``) fold through
+    CRC32, never ``hash()``, which is salted per process; no counted way ends in their
+    ``999999``."""
+    tile, _, tail = wid.rpartition(":")
+    try:
+        n = int(tail)
+    except ValueError:
+        return -(zlib.crc32(f"{feed}/{wid}".encode()) * 1_000_000 + 999_999)
+    at = _TILE.fullmatch(tile)
+    if n >= 0 or at is None:
+        return n
+    file = ((int(at[1]) + 90) * 360 + int(at[2]) + 180) * 10 + FEEDS.index(feed)
+    return n * 1_000_000 - file
 
 
 def read_osm_file(path: str, namespace: str = "",

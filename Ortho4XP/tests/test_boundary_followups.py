@@ -218,7 +218,7 @@ def test_without_the_lock_the_same_race_fetches_twice(frame_sandbox,
     import O4_Download_Manager as DOWNLOADS
 
     @contextlib.contextmanager
-    def no_lock(path, should_stop=None):
+    def no_lock(path, should_stop=None, **_kw):
         yield True
 
     monkeypatch.setattr(DOWNLOADS, "hold_flight", no_lock)

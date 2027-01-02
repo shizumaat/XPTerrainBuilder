@@ -16,7 +16,7 @@ and the raw DEM beyond stood at 218.1 m — a 4 m cliff.
 
 THE RUN-OUT, minted in the LAST STAGE, where the level of the ground at the foot is
 a solved constant: for each foot (``airport/ramp_feet``) the patch must
-hold the ground under the ramp's last ``FOOT_SPAN_M`` (else nothing graded
+hold the ground under the ramp's last metres (``held_m``; else nothing graded
 the ground to it); a strip of the ramp's width leaves the lip along the
 direction of travel over the ground no cell holds.  It starts where the
 patch ends, at the level the map solved there (``z0``), and runs for the
@@ -58,7 +58,6 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
-from ..airport.ramp_feet import FOOT_SPAN_M
 from ..law import Law
 from .rules import Rules
 
@@ -367,7 +366,10 @@ def mint_ramp_runouts(cl, airport, law: Law, rules: Rules, pm_base, z_base
                      if is_lead_face(f, runs_b) for v in pm_base.ring_vertices(f.ring)})
     lead_xy = np.array([pm_base.vertices[v].xy for v in lead_v], dtype=float).reshape(-1, 2)
     lead_z = np.array([float(z_base[v]) for v in lead_v], dtype=float)
-    occupied = unary_union([Polygon(c.ring, c.holes) for c in cl.cells] + [landings])
+    # (of a pack with its author's ground that, which is no cell, and what stands on it)
+    his = getattr(pm_base, "authored_ground", None)
+    stands = () if his is None else (*(his.outlines or ()), *(s.polygon for s in his.ground()))
+    occupied = unary_union([Polygon(c.ring, c.holes) for c in cl.cells] + [landings, *stands])
     cells = list(cl.cells)
     from ..law.tables import airside_stage_roles
     air = frozenset(airside_stage_roles(law))
@@ -383,7 +385,7 @@ def mint_ramp_runouts(cl, airport, law: Law, rules: Rules, pm_base, z_base
                                          *((s, h) for s in reversed(ss))]])
         # the patch holds the ground under the ramp's last metres: else
         # nothing graded the ground to the foot and nothing runs out
-        back = rect(-FOOT_SPAN_M, 0.0)
+        back = rect(-f.held_m, 0.0)
         if back.intersection(occupied).area < 0.5 * back.area:
             rep["ungraded"] += 1
             continue

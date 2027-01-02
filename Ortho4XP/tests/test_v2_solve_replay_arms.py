@@ -94,8 +94,8 @@ NOT_ARMS = {
     "--judge", "--judge-cache", "--judge-against",
     # #1359: the terrain witness's dry read of a capture and its inputs
     "--witness", "--witness-labels", "--imagery-dir",
-    # #2206: a READ — the build's prefix twice (clocks, memo outcomes)
-    "--prefix-twice",
+    # a READ -- the last stage's window of rows against the whole map's
+    "--late-oracle",
 }
 
 CELLS = [(f, c) for f in A.ARM_FLAGS for c in A.CONTEXTS]

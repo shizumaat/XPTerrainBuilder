@@ -408,7 +408,8 @@ def _terminal_kind(prep: Prepared, v: int, blist: list[Binding]) -> tuple[str, s
         elif (v in getattr(prep.pm, "taxi_xsec", {})
               and v not in prep.pm.taxi_trend_z):
             # spec §61 (1) / (7) row 12: a taxiway edge takes its own
-            # centreline's level at the foot of its perpendicular
+            # centreline's level at the foot of its perpendicular, plus the
+            # ground's own sideways fall (RULINGS 2026-12-23m)
             held = (f"its centreline (taxi cross-section, t = "
                     f"{prep.pm.taxi_xsec[v][2]:.2f})")
         else:

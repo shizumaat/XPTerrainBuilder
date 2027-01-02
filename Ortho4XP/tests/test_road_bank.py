@@ -115,6 +115,30 @@ def test_field_cuts_and_fills_to_the_bank_and_keeps_the_dem_past_the_foot():
     assert 5 not in got                          # past the cap: the DEM
 
 
+def test_no_fill_past_the_end_of_a_road_unless_another_runs_on():
+    # a point 3 m past the edge, off the side of the last station and off
+    # its end: the second is under the bridge the road runs on over
+    w = _road()
+    RB.assign_bank_runs(_Roads([w]), _ground(_step(3.0), _step(3.0)), LANE)
+    x_end = float(w["points"][-1, 0])
+    out = (LANE + 3.0) / M
+    xy = numpy.array([[x_end - 1e-7, 0.5 + out], [x_end + out / VECT.scalx, 0.5],
+                      [0.5 - out / VECT.scalx, 0.5]])
+    (sel, _z) = RB.bank_field(_payload(w), 0, 0, xy, numpy.full(3, 47.0))
+    assert sel.tolist() == [0]
+    # (ground over the road there is cut as beside it: a bridge needs none)
+    (sel, _z) = RB.bank_field(_payload(w), 0, 0, xy, numpy.full(3, 53.0))
+    assert sel.tolist() == [0, 1, 2]
+    # ... and where another levelled road begins there, the bank goes round
+    on = _payload(w)
+    north = numpy.array([[x_end, 0.5], [x_end, 0.5 + 50.0 / M]])
+    on["ways"].append(dict(on["ways"][0], lat=north[:, 1].tolist(),
+                           lon=north[:, 0].tolist(), alt=[50.0, 50.0],
+                           bank_run=[[2.0, 2.0]] * 2, bank_foot_m=[[6.0, 6.0]] * 2))
+    (sel, _z) = RB.bank_field(on, 0, 0, xy, numpy.full(3, 47.0))
+    assert sel.tolist() == [0, 1]
+
+
 def test_foot_lines_stand_at_the_foot():
     w = _road()
     RB.assign_bank_runs(_Roads([w]), _ground(_step(3.0), lambda d: 50.0 + 0 * d),

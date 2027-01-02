@@ -227,12 +227,10 @@ def test_an_incomplete_orthophoto_is_not_kept(tmp_path, monkeypatch):
         lambda *a, **k: (answers.pop(0), Image.new("RGB", (4, 4))))
     file_dir = str(tmp_path / "+45+007" / "FAKE_16")
     answers.append(False)
-    assert IMG.download_jpeg_ortho(file_dir, "a.jpg", 0, 0, 16, "FAKE",
-                                   require_complete=True) == 0
+    assert IMG.download_jpeg_ortho(file_dir, "a.jpg", 0, 0, 16, "FAKE") == 0
     assert not os.path.exists(os.path.join(file_dir, "a.jpg"))
     answers.append(True)
-    assert IMG.download_jpeg_ortho(file_dir, "a.jpg", 0, 0, 16, "FAKE",
-                                   require_complete=True) == 1
+    assert IMG.download_jpeg_ortho(file_dir, "a.jpg", 0, 0, 16, "FAKE") == 1
     assert sorted(os.listdir(file_dir)) == ["a.jpg"], "no .part left"
 
 

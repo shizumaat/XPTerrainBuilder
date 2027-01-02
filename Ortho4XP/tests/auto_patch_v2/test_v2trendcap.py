@@ -167,17 +167,20 @@ def test_a_lawful_ground_keeps_its_trend_exactly(law):
     assert rep["agreed"] == 0 and rep["held"] == 0, rep
 
 
-def test_two_chains_meeting_out_of_reach_are_made_to_agree(law):
+def test_two_chains_meeting_out_of_reach_are_made_to_agree(valley, law):
     """At a junction the stub's trend (shifted through its runway contact)
-    and the parallel's (unpinned) disagree by more than the route budget
-    between their vertices; the hold moves those targets, and only by the
-    minimum (half the excess), never the ones already in reach."""
-    pm, _z, _rep, airport = T._runway_touching(law, _GentleDem())
+    and the parallel's (unpinned, clamped over the valley) disagree by more
+    than the route budget between their vertices; the hold moves those
+    targets, and only by the minimum (half the excess), never the ones
+    already in reach.  On lawful ground the centrelines agree as they are."""
+    pm, _z, _rep, airport = valley
     rep: dict = {}
     tt.taxi_trend_targets(pm, law, airport, rep)
-    assert rep["capped_chains"] == 0
-    assert 0 < rep["agreed"] < 0.2 * rep["vertices"], rep
-    assert rep["held_worst_m"] < 0.25, rep
+    assert 0 < rep["agreed"] < 0.25 * rep["vertices"], rep
+    assert rep["held_worst_m"] < 0.3, rep
+    pm, _z, _rep, airport = T._runway_touching(law, _GentleDem())
+    tt.taxi_trend_targets(pm, law, airport, rep)
+    assert rep["agreed"] == rep["capped_chains"] == 0, rep
 
 
 # ── THE SECOND PASS: stage 1's apron levels as contacts (RULINGS 15i (3)) ──

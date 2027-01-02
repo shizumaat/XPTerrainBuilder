@@ -96,6 +96,8 @@ class Service:
     #: RULINGS 2026-10-20ba (#1158): a retaining wall taller than this cuts
     #: the pavement it crosses (``classify/wall_clip``)
     retaining_wall_clear_step_m: float = 2.0
+    #: RULINGS 2026-12-23b: a wall's two sides are two levels past this
+    retaining_wall_level_m: float = 0.5
     #: #2054 WHAT A LINE OBJECT IS, by its geometry and texture
     #: (``airport/line_solidity.kind_of``): read by the wall classifier
     #: (a buried solid wall retains, whatever its name) and the edge-line

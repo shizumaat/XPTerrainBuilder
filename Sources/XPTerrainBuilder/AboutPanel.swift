@@ -30,6 +30,11 @@ enum AboutPanel {
     static let dataCredit =
         "Elevation: FABDEM, Hawker et al. (2022), University of Bristol, CC BY-NC-SA 4.0."
 
+    /// The rock types of cliffs (`O4_Cliff_Geology.CREDIT`); the same line
+    /// is in the Qt app's About.
+    static let geologyCredit =
+        "Rock types: Macrostrat and the geological surveys it draws on, CC BY 4.0."
+
     /// The credits body, as an attributed string in the panel's own font —
     /// `orderFrontStandardAboutPanel` renders `.credits` at 12 pt Times
     /// otherwise, which reads as a bug.
@@ -38,7 +43,7 @@ enum AboutPanel {
         style.alignment = .center
         style.paragraphSpacing = 2
         return NSAttributedString(
-            string: (triple.displayLines + ["", thirdPartyCredit, dataCredit]).joined(separator: "\n"),
+            string: (triple.displayLines + ["", thirdPartyCredit, dataCredit, geologyCredit]).joined(separator: "\n"),
             attributes: [
                 .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                 .foregroundColor: NSColor.secondaryLabelColor,

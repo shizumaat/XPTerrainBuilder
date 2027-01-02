@@ -15,7 +15,7 @@ from ..model.structures import authored_floor_of
 from ..solve.api import Solution
 from .surface import GradedSurface, SurfaceBreakline, SurfaceFace, SurfaceVertex
 
-__all__ = ["graded_surface", "z_decimals", "RIM_KIND", "VOID_ROLE", "CUT_RINGS_KEY"]
+__all__ = ["graded_surface", "z_decimals", "RIM_KIND", "KERB_KIND", "VOID_ROLE", "CUT_RINGS_KEY"]
 
 #: The VOID between a structure's floor and its at-grade rim (RULINGS
 #: 2026-09-06b (1); ``[cutout] emit_wall_band = false``): a planar face of
@@ -24,6 +24,9 @@ __all__ = ["graded_surface", "z_decimals", "RIM_KIND", "VOID_ROLE", "CUT_RINGS_K
 #: emitted as a constrained ring; the mesh triangulates the wall inside.
 VOID_ROLE = "retaining_wall"
 RIM_KIND = "structure_rim"
+#: the closed line just inside a pad's edge at the pad's level
+#: (``emit/fall_skirt.with_pad_kerbs``), emitted as a constrained ring
+KERB_KIND = "pad_kerb"
 #: The floor roles whose vertices a void's ring may run along (a U void's
 #: exterior includes the ramp's own edges — those are the ramp's, not rim).
 FLOOR_ROLES = ("tunnel_ramp", "door_ramp", "wall_corridor_ramp", "garage_ramp",

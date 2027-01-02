@@ -64,3 +64,18 @@ def test_a_layers_columns_are_its_boxes_in_the_strip():
     boxes = [(0.2, 0.5, 0.3, 0.6), (0.7, 0.0, 0.8, 0.1)]
     got = level._boxes_column_mask(boxes, x, 0.52, 0.55, 0.001, 0.001)
     assert got[20:31].all() and not got[:20].any() and not got[31:].any()
+
+
+def test_the_finest_survey_of_a_place_is_read_first(tmp_path):
+    """KMSO: a 10 m survey listed before the 1 m one: its walls, lots and roads were read
+    on another ground than the rest, 0.3 m higher."""
+    import json
+    rows = []
+    for name, px in (("coarse", 10.0), ("fine", 1.0), ("middle", 3.0)):
+        (tmp_path / f"{name}.json").write_text(json.dumps(
+            {"bounding_box_wgs84": [-160, 22, -159, 23]}), encoding="utf-8", newline="\n")
+        rows.append({"path": str(tmp_path / f"{name}.tif"), "native_resolution_m": px})
+    dem = _dem({(22, -160): _BakedTile(22, -160, _alt(), 0, 1, 0, 1, rows)})
+    assert [b[4].split("/")[-1].split("\\")[-1] for b in dem._fine_boxes((22, -160), 5.0)] == [
+        "fine.tif", "middle.tif"]
+    assert dem._fine_boxes((22, -160), 99.0)[-1][4].endswith("coarse.tif")

@@ -48,7 +48,7 @@ SIGNATURE_EXCEPTIONS = {
 }
 
 #: A strategy module importing another strategy module (the package
-#: docstring names these five; a sixth is a design question).
+#: docstring names these seven; another is a design question).
 CROSS_STRATEGY_IMPORTS = {
     ("authenticated_token_search", "stac"),
     ("degree_cog_base_tile", "degree_named_cog"),
@@ -56,6 +56,7 @@ CROSS_STRATEGY_IMPORTS = {
     ("las_tile_index", "cwcb_lidar_api"),
     ("os_grid_bucket", "geojson_tile_index"),
     ("stac_dated_strips", "stac"),
+    ("tnm_cog", "degree_named_cog"),   # its cell probe, #2493
 }
 
 

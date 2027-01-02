@@ -915,6 +915,30 @@ def _floor_profile(line, axis) -> tuple[tuple[float, float], ...]:
     return tuple((float(s), float(z)) for s, z in rows) if len(rows) >= 2 else ()
 
 
+def _tunnel_ways(airport: Airport, law: Law) -> list:
+    return [w for w in airport.osm_ways
+            if is_tunnel_way(w.tags, law.tables.structures.tunnel.admitted_values)
+            and len(w.points) >= 2]
+
+
+def admitted_shells(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
+                    cache: _obj8.ResourceCache, law: Law
+                    ) -> tuple[list[Corridor], list, list[str]]:
+    """``(corridors, cuts, refusals)``: every signature-B shell of the pack a mapped
+    bore or crossing proves (:func:`shell_corridor`), its corridor and its cut alike."""
+    cuts, cstats = _object_cut.read_shells(airport, objects, cache, law)
+    ways, corridors, kept, refused = _tunnel_ways(airport, law), [], [], []
+    for cut in cuts:
+        c = shell_corridor(cut, airport, ways, law)
+        if isinstance(c, str):
+            refused.append(f"{cut.object_id} {os.path.basename(cut.resource)}: "
+                           f"a signature-B shell, but {c}")
+            continue
+        corridors.append(c)
+        kept.append(cut)
+    return corridors, kept, refused + list(cstats.refused)
+
+
 def read_corridors(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
                    cache: _obj8.ResourceCache, law: Law
                    ) -> tuple[list[Corridor], TunnelObjectStats]:
@@ -926,9 +950,7 @@ def read_corridors(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
     ob = law.tables.structures.tunnel.object
     admission = law.tables.structures.basin.admission_depth_m
     least_skirt = min(ob.skirt_min_depth_m, ob.edge_wall_min_skirt_m)
-    tunnel_ways = [w for w in airport.osm_ways
-                   if is_tunnel_way(w.tags, law.tables.structures.tunnel.admitted_values)
-                   and len(w.points) >= 2]
+    tunnel_ways = _tunnel_ways(airport, law)
     bore_tree = STRtree([LineString(w.points) for w in tunnel_ways]) if tunnel_ways else None
     # THE SHELL + FLUSH HARD COVER (spec §33 (6) B; owner RULINGS
     # 2026-09-15g).  Read FIRST, because this class falls through every
@@ -938,29 +960,15 @@ def read_corridors(airport: Airport, objects: _t.Sequence[_obj8.PlacedObject],
     # Its placements are then skipped here AND claimed out of the basin
     # intake ("the shell is never a basin"), one derivation
     # (``object_cut.cut_placement_ids``).
-    cuts, cstats = _object_cut.read_shells(airport, objects, cache, law)
-    shell_ids: set[str] = set()
-    claimed_ids: set[str] = set()
-    shell_corridors: list[Corridor] = []
-    shell_cuts: list = []
-    for cut in cuts:
-        c = shell_corridor(cut, airport, tunnel_ways, law)
-        if isinstance(c, str):
-            stats.refused.append(f"{cut.object_id} {os.path.basename(cut.resource)}: "
-                                 f"a signature-B shell, but {c}")
-            continue
-        shell_corridors.append(c)
-        shell_cuts.append(cut)
-        shell_ids.add(cut.object_id)
-        claimed_ids.add(cut.object_id)
-        if cut.cover_object_id:
-            claimed_ids.add(cut.cover_object_id)
+    shell_corridors, shell_cuts, refused = admitted_shells(airport, objects, cache, law)
+    stats.refused.extend(refused)
+    shell_ids = {cut.object_id for cut in shell_cuts}
+    claimed_ids = shell_ids | {cut.cover_object_id for cut in shell_cuts if cut.cover_object_id}
     stats.shells = len(shell_corridors)
     stats.shell_claimed = tuple(sorted(claimed_ids))
     stats.shell_covers = tuple(sorted((c.id, cut.cover_object_id) for c, cut in
                                       zip(shell_corridors, shell_cuts, strict=True)
                                       if cut.cover_object_id))
-    stats.refused.extend(cstats.refused)
     sigs: dict[str, WallSignature | str] = {}
     counts: dict[str, int] = {}
     admitted: list[tuple[WallSignature, _obj8.PlacedObject]] = []

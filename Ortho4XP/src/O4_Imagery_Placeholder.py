@@ -142,12 +142,13 @@ def jpeg_dir(lat, lon, zoomlevel, provider, drop_levels):
 
 def needs_build(tile, path) -> bool:
     """Must the texture at ``path`` be (re)built?  When it is not a whole
-    DDS, or is a tier coarser than the mode asks: an on-demand build keeps
-    any texture at least its placeholder width (a finer tier already
-    landed stays), a normal build rebuilds every on-demand tier below the
+    DDS, shows a stand-in for a photo that did not arrive (#2503), or is a
+    tier coarser than the mode asks: an on-demand build keeps any
+    texture at least its placeholder width (a finer tier already landed
+    stays), a normal build rebuilds every on-demand tier below the
     full width (512, 1024, 2048 px).  A texture of any other size is
     nobody's tier and is judged whole, as before this mode existed."""
-    if not DDS.is_whole(path):
+    if not DDS.is_whole(path) or DDS.is_stand_in(path):
         return True
     header = TIERS.texture_header(path)
     if header is None:

@@ -12,7 +12,9 @@ side the rise grades down at the steepest cap of the roles it moves: a
 vertex takes ``min(L, z1(u) + s |v - u|)`` over every vertex ``u`` it
 does not move that lies nearer the open boundary than the walled one
 (a vertex across a wall bounds nothing: the wall is the step), so nothing
-outside the pocket moves and no pair steepens past ``s``.  The levels
+outside the pocket moves and no pair steepens past ``s``.  The locked
+airside gives at most ``[design] level_give_m`` (docs/SEATING-CONTRACT.md, order
+4): under a door higher than that a step is left, reported (``step``).  The levels
 are handed to stage 2 as constants (``stage2_fixed``).
 """
 from __future__ import annotations
@@ -48,13 +50,15 @@ def walled_apron_rise(planar: PlanarMap, law: Law, aprons: _t.Sequence[_t.Any],
         return {}, rep
     z0 = {int(s["gid"]): float(s["z0"]) for s in seats if s.get("z0") is not None}
     move, s_of = _movable(planar, law)
+    d = law.tables.emit.design
+    most = float(d.level_give_m[d.level_tiers.index("lock")])
     pins = {p.v for p in (getattr(cs, "pins", ()) or ())}
     out: dict[int, float] = {}
     for wa in aprons:
         if wa.gid not in z0:
             rep["pockets"].append({"gid": wa.gid, "status": "unseated"})
             continue
-        got, row = _rise(planar, wa, z0[wa.gid] + wa.door_y, levels, move, s_of, pins)
+        got, row = _rise(planar, wa, z0[wa.gid] + wa.door_y, levels, move, s_of, pins, most)
         out.update(got)
         rep["pockets"].append(row)
     rep["moved"] = len(out)
@@ -84,7 +88,7 @@ def _movable(planar: PlanarMap, law: Law) -> tuple[set[int], dict[int, float]]:
 
 
 def _rise(planar: PlanarMap, wa: _t.Any, L: float, levels: _t.Mapping[int, float],
-          move: set[int], s_of: dict[int, float], pins: set[int]
+          move: set[int], s_of: dict[int, float], pins: set[int], most: float
           ) -> tuple[dict[int, float], dict[str, _t.Any]]:
     """One pocket's rise (module doc): ``(levels, report row)``."""
     import shapely
@@ -114,18 +118,21 @@ def _rise(planar: PlanarMap, wa: _t.Any, L: float, levels: _t.Mapping[int, float
     s = min(s_of[v] for v in vs)
     src = _sources(wa, xy, levels, set(vs), float(np.nanmax(L - z1)) / s)
     tgt = np.full(len(vs), L)
+    V, on = np.array([xy[v] for v in vs], dtype=float), ~np.isnan(z1)
     if src[0].size:
-        V = np.array([xy[v] for v in vs], dtype=float)
         for j in range(0, len(vs), 1024):
             d = hypot_array(V[j:j + 1024, None, 0] - src[0][None, :, 0],
                             V[j:j + 1024, None, 1] - src[0][None, :, 1])
             tgt[j:j + 1024] = np.minimum(L, (src[1][None, :] + s * d).min(axis=1))
-    new = np.fmax(z1, tgt)
+    # (one the cut minted: what the nearest vertex stage 1 levelled may give)
+    near = shapely.STRtree(shapely.points(V[on])).nearest(shapely.points(V))
+    top = z1[on][near] + most
+    new = np.fmax(z1, np.minimum(tgt, top))
     got = {v: float(z) for v, z, a in zip(vs, new, z1, strict=True) if not z - a <= 1e-6}
     rise = np.nan_to_num(new - z1)
     row.update(status="raised", s=s, sources=int(src[0].shape[0]), moved=len(got),
                max_rise=round(float(rise.max()), 3),
-               flat=int(np.sum(new >= L - 1e-6)))
+               flat=int(np.sum(new >= L - 1e-6)), step=round(float((tgt - new).max()), 3))
     return got, row
 
 

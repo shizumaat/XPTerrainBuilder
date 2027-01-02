@@ -48,6 +48,7 @@ from auto_patch.build_support import is_user_edited_patch as _is_user_edited_pat
 from O4_Cfg_Vars import _road_grade_cap_from_law as _road_cap_from_law
 from O4_Cfg_Vars import road_neighbourhood_law as _road_neighbourhood_law
 import O4_Road_Bank as ROAD_BANK
+import O4_Sharp_Ground as SHARP
 
 ROAD_GRADE_CAP_DEFAULT = _road_cap_from_law()
 import O4_Config_Utils as CFG
@@ -239,7 +240,7 @@ PATCH_RING_MARKER = (
 # and ``terrain_edge`` are ALWAYS open and never wore the marker, so
 # they keep ``DUMMY``: widening to them would be a new law, separately
 # measured, not this repair.
-OPEN_BREAKLINE_FEATURES = ("bank_foot", "structure_rim")
+OPEN_BREAKLINE_FEATURES = ("bank_foot", "structure_rim", "pad_kerb")
 
 # SEAWALL AT THE PAVEMENT/WATER EDGE (owner 2026-08-10, VMMC; Round 7,
 # docs/specs/round7-seawall-spec.md).  The ring above stops the flood, so
@@ -1559,6 +1560,11 @@ def build_poly_file(tile):
         UI.exit_message_and_bottom_line()
         return 0
     UI.vprint(0, "-> Transcription to the files ", poly_file, "and .node")
+    beyond = vector_map.drop_outside_tile(
+        getattr(vector_map, "interp_alt_patches_area", None))
+    if beyond:
+        UI.vprint(1, f"   Beyond the tile's edge: {beyond} constrained "
+                     "edge(s) dropped; the neighbour tile draws them.")
     if not vector_map.seeds:
         if tile.dem.alt_dem.max() >= 1:
             vector_map.seeds["SEA"] = [numpy.array([1000, 1000])]
@@ -1733,7 +1739,8 @@ def _fetch_tile_frame(tile, dico_airports):
     # approach-visibility ladder). No-op -- and a byte-identical build --
     # on the default "auto".
     ELEVATION_LEVEL.ensure_tile_overlay(tile, dico_airports)
-    # #2328: the band's own shoreline, derived once, read by both
+    # #2328: the lidar's shoreline (the band's, and where it has none the
+    # airport insets' fetched above), derived once, read by both
     # coastline readers (docs/specs/lidar-shoreline-spec.md) -- airports
     # included.  Every coastline consumer runs after this line (the
     # patch selection above reads no coast; the patches, mesh and masks
@@ -1748,6 +1755,9 @@ def _fetch_tile_frame(tile, dico_airports):
     # bake once); its neighbour aerodromes are read once (the caller's
     # ``neighbour_boundaries_read_once`` block).
     ELEVATION_LEVEL.ensure_approach_rings(tile, dico_airports)
+    # 1 m data where the rough data shows cliffs, after the insets and the
+    # rings it reads (docs/specs/selected-ground-spec.md).
+    SHARP.ensure(tile, dico_airports)
 
 
 def _record_coarsened_rings(tile):
@@ -2240,12 +2250,14 @@ def compose_tile_dem_from_disk(tile, dico_airports, write_alt_file=True):
     INSETS.plan_tidal_water(tile, dico_airports)
     # The tile-wide overlay is base terrain: bake it BEFORE the airport
     # smoothing pass (airport insets keep baking last, after smoothing).
+    SHARP.bake_under_band(tile)
     ELEVATION_LEVEL.bake_tile_overlay_into_alt_dem(tile)
     # Approach rings are BASE TERRAIN too: baked immediately after the
     # tile-wide overlay and BEFORE the airport smoothing pass, coarsest
     # class first, so the finest class wins per cell (spec §3.2/§6 row 3).
     # The airport insets still bake LAST, over the rings.
     ELEVATION_LEVEL.bake_approach_rings_into_alt_dem(tile, dico_airports)
+    SHARP.bake(tile)
     # #2351: a rock the lidar has a hole over, above the base terrain's
     # layers (a ring's coarse sea) and under the airports' own.
     LIDAR_SHORE.fill_rock_holes(tile)
@@ -3985,6 +3997,15 @@ def _pole_of_inaccessibility(face):
         return (None, 0.0)
 
 
+def _tile_edge_cut(coverage):
+    """The tile's edge as one more line cutting the patch faces, when
+    ``coverage`` runs beyond it: the part of a face inside the tile then
+    has a seed of its own (``Vector_Map.drop_outside_tile`` drops the
+    rest).  Nothing for a patch that stays inside."""
+    square = geometry.box(0, 0, 1, 1)
+    return [] if square.covers(coverage) else [square.boundary]
+
+
 ################################################################################
 def size_bank_annulus_regions(vector_map, tile):
     """Give every seed inside a BANK ANNULUS a Triangle regional AREA
@@ -4077,7 +4098,8 @@ def seed_interp_alt_subcells(vector_map):
         # coverage — the ribbons that will block the flood inside it.
         # The rtree query is a bbox prefilter; faces outside the
         # coverage are dropped by the ``covered`` test below anyway.
-        cutters = [pol.boundary for pol in patch_polygons]
+        cutters = ([pol.boundary for pol in patch_polygons]
+                   + _tile_edge_cut(patches_area))
         for edge_id in vector_map.ebbox.intersection(patches_area.bounds):
             if not (vector_map.data_edges.get(edge_id, 0) & interp_alt_bit):
                 continue
@@ -4704,6 +4726,7 @@ def include_patches(vector_map, tile):
                 ops.unary_union(
                     [pol.boundary for pol in
                      interp_alt_patch_polygons + hole_polygons]
+                    + _tile_edge_cut(patches_area)
                 )
             ):
                 # A face with no room holds no mesh vertex and cannot be

@@ -20,12 +20,12 @@ public struct O4ImageryFreshness: Decodable, Equatable, Sendable {
     }
 
     public var isNewer: Bool { status == "newer" }
-}
 
-/// What "Update Imagery" removed before the rebuild.
-public struct O4ImageryDiscard: Decodable, Equatable, Sendable {
-    public let jpegs: Int
-    public let textures: Int
+    /// What the row says from the moment "Update Imagery" is accepted until
+    /// the tile's build ends (#2512): no check, no button.
+    public static let updating = O4ImageryFreshness(
+        status: "updating", label: O4ImageryFreshnessText.updatingLabel,
+        detail: O4ImageryFreshnessText.updatingDetail)
 }
 
 /// The "Update Imagery" words (`O4_Imagery_Freshness.UPDATE_CONFIRM_*`
@@ -34,7 +34,10 @@ public enum O4ImageryFreshnessText {
     public static let updateTitle = "Update Imagery"
     public static let updateHelp = "Download this tile's imagery again from its source and rebuild the tile with it."
     public static let confirmTitle = "Update this tile's imagery?"
-    public static let confirmText = "The imagery downloaded for this tile is removed and the tile is rebuilt with what its source serves now. Until the build finishes, X-Plane shows this tile without its imagery."
+    public static let confirmText = "This tile is rebuilt with what its source serves now. Its old imagery is removed when the build starts on the tile's imagery; from then until the build finishes, X-Plane shows this tile without its imagery."
+    public static let updatingLabel = "Updating imagery…"
+    public static let updatingDetail = "This tile's imagery is being downloaded again. Its old imagery is removed when the build starts on the tile's imagery."
+    public static let updateLater = "This tile's imagery can't be updated now. Try again when its build is done."
 }
 
 extension OrthoEngineClient {
@@ -70,16 +73,5 @@ extension OrthoEngineClient {
             return .failure(O4CommandError("The engine sent no imagery check."))
         }
         return Result { try result.decode(O4ImageryFreshness.self) }
-    }
-
-    /// "Update Imagery": remove the tile's downloaded imagery so the
-    /// rebuild that follows downloads it again. Synchronous on the engine.
-    public func discardTileImagery(lat: Int, lon: Int, workingDir: String) async throws -> O4ImageryDiscard {
-        try await withCheckedThrowingContinuation { continuation in
-            send(command: "imagery_freshness_discard",
-                 arguments: ["lat": lat, "lon": lon, "working_dir": workingDir]) { reply in
-                continuation.resume(with: Self.decodeReply(reply, command: "imagery_freshness_discard"))
-            }
-        }
     }
 }

@@ -1,0 +1,67 @@
+diff --git a/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py b/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
+index a4f5094c..043f9bba 100644
+--- a/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
++++ b/Ortho4XP/src/auto_patch_v2/airport/underside_grid.py
+@@ -372,6 +372,26 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
+                 floor[i, j] = higher[i, j]
+                 foot[i, j] = np.where(foot[i, j] < stands - storey, np.inf, foot[i, j])
+ 
++    # (a slab that goes down into the ground at opposite ends, with nothing of the model up to
++    # the ground round either, is a bridge's, its ends buried: KRDU 35.879746,-78.788710.  A road
++    # down at one end alone runs on into a cut, whose sides may be another file's)
++    buried, ends = np.zeros(size, bool), {}
++    lab, _k = ndimage.label(np.pad(sky, 2))
++    for m, at_ in enumerate(ndimage.find_objects(lab), 1):
++        at_ = tuple(slice(s.start - 2, s.stop + 2) for s in at_)
++        on_it = lab[at_] == m
++        ring = ndimage.binary_dilation(on_it, iterations=2) & ~on_it
++        if 2 * (np.pad(top, 2, constant_values=-np.inf)[at_][ring] >= stands - _TERRACE_M
++                ).sum() < ring.sum():
++            ij = np.argwhere(on_it) + [s.start - 2 for s in at_]
++            ends.setdefault(piece[tuple(ij[0])], []).append(ij)
++    for of_piece, found in ends.items():
++        if len(found) > 1:
++            mid = np.argwhere((piece == of_piece) & np.isfinite(floor) & ~deep).mean(0)
++            way = np.array([ij.mean(0) - mid for ij in found])
++            for ij, facing in zip(found, (way @ way.T < 0.0).any(1), strict=True):
++                buried[tuple(ij.T)] = facing
++
+     def there(h: float, at_: float) -> bool:
+         """Whether the ground, the survey ``at_`` there, is at the height ``h`` of the model."""
+         return _is_ground(h, stands, lambda: at_, storey)
+@@ -456,6 +476,8 @@ def floors_of(t: np.ndarray, survey: _t.Callable, storey: float, lot: float,
+                 b != k and faced[b] and level[b] <= h + _TERRACE_M
+                 for b in next_to[(next_to == k).any(1)].ravel()):
+             return False
++        if buried[tuple(ij)].any():
++            return False
+         if there(h, at_ := ground(*ij)):
+             return True
+         if h < at_:
+diff --git a/Ortho4XP/tests/auto_patch_v2/test_underside_grid.py b/Ortho4XP/tests/auto_patch_v2/test_underside_grid.py
+index d8300222..c4226ae5 100644
+--- a/Ortho4XP/tests/auto_patch_v2/test_underside_grid.py
++++ b/Ortho4XP/tests/auto_patch_v2/test_underside_grid.py
+@@ -1133,6 +1133,22 @@ def test_the_low_end_of_a_slope_under_a_roof_is_no_cellar_s_rim(grade):
+     assert [h for _q, h in floors if np.ndim(h)] == [] and 0.0 in [h for _q, h in floors]
+ 
+ 
++@pytest.mark.parametrize("end", ["slope", "level"])
++def test_the_buried_ends_of_a_bridge_s_slab_are_no_ground(end):
++    """KRDU 35.879746,-78.788710: a bridge's slab ends drawn 4 to 6 m into level ground, open
++    to the sky, were dug out.  A road down at one end alone goes on into a cut."""
++    from auto_patch_v2.airport.underside_grid import floors_of
++
++    def lows(*more) -> list[float]:
++        t = np.array(_slab(0, 0, 20, 60, 0, 0) + sum(more, []), float)
++        return [float(np.min(h[..., 2] if np.ndim(h) else h)) for _q, h in floors_of(
++            t, lambda q: np.zeros(len(q)), 3.0, 0.05)[0]]
++    one, other = (_slab(0, 60, 20, 95, 0, -5.2), _slab(0, -35, 20, 0, -5.2, 0)) if (
++        end == "slope") else (_slab(0, 60, 20, 70, -5, -5), _slab(0, -10, 20, 0, -5, -5))
++    assert lows(one, other) == [0.0]
++    assert min(lows(one)) < -4.9 and min(lows(other)) < -4.9
++
++
+ def test_a_ramp_is_the_lowest_of_the_decks_over_it():
+     """KATL 33.641512,-84.415051: a garage's sloping decks lie one over the other, and the
+     ground under the lowest went up to any of them.  The deck over it may reach past it."""

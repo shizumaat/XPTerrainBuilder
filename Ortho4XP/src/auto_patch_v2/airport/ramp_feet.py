@@ -73,6 +73,24 @@ class RampFoot:
     y_foot: float
     #: the ramp's climb from its foot
     climb_m: float
+    #: how far before the lip the ground is brought to the foot's level
+    held_m: float = FOOT_SPAN_M
+
+
+def bridge_feet(ground, landing_m: float) -> tuple[RampFoot, ...]:
+    """THE END OF A ROAD'S BRIDGE IS A FOOT TOO (owner RULINGS 2027-01-01a: the ground
+    comes to it and runs out at a road's grade): per end of ``ground``
+    (``geom/authored_ground.Ground.bridge_ends``) the outer edge of the landing laid along
+    it at the deck's height, ``landing_m`` wide (``planar/author_pads._abutments``)."""
+    from ..geom.authored_ground import outward
+    out = []
+    for e in ground.bridge_ends:
+        if e.meets == "road":
+            way = np.ravel(outward(e.pts, e.low))
+            lip = np.mean((e.pts[0], e.pts[-1]), axis=0) + landing_m * way
+            out.append(RampFoot("", f"bridge end {e.n}", tuple(map(float, lip)), tuple(
+                map(float, way)), e.line.length, 0.0, 0.0, landing_m))
+    return tuple(out)
 
 
 def _gradient(T: np.ndarray, grid: float, step: float):
@@ -215,6 +233,8 @@ def ramp_feet(airport, law, to_xy, cache=None) -> tuple[RampFoot, ...]:
     got = getattr(airport, "ramp_feet", None)
     if got is not None:
         return got
+    if law is not None and (ground := getattr(airport, "authored_ground", None)) is not None:
+        return bridge_feet(ground, float(law.tables.structures.deck_gen.end_landing_m))
     part = getattr(airport, "partition", None)
     if part is None or law is None:
         return ()

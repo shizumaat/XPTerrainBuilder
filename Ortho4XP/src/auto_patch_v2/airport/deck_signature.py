@@ -70,7 +70,9 @@ import numpy as np
 import shapely
 from scipy import ndimage as _ndimage
 from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
 
+from ..geom.parts import polygon_parts_with_area
 from ..geom.place_matrix import place
 from ..model.frame import XY, rotated_rectangle
 from . import frame_entry as _fe
@@ -78,7 +80,8 @@ from . import obj8 as _obj8
 from .deck_surface import grown_plate
 
 __all__ = ["DeckPlate", "DeckFamily", "DeckReport", "classify", "promote", "is_tunnel_way", "DEFAULT_TUNNEL_VALUES",
-           "is_bridge_way", "is_aeroway_bridge", "is_enclosure_way", "bridge_lines",
+           "is_bridge_way", "is_aeroway_bridge", "is_enclosure_way", "bridge_lines", "bridge_plans",
+           "tunnel_lines", "hard_plates", "run_through",
            "family_key", "PierReading",
            "elevated_deck", "WeldedDeck", "welded_deck", "deck_plate_y", "dominant_plate"]
 
@@ -274,6 +277,35 @@ def bridge_lines(osm_ways, admits: _t.Callable = is_bridge_way) -> list[tuple[in
             except (ValueError, TypeError):
                 continue
     return out
+
+
+def tunnel_lines(osm_ways, law) -> list[tuple[int, LineString]]:
+    """``(way id, line)`` of the mapped bores (:func:`is_tunnel_way` under
+    ``[tunnel] admitted_values``)."""
+    adm = law.tables.structures.tunnel.admitted_values
+    return bridge_lines(osm_ways or (), lambda tags: is_tunnel_way(tags or {}, adm))
+
+
+def hard_plates(decks: _t.Iterable) -> list:
+    """The plates of the hard-deck plans ``decks``: the parts of their union."""
+    return polygon_parts_with_area(unary_union(list(decks)), 1.0)
+
+
+def run_through(plates: _t.Sequence, line: LineString) -> list:
+    """Those of ``plates`` the bore ``line`` runs through.  Two or more of one
+    frame are a roof over a tunnel (``planar/pack_deck_trench``)."""
+    return [p for p in plates if line.intersection(p).length > 1.0]
+
+
+def bridge_plans(plans: _t.Sequence, spans: _t.Sequence) -> set[int]:
+    """The ``plans`` that carry one of ``spans`` (the mapped road and rail bridges),
+    most of it or of that."""
+    if not len(plans) or not len(spans):
+        return set()
+    return {k for n, k in shapely.STRtree(plans).query(
+        np.array(spans, object), "intersects").T.tolist()
+        if 2.0 * spans[n].intersection(plans[k]).length >= min(
+            spans[n].length, 0.5 * rotated_rectangle(plans[k]).length)}
 
 
 # ── faces ────────────────────────────────────────────────────────────────

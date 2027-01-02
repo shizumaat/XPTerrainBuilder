@@ -72,9 +72,10 @@ _FETCH_CAP = 4
 #: The "Update Imagery" confirmation, both apps' words.
 UPDATE_CONFIRM_TITLE = "Update this tile's imagery?"
 UPDATE_CONFIRM_TEXT = (
-    "The imagery downloaded for this tile is removed and the tile is "
-    "rebuilt with what its source serves now. Until the build finishes, "
-    "X-Plane shows this tile without its imagery.")
+    "This tile is rebuilt with what its source serves now. Its old "
+    "imagery is removed when the build starts on the tile's imagery; from "
+    "then until the build finishes, X-Plane shows this tile without its "
+    "imagery.")
 
 LABELS = {
     UP_TO_DATE: "Up to date",
@@ -87,9 +88,10 @@ LABELS = {
 # ---------------------------------------------------------------------------
 # Sampling
 # ---------------------------------------------------------------------------
-def _tile_textures(build_dir: str, provider: str, zl: int) -> List[Tuple[int, int]]:
-    """``(til_x_left, til_y_top)`` of the tile's base textures of
-    ``provider`` at ``zl`` (``textures/*.dds``, no suffix), sorted."""
+def _tile_textures(build_dir: str, provider: str) -> List[Tuple[int, int, int]]:
+    """``(zl, til_x_left, til_y_top)`` of the tile's base textures of
+    ``provider`` (``textures/*.dds``, no suffix), sorted: at EVERY zoom, the
+    airports' sharper squares and the zones' too, not the tile's own alone."""
     try:
         names = os.listdir(os.path.join(build_dir, "textures"))
     except OSError:
@@ -99,8 +101,8 @@ def _tile_textures(build_dir: str, provider: str, zl: int) -> List[Tuple[int, in
         if not name.lower().endswith(".dds"):
             continue
         parsed = PACKS.texture_stem_attributes(name[:-4])
-        if parsed and parsed[2] == provider and parsed[3] == zl and not parsed[4]:
-            found.add((parsed[1], parsed[0]))
+        if parsed and parsed[2] == provider and not parsed[4]:
+            found.add((parsed[3], parsed[1], parsed[0]))
     return sorted(found)
 
 
@@ -266,16 +268,19 @@ def _verdict(records: Sequence[dict], source: str) -> Dict[str, Any]:
                    "downloaded." % (len(records), source, when), **counts)
 
 
-def _plan(lat, lon, build_dir, provider_code, zl, provider):
-    """``[(jpeg_path, [(key, til_x, til_y, dx, dy), ...]), ...]`` to sample."""
+def _plan(lat, lon, build_dir, provider_code, provider):
+    """``[(jpeg_path, [(key, zl, til_x, til_y, dx, dy), ...]), ...]`` to
+    sample, over every zoom the source's own tiles can be compared at."""
     import O4_File_Names as FNAMES
-    folder = FNAMES.jpeg_file_dir_from_attributes(lat, lon, zl, provider)
     textures = []
-    for til_x, til_y in _tile_textures(build_dir, provider_code, zl):
-        path = os.path.join(folder, FNAMES.jpeg_file_name_from_attributes(
-            til_x, til_y, zl, provider_code))
+    for zl, til_x, til_y in _tile_textures(build_dir, provider_code):
+        if _checkable_reason(provider, zl):
+            continue
+        path = os.path.join(
+            FNAMES.jpeg_file_dir_from_attributes(lat, lon, zl, provider),
+            FNAMES.jpeg_file_name_from_attributes(til_x, til_y, zl, provider_code))
         if os.path.isfile(path):
-            textures.append((path, [("%d/%d/%d" % (zl, x, y), x, y, dx, dy)
+            textures.append((path, [("%d/%d/%d" % (zl, x, y), zl, x, y, dx, dy)
                                     for x, y, dx, dy in _sample_parts(til_x, til_y)]))
     return _spread(textures, MAX_TEXTURES)
 
@@ -317,13 +322,13 @@ def _fetch(provider, requests_, should_stop):
         return {key: answer for key, answer in pool.map(get, requests_) if answer}
 
 
-def _requests_for(plan, known, provider, zl, now, force):
+def _requests_for(plan, known, provider, now, force):
     """The conditional GETs of the samples without a fresh record, and
     their URLs (for the placeholder test)."""
     import O4_Imagery_Utils as IMG
     requests_, urls = [], {}
     for path, parts in plan:
-        for key, til_x, til_y, _dx, _dy in parts:
+        for key, zl, til_x, til_y, _dx, _dy in parts:
             rec = known[path].get(key)
             if rec and not force and now - rec.get("checked_at", 0) < CHECK_TTL_S:
                 continue
@@ -335,16 +340,16 @@ def _requests_for(plan, known, provider, zl, now, force):
     return requests_, urls
 
 
-def _probe(plan, provider, zl, now, force, fetch, should_stop):
+def _probe(plan, provider, now, force, fetch, should_stop):
     """Every sample's record, from the cache or the server; writes them."""
     import O4_Imagery_Utils as IMG
     known = {path: _read_record(path) for path, _ in plan}
-    requests_, urls = _requests_for(plan, known, provider, zl, now, force)
+    requests_, urls = _requests_for(plan, known, provider, now, force)
     results = fetch(provider, requests_, should_stop) if requests_ else {}
     records = []
     for path, parts in plan:
         updated = dict(known[path])
-        for key, _x, _y, dx, dy in parts:
+        for key, _zl, _x, _y, dx, dy in parts:
             result = results.get((path, key))
             if result is not None:
                 headers = dict(result.headers or {})
@@ -396,7 +401,7 @@ def tile_freshness(lat: int, lon: int, build_dir: str, provider_code: str, zl: i
     reason = _checkable_reason(provider, int(zl))
     if reason:
         return _answer(UNKNOWN, reason)
-    plan = _plan(lat, lon, build_dir, provider_code, int(zl), provider)
+    plan = _plan(lat, lon, build_dir, provider_code, provider)
     if not plan:
         return _answer(UNKNOWN, "The imagery this tile was built from is no "
                        "longer in the imagery cache, so there is nothing to compare.")
@@ -404,7 +409,7 @@ def tile_freshness(lat: int, lon: int, build_dir: str, provider_code: str, zl: i
     if cached_only:
         return _cached_answer(plan, source, now)
     try:
-        records = _probe(plan, provider, int(zl), now, force, fetch or _fetch, should_stop)
+        records = _probe(plan, provider, now, force, fetch or _fetch, should_stop)
     except Exception as error:      # the answer says so; the caller lives on
         return _answer(UNKNOWN, "The check could not reach %s (%s)." % (source, error))
     return _verdict(records, source)
@@ -413,9 +418,11 @@ def tile_freshness(lat: int, lon: int, build_dir: str, provider_code: str, zl: i
 def discard_tile_imagery(lat: int, lon: int, build_dir: str, provider_code: str,
                          zl: int, providers: Optional[dict] = None) -> Dict[str, int]:
     """"Update Imagery": remove the tile's cached orthophotos of
-    ``provider_code`` at ``zl`` (with their records) and its converted
-    base textures, so the rebuild that follows downloads them again.
-    ``{"jpegs": n, "textures": m}`` removed.
+    ``provider_code`` (with their records) and its converted base textures
+    at every zoom it holds, as its imagery step starts, so the step
+    downloads them again; ``zl`` is the tile's own zoom.
+    ``{"jpegs": n, "textures": m, "kept": k}``: removed, and left alone
+    because a neighbour being built reads them (:func:`_in_use_beside`).
 
     An ON-DEMAND tile (#1992 spec §6.3; its imagery manifest says
     ``on_demand`` or ``pinned``) never loses a texture name: each texture
@@ -428,19 +435,23 @@ def discard_tile_imagery(lat: int, lon: int, build_dir: str, provider_code: str,
         import O4_Imagery_Utils as IMG
         providers = IMG.providers_dict
     provider = providers.get(provider_code)
-    removed = {"jpegs": 0, "textures": 0}
+    removed = {"jpegs": 0, "textures": 0, "kept": 0}
     if not provider or not zl:
         return removed
     record = _imagery_record(build_dir, lat, lon)
     if record.get("on_demand") or record.get("pinned"):
         return _discard_on_demand(lat, lon, build_dir, provider_code, int(zl),
                                   provider, record)
-    folder = FNAMES.jpeg_file_dir_from_attributes(lat, lon, int(zl), provider)
-    for til_x, til_y in _tile_textures(build_dir, provider_code, int(zl)):
-        jpeg = os.path.join(folder, FNAMES.jpeg_file_name_from_attributes(
-            til_x, til_y, int(zl), provider_code))
+    in_use = _in_use_beside(lat, lon, provider)
+    for at, til_x, til_y in _tile_textures(build_dir, provider_code):
+        if in_use(at, til_x, til_y):
+            removed["kept"] += 1
+            continue
+        jpeg = os.path.join(
+            FNAMES.jpeg_file_dir_from_attributes(lat, lon, at, provider),
+            FNAMES.jpeg_file_name_from_attributes(til_x, til_y, at, provider_code))
         dds = os.path.join(build_dir, "textures", FNAMES.dds_file_name_from_attributes(
-            til_x, til_y, int(zl), provider_code))
+            til_x, til_y, at, provider_code))
         for path, kind in ((jpeg, "jpegs"), (_record_path(jpeg), ""), (dds, "textures")):
             try:
                 os.remove(path)
@@ -449,6 +460,28 @@ def discard_tile_imagery(lat: int, lon: int, build_dir: str, provider_code: str,
             if kind:
                 removed[kind] += 1
     return removed
+
+
+def _in_use_beside(lat: int, lon: int, provider: dict
+                   ) -> Callable[[int, int, int], bool]:
+    """``(zl, til_x, til_y) -> bool``: another tile being built now may
+    read this orthophoto.  A source whose photos neighbours share (its
+    ``imagery_dir`` is not one folder per tile) keeps one photo for a
+    texture across a tile edge, and a photo removed under the neighbour's
+    imagery step fails that step."""
+    if provider.get("imagery_dir") == "normal":
+        return lambda *_texture: False
+    import O4_Geo_Utils as GEO
+    import O4_Machine_Memory as MEMORY
+    others = MEMORY.held_tiles() - {(int(lat), int(lon))}
+
+    def in_use(zl: int, til_x: int, til_y: int) -> bool:
+        north, west = GEO.gtile_to_wgs84(til_x, til_y, zl)
+        south, east = GEO.gtile_to_wgs84(til_x + 16, til_y + 16, zl)
+        return any(south < cell[0] + 1 and north > cell[0]
+                   and west < cell[1] + 1 and east > cell[1]
+                   for cell in others)
+    return in_use
 
 
 def _imagery_record(build_dir: str, lat: int, lon: int) -> Dict[str, Any]:
@@ -483,20 +516,26 @@ def _discard_on_demand(lat: int, lon: int, build_dir: str, provider_code: str,
     import O4_File_Names as FNAMES
     import O4_Imagery_Placeholder as PLACEHOLDER
     tile = SimpleNamespace(lat=lat, lon=lon)
+    zl = int(record.get("zoomlevel") or zl)     # as built, not as asked now
     drop = zl - int(record.get("placeholder_zl") or zl - PLACEHOLDER.DEFAULT_DROP)
     pinned = bool(record.get("pinned"))
-    removed = {"jpegs": 0, "textures": 0, "placeholders": 0, "refetch": 0}
-    full_dir = FNAMES.jpeg_file_dir_from_attributes(lat, lon, zl, provider)
-    low_dir = PLACEHOLDER.jpeg_dir(lat, lon, zl, provider, drop)
+    removed = {"jpegs": 0, "textures": 0, "kept": 0, "placeholders": 0,
+               "refetch": 0}
+    in_use = _in_use_beside(lat, lon, provider)
     own = os.path.abspath(build_dir)
     users = DDSC.key_users() if pinned else {}
-    for til_x, til_y in _tile_textures(build_dir, provider_code, zl):
-        name = FNAMES.dds_file_name_from_attributes(til_x, til_y, zl,
+    for at, til_x, til_y in _tile_textures(build_dir, provider_code):
+        if in_use(at, til_x, til_y):
+            removed["kept"] += 1
+            continue
+        name = FNAMES.dds_file_name_from_attributes(til_x, til_y, at,
                                                     provider_code)
-        full = os.path.join(full_dir, FNAMES.jpeg_file_name_from_attributes(
-            til_x, til_y, zl, provider_code))
-        low = os.path.join(low_dir, PLACEHOLDER.jpeg_name(
-            til_x, til_y, zl, provider_code, drop, provider))
+        full = os.path.join(
+            FNAMES.jpeg_file_dir_from_attributes(lat, lon, at, provider),
+            FNAMES.jpeg_file_name_from_attributes(til_x, til_y, at, provider_code))
+        low = os.path.join(
+            PLACEHOLDER.jpeg_dir(lat, lon, at, provider, drop),
+            PLACEHOLDER.jpeg_name(til_x, til_y, at, provider_code, drop, provider))
         _remove_counted((full, low), removed, "jpegs")
         _remove_counted((_record_path(full),), removed, "")
         texture = os.path.join(build_dir, "textures", name)

@@ -460,11 +460,6 @@
   "reason": "return type of clearance_plan (callers read its fields, never name it); listed in __all__ (#2141 lessa4, test-555)"
  },
  {
-  "path": "Ortho4XP/src/auto_patch_v2/planar/road_wall_witness.py",
-  "name": "RoadWitness",
-  "reason": "return type of road_witness (planar/road_shadow reads it, never names it); listed in __all__ (lshadow, test-555)"
- },
- {
   "path": "Ortho4XP/src/auto_patch_v2/airport/pack_overlap_choice.py",
   "name": "kept_rows",
   "reason": "#2145/#2144: the winning pack's overlapping rows, the input the overlay re-seat (#2144, lane l2144) reads to fit the kept structures to the terrain; that caller lands on its own branch"
@@ -658,16 +653,6 @@
   "path": "Ortho4XP/src/O4_Machine_Watch.py",
   "name": "strain",
   "reason": "the memory watch's pressure reading (2026-12-09e), used in-module and by --status; public as the seam test_machine_watch pins"
- },
- {
-  "path": "Ortho4XP/src/auto_patch_v2/airport/sheet_level.py",
-  "name": "SheetGrid",
-  "reason": "the graded level's height grid (lane lgraded): sheet_pieces' return carries it into registries.landings and captures; public so a registered capture unpickles"
- },
- {
-  "path": "Ortho4XP/src/auto_patch_v2/airport/sheet_level.py",
-  "name": "SheetPiece",
-  "reason": "a graded level's piece (lane lgraded): sheet_pieces' public return type, read by planar/sheet_cut through its fields; pickled into captures"
  },
  {
   "path": "Ortho4XP/src/O4_Imagery_Sources.py",

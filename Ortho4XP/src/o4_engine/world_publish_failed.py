@@ -19,6 +19,11 @@ in the user's words (``O4_Tile_Failures`` codes
 ``logs/`` (:data:`FILE_NAME`) until the tile's next publish succeeds,
 and carried on the wire by ``WorldTilesWaiting.failed``: both apps show
 it on the tile pane and raise it once in a run report.
+
+A publish the app closed on is neither: :func:`owe` records each built
+tile the moment it is handed to the publish worker (:data:`OWED_NAME`),
+:func:`paid` forgets it when the worker is done with it, and the next
+start publishes what an ended process left (:func:`owed`, #2516).
 """
 from __future__ import annotations
 
@@ -30,16 +35,21 @@ import time
 from typing import Iterable, Optional
 
 import O4_File_Names as FNAMES
+import O4_Process_Liveness as LIVENESS
 import O4_Tile_Failures as FAIL
 
 from .storage_installed import write_json
 
-__all__ = ["RETRY_AFTER_S", "FILE_NAME", "BADGE", "note", "clear", "entries"]
+__all__ = ["RETRY_AFTER_S", "FILE_NAME", "OWED_NAME", "BADGE", "note", "clear",
+           "entries", "owe", "paid", "owed"]
 
 #: Seconds before the one automatic second publish of a failed tile.
 RETRY_AFTER_S = 10.0
 #: The record under ``logs/`` (tile name -> wire entry).
 FILE_NAME = "world_publish_failed.json"
+#: The record under ``logs/`` of the tiles still to publish (tile name ->
+#: ``{"build_dir", "pid", "born"}``).
+OWED_NAME = "world_publish_owed.json"
 #: What both apps call such a tile in place of "Built" (an entry's
 #: ``badge``): its Activity row, map badge and tile pane.
 BADGE = "Built, not installed"
@@ -59,13 +69,13 @@ _REASONS["stage"] = _REASONS["error"]
 _LOCK = threading.Lock()
 
 
-def _path() -> str:
-    return os.path.join(FNAMES.data_path("logs"), FILE_NAME)
+def _path(name: str = FILE_NAME) -> str:
+    return os.path.join(FNAMES.data_path("logs"), name)
 
 
-def _read() -> dict:
+def _read(name: str = FILE_NAME) -> dict:
     try:
-        with open(_path(), encoding="utf-8") as handle:
+        with open(_path(name), encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         return {}
@@ -122,3 +132,30 @@ def entries() -> tuple:
         data = _read()
     return tuple({**data[name], "badge": BADGE} for name in sorted(data)
                  if isinstance(data[name], dict))
+
+
+def owe(tile: str, build_dir: str) -> None:
+    """Tile ``tile`` is built in ``build_dir`` and not yet published by
+    this process."""
+    pid = os.getpid()
+    with _LOCK:
+        data = _read(OWED_NAME)
+        data[tile] = {"build_dir": build_dir, "pid": pid,
+                      "born": (LIVENESS.identity(pid) or (None,))[0]}
+        write_json(_path(OWED_NAME), data)
+
+
+def paid(tile: str) -> None:
+    """The publish worker is done with ``tile`` (in, staged or noted)."""
+    with _LOCK:
+        data = _read(OWED_NAME)
+        if data.pop(tile, None) is not None:
+            write_json(_path(OWED_NAME), data)
+
+
+def owed() -> dict:
+    """``{tile: build_dir}`` of the tiles a process that has ended left
+    unpublished (one still running publishes its own)."""
+    return {tile: entry["build_dir"]
+            for tile, entry in sorted(_read(OWED_NAME).items())
+            if not LIVENESS.alive(entry["pid"], entry["born"])}

@@ -3,22 +3,23 @@ airport exercises every verdict; the CYXY fixture's cells are registered
 roles with the evidence recorded."""
 from __future__ import annotations
 
+import dataclasses
 import math
 from pathlib import Path
 
 import pytest
 import shapely
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon
 
 from auto_patch_v2.airport.dem import DemSampler
-from auto_patch_v2.airport.load import load
+from auto_patch_v2.airport.load import joined_surfaces, load
 from auto_patch_v2.classify import (Classification, RulesError, classify,
                                     load_rules)
 from auto_patch_v2.classify.evidence import chains_from_edges
 from auto_patch_v2.classify.roles import TAXI_FAMILY
 from auto_patch_v2.law import Law
 from auto_patch_v2.model.airport import (Airport, Building, GroundRoute,
-                                         Pavement, Runway, RunwayEnd,
+                                         OsmWay, Pavement, Runway, RunwayEnd,
                                          SceneryPack, Startup, Surface,
                                          TaxiEdge, TaxiNode)
 from auto_patch_v2.model.frame import Frame
@@ -160,6 +161,62 @@ def test_synthetic_no_terminal_keeps_islands_airside(law):
     assert all(c.evidence.get("q3_taxiway") == 1.0 and c.code_letter == "F" for c in isl)
     assert not any(r == "groundside_pavement" for r, _ in roles)
     assert cl.stats["terminal_present"] == 0.0
+
+
+@pytest.mark.parametrize("used", [True, False])
+@pytest.mark.parametrize("drawn", ["page", "map"])
+def test_a_clear_apron_page_aircraft_use_is_pavement(law, used, drawn):
+    """KPHX's southwest ramp: 68,063 m2 the author drew TRANSPARENT (15), and
+    a hold bay only the map draws, were no pavement (RULINGS 2026-12-23n)."""
+    ring = _rect(300.0, 520.0, 700.0, 700.0)
+    ap = _synthetic(gate=True)
+    ap = dataclasses.replace(
+        ap, startups=ap.startups + ((Startup("Stand 2", (400.0, 600.0), 0.0, "tie_down"),)
+                                    if used else ()),
+        pavements=ap.pavements + ((Pavement("ramp", Surface.TRANSPARENT, ring, ()),)
+                                  if drawn == "page" else ()),
+        osm_ways=() if drawn == "page" else (
+            OsmWay(7, "airport", ring + ring[:1], True, {"aeroway": "apron"}),))
+    cells = [c for c in classify(ap, law).cells
+             if Polygon(c.ring, c.holes).contains(Point(450.0, 620.0))]
+    assert [c.side for c in cells] == (["airside"] if used else [])
+
+
+def _in_two_textures(near: float = 0.0, name: str = "Pavement", codes=(31, 35), law=None, apart=()):
+    """:func:`_synthetic`'s apron and the truck route at its east end, the apron cut at
+    x = 620 (``near``: the second page's distance from the cut): ``(whole, split)``."""
+    ap = _synthetic(gate=True)
+    routes = (*ap.ground_routes, GroundRoute(12, 13, "truck", False))
+    ap = dataclasses.replace(ap, ground_routes=routes, taxi_nodes={
+        **ap.taxi_nodes, 12: TaxiNode(12, (700.0, 400.0), "both"),
+        13: TaxiNode(13, (900.0, 420.0), "both")})
+    rest = [p for p in ap.pavements if p.id != "apron"]
+    whole = Pavement("apron", Surface.ASPHALT, _rect(300.0, 300.0, 700.0, 500.0), (), "Pavement")
+    two = [Pavement("apron", Surface.ASPHALT, _rect(300.0, 300.0, 620.0, 500.0), (), "Pavement"),
+           Pavement("east", Surface.ASPHALT, _rect(620.0 + near, 300.0, 700.0, 500.0), (), name)]
+    one = joined_surfaces(two, codes, law, apart)
+    return tuple(dataclasses.replace(ap, pavements=(*rest, *q)) for q in ([whole], two, one))
+
+
+def test_an_apron_drawn_in_two_textures_is_graded_as_the_one_apron(law):
+    """KPHX 33.438634,-112.028013: the pack cut one asphalt apron at its textures.  The
+    part with no taxiway and no stand on it, a road at its edge, was a car park, then one
+    136,301 m2 junction up to a wall with a road behind it in the unsplit file."""
+    whole, two, one = _in_two_textures(law=law)
+    assert [p.id for p in one.pavements] == [p.id for p in whole.pavements]
+    faces = lambda a: sorted((c.role, c.ref, c.code_letter or "", round(  # noqa: E731
+        Polygon(c.ring, c.holes).area, 3)) for c in classify(a, law).cells)
+    assert faces(one) == faces(whole)
+    assert faces(two) != faces(whole)           # (what the seam did)
+
+
+@pytest.mark.parametrize("edge", [
+    {"near": 0.05}, {"near": -3.0}, {"name": "Car park"}, {"codes": (31, 31)},
+    {"apart": ("east",)}])
+def test_an_edge_the_author_drew_stays_an_edge(law, edge):
+    """A gap, an overlap, another name, one texture on both sides, a role set by hand."""
+    _whole, two, one = _in_two_textures(law=law, **edge)
+    assert one.pavements == two.pavements
 
 
 def test_chains_split_at_junctions_and_runway_contacts():
@@ -626,3 +683,20 @@ def test_a_hand_set_role_is_final(law):
                                  law).cells if c.ref == "pav9"]
     assert {(c.role, c.side) for c in after} == {("apron", "airside")}
     assert after[0].evidence["classified_as"] == "groundside_pavement"
+
+
+def test_a_page_handed_over_as_a_road_leaves_the_apron_round_it(law):
+    """KBIL ``dsf:pol7`` (the ramp between two walls): a page inside an apron is one cell
+    with it; handed over as a service road it has its own, groundside, and stays a road
+    between two aprons."""
+    ap = _synthetic(gate=True)
+    ap = dataclasses.replace(ap, pavements=(*ap.pavements, Pavement(
+        "pav9", Surface.CONCRETE, _rect(600.0, 380.0, 635.0, 388.0), ())))
+    spot = Point(617.0, 384.0)
+
+    def at(a):
+        return [(c.role, c.side) for c in classify(a, law).cells
+                if Polygon(c.ring, c.holes).contains(spot)]
+    assert at(ap) == [("apron", "airside")]
+    assert at(dataclasses.replace(ap, role_overrides=(("pav9", "service_road"),))) == [
+        ("service_road", "groundside")]

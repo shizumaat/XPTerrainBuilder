@@ -40,7 +40,7 @@ from ..model.placement import Anchor, Body, MslSeat, PlacementRef, Split
 from .dsf import row_of
 from .object_floor import BANDS_KEY, FRAME_SEAT
 
-__all__ = ["BAND_WHY", "WHOLE_WHY", "UNSEATED_WHY", "TrenchRows", "trench_rows",
+__all__ = ["BAND_WHY", "WHOLE_WHY", "UNSEATED_WHY", "TrenchRows", "stations_box", "trench_rows",
            "write_bands"]
 
 #: the ``MslSeat.why`` of a band row (one band, no warp) and of a cut body
@@ -77,6 +77,17 @@ def _row(dump: _t.Any, rec: _t.Mapping, written: _t.AbstractSet[int]) -> "tuple[
     return i, rows[i]
 
 
+def stations_box(records: _t.Iterable[_t.Mapping]) -> "tuple[float, float, float, float] | None":
+    """``(min_lon, min_lat, max_lon, max_lat)`` of the ground the ``records``' bands are
+    seated on, ``None`` with none."""
+    at = [q for r in records if r.get(BANDS_KEY) for p in r[BANDS_KEY]["pieces"]
+          for q in p["stations"]]
+    if not at:
+        return None
+    lats, lons = zip(*at, strict=True)
+    return min(lons), min(lats), max(lons), max(lats)
+
+
 def _frame_zero(bands: _t.Mapping, surface: _t.Callable) -> "float | None":
     """The frame's ONE zero: the mean over every station of ground less the
     deck's top there; ``None`` where no station reads ground."""
@@ -100,6 +111,21 @@ def _name(resource: str, k: int, band: tuple, warp: tuple) -> str:
     two placements of one resource cut in two frames get two files."""
     from .group_write import _name as _gw_name
     return _gw_name(resource, k, ((*band, repr(warp)),))
+
+
+def _lamps(path: str) -> bool:
+    """A file with nothing to cut: of lamps alone, or the library's."""
+    from .obj8_memo import components, parse
+    from .outline_nodes import _lights
+    if not os.path.isfile(path):
+        return True
+    try:
+        if components(parse(path)):
+            return False
+        with open(path, "rb") as fh:
+            return len(_lights(fh.read())) > 0
+    except (OSError, ValueError):       # (refused by the cut, and counted)
+        return False
 
 
 def _cut(row: _t.Any, path: str, seats: list, counts: dict) -> "tuple | None":
@@ -132,6 +158,10 @@ def _write(i: int, row: _t.Any, rec: _t.Mapping, fp: _t.Any, surface: _t.Callabl
     elev = float(rec["elevation"])
     seats = [(elev + dk, fp.plates.band(k), tuple(warp)) for k, (dk, _s, warp) in enumerate(got)]
     path = _pristine(os.path.join(pack_root, str(row.def_path)))
+    if _lamps(path):        # whole, with the plate under it
+        out["msl"].append(_seat(i, row, seats[fp.plates.band_of(0.0, 0.0)][0], BAND_WHY))
+        counts["trench_rows_one_band"] += 1
+        return True
     return write_bands(i, row, seats, path, elev, counts, out, "trench_rows", BAND_WHY, "#2396")
 
 

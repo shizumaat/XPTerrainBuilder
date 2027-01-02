@@ -34,6 +34,7 @@ from shapely.ops import unary_union
 
 from ..airport.deck_signature import is_bridge_way, is_tunnel_way
 from ..airport.road_ways import mapped_width_m
+from ..airport.underside_grid import drawn_ways
 
 __all__ = ["cutting_corridors", "trim_cut_corridors", "CUT_TRIMMED", "less_parts"]
 
@@ -88,11 +89,17 @@ def _one_trench(C, tn):
 
 
 def trim_cut_corridors(parts: list, airport, law) -> list:
-    """Every pad part minus the mapped OPEN cutting corridors (geometry
+    """Every pad part minus the mapped OPEN cutting corridors and the ways its
+    models draw a storey down (``airport/underside_grid.drawn_ways``; geometry
     only; the caller splits the parts and mints the refs).  A covered
     cutting stays in the pad for the planar stage (module docstring)."""
     CUT_TRIMMED.clear()
     corr = cutting_corridors(airport, law, covered=False) if law is not None else None
+    if law is not None and (ground := getattr(airport, "authored_ground", None)) is not None:
+        ways = drawn_ways(ground, parts, float(
+            law.tables.structures.building_pad.low_level_min_step_m))
+        if ways.area:
+            corr = ways if corr is None else corr.union(ways)
     if corr is None or corr.is_empty:
         return parts
     out, n, area = less_parts(parts, corr)

@@ -82,6 +82,7 @@ from ..geom import author_ground as _ag
 from ..geom import shape_class as _shape
 from ..geom.lowest_face import floor_z_at  # noqa: F401  (re-exported)
 from ..geom.place_matrix import place
+from ..law.tables import road_terrain_cap
 from ..model import structures as _ms
 from ..model.floor_ground import has_footprint, owns_ground  # noqa: F401  (re-exported)
 from . import floor_rim as _floor_rim
@@ -660,6 +661,60 @@ def read_object_floors(objects: _t.Sequence[_obj8.PlacedObject], cache: _obj8.Re
     out = [_dc.replace(f, hidden=True) if f.object_id in gone and not f.hidden else f
            for f in out]
     return out, notes
+
+
+def trench_shells(airport, objects: _t.Sequence[_obj8.PlacedObject],
+                  cache: _obj8.ResourceCache, law
+                  ) -> tuple[frozenset[str], dict[str, tuple[int, ...]]]:
+    """``(the placements, per other placement the parts)`` that only stand in for a trench
+    (owner RULINGS 2026-12-12m (1)): every shell :func:`read_object_floors` hides, and the
+    shells inside one that own no ground for it (A4); and the slopes of one drawn with a
+    bridge over it in one file (:func:`_slopes`).  ``airport``: its DEM, mapped
+    ways and ``OBJECT_MSL`` rows."""
+    from .dem import dem_z_many
+    from .tunnel_objects import admitted_shells
+    cuts = admitted_shells(airport, objects, cache, law)[1]
+    shells = {c.object_id: (c.cover_object_id, None) for c in cuts if c.cover_object_id}
+    if not shells:
+        return frozenset(), {}
+    floors = [f for f in read_object_floors(
+        objects, cache, law, {o.id: o.y_offset_m for o in airport.dsf_objects
+                              if o.kind == "OBJECT_MSL"}, shells=shells,
+        ground=lambda xs, ys: dem_z_many(airport.dem, xs, ys))[0] if f.kind == SHELL]
+    hidden = [f for f in floors if f.hidden]
+
+    def inside(faces: np.ndarray) -> bool:
+        plan = shapely.area(shapely.polygons(faces[:, :, :2]))
+        x, y = faces[:, :, :2].mean(axis=1).T
+        return any(2.0 * plan[shapely.contains_xy(h.footprint, x, y)].sum() >= plan.sum()
+                   for h in hidden)
+    ids = frozenset(f.object_id for f in floors
+                    if f.hidden or not has_footprint(f) and inside(f.faces))
+    return ids, {o.id: got for o in objects if hidden and o.id not in ids
+                 for got in [_slopes(o, cache, law, inside)] if got}
+
+
+def _slopes(o: _obj8.PlacedObject, cache: _obj8.ResourceCache, law, inside) -> tuple[int, ...]:
+    """The parts of ``o`` that are a trench's slopes: ``inside`` a hidden shell, down to
+    ``shell_floor_min_m`` under the zero, a plate's worth of sheet with no underside (a
+    bridge has one), and less than half of it gentle enough for a road (one that carries a
+    road, a tunnel or a ramp is no shell; owner RULINGS 2026-12-12l).  MEASURED LGAV
+    ``Trench_08``, 37.93733,23.94561: 5,161 m2 of bank beside the station, in one file with
+    four bridges.  None of a model that moves."""
+    ob, g = law.tables.structures.tunnel.object, cache.geometry(o.resolved)
+    if g is None or not len(g.solid) or g.animated.any():
+        return ()
+    faces, out = _placed_all(o, g, 0.0), []
+    for k, c in enumerate(cache.components(o.resolved)):
+        t = faces[c.idx]
+        n = 0.5 * np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        plan = np.abs(n[:, 2])
+        gentle = np.hypot(n[:, 0], n[:, 1]) <= road_terrain_cap(law) * plan
+        # (a face is drawn from the side its corners run clockwise seen from)
+        if c.min_y <= -ob.shell_floor_min_m and plan.sum() >= ob.plate_min_area_m2 > \
+                plan[n[:, 2] > 0.0].sum() and 2.0 * plan[gentle].sum() < plan.sum() and inside(t):
+            out.append(k)
+    return tuple(out)
 
 
 def _frame_mates(mates, covers, foot, cache: _obj8.ResourceCache, ob) -> list:

@@ -1,6 +1,6 @@
 """Settings presets: the three starting points a new user picks from (#822).
 
-**Light on disk**, **Balanced** and **Sharper airports** each write the
+**Light on disk**, **Balanced** and **Sharper** each write the
 SAME fixed set of keys (:data:`PRESET_KEYS`) with fixed values.  The Mac app
 mirrors :data:`PRESETS` row for row in
 ``Sources/XPTerrainBuilder/SettingsPresets.swift``;
@@ -18,13 +18,14 @@ Values are stored as the cfg literal ``O4_Settings_Model.coerce`` produces,
 so a preset compares with the stored config through
 ``O4_Settings_Model.values_equivalent``.  When the current values match no
 preset, the window shows :data:`CUSTOM_TITLE`.  A new user starts from
-:data:`DEFAULT_PRESET` (Sharper airports, #937): the first-run screens apply
+:data:`DEFAULT_PRESET` (Sharper, #937): the first-run screens apply
 it; the engine's own defaults stay Balanced, so builds outside the apps
 (the harness, the CLI) are unchanged.  Each preset also sets the airport
 Detail choice (#1985, ``O4_Airport_Detail``): every preset is Detail
 "ICAO airports" with ZL18 imagery at those airports.  The engine
 defaults are Balanced except ``cover_airports_with_highres`` (False),
-``cover_extent`` (1.0), ``approach_rings`` (auto) and
+``cover_extent`` (1.0), ``approach_rings`` (auto), ``steep_elevation``
+(True), ``cover_approach_ft`` (-1) and
 ``bathymetry_near_other_airports`` (True),
 so an untouched config shows Custom.
 """
@@ -54,7 +55,8 @@ ZOOM_PREF = "zl"
 #: (``O4_Airport_Detail``, #1985): every preset is Detail "ICAO airports"
 #: (owner 2026-11-09T17:01Z); they differ in the airport imagery's reach
 #: and the elevation detail (``elevation_level``, ``airport_elevation_level``,
-#: ``approach_rings``).
+#: ``approach_rings``) and at the cliffs (``steep_elevation``,
+#: ``steep_imagery``).
 PRESET_KEYS = (
     ZOOM_PREF,
     "cover_zl",
@@ -62,7 +64,9 @@ PRESET_KEYS = (
     "elevation_level",
     "airport_elevation_level",
     "approach_rings",
+    "steep_elevation",
     "cover_approach_ft",
+    "steep_imagery",
 ) + AIRPORT_DETAIL.SCOPE_KEYS
 
 #: The words around the cards (SettingsPresets.swift uses the same ones).
@@ -89,15 +93,18 @@ class Preset:
 # The cost lines are DERIVED, never measured here: the imagery texture bytes
 # of one 1°x1° tile at the preset's detail level, for tiles between 60°S and
 # 60°N (docs/presets.md gives the formula; the twin recomputes the figures).
-def _values(zoom, extent, elevation, airport_elevation, rings, approach_ft):
+def _values(zoom, extent, elevation, airport_elevation, rings, approach_ft,
+            steep):
     """A preset's ``(name, literal)`` pairs in :data:`PRESET_KEYS` order:
     its zoom, how far past the airport the ZL18 imagery reaches, its
     elevation detail, the approach corridor's height on a 3° glide path
-    (#1990), and Detail "ICAO airports" for the rest."""
+    (#1990), whether steep terrain gets both kinds of detail, and Detail
+    "ICAO airports" for the rest."""
     values = dict(AIRPORT_DETAIL.scope_values("icao"), cover_zl="18",
                   cover_extent=extent, elevation_level=elevation,
                   airport_elevation_level=airport_elevation,
-                  approach_rings=rings,
+                  approach_rings=rings, steep_elevation=str(steep),
+                  steep_imagery=str(steep),
                   cover_approach_ft=str(approach_ft), **{ZOOM_PREF: str(zoom)})
     return tuple((name, values[name]) for name in PRESET_KEYS)
 
@@ -109,7 +116,9 @@ def _values(zoom, extent, elevation, airport_elevation, rings, approach_ft):
 # ZL18 at airports, but adjust the amount of coverage, for light it's
 # only within the airport boundary."  Coordinator 2026-11-09: cover_extent
 # 0 in all three; the approach corridors (#1990, cover_approach_ft) add
-# the coverage beyond the boundary.
+# the coverage beyond the boundary.  Owner 2026-12-30: the detail on steep
+# terrain is "on by default for the 'Sharper Airports' config - which we should
+# rename just 'Sharper' - off on the balanced and light configs."
 PRESETS = (
     Preset(
         "light_on_disk", "Light on disk",
@@ -117,7 +126,7 @@ PRESETS = (
         "30 m there and 90 m elsewhere.",
         "About 0.4–0.8 GB of imagery per tile, a quarter of Balanced, "
         "plus the airports.",
-        _values(15, "0.0", "90", "30", "off", 0),
+        _values(15, "0.0", "90", "30", "off", 0, False),
     ),
     Preset(
         "balanced", "Balanced",
@@ -126,16 +135,17 @@ PRESETS = (
         "About 1.6–3.1 GB of imagery per tile, plus the sharper airports.",
         # RULINGS 2026-11-18a (owner, amends 17u): half the eye rule
         # (O4_Airport_Approach_Cover.HALF_EYE_RULE_FT).
-        _values(16, "0.0", "auto", "auto", "off", -2),
+        _values(16, "0.0", "auto", "auto", "off", -2, False),
     ),
     Preset(
-        "sharper_airports", "Sharper airports",
-        "ZL16, and at airports with ICAO codes ZL18 imagery and the best "
-        "elevation, their approaches included.",
-        "About 1.6–3.1 GB per tile, plus the sharper airports.",
+        "sharper_airports", "Sharper",
+        "ZL16, and ZL18 imagery and the best elevation at airports with "
+        "ICAO codes, along their approaches and on steep terrain.",
+        "About 1.6–3.1 GB per tile, plus the sharper airports and steep "
+        "terrain.",
         # RULINGS 2026-11-17u: the corridor runs as far as the eye rule
         # (O4_Airport_Approach_Cover.EYE_RULE_FT).
-        _values(16, "0.0", "auto", "auto", "auto", -1),
+        _values(16, "0.0", "auto", "auto", "auto", -1, True),
     ),
 )
 
@@ -144,7 +154,7 @@ PRESETS = (
 DEFAULT_PRESET = "sharper_airports"
 
 # MEASURED BY THE MASTER (no corpus in the lane that wrote this table).
-#: Extra imagery GB per tile that Sharper airports adds; it depends on how
+#: Extra imagery GB per tile that Sharper adds; it depends on how
 #: many airports a tile holds, so it is a measured range, e.g. (0.1, 0.5).
 SHARPER_AIRPORTS_EXTRA_GB = None
 #: Whole-tile build time relative to Balanced, per preset key, e.g.

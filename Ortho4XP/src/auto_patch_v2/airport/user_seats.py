@@ -266,9 +266,10 @@ def apply(plan: _t.Any, seats: _t.Mapping[int, UserSeat], rows: _t.Sequence
         refused.extend(more)
     if not take:
         return plan, lifted, tuple(refused)
+    draws = {m.index: m.new_resource for m in plan.msl_seats}
     msl = tuple(m for m in plan.msl_seats if m.index not in take) + tuple(
         MslSeat(i, str(rows[i].def_path), float(rows[i].lon), float(rows[i].lat),
-                float(rows[i].heading_deg), float(s.zero_m), WHY)
+                float(rows[i].heading_deg), float(s.zero_m), WHY, draws.get(i, ""))
         for i, s in take.items())
     plan = _dc.replace(
         plan, msl_seats=msl,

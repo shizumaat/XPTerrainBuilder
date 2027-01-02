@@ -172,10 +172,11 @@ def _sloped_slab(vt, tris, x0, x1, z0, z1, y_z0, y_z1, thick):
     tris += [(b, b + 3, k + 1), (b, k + 1, k), (b + 1, k + 2, k + 3), (b + 1, k + 3, b + 2)]
 
 
-def _road_obj(path, length=300.0, width=20.0, drop=6.0, roof=True, level=False):
+def _road_obj(path, length=300.0, width=20.0, drop=6.0, roof=True, level=False, surface=None):
     """A sunken road: a 20 m carriageway slab descending ``drop`` over
     ``length`` (or LEVEL at ``-drop/2``), side walls up to the seat, and a
-    roof deck at +5 over it (``roof``)."""
+    roof deck at +5 over it (``roof``); ``surface``: the road's own surface
+    that far over the slab."""
     vt: list = []
     tris: list = []
     hx, hz = width / 2.0, length / 2.0
@@ -185,6 +186,8 @@ def _road_obj(path, length=300.0, width=20.0, drop=6.0, roof=True, level=False):
         _sloped_slab(vt, tris, -hx, hx, -hz, hz, 0.0, -drop, 0.3)
     _slab(vt, tris, -hx - 1.0, -hx, -hz, hz, -drop - 0.3, 0.0)
     _slab(vt, tris, hx, hx + 1.0, -hz, hz, -drop - 0.3, 0.0)
+    if surface is not None:
+        _sloped_slab(vt, tris, -hx, hx, -hz, hz, surface, surface - drop, 0.3)
     if roof:
         _slab(vt, tris, -hx - 1.0, hx + 1.0, -hz, hz, 5.0, 5.5)
     return _write(path, vt, tris)
@@ -209,7 +212,8 @@ def objs(tmp_path_factory):
             "lot": _lot_obj(d / "lot.obj"),
             "road": _road_obj(d / "road.obj"),
             "road_level": _road_obj(d / "road_level.obj", level=True),
-            "road_open": _road_obj(d / "road_open.obj", roof=False)}
+            "road_open": _road_obj(d / "road_open.obj", roof=False),
+            "road_surface": _road_obj(d / "road_surface.obj", roof=False, surface=1.5)}
 
 
 def _read(objs, law, placements):
@@ -539,6 +543,14 @@ def test_level_or_open_plate_is_not_a_sunken_road(objs, law):
     airport, cache, objects = _read(objs, law, [("road_open", (0.0, 0.0), 0.0, 0.0, "OBJECT")])
     roads, rs = read_sunken_roads(airport, objects, cache, law)
     assert not roads and any("roofed" in r for r in rs.refused), rs.refused
+
+
+def test_a_roads_own_surface_is_no_roof_over_it(objs, law):
+    """CYYZ Terminal 1: road ribbons drawn as an underside and a surface 1.5 m
+    over it.  No vehicle passes between the two: a road, not one in a cut."""
+    airport, cache, objects = _read(objs, law, [("road_surface", (0.0, 0.0), 0.0, 0.0, "OBJECT")])
+    roads, rs = read_sunken_roads(airport, objects, cache, law)
+    assert not roads and any("roofed over 0%" in r for r in rs.refused), rs.refused
 
 
 class _SlopeDem:

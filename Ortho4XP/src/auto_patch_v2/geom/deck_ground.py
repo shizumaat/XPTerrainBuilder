@@ -18,6 +18,7 @@ import math
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+from .fixed_overlay import canonical_union, fixed_difference
 from .rotated_rect import rotated_rectangle
 
 __all__ = ["end_aprons", "end_corridor", "end_slab", "end_inner_strip", "ground_footprint",
@@ -321,7 +322,6 @@ def ground_footprint(st, law) -> dict:
     of what joins those to the lidar), ``outline`` (their union: its edge
     off the floor is the TOE) and ``keep`` (the floor and its void band,
     which no piece takes)."""
-    import shapely
     if getattr(st, "kind", "trench") != "trench":
         return _free_footprint(st, law)
     band = 0.5 * float(law.tables.structures.tunnel.object.wall_face_max_thickness_m)
@@ -353,10 +353,9 @@ def ground_footprint(st, law) -> dict:
                                       join_style="mitre"))
     aprons = []
     for d, side, top, g, slab in ends:      # on a fine grid: an apron shares its end line
-        g = shapely.difference(shapely.difference(g, taken, grid_size=1e-6), keep,
-                               grid_size=1e-6)
+        g = fixed_difference(fixed_difference(g, taken), keep)
         aprons.append((d, side, top, g, slab))
-        taken = shapely.union(taken, g, grid_size=1e-6)
+        taken = canonical_union([taken, g])
     if GROUND_TO_WALL_TOP and not caps.is_empty and st.ground_margin_m > 0.0:
         zones.append(caps.buffer(float(st.ground_margin_m)))
     outline = unary_union([taken, *zones])

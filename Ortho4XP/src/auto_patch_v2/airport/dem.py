@@ -24,10 +24,12 @@ import typing as _t
 
 import numpy as np
 
+from ..geom.trend import dem_many as dem_z_many
+from ..geom.trend import on_survey, one_z
 from ..model.frame import Frame
 
-__all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "DemSampler", "resolve_dem_files",
-           "hgt_name", "load_dem"]
+__all__ = ["dem_z_at", "dem_z_many", "dem_z_or_nan", "HgtRaster", "GeoTiffRaster", "InsetSurvey",
+           "on_survey", "DemSampler", "resolve_dem_files", "hgt_name", "load_dem"]
 
 _LAT_SCALE = 111320.0
 
@@ -140,6 +142,45 @@ class GeoTiffRaster:
         return np.minimum(dx, dy)
 
 
+class InsetSurvey:
+    """The airport surveys AT THEIR OWN POSTING (the working grid a build
+    samples is coarser): ``z_many`` over the inset files ``boxes``
+    (``(w, s, e, n, path, correction)``), each read when a point first needs it
+    and held only as long as this object.  NaN where none covers.  The
+    ``correction`` to the runway thresholds the bake added to the file
+    (``O4_Airport_Elevation_Insets._threshold_corrected``: ``(w, s, e, n, metres
+    per post)``, ``None``: none) is added here too: one ground, two postings
+    (MEASURED PHPA: a lot 4 to 5 m under the ground round it).  Pickled, it
+    names each file's size and time and holds the corrections: a stage record that
+    read it is refused when either changes (``airport/dem_record``)."""
+
+    def __init__(self, boxes: _t.Iterable[tuple], inverse) -> None:
+        self._boxes = tuple(boxes)
+        self._files = tuple((s.st_size, s.st_mtime_ns)
+                            for s in (os.stat(b[4]) for b in self._boxes))
+        self._inverse = inverse
+        self._rasters: dict[str, GeoTiffRaster] = {}
+
+    def z_many(self, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+        lon, lat = self._inverse.transform(np.asarray(xs, dtype=np.float64),
+                                           np.asarray(ys, dtype=np.float64))
+        lon, lat = np.asarray(lon), np.asarray(lat)
+        out = np.full(lat.shape, np.nan)
+        for w, s, e, n, path, correction in self._boxes:
+            m = ~np.isfinite(out) & (lon >= w) & (lon <= e) & (lat >= s) & (lat <= n)
+            if not m.any():
+                continue
+            if path not in self._rasters:
+                self._rasters[path] = GeoTiffRaster.read(path)
+            out[m] = self._rasters[path].sample(lat[m], lon[m])
+            if correction is not None:
+                x0, y0, x1, y1, field = correction
+                rows, cols = (k - 1 for k in field.shape)
+                out[m] += _bilinear(field, np.clip((y1 - lat[m]) / (y1 - y0), 0.0, 1.0) * rows,
+                                    np.clip((lon[m] - x0) / (x1 - x0), 0.0, 1.0) * cols)
+        return out
+
+
 def _bilinear(data: np.ndarray, r: np.ndarray, c: np.ndarray) -> np.ndarray:
     h, w = data.shape
     out = np.full(r.shape, np.nan, dtype=np.float64)
@@ -178,8 +219,7 @@ class DemSampler:
                                          always_xy=True)
 
     # ── DemSample protocol ──────────────────────────────────────────
-    def z(self, x: float, y: float) -> float:
-        return float(self.z_many(np.array([x]), np.array([y]))[0])
+    z = one_z
 
     def bounds(self) -> tuple[float, float, float, float]:
         """The frame box of the tile that holds the origin."""
@@ -302,11 +342,3 @@ def dem_z_or_nan(dem, x: float, y: float) -> float:
         return float("nan")
 
 
-def dem_z_many(dem, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
-    """The DEM altitude at every (xs[i], ys[i]): the sampler's own
-    vectorised z_many where it has one, a per-point walk where not."""
-    many = getattr(dem, "z_many", None)
-    if many is not None:
-        return np.asarray(many(xs, ys), dtype=float)
-    return np.asarray([dem.z(float(x), float(y)) for x, y in zip(xs, ys)],
-                      dtype=float)

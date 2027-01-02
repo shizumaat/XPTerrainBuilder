@@ -67,6 +67,8 @@ import dataclasses as _dc
 import math
 import typing as _t
 
+import shapely
+
 from ..geom import exact
 from ..geom.runway_contact import touching_pins
 from ..geom.trend import trend_of as _trend_of
@@ -86,6 +88,7 @@ from ..law.tables import (
 from ..model.airport import PIN_OUTVOTED, Airport
 from ..model.constraints import Band, Diff, Linear, Pin, Row, Source
 from ..model.planar import RUNWAY_FAMILY, PlanarMap
+from ..model.structures import is_carved
 from .geometry import project_to_chain
 from .precedence import View, cap_of, view
 from .runway_curve_span import baseline_triples, baseline_yields
@@ -137,17 +140,40 @@ def _axis(rw) -> tuple[tuple[float, float], float, float]:
     return a_xy, ux, uy
 
 
-def _end_vertex(vw: View, all_ids: list[int], rw, end, ux: float, uy: float) -> int:
-    """The profile station nearest ``end``'s pin — where that end's pin
-    sits, CIFP or datum: the joined CIFP record's OWN landing threshold
-    projected onto the axis (issue #1358, ``RunwayEnd.pin_along``), else
-    the apt.dat end advanced by its displaced length."""
-    sign = 1.0 if end is rw.ends[0] else -1.0
+def _pin_point(rw, end) -> tuple[float, float, float]:
+    """``(x, y, station)`` of ``end``'s pin, CIFP or datum: the joined CIFP
+    record's OWN landing threshold projected onto the axis (issue #1358,
+    ``RunwayEnd.pin_along``), else the apt.dat end advanced by its displaced
+    length; the station from the runway's first end."""
+    _a, ux, uy = _axis(rw)
+    first = end is rw.ends[0]
+    sign = 1.0 if first else -1.0
     d = end.pin_along() if hasattr(end, "pin_along") else float(end.displaced_m)
-    tx = end.xy[0] + sign * ux * d
-    ty = end.xy[1] + sign * uy * d
+    return (end.xy[0] + sign * ux * d, end.xy[1] + sign * uy * d,
+            d if first else rw.length_m - d)
+
+
+def _end_vertex(vw: View, all_ids: list[int], rw, end) -> int | None:
+    """The profile station nearest ``end``'s pin (:func:`_pin_point`), where
+    that end's pin sits.  ``None`` where a deck the map is carved under
+    (``model/structures.is_carved``) carries the runway there: stage 1 solves
+    it with the runway whole, and on the map with the deck cut out the nearest
+    station is where the runway LEAVES the deck (MEASURED RJTT 05/23: the 14.02 m
+    of its end 05 was pinned 800 m up the runway, a dip of 0.78 m in one point)."""
+    tx, ty, _s = _pin_point(rw, end)
+    at = shapely.Point(tx, ty)
+    if any(is_carved(d) and len(d.ring) >= 3 and shapely.Polygon(d.ring).covers(at)
+           for d in getattr(vw.pm, "decks", ()) or ()):
+        return None
     return min(all_ids, key=lambda v: exact.sq(vw.xy[v][0] - tx)
                + exact.sq(vw.xy[v][1] - ty))
+
+
+def carried_ends(vw: View, all_ids: list[int], rw) -> list[tuple[float, float]]:
+    """``(station, elevation)`` of ``rw``'s surveyed ends no vertex of the map
+    stands for (:func:`_end_vertex`)."""
+    return [(_pin_point(rw, e)[2], float(e.threshold_elev_m)) for e in rw.ends
+            if e.threshold_elev_m is not None and _end_vertex(vw, all_ids, rw, e) is None]
 
 
 def _datum_slope_cap(law: Law, rw) -> float | None:
@@ -298,11 +324,14 @@ def end_pin_cases(planar: PlanarMap, law: Law, airport: Airport) -> dict[int, En
             return (x - a_xy[0]) * ux + (y - a_xy[1]) * uy
 
         all_ids = [v for ch in chs for v in ch]
-        end_v = {e.name: _end_vertex(vw, all_ids, rw, e, ux, uy) for e in rw.ends}
+        end_v = {e.name: v for e in rw.ends
+                 if (v := _end_vertex(vw, all_ids, rw, e)) is not None}
+        end_s = {e.name: along(end_v[e.name]) if e.name in end_v else _pin_point(rw, e)[2]
+                 for e in rw.ends}
         t = trends.get(rw.id)
         line = (None if surveyed or flagged
-                else _datum_line(airport, law, rw, t, trends, end_v, along))
-        pinned = [(end_v[e.name], float(e.threshold_elev_m)) for e in surveyed]
+                else _datum_line(airport, law, rw, t, trends, end_s, along))
+        pinned = [(end_s[e.name], float(e.threshold_elev_m)) for e in surveyed]
         lim = _datum_slope_cap(law, rw)
         # 11-10b (2): the surveyed pins of a touching runway, by station here
         touching = ([] if surveyed or flagged
@@ -310,7 +339,7 @@ def end_pin_cases(planar: PlanarMap, law: Law, airport: Airport) -> dict[int, En
                           for p, zp, _rid in touching_pins(
                               airport, rw, float(law.tables.runway_ends.peer_touch_m))])
         for end in rw.ends:
-            if end.threshold_elev_m is not None:
+            if end.threshold_elev_m is not None or end.name not in end_v:
                 continue
             v = end_v[end.name]
             dem = None if degraded else _dem_at_end(planar, t, along(v), v, None)
@@ -322,11 +351,11 @@ def end_pin_cases(planar: PlanarMap, law: Law, airport: Airport) -> dict[int, En
             if surveyed or flagged:
                 # 22a: the DEM, else (degraded / no sample) the datum line
                 z = dem if dem is not None else _datum_line(
-                    airport, law, rw, t, trends, end_v, along)(v)
-                for vp, zp in pinned:
-                    if lim is None or vp == v:
+                    airport, law, rw, t, trends, end_s, along)(v)
+                for sp, zp in pinned:
+                    if lim is None or sp == along(v):
                         continue
-                    reach = lim * abs(along(v) - along(vp))
+                    reach = lim * abs(along(v) - sp)
                     z = max(zp - reach, min(zp + reach, z))
                 out[v] = EndPin(z, rw.id, end.name, CASE_UNMATCHED, None, dem)
                 continue
@@ -351,10 +380,11 @@ def end_pin_cases(planar: PlanarMap, law: Law, airport: Airport) -> dict[int, En
     return out
 
 
-def _datum_line(airport: Airport, law: Law, rw, t, trends: dict, end_v: dict,
+def _datum_line(airport: Airport, law: Law, rw, t, trends: dict, end_s: dict,
                 along: _t.Callable[[int], float]) -> _t.Callable[[int], float]:
     """THE APT.DAT DATUM LINE of runway ``rw`` (30z (2), :func:`end_pin_cases`):
-    vertex -> its value.  Refuses an airport with no elevation record."""
+    vertex -> its value (``end_s``: each end's station).  Refuses an airport
+    with no elevation record."""
     elev = getattr(airport, "elevation_m", None)
     if elev is None or not math.isfinite(float(elev)):
         raise ValueError(
@@ -376,7 +406,7 @@ def _datum_line(airport: Airport, law: Law, rw, t, trends: dict, end_v: dict,
     # and the runway falls away from there by its tilt.  Arm 1 anchored
     # the MIDPOINT: KCLT-without-CIFP 18C/36C (0.5 % over 3 km) stood
     # 9.5 m above its real CIFP thresholds.
-    s_top = max((along(v) for v in end_v.values()), key=lambda q: slope * q)
+    s_top = max(end_s.values(), key=lambda q: slope * q)
     level = float(elev) - _relief_below_top(trends, rw.id, s_top)
     return lambda v: level + slope * (along(v) - s_top)
 
@@ -443,12 +473,11 @@ def threshold_pins(planar: PlanarMap, law: Law, airport: Airport) -> dict[int, f
         chs = chains.get(rw.id)
         if not chs:
             continue
-        _a, ux, uy = _axis(rw)
         all_ids = [v for ch in chs for v in ch]
         for end in rw.ends:
-            if end.threshold_elev_m is None:
-                continue
-            out[_end_vertex(vw, all_ids, rw, end, ux, uy)] = float(end.threshold_elev_m)
+            if end.threshold_elev_m is not None and (
+                    v := _end_vertex(vw, all_ids, rw, end)) is not None:
+                out[v] = float(end.threshold_elev_m)
     for v, (z, _r, _e) in datum_pins(planar, law, airport).items():
         out.setdefault(v, z)
     return out
@@ -540,7 +569,8 @@ def runway_profile(planar: PlanarMap, law: Law, airport: Airport) -> list[Row]:
         for end in rw.ends:
             if end.threshold_elev_m is None:
                 continue
-            best = _end_vertex(vw, all_ids, rw, end, ux, uy)
+            if (best := _end_vertex(vw, all_ids, rw, end)) is None:
+                continue
             src_name = getattr(end, "pin_source", "") or "cifp"
             rows.append(Pin(best, float(end.threshold_elev_m),
                             Source(GEN, SEAM_YIELD_RULING if best in seam_yield

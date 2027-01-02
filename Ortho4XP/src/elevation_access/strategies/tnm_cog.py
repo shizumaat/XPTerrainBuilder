@@ -35,6 +35,7 @@ from elevation_access.fetch_slots import (
 from elevation_access.gdal_support import gdal, has_gdal
 from elevation_access.image_catalog import catalog_sources
 from elevation_access.las_tiles import _las_airport_label, _las_size_text
+from elevation_access.needed_area import needed_points
 from elevation_access.provider_outage import (
     ProviderOutage,
     asking_provider,
@@ -42,12 +43,16 @@ from elevation_access.provider_outage import (
     outage_code,
 )
 from elevation_access.registry import register_access_strategy
+from elevation_access.strategies.degree_named_cog import (
+    DegreeNamedCogStrategy,
+)
 from elevation_access.vertical_units import _raster_vertical_unit
 from elevation_access.warp import (
     _SOURCE_CONTRIBUTION_PROBE_SAMPLES,
     _source_contribution_entry,
     _source_holds_data_over_bbox,
     inset_valid_fraction,
+    valid_samples,
     warp_vsicurl_sources_to_geotiff,
 )
 
@@ -298,6 +303,37 @@ def _metre_scaled_vrt(warp_input, z_to_m, vrt_path):
     return vrt_path
 
 
+def _newest_editions(sources):
+    """``sources`` (newest first) less every one that is an older edition of
+    a product before it: the seamless layers keep each block's editions side
+    by side in one folder (``.../13/TIFF/historical/n43w123/``, the latest
+    also under ``current``), 8 to 14 of them on 2026-12-25."""
+    seen = set()
+    newest = []
+    for source in sources:
+        box = source.get("bounding_box")
+        folder = str(source.get("download_url") or "").rpartition("/")[0]
+        try:
+            key = (folder.replace("/current/", "/historical/"), *(
+                round(float(box[side]), 4)
+                for side in ("minX", "minY", "maxX", "maxY")))
+        except (KeyError, TypeError, ValueError):
+            key = None                  # no footprint: nothing says it repeats
+        if key is None or key not in seen:
+            newest.append(source)
+            seen.add(key)
+    return newest
+
+
+def _holds_all_needed(path):
+    """Has the raster data at every point the fetch needs?"""
+    dataset = gdal.Open(path)
+    size = (dataset.RasterXSize, dataset.RasterYSize)
+    dataset = None
+    (longitudes, latitudes, valid) = valid_samples(path, *size)
+    return bool(valid[needed_points(longitudes, latitudes)].all())
+
+
 def _source_probe_box(source, bounding_box_wgs84):
     """The part of the request box a source's listed footprint covers
     (the whole box when the listing gave no footprint)."""
@@ -372,9 +408,12 @@ class TnmCloudOptimizedGeoTiffStrategy:
 
     def discover(self, definition, bounding_box_wgs84):
         """The products over the box, newest published first: the TNM
-        listing's, or while that is in an outage the image catalog's
-        (``catalog_query_url``, #2325).  Each has its own outage record
-        beside the provider's, so either is asked once per outage."""
+        listing's; when that is in an outage or cannot be reached the image
+        catalog's (``catalog_query_url``, #2325); when that gives none either,
+        the files whose addresses the grid gives (``block_files``, #2493).
+        The search and the catalog each have their own outage record, so
+        either is asked once per outage, and the provider's own record is
+        left alone: its file store answers while both are down."""
         if not definition.get("catalog_query_url"):
             return self._discover_listed(definition, bounding_box_wgs84)
         service = outage_code(definition)
@@ -382,25 +421,60 @@ class TnmCloudOptimizedGeoTiffStrategy:
             with asking_provider("%s product search" % service):
                 return self._discover_listed(definition, bounding_box_wgs84)
         except TransientFetchError as error:
-            if not (isinstance(error, ProviderOutage) or is_outage(error)):
+            down = isinstance(error, ProviderOutage) or is_outage(error)
+            if not down and getattr(error, "server_answered", True):
                 raise
+            listed_by = "the image catalog (#2325)"
+            sources = None
             try:
                 with asking_provider("%s image catalog" % service):
                     sources = catalog_sources(definition, bounding_box_wgs84)
             except (ProviderQueryError, TransientFetchError):
-                raise error from None
+                pass
+            if not sources:
+                listed_by = "their addresses in the file store (#2493)"
+                try:
+                    sources = self._block_files(definition,
+                                                bounding_box_wgs84)
+                except (ProviderUnavailable, TransientFetchError):
+                    pass
             if not sources:
                 # No answer about THIS product; the provider's other
                 # rungs are still asked (a raised 5xx would rest them).
-                raise ProviderOutage(
-                    service, {"reason": str(error)}) from None
+                raise (ProviderOutage(service, {"reason": str(error)})
+                       if down else error) from None
             self.last_listing = list(sources)
             UI.vprint(1, "    [insets] %s: the product search is down - %d "
-                      "product(s) read from the image catalog (#2325)."
-                      % (definition.get("code"), len(sources)))
+                      "product(s) read from %s."
+                      % (definition.get("code"), len(sources), listed_by))
             sources.sort(key=lambda source: source["publication_date"],
                          reverse=True)
             return sources
+
+    def _block_files(self, definition, bounding_box_wgs84):
+        """The seamless layer's 1-degree files over the box, without a
+        listing: ``block_files=<native metres>|<URL template>`` names them by
+        ``{block}``, the block's north-west corner (``n39w105``).  Only for a
+        rung of that resolution; a block the store does not hold is left out,
+        and ``None`` when it holds none (no answer about coverage)."""
+        (native, _bar, template) = str(
+            definition.get("block_files") or "").partition("|")
+        if not template or _parse_float(native) != _parse_float(
+                definition.get("native_resolution_m")):
+            return None
+        cells = DegreeNamedCogStrategy()
+        sources = []
+        for (south, west) in cells.degree_cells_of_bounding_box(
+                bounding_box_wgs84):
+            block = "".join(cells.degree_cell_tokens(south + 1, west)).lower()
+            url = template.strip().replace("{block}", block)
+            if cells._url_exists(url):
+                name = url.rsplit("/", 1)[-1]
+                sources.append({
+                    "download_url": url, "source_id": name,
+                    "title": name.rsplit(".", 1)[0], "publication_date": "",
+                    "listed_by": template.strip()})
+        return sources or None
 
     def _discover_listed(self, definition, bounding_box_wgs84):
         (west, south, east, north) = bounding_box_wgs84
@@ -694,6 +768,19 @@ class TnmCloudOptimizedGeoTiffStrategy:
                 return (staged.get(source.get("download_url"))
                         or self._warp_input_for(source))
 
+            # A block's older editions cover what its newest one covers:
+            # they are read only where that leaves a hole.
+            newest = _newest_editions(sources)
+            if len(newest) < len(sources):
+                record = self._fetch_listed(
+                    definition, newest, warp_input_for, bounding_box_wgs84,
+                    target_resolution_m, destination_path, scratch_paths)
+                if record is not None:
+                    if _holds_all_needed(destination_path):
+                        return record
+                    # Not an answer yet: were the older editions to fail, a
+                    # raster with holes would be left standing as one.
+                    os.remove(destination_path)
             return self._fetch_listed(
                 definition, sources, warp_input_for, bounding_box_wgs84,
                 target_resolution_m, destination_path, scratch_paths)

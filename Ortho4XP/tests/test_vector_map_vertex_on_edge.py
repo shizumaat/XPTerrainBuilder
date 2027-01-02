@@ -26,6 +26,7 @@ import numpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+import O4_Vector_Map as VMAP                                # noqa: E402
 from O4_Vector_Utils import Vector_Map                        # noqa: E402
 
 # the measured nodes, tile-relative (lon + 179, lat + 15), from
@@ -123,3 +124,56 @@ def test_a_vertex_beyond_the_radius_is_not_noded():
     vm.create_edge(ids[0], ids[2], Vector_Map.dico_attributes["SEA"])
     vm.snap_to_grid(9)
     assert vm.node_vertices_on_edges(vm.split_spacing_m, -15) == 0
+
+
+# ── beyond the tile's edge (+34-119, KEDW: an airport on two tiles) ─────
+def _square(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+
+
+def _edge_fixture():
+    """A patch with one ring inside, one across the east edge and one wholly
+    beyond it, staged as ``build_poly_file`` stages them."""
+    from shapely import geometry, ops
+    vm = _map()
+    rings = [_square(.2, .2, .3, .3), _square(.9, .4, 1.3, .6),
+             _square(1.1, .7, 1.2, .8)]
+    for z, ring in enumerate(rings):
+        vm.insert_way(numpy.array([[x, y, 10.0 * z] for x, y in ring]),
+                      VMAP.PATCH_RING_MARKER, check=True)
+    vm.interp_alt_patch_polygons = [geometry.Polygon(r) for r in rings]
+    vm.interp_alt_patches_area = ops.unary_union(vm.interp_alt_patch_polygons)
+    VMAP.seed_interp_alt_subcells(vm)
+    for ring in (_square(0, 0, 1, 1),):
+        vm.insert_way(numpy.array([[x, y, 0.0] for x, y in ring]), "DUMMY",
+                      check=True)
+    return vm
+
+
+def test_nothing_beyond_the_tile_edge_reaches_the_mesher():
+    vm = _edge_fixture()
+    inside = {p: vm.data_nodes[n] for p, n in vm.dico_nodes.items()
+              if max(p) <= 1.0}
+    assert vm.drop_outside_tile(vm.interp_alt_patches_area) > 0
+    vm.snap_to_grid(9)
+
+    # every point of the tile keeps its place and height; no other is left
+    assert {p: vm.data_nodes[n] for p, n in vm.dico_nodes.items()} == inside
+    assert {n for ends in vm.dico_edges for n in ends} == set(vm.nodes_dico)
+    # one seed for each face inside, and the cut ring still holds its flood
+    seeds = sorted(tuple(s) for s in vm.seeds["INTERP_ALT"])
+    assert len(seeds) == 2 and seeds[1][0] > .9
+    assert VMAP.audit_interp_alt_seed_sealing(vm) == 2
+    cut = vm.dico_edges.get((vm.dico_nodes[1.0, .4], vm.dico_nodes[1.0, .6]),
+                            vm.dico_edges.get((vm.dico_nodes[1.0, .6],
+                                               vm.dico_nodes[1.0, .4])))
+    assert vm.data_edges[cut] == vm.dico_attributes["INTERP_ALT"]
+
+
+def test_a_tile_with_nothing_beyond_its_edge_is_untouched():
+    vm = _map()
+    _insert(vm, _square(0, 0, 1, 1), "DUMMY")
+    vm.seeds["SEA"] = [numpy.array([1000, 1000])]
+    before = (dict(vm.nodes_dico), dict(vm.data_edges), dict(vm.seeds))
+    assert vm.drop_outside_tile() == 0
+    assert (vm.nodes_dico, vm.data_edges, vm.seeds) == before

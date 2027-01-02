@@ -36,7 +36,7 @@ RECHECK_DAYS_DEFAULT = 30.0
 #: records once, and how the bake treats the answer (#2280).
 _NOT_THE_QUESTION = ("priority", "enabled", "footprint_polygon_wgs84",
                      "stereo_surface_model", "catalog_query_url",
-                     "outage_code")
+                     "block_files", "outage_code")
 
 
 def recheck_days() -> float:

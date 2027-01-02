@@ -48,11 +48,12 @@ import typing as _t
 from pathlib import Path
 
 import numpy as np
+from elevation_access.threshold_correction import ONE_HEIGHT
 from O4_Airport_Modes import DEFAULT_MODE as _MODE_VALUED_KEYS
 from O4_Airport_Modes import inset_admits, normalize_mode, resolved_inset_mode
 
 from ..model.frame import Frame
-from .dem import hgt_name, resolve_dem_files
+from .dem import InsetSurvey, hgt_name, resolve_dem_files
 
 __all__ = ["ColdDemFrame", "ProductionDem", "baked_cell", "load_production_dem",
            "frame_state", "TileWater", "cold_frame_code",
@@ -286,12 +287,16 @@ class _BakedTile:
     (``O4_DEM_Utils.DEM.alt_vec_baked``, reproduced vectorised so the
     array is read once and the core object is released)."""
 
+    #: (a tile of a capture taken before the field was kept has none)
+    inset_fields: _t.Mapping = {}
+
     def __init__(self, lat: int, lon: int, alt_dem: np.ndarray,
                  x0: float, x1: float, y0: float, y1: float,
                  inset_provenance: list | None = None,
                  flat_site_provenance: list | None = None,
                  overlay_provenance: dict | None = None,
-                 flat_site_decisions: dict | None = None) -> None:
+                 flat_site_decisions: dict | None = None,
+                 inset_fields: dict | None = None) -> None:
         self.lat, self.lon = lat, lon
         # a float32 raster stays float32 (a fine grid is 4 GB, its copy 8):
         # every read widens the post exactly, so the sample's bits are the same
@@ -309,6 +314,8 @@ class _BakedTile:
         self.flat_site_provenance = list(flat_site_provenance or [])
         self.overlay_provenance = dict(overlay_provenance or {})
         self.flat_site_decisions = dict(flat_site_decisions or {})
+        # what the bake added to an inset, by its file (``dem.InsetSurvey``)
+        self.inset_fields = dict(inset_fields or {})
 
     def sample(self, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
         ny, nx = self.alt.shape
@@ -361,6 +368,12 @@ class TileWater:
       mean, i.e. it converges a body to ONE level; the body's own DEM
       median is that level, robust to the bank cells the polygon edge
       clips.
+    * RUNNING WATER → NO one level: the survey at each point asked.  A
+      creek or river falls along its course; one height for all of it
+      stood the ground 72 m down beside a creek that reaches a lake.  It
+      is told by its shape: the level grid finds no more than one post a
+      row in it.  A level canal or lake arm so narrow loses nothing — the
+      survey reads its level at every point.
 
     Queries are vectorised through a shapely ``STRtree`` — never a
     per-point containment loop.
@@ -389,7 +402,7 @@ class TileWater:
         self.kinds = kinds
         self.n_sea = kinds.count("sea")
         self.n_inland = kinds.count("inland")
-        self._level: list[float | None] = [
+        self._level: list[float | str | None] = [
             0.0 if k == "sea" else None for k in kinds]
         self._tree = STRtree(polys) if polys else None
         self._bounds: np.ndarray | None = None
@@ -426,12 +439,16 @@ class TileWater:
             out.reshape(-1)[int(i)] = int(j)
         return out
 
-    def level_of(self, index: int, sampler) -> float:
-        """The water level of polygon ``index`` (module docstring)."""
+    def level_of(self, index: int, sampler) -> float | None:
+        """The water level of polygon ``index`` (class docstring);
+        ``None`` for running water, which has no one level."""
         lvl = self._level[index]
         if lvl is not None:
-            return lvl
+            return None if lvl == "running" else lvl
         gx, gy = self._level_posts(self.polys[index])
+        if 0 < gx.size <= _LEVEL_GRID:
+            self._level[index] = "running"
+            return None
         z = (np.asarray(sampler(gy + self.lat, gx + self.lon), float)
              if gx.size else np.empty(0))
         z = z[np.isfinite(z)]
@@ -594,7 +611,8 @@ class ProductionDem:
         self._tiles = {(int(lat), int(lon)): _BakedTile(
             int(lat), int(lon), dem.alt_dem, dem.x0, dem.x1, dem.y0, dem.y1,
             inset_provenance=list(getattr(dem, "airport_inset_provenance", None) or []),
-            overlay_provenance=overlay if isinstance(overlay, dict) else None)}
+            overlay_provenance=overlay if isinstance(overlay, dict) else None,
+            inset_fields=getattr(dem, "inset_threshold_fields", None))}
         self._water = {(int(lat), int(lon)): water}
         self._shore = {}
         from pyproj import Transformer  # local: geodesy stays in the loaders
@@ -780,6 +798,17 @@ class ProductionDem:
         rec = t.flat_site_decisions.get(self.icao.upper())
         return dict(rec) if isinstance(rec, dict) else None
 
+    def ends_not_surveyed(self) -> bool:
+        """Whether this airport's published runway-end heights are its one field
+        elevation over sloping lidar: the bake's own verdict on its inset
+        (``elevation_access.threshold_correction.ONE_HEIGHT``)."""
+        lat, lon = self.frame.origin
+        t = self.tile(int(math.floor(lat)), int(math.floor(lon)))
+        return any((e.get("threshold_correction") or {}).get("status") == ONE_HEIGHT
+                   for e in (t.inset_provenance if t is not None else ())
+                   if isinstance(e, dict)
+                   and str(e.get("icao", "")).upper() == self.icao.upper())
+
     def warm_tiles(self) -> frozenset[tuple[int, int]]:
         """The 1° tiles already composed (or seeded) — the rasters a
         caller may sample WITHOUT touching a cold neighbour (the road
@@ -833,13 +862,32 @@ class ProductionDem:
         out = np.zeros(lat.shape, dtype=bool)
         for key in sorted(set(zip(np.floor(lat).astype(int).tolist(),
                                   np.floor(lon).astype(int).tolist(), strict=True))):
-            for w, s, e, n in self._fine_boxes(key, float(max_pixel_m)):
+            for w, s, e, n, _path in self._fine_boxes(key, float(max_pixel_m)):
                 out |= (lon >= w) & (lon <= e) & (lat >= s) & (lat <= n)
         return out
 
+    def survey(self, max_pixel_m: float) -> "InsetSurvey | None":
+        """The surveys of a source pixel of ``max_pixel_m`` or finer read at
+        their own posting (:class:`~.dem.InsetSurvey`) over the tiles this
+        build composed; ``None``: this airport has none."""
+        px, whence = self.source_pixel_m()
+        if whence != "inset" or px is None or px > max_pixel_m:
+            return None
+        boxes, own = [], []
+        for (lat, lon), t in sorted((k, t) for k, t in self._tiles.items() if t is not None):
+            for w, s, e, n, path in self._fine_boxes((lat, lon), float(max_pixel_m)):
+                field = t.inset_fields.get(path)
+                boxes.append((w, s, e, n, path, field))
+                if field is not None:       # (each tile's correction first in the tile itself)
+                    own.append((max(w, lon), max(s, lat), min(e, lon + 1), min(n, lat + 1),
+                                path, field))
+        return InsetSurvey((*own, *boxes), self._inv) if boxes else None
+
     def _fine_boxes(self, key: tuple[int, int], max_pixel_m: float) -> list:
-        """The ``(w, s, e, n)`` boxes of tile ``key``'s baked insets with a
-        source pixel of ``max_pixel_m`` or finer (memoised per tile)."""
+        """The ``(w, s, e, n, file)`` boxes of tile ``key``'s baked insets with a
+        source pixel of ``max_pixel_m`` or finer, the finest first: a reader takes the
+        first that covers (memoised per tile).  MEASURED KMSO: a 10 m survey listed before
+        the 1 m one, its walls and lots read 0.3 m over the ground of the rest."""
         memo = self.__dict__.setdefault("_fine_box_memo", {})
         if (key, max_pixel_m) in memo:
             return memo[(key, max_pixel_m)]
@@ -857,11 +905,11 @@ class ProductionDem:
                     meta = json.load(handle)
                 box = (meta.get("delivered_bounding_box_wgs84")
                        or meta.get("bounding_box_wgs84"))
-                boxes.append(tuple(float(v) for v in box[:4]))
+                boxes.append((px, (*(float(v) for v in box[:4]), path)))
             except (OSError, ValueError, TypeError, IndexError, AttributeError):
                 continue
-        memo[(key, max_pixel_m)] = boxes
-        return boxes
+        memo[(key, max_pixel_m)] = [b for _px, b in sorted(boxes, key=lambda q: q[0])]
+        return memo[(key, max_pixel_m)]
 
     # ── THE WATER WITNESS (owner RULINGS 2026-09-09m; 09o (1)) ──────
     def water_many(self, xs: np.ndarray, ys: np.ndarray
@@ -897,7 +945,8 @@ class ProductionDem:
             sampler = (baked.sample if baked is not None
                        else (lambda la, lo: np.zeros(np.shape(la))))
             for j in sorted(set(idx[hit].tolist())):
-                sub_l[idx == j] = w.level_of(int(j), sampler)
+                at, lvl = idx == j, w.level_of(int(j), sampler)
+                sub_l[at] = sampler(lat[m][at], lon[m][at]) if lvl is None else lvl
             wet[m] = sub_w
             level[m] = sub_l
         return wet, level
@@ -1150,7 +1199,11 @@ class ProductionDem:
         # composed once that fetch is done, so both tiles' builds of the
         # airport read the frame that tile meshes on.
         import O4_Tile_Frame_Lock as FRAME_LOCK
-        FRAME_LOCK.await_settled(lat, lon)
+        from ..model import pulse as _pulse
+        doing = _pulse.current()        # (LSGB: 98 minutes under another step's name)
+        FRAME_LOCK.await_settled(lat, lon, on_join=lambda: _pulse.tick(
+            f"waiting for the ground heights of tile {lat:+03d}{lon:+04d} to download"))
+        _pulse.tick(*(doing or (None,)))
         expects_inset = self._expects_inset(tile)
         state, problems = frame_state(self.elevation_root, self.osm_root,
                                       lat, lon, self.icao,
@@ -1417,7 +1470,8 @@ class ProductionDem:
                           flat_site_provenance=list(
                               getattr(dem, "synthetic_flat_site_provenance", None) or []),
                           overlay_provenance=overlay if isinstance(overlay, dict) else None,
-                          flat_site_decisions=getattr(dem, "flat_site_decisions", None))
+                          flat_site_decisions=getattr(dem, "flat_site_decisions", None),
+                          inset_fields=getattr(dem, "inset_threshold_fields", None))
 
     @staticmethod
     def _box_text(box) -> str:

@@ -16,7 +16,8 @@ full texture's name loads (spec §2.3).
   the same block data minus its top levels, re-headed
   (``O4_DDS_File.split_levels`` -> ``build_header`` -> ``assemble``).  A
   tier of a full texture is therefore byte for byte the full's own levels
-  (the later on-demand phases land tiers through it, spec §14).
+  (the later on-demand phases land tiers through it, spec §14), and a
+  stand-in's tier carries its mark (``O4_DDS_File.mark_stand_in``).
 * :func:`tier_from_file` is the same cut read from a texture ON DISK,
   reading only the header and the levels it keeps (a 512 px tier of a
   4096 px BC1 file reads ~175 KB of its 11 MB): the converter of built
@@ -82,7 +83,8 @@ def tier_from_dds(data, width: int) -> bytes:
         skip += 1
     if (full_w >> skip) != width or skip >= len(levels):
         raise ValueError(f"{width} px is not a level of a {full_w} px texture")
-    return DDS.assemble(width, width, fmt, levels[skip:])
+    return DDS.assemble(width, width, fmt, levels[skip:],
+                        bytes(data[:DDS.HEADER_BYTES]))
 
 
 def tier_span(path: str, width: int) -> "tuple[str, int, list[int]] | None":
@@ -126,6 +128,7 @@ def tier_from_file(path: str, width: int) -> "bytes | None":
     fmt, offset, sizes = span
     try:
         with open(path, "rb") as handle:
+            header = handle.read(DDS.HEADER_BYTES)
             handle.seek(offset)
             blob = handle.read(sum(sizes))
     except OSError:
@@ -136,7 +139,7 @@ def tier_from_file(path: str, width: int) -> "bytes | None":
     for size in sizes:
         levels.append(blob[start:start + size])
         start += size
-    return DDS.assemble(width, width, fmt, levels)
+    return DDS.assemble(width, width, fmt, levels, header)
 
 
 #: The size rule the scenery-file step judged a texture's format by before

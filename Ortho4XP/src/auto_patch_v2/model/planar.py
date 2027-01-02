@@ -39,7 +39,7 @@ from .frame import XY, Key
 from .registries import Registries
 from .structures import Basin, Channel, Tunnel
 
-__all__ = ["RUNWAY_ZONE_PREFIX", "RUNWAY_FAMILY", "BEYOND", "NO_SHAPE", "drop_edges", "EdgeKind", "Vertex", "Edge", "Face", "Breakline",
+__all__ = ["RUNWAY_ZONE_PREFIX", "RUNWAY_FAMILY", "BEYOND", "NO_SHAPE", "drop_edges", "stood", "EdgeKind", "Vertex", "Edge", "Face", "Breakline",
            "ShapeJoint", "PlanarMap", "PlanarError", "validate", "vertex_tier", "level_pad_ref",
            "COLLAR_SUFFIX", "is_collar_ref", "platform_ref_of", "plane_origin_ref", "BLOCK_SEP",
            "STRIP_SUFFIX", "is_strip_ref", "SHEET_SUFFIX", "is_sheet_ref", "is_bank_ref",
@@ -563,6 +563,12 @@ class RoadRamp:
     length_m: float
 
 
+def stood(planar: _t.Any, z: float, structure: "int | None") -> float:
+    """A height the pack's author states for a ``structure`` of his, where the map
+    has that structure (``PlanarMap.authored_shift``)."""
+    return float(z) + (getattr(planar, "authored_shift", None) or {}).get(structure, 0.0)
+
+
 @_dc.dataclass(frozen=True)
 class PlanarMap:
     """The map.  Mappings are id -> record; ids are dense from 0."""
@@ -650,6 +656,9 @@ class PlanarMap:
     #: one shift: every authored height of this map then carries it
     authored_ground: _t.Any = None
     authored_shift: "_t.Mapping[int, float] | None" = None
+    #: ... the shifts the airport's record holds (``pipeline/prefix.authored_shifts``),
+    #: where a structure was stood again after it (``constraints/authored_ground.restood``)
+    authored_recorded: "_t.Mapping[int, float] | None" = None
     #: #2099 R2 THE WING CUTS (``planar/wing_cut``; ``model/wing_cut.WingCut``):
     #: the ground beside a grouped mouth's wings, held on their feet by
     #: ``constraints/wing_cut``
@@ -725,15 +734,20 @@ class PlanarMap:
     #: 2026-10-09e; spec §61 (1), ``constraints/taxi_trend.taxi_xsec_feet``):
     #: off-centreline taxi-family vertex -> ``(a, b, t)``, the chain segment
     #: its perpendicular's foot lies on and the parameter along it.  The
-    #: solve prices ONE relational row ``z_v = (1 - t)·z_a + t·z_b`` at
-    #: ``[design] taxi_xsec``: the edge takes its centreline's SOLVED level.
-    #: An end that is a chain's RUNWAY CONTACT is ``("pin", value)`` — the
+    #: solve prices ONE relational row ``z_v = (1 - t)·z_a + t·z_b`` + the ground's own
+    #: difference (``taxi_ground_z``) at ``[design] taxi_xsec``.
+    #: An end that is a chain's RUNWAY CONTACT is ``("pin", value, vertex)`` — the
     #: runway's value, a constant, never a column (the edge follows the
     #: runway, it does not pull it).  NOT a value and never merged into
     #: ``taxi_trend_z``: nothing may read it as "a taxi authority holds this
     #: vertex" (§61 (7) row 11).
     taxi_xsec: _t.Mapping[int, tuple[_t.Any, _t.Any, float]] = _dc.field(
         default_factory=dict)
+    #: THE AVERAGED GROUND a taxiway edge hangs by (owner RULINGS
+    #: 2026-12-23m; ``constraints/taxi_trend._taxi_ground``): vertex -> the
+    #: DEM's mean over a disc of half a taxiway's width.  Read only as a
+    #: DIFFERENCE between two vertices (``solve/design_edge``), never a level.
+    taxi_ground_z: _t.Mapping[int, float] = _dc.field(default_factory=dict)
     #: THE APRON BODY'S TARGET SURFACE (owner RULINGS 2026-09-10ar; spec
     #: §8.7, ``constraints/apron_trend.py``): vertex id -> the ground's 2-D
     #: LONG-WAVE TREND under it — a moving quadratic SURFACE fit of the

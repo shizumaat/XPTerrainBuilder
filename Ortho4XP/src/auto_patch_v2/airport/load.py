@@ -9,12 +9,17 @@ datum_lat/lon``, else the runway-end mean) and the identity precision is
 from __future__ import annotations
 
 import dataclasses as _dc
+import functools as _ft
 import logging
 import math
 import os
 import sys as _sys
+import types as _types
 import typing as _t
-import zlib
+
+import shapely
+from shapely.geometry import LineString, Polygon
+from shapely.strtree import STRtree
 
 from ..law import Law
 from ..law.reference_code import is_instrument, runway_code_number
@@ -24,12 +29,14 @@ from ..model.airport import (GAP_SHEET_PREFIX, Airport, Boundary, Building,
                              Runway, RunwayEnd, Startup, Surface, TaxiEdge,
                              TaxiNode)
 from ..model.frame import XY, Frame
+from ..model import clocks as _clocks
 from ..model import helipad as _helipad
 from . import approach as _approach
+from . import basin_witness as _rows
 from . import apt_dat as _apt
 from . import authored_ground as _authored
+from . import pack_patch_witness as _patch
 from . import authored_links as _links
-from . import underside_grid as _undersides
 from . import borrow as _borrow
 from . import cifp as _cifp
 from . import end_pins as _end_pins
@@ -39,6 +46,8 @@ from . import old_dem_fill as _old_dem_fill
 from . import runway_end_witness as _end_witness
 from . import runway_peers as _runway_peers
 from . import runway_refs as _refs
+from . import underside_grid as _undersides
+from . import wall_sides as _sides
 from . import dem as _dem
 from . import dsf as _dsf
 from .backup_state import pristine_dsf_path
@@ -303,6 +312,50 @@ def normalise_surface(code: int) -> Surface:
         return Surface.ASPHALT
 
 
+def joined_surfaces(pages: _t.Sequence[Pavement], drawn: _t.Sequence[int], law: Law,
+                    apart: _t.Collection[str] = ()) -> tuple[Pavement, ...]:
+    """ONE PAVED AREA DRAWN IN SEVERAL TEXTURES IS ONE PAGE.
+
+    ``drawn`` is each page's surface code as the file states it, before
+    :func:`normalise_surface` folds the textures of one material.  Pages the
+    file tells apart by that code alone (same material, description and source)
+    and that are cut along one line, neither apart nor overlapping, become the
+    largest one's page.  Every later reader takes a page by itself
+    (``classify/sources``: no taxiway and no stand on it, a road at its edge,
+    so a car park), and a seam between two textures is no edge of the ground.
+    A gap, an overlap, another name and the same code again are edges the
+    author drew.  ``apart``: pages a role was set on by hand."""
+    near = input_quantum_m(law)
+    edge = law.tables.emit.identity.min_distinct_spacing_m
+    polys = [Polygon(p.outer, p.holes) for p in pages]
+    tree = STRtree(polys)
+    lead = list(range(len(pages)))
+    for i, (p, a) in enumerate(zip(pages, polys, strict=True)):
+        for j in map(int, tree.query(a)):
+            q, b = pages[j], polys[j]
+            if j <= i or lead[i] == lead[j] or drawn[i] == drawn[j] or \
+                    (p.surface, p.description, p.source) != (q.surface, q.description, q.source) \
+                    or {p.id, q.id} & set(apart) or not (a.is_valid and b.is_valid):
+                continue
+            seam = a.boundary.intersection(b.boundary.buffer(near)).length
+            if seam >= edge and a.intersection(b).area <= near * seam:
+                lead = [lead[i] if k == lead[j] else k for k in lead]
+    areas: dict[int, list[int]] = {}
+    for k, i in enumerate(lead):
+        areas.setdefault(i, []).append(k)
+    out = list(pages)
+    for own in (q for q in areas.values() if len(q) > 1):
+        big = max(own, key=lambda m: polys[m].area)
+        one = shapely.union_all([polys[m] for m in own], grid_size=near)
+        if one.geom_type != "Polygon":        # a seam that closes only at points: as drawn
+            continue
+        for m in own:
+            out[m] = None
+        out[big] = _dc.replace(pages[big], outer=tuple(one.exterior.coords)[:-1],
+                               holes=tuple(tuple(h.coords)[:-1] for h in one.interiors))
+    return tuple(p for p in out if p is not None)
+
+
 def load(icao: str, inputs: Inputs, law: Law | None = None) -> Airport:
     """The airport, loaded once."""
     return load_with_report(icao, inputs, law)[0]
@@ -324,12 +377,17 @@ def footprint_warning(rep: LoadReport) -> "str | None":
               "and their buildings get no pad")
 
 
-def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
-                     ) -> tuple[Airport, LoadReport]:
-    """``load`` plus the report of what was seen and not graded."""
+def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
+                     kept: _t.Callable | None = None) -> tuple[Airport, LoadReport]:
+    """``load`` plus the report of what was seen and not graded.  ``kept``: the
+    build's records of what is derived here (``pipeline/front_cache.LoadRecords``);
+    ``None``: derived afresh, nothing written."""
     icao = icao.upper()
     law = law or Law.for_airport(icao)
     rep = LoadReport()
+    # what each of its steps takes, for the log and the build's phase records
+    laps = _clocks.Laps(announce=f"{icao} load")
+    laps.section("apt.dat")
 
     # ── apt.dat ────────────────────────────────────────────────────
     sel, block, apt, bres, frame = read_apt(icao, inputs.xplane_root, law,
@@ -409,12 +467,13 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     rep.cifp_coordinate_joins = tuple(joins)
 
     # ── pavements / lines / boundaries / network / startups ────────
-    pavements = tuple(
+    pavements = joined_surfaces([
         Pavement(f"pav{p.index}", normalise_surface(p.surface),
                  _ring(p.rings[0], to_xy),
                  tuple(_ring(h, to_xy) for h in p.rings[1:]), p.description,
                  _borrow.BORROWED_SOURCE if i >= n_own_pav else "")
-        for i, p in enumerate(apt.pavements)) + _helipad_pavements(apt, to_xy)
+        for i, p in enumerate(apt.pavements)], [p.surface for p in apt.pavements], law,
+        {o.source for o in inputs.role_overrides}) + _helipad_pavements(apt, to_xy)
     lines = tuple(
         LinearFeature(f"line{ln.index}", ln.line_type,
                       tuple(to_xy(lo, la) for lo, la in ln.points), ln.closed)
@@ -428,7 +487,8 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
                   for n in apt.taxi_nodes.values()}
     taxi_edges = tuple(
         TaxiEdge(e.a, e.b, e.name, e.one_way, e.kind == "runway",
-                 e.kind.split("_", 1)[1] if e.kind.startswith("taxiway_") else None)
+                 e.kind.split("_", 1)[1] if e.kind.startswith("taxiway_") else None,
+                 e.size_source)
         for e in apt.taxi_edges if e.a in taxi_nodes and e.b in taxi_nodes)
     routes = tuple(GroundRoute(e.a, e.b, e.name, e.one_way)
                    for e in apt.truck_edges
@@ -436,6 +496,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     startups = tuple(Startup(s.name, to_xy(s.lon, s.lat), s.heading_deg, s.kind)
                      for s in apt.startups)
 
+    laps.section("mapped ways")
     # ── OSM ────────────────────────────────────────────────────────
     osm_ways: list[OsmWay] = []
     buildings: list[Building] = []
@@ -452,7 +513,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
             osm_relations = osm_relations.merge(doc.relations)
             for w in doc.ways:
                 pts = tuple(to_xy(lo, la) for la, lo in w.points)
-                osm_ways.append(OsmWay(_osm_id(w.id), feed, pts, w.closed, w.tags))
+                osm_ways.append(OsmWay(_osm.way_id(w.id, feed), feed, pts, w.closed, w.tags))
                 if w.closed and _is_building(w.tags):
                     buildings.append(Building(
                         f"osm:{w.id}", pts[:-1], (), "osm",
@@ -543,6 +604,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
               "--refresh-data osm_layers (never a build side effect).")
     rep.buildings_by_source["osm"] = len(buildings)
 
+    laps.section("the pack's file and dumps")
     # ── THE PACK'S AUTHORED GROUND (``airport/authored_ground``, owner
     # 2026-12-20): with the file no placement, facade building or object
     # footprint is read -- the file states the ground -- and every DSF must
@@ -582,17 +644,47 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     rep.dsf_dump_paths = tuple((t, dp) for t, _m, dp, _p in reads if dp)
     # the pristine dumps by the DSF names the authored-ground file uses
     texts: dict[str, str] = {}
-    for _t1, _m, dp, _pp in reads if ground is not None else ():
+    from_models = ground is None and bool(sel.root) \
+        and law.tables.structures.placement.ground_from_models
+    for _t1, _m, dp, _pp in reads if ground is not None or from_models else ():
         if dp and os.path.isfile(dp):
             with open(dp, encoding="utf-8", errors="surrogateescape") as _fh:
                 texts[os.path.relpath(_dsf.dsf_path_in_pack(sel.root, *_t1), sel.root)
                       .replace(os.sep, "/")] = _fh.read()
-    n_fac = n_obj = n_agp = n_lot = 0
     # THE ADMISSION GATE (RULINGS 2026-09-06a): the tile DSF carries EVERY
     # airport's pavement pages; a page is this airport's only within
     # ``identity.dsf_pavement_admission_m`` of its own apt.dat extent.
     own_extent = _own_extent(runways, pavements, boundaries,
                              law.tables.emit.identity.dsf_pavement_admission_m)
+    # beta 5 (#1653): the old ``radius_deg`` box is KEPT beside the
+    # extent, so nothing a build read before is dropped; the rival-
+    # airport guard that would retire it is filed after beta 5
+    box_deg = inputs.radius_deg
+    box_xy = _window.box_xy(to_xy, lat0, lon0, box_deg)
+    window = _window.Window(
+        icao, own_extent, _object_pack.region_in(apt, to_xy),
+        _window.rivals(_window.pack_apt_dat(sel.root) if sel.custom else None, icao,
+                       (lat0, lon0), to_xy,
+                       box_xy if own_extent is None else own_extent.union(box_xy)))
+
+    def ours(lonlat) -> _t.Sequence[bool]:
+        return window.admits([to_xy(*p) for p in lonlat], also=[
+            abs(la - lat0) <= box_deg and abs(lo - lon0) <= box_deg for lo, la in lonlat])
+    if from_models and (any("OBJECT" in text for text in texts.values())
+                        or _patch.files_in(sel.root)):
+        # no file: the same path, on the ground his models are drawn for (owner
+        # 2026-12-25T15:10Z)
+        ground, _warn = _authored.modelled(sel.root, texts, to_xy, ours)
+        ground, _said = _authored.patched(ground, sel.root, to_xy, ours, [
+            LineString([e.xy for e in r.ends]) for r in runways], pavements, float(
+                law.tables.emit.terrace.pad_terrace_floor_m))
+        for _line in (_authored.log_line(icao, ground),
+                      *(f"[authored-ground] {icao}: {q}" for q in _said),
+                      *(f"[authored-ground] {icao}: WARNING {w}" for w in _warn)):
+            print(_line)
+        rep.objects_outside_extent, rep.objects_nearer_other_airport = (
+            window.n_outside, window.n_rival)
+    n_fac = n_obj = n_agp = n_lot = 0
     # THE LIBRARY INDEX, read-only (M4b): ``lib/...`` placements resolve
     # through v1's cached merged index; absent = unresolved.  Read BEFORE
     # the polygons: the pavement gate asks an abbreviation-named ``.pol``
@@ -610,39 +702,25 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     place_at = frame.placer(to_xy)
     polys = _DsfPolygons(to_xy, own_extent)
     dumps = []                  # (mark, dump) of every tile with objects
+    read_off = []               # ... of a pack with its own ground
     for _t1, mark, dp, pp in reads:
         if split and _is(pp):
             polys.read(pp, sel.pages_root, index, pages=True, rest=False, mark=mark)
         if _is(dp):
-            got = polys.read(dp, sel.root, index, pages=not split, rest=ground is None,
+            got = polys.read(dp, sel.root, index, pages=not split,
+                             rest=ground is None or not ground.stated or ground.patch,
                              mark=mark)
-            if ground is None:
-                dumps.append((mark, got))
+            (dumps if ground is None else read_off).append((mark, got))
     buildings.extend(polys.buildings)
     dsf_pavements, pol_sheets = polys.pavements, polys.sheets
     n_fac, n_lot, n_far = polys.n_fac, polys.n_lot, polys.n_far
-    window = None
     for mark, dump in dumps:
         # #1653: the placements inside the airport's OWN extent (the
         # pages' admission extent), each given to the nearest airport of
         # its pack — never a degree box about the reference point
         placed = [(i, pl) for i, pl in enumerate(dump.placements)
                   if pl.def_path.lower().endswith((".obj", ".agp"))]
-        # beta 5 (#1653): the old ``radius_deg`` box is KEPT beside the
-        # extent, so nothing a build read before is dropped; the rival-
-        # airport guard that would retire it is filed after beta 5
-        r = inputs.radius_deg
-        in_box = [abs(pl.lat - lat0) <= r and abs(pl.lon - lon0) <= r
-                  for _i, pl in placed]
-        if window is None:
-            box_xy = _window.box_xy(to_xy, lat0, lon0, r)
-            reach = box_xy if own_extent is None else own_extent.union(box_xy)
-            window = _window.Window(
-                icao, own_extent, _object_pack.region_in(apt, to_xy),
-                _window.rivals(_window.pack_apt_dat(sel.root) if sel.custom else None,
-                               icao, (lat0, lon0), to_xy, reach))
-        admitted = window.admits([to_xy(pl.lon, pl.lat) for _i, pl in placed],
-                                 also=in_box)
+        admitted = ours([(pl.lon, pl.lat) for _i, pl in placed])
         rep.objects_outside_extent = window.n_outside
         rep.objects_nearer_other_airport = window.n_rival
         for (i, pl), ok in zip(placed, admitted, strict=True):
@@ -660,15 +738,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
                                                                sel.root)
                     if restored:
                         rep.objects_restored_for_read += 1
-            # the AGL offset, or the MSL elevation (``kind`` says which;
-            # the tunnel-object floor law reads an MSL seat as absolute)
-            agl = float(pl.elevation) if pl.kind in ("OBJECT_AGL", "OBJECT_MSL") \
-                and pl.elevation is not None else 0.0
-            # hardness / deck top / below-grade solids are read by the
-            # structure pass from ``resolved_path`` (``airport/obj8.py``)
-            dsf_objects.append(DsfObject(
-                _dsf.on_tile(f"dsf:obj{i}", mark), pl.def_path, place_at(pl.lon, pl.lat),
-                pl.heading_deg, None, False, None, agl, resolved, pl.kind))
+            dsf_objects.append(_rows.placed_row(i, pl, mark, place_at, resolved))
             # ── .agp point-placed HANGARS are buildings (issue #263) ──
             # v1 ``dsf_reader.read_dsf_buildings``'s second source
             # (``AGP_BUILDINGS``, user 2026-06-17): a stock-library hangar
@@ -717,6 +787,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
     rep.buildings_by_source["dsf:lot"] = n_lot
     rep.buildings_by_source["dsf:object"] = n_obj
 
+    laps.section("pavement and borrow")
     # ── §42 OBJECT-BASED PAVEMENT (RULINGS 2026-09-13cv) ───────────────
     # The pack's DRAPED OBJ8 ground polygons, per disjoint body, as source
     # polygons beside the ``.pol`` pages: ``airport/object_pavement.py``
@@ -815,10 +886,11 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         pavements = pavements + net_pages
         taken = set(netdec.ids) | set(netdec.photos)
         gap_sheets = [g for g in gap_sheets if g.id not in taken]
-        kept = [g for g in pol_part if g.id not in taken]
-        rep.dsf_gap_sheets = len(kept)
-        rep.dsf_gap_sheet_m2 = float(sum(_sheet_area(s) for s in kept))
+        sheets = [g for g in pol_part if g.id not in taken]
+        rep.dsf_gap_sheets = len(sheets)
+        rep.dsf_gap_sheet_m2 = float(sum(_sheet_area(s) for s in sheets))
 
+    laps.section("the survey")
     # ── DEM ────────────────────────────────────────────────────────
     if inputs.elevation_root and inputs.dem_frame == "production":
         from . import dem_production as _prod
@@ -837,54 +909,59 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         rep.notes.append("no elevation_root: DEM samples are NaN")
     rep.dem_provenance = dict(dem.provenance)
 
+    ramps: tuple[str, ...] = ()
     if ground is not None:
-        # what each of his shapes is, as he drew it (owner RULINGS 2026-12-22b),
-        # then his ground at his standing objects (2026-12-21d)
-        _pad = law.tables.structures.building_pad
-        models = _authored.Models(ground, sel.root, texts, to_xy)
-        drawn = _authored.outlined(_authored.named(ground, dem, osm_ways, law), models)
-        ground, held = _authored.at_standing_objects(
-            drawn, float(_pad.author_object_pad_m),
-            float(law.tables.structures.tunnel.object.wall_sample_m),
-            float(_pad.author_furniture_m),
-            _authored.outline_rises(drawn, models), osm_ways,
-            float(law.tables.structures.tunnel.object.wall_face_max_thickness_m))
-        ground = _authored.walled(ground, drawn, dem, law)
-        linked: tuple[str, ...] = ()
+        # what each of his shapes is and what of it stands, moves together and
+        # needs a pad of ours (``authored_links.derived``): read once, kept as
+        # the record of a stage where the build keeps them (``kept``)
         ways = _netpages.taxi_lines(taxi_nodes, taxi_edges)
-        if ground.outlines is not None:
-            # what of it belongs together moves together (2026-12-22b to 22f)
-            ground, linked = _links.grouped(ground, drawn, sel.root, texts, to_xy, dem, law,
-                                            ends=_authored.deck_ends(models, ways, law))
-        for line in filter(None, (held, _authored.shapes_line(ground, law), *linked)):
+        # (a bridge of his may carry a runway: LFPG 49.025332,2.536173)
+        along = [LineString([e.xy for e in r.ends]) for r in runways]
+        extent = _own_extent(runways, pavements, boundaries, 0.0)
+
+        def read() -> dict[str, str]:
+            laps.section("authored ground: its files hashed")
+            try:
+                return _links.reads(ground, sel.root, texts, frame, osm_ways, ways, pavements,
+                                    extent, along)
+            finally:
+                laps.section("authored ground: its record, or derived")
+
+        derive = _ft.partial(_links.derived, icao, ground, sel.root, texts, to_xy, osm_ways,
+                             ways, pavements, own=extent, runways=along)
+        laps.section("authored ground: its record, or derived")
+        ground, said = derive(law, dem) if kept is None else kept(
+            "authored_ground", sel, dem, read, derive)
+        for line in said:
             print(f"[authored-ground] {icao}: {line}")
-    if ground is not None and ground.outlines is not None:
-        # models he shaped no ground for: a pad of ours under them, and what
-        # our ground stays under there (owner RULINGS 2026-12-21c)
-        areas = _undersides.undersides_of(
-            sel.root, texts, ground, to_xy,
-            float(_pad.author_object_pad_m))
-        ground = _authored.bridged(_undersides.with_pads(ground, areas, dem), models,
-                                   ways, law)
-        at = [p for p in ground.pads if p["level"] is not None]
-        bad = [sum(p["own_shift"] for p in at),
-               sum(p["clash"] > _undersides.ON_LEVEL_M for p in at),
-               sum(not p["contact"][2] <= p["level"] <= p["contact"][3] for p in at)]
-        print(f"[authored-ground] {icao}: {len(areas)} area(s) of models with no ground of the "
-              f"file; {len(at)} pad(s) at his ground beside them, {len(ground.pads) - len(at)} "
-              f"of ours at the level of what they front, {len(ground.limits())} underside(s) "
-              f"our ground stays under; a {bad[0]} shift(s) of their own, b {bad[1]} pad(s) "
-              f"over another off its level, c {bad[2]} level(s) off his ground at the contact")
-    if ground is not None:
+        laps.section("ways and pavement on his ground")
+        osm_ways = _undersides.ways_off(ground, osm_ways)
         buildings = _authored.buildings(ground, buildings)
+        if not ground.stated:
+            ground = _dc.replace(ground, tunnel_rows=_rows.rows_at_tunnels(
+                read_off, sel.root, place_at, ours, osm_ways, law))
+            own = law.tables.structures.tunnel.object
+            pavements = _sides.short_of_walls(ground.stood, pavements, _dem.on_survey(
+                _types.SimpleNamespace(dem=dem)).dem, float(own.shell_rim_ground_m),
+                0.5 * float(own.wall_face_max_thickness_m))
+            st, taxi = law.tables.structures, law.tables.zones.adjacent_ground.taxi
+            pavements, ramps = _sides.ramps_between(
+                ground.stood, pavements,
+                2.0 * min(taxi.half_width_faa_m.by_letter.values()),
+                float(st.cutout.wall_corridor.parallel_max_deg),
+                float(st.outline_groups.wall_min_len_m))
+    laps.section("witnesses and runway ends")
     pack = _pack.signature(sel, block, *tile, also=[t for t, *_r in reads[1:]])
+    if any(e.size_source == "global" or e.kind == "taxiway" for e in apt.taxi_edges):
+        pack = _dc.replace(pack, taxi_size_stamp=_borrow.size_stamp(
+            inputs.xplane_root, icao, sel.apt_dat_path))
     airport = Airport(
         icao, apt.name, frame, apt.elevation_ft * _apt.FT_TO_M,
         tuple(runways), pavements, lines, taxi_nodes, taxi_edges, routes,
         boundaries, startups, tuple(osm_ways), tuple(buildings),
         tuple(dsf_objects), pack, dem, law.ruleset_key,
         gap_sheets=tuple(gap_sheets), edge_lines=tuple(polys.edge_lines),
-        authored_ground=ground)
+        authored_ground=ground, role_overrides=tuple((i, "service_road") for i in ramps))
     airport = _dc.replace(airport, neighbours=_neighbour_ground.neighbour_grounds(
         icao, inputs.xplane_root, to_xy, law.tables.emit.cockpit.approach_km * 1000.0))
     # THE THRESHOLD WITNESS (#1359; owner RULINGS 2026-10-26q / 26v): a CIFP
@@ -936,9 +1013,11 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None
         taken, refused = _user_roles.resolve(inputs.role_overrides, apt.pavements,
                                              frame.identity_dp,
                                              {p.id for p in airport.pavements})
-        airport = _dc.replace(airport, role_overrides=taken)
+        airport = _dc.replace(airport, role_overrides=(*airport.role_overrides, *taken))
         rep.role_override_lines = tuple(f"{icao}: a hand-set classification was not "
                                         f"applied: {why}" for why in refused)
+    laps.close()
+    _clocks.keep("load", laps)
     return airport, rep
 
 
@@ -993,9 +1072,13 @@ def read_apt(icao: str, xplane_root: str, law: Law,
     # own and its row-130 boundary taken only when the pack authored
     # none; everything else reads the composed block exactly as it reads
     # an authored one.
-    bres = _borrow.compose(sel.borrow, icao, apt)
     frame = Frame(icao, (lat0, lon0), identity_dp(law),
                   input_quantum_m=_entry_quantum(law))
+    # the taxiway sizes from evidence (owner RULINGS 2026-12-23l)
+    apt = _borrow.taxi_sizes(
+        apt, sel.apt_dat_path, xplane_root, frame,
+        lambda: _authored.taxi_size_sources(os.path.dirname(os.path.dirname(sel.apt_dat_path))))
+    bres = _borrow.compose(sel.borrow, icao, apt)
     return sel, block, bres.airport, bres, frame
 
 
@@ -1437,20 +1520,6 @@ def _is_building(tags: _t.Mapping[str, str]) -> bool:
     if tags.get("building:part", "no") != "no":
         return True
     return tags.get("aeroway") in BUILDING_AEROWAY_TAGS
-
-
-def _osm_id(wid: str) -> int:
-    """Namespaced way id -> a stable int (tile prefix folded in).
-
-    A non-numeric id — §25's stitched relation rings, ``-2#0`` — folds
-    through CRC32, never ``hash()``: ``hash(str)`` is salted per process
-    (PYTHONHASHSEED), so the same extract would name the same ring a
-    different way on every run."""
-    tail = wid.rsplit(":", 1)[-1]
-    try:
-        return int(tail)
-    except ValueError:
-        return -(zlib.crc32(wid.encode("utf-8")) % (1 << 31)) - 1
 
 
 def _float_or_none(s: str | None) -> float | None:

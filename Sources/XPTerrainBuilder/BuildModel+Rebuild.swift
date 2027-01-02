@@ -27,9 +27,10 @@ extension BuildModel {
     }
 
     /// Build the (selected) tile with the source and zoom it was built with.
-    func startRebuild(_ coord: TileCoord) {
+    func startRebuild(_ coord: TileCoord, freshImagery: Bool = false) {
         let choice = built[coord].flatMap(TileImageryChoice.resolve)
         startBuild(batches: [([coord], choice?.provider ?? buildProvider,
-                              choice?.zl ?? buildZL)])
+                              choice?.zl ?? buildZL)],
+                   freshImagery: freshImagery ? [coord] : [])
     }
 }

@@ -119,3 +119,36 @@ def test_skipped_windows_read_nodata_never_zero(dom, tmp_path, monkeypatch):
     assert (data == nodata).any()                # the skipped open sea
     assert not (data == 0.0).any()               # never a false 0 m
     assert numpy.isclose(data[data != nodata], 25.0, atol=1e-3).all()
+
+
+def test_a_remote_raster_is_read_only_where_it_is_needed(tmp_path):
+    """A Cloud-Optimized GeoTIFF's warp: the same pixels as the whole
+    cell's in the needed windows, nodata in the others."""
+    gdal = pytest.importorskip("osgeo.gdal")
+    osr = pytest.importorskip("osgeo.osr")
+    from elevation_access.warp import warp_vsicurl_sources_to_geotiff
+    source = str(tmp_path / "source.tif")
+    raster = gdal.GetDriverByName("GTiff").Create(
+        source, 900, 900, 1, gdal.GDT_Float32)
+    raster.SetGeoTransform((-0.01, 2.0e-4, 0, 0.17, 0, -2.0e-4))
+    wgs84 = osr.SpatialReference()
+    wgs84.ImportFromEPSG(4326)
+    raster.SetProjection(wgs84.ExportToWkt())
+    raster.WriteArray(numpy.add.outer(numpy.arange(900.0),
+                                      numpy.arange(900.0)))
+    raster = None
+    read = {}
+    for (name, area) in (("whole", None),
+                         ("part", shapely_box(0.01, 0.12, 0.02, 0.13))):
+        path = str(tmp_path / (name + ".tif"))
+        with needing(area) as need:
+            assert warp_vsicurl_sources_to_geotiff(
+                [source], (0.0, 0.0, 0.15, 0.15), 10.0, path)
+        assert need.limited == (area is not None)
+        read[name] = gdal.Open(path).ReadAsArray()
+    (whole, part) = (read["whole"], read["part"])
+    assert part.shape == whole.shape
+    held = part != -32768.0
+    assert 0 < held.sum() == 512 * 512
+    assert held[:512, :512].all()
+    assert numpy.abs(part - whole)[held].max() < 1.0e-3

@@ -44,7 +44,7 @@ def _floors(airport, objects, cache, law) -> tuple[list, list]:
     from ..airport.object_floor import read_object_floors
     from ..airport.portal_floor import read_portal_floors
     from ..airport.tunnel_objects import read_corridors
-    from .object_floor_cells import _between_walls, _bores
+    from .object_floor_cells import _between_walls, bore_lines
     from .pack_reads import held_read
     msl = {o.id: o.y_offset_m for o in airport.dsf_objects if o.kind == "OBJECT_MSL"}
 
@@ -60,7 +60,7 @@ def _floors(airport, objects, cache, law) -> tuple[list, list]:
     floors, _n = held_read(airport, objects, cache, law, ("object_floors", key),
                            lambda: read_object_floors(objects, cache, law, msl, shells=shells,
                                                       ground=ground,
-                                                      bores=_bores(airport, law)))
+                                                      bores=bore_lines(airport, law)))
     more, _p = read_portal_floors(getattr(tstats, "portals", ()) or (), objects, cache, law,
                                   ground=ground,
                                   taken={pid for f in floors for pid, _r, _z in f.seats})

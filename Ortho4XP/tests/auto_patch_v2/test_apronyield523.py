@@ -7,6 +7,8 @@ the taxi family's own site (``runway_yield.derive_taxi``), read through the
 one reader (``precedence.taxi_cap_for``) — and still PREFERS 1 % (09k),
 that preference priced under the taxi caps (``[design]
 yielded_preference``) so it can no longer outrank a connector's cap.
+EVERY apron's preference is priced there (owner RULINGS 2026-12-31b): an
+apron may use its full legal slope to meet the real ground.
 
 The fixture is a runway, a parallel taxiway on two stubs, and a long apron
 welded to the parallel's far edge: with the runway at 2.5 % and the apron
@@ -24,7 +26,6 @@ import pytest
 from auto_patch_v2.classify.roles import Cell, Classification, CutLine
 from auto_patch_v2.constraints import generate
 from auto_patch_v2.constraints.apron import (PREFERENCE_RULING,
-                                             YIELDED_PREFERENCE_RULING,
                                              apron_edge_portions,
                                              apron_within_shape)
 from auto_patch_v2.constraints.precedence import face_cap
@@ -155,7 +156,7 @@ def test_the_tied_aprons_rows_are_hard_at_that_cap_and_still_prefer_flat(yielded
     assert {round(r.cap, 9) for r in hard} == {round(cap, 9)}
     # the preference is still 1 %, under the head the solve prices low
     assert {r.cap for r in pref} == {0.010}
-    assert {r.source.ruling for r in pref} == {YIELDED_PREFERENCE_RULING}
+    assert {r.source.ruling for r in pref} == {PREFERENCE_RULING}
     assert ruling_head(pref[0]) in yielded_preference_rulings(law)
 
 
@@ -171,7 +172,6 @@ def test_an_apron_tied_to_the_runway_that_did_not_yield_is_unchanged(yielded, la
     mine = [r for r in _apron_rows(pm, law, airport) if own & set(r.source.inputs)]
     was = [r for r in _apron_rows(bare, law, airport) if own & set(r.source.inputs)]
     assert mine and mine == was
-    assert all(r.source.ruling != YIELDED_PREFERENCE_RULING for r in mine)
 
 
 def test_with_no_yielded_runway_no_row_changes(lawful, law):
@@ -184,7 +184,9 @@ def test_with_no_yielded_runway_no_row_changes(lawful, law):
     assert {r.source.ruling for r in rows if r.soft is not None} == {PREFERENCE_RULING}
     cs, _c, _w = generate(pm, law, airport)
     base = assemble(pm, cs, law, DesignReport())
-    assert base.yielded_pref_i == []
+    # ... and its 1 % wish is priced under the caps all the same (2026-12-31b)
+    assert base.yielded_pref_i
+
 
 
 def test_the_yielded_preference_is_priced_under_the_taxi_caps(yielded, law):

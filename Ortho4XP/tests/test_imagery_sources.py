@@ -213,7 +213,7 @@ def test_status_check_streams_one_event_per_source(sources, monkeypatch):
     assert by_code["EUR"] == ("online", "")
     assert by_code["PT"] == ("online", "")
     assert len(events) == 4                          # members are not reported
-    assert sources._check_one("Govmap") == ("online", "")   # sampled in its own grid
+    assert sources.check_one("Govmap") == ("online", "")   # sampled in its own grid
 
 
 def test_session_and_transport_carry_the_commands(sources, monkeypatch):

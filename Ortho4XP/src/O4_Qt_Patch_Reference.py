@@ -36,9 +36,12 @@ def _lat_lon(lat: float, lon: float) -> str:
 
 def shape_reference_text(tile: str, icao: str, patch_file: str, engine_version: str,
                          way_id: int, tags: _t.Mapping[str, str], closed: bool,
-                         area_m2: float, vertices: _t.Sequence[Vertex]) -> str:
+                         area_m2: float, vertices: _t.Sequence[Vertex],
+                         holes: int = 0) -> str:
     """The block for one shape.  ``vertices`` are its ``(lat, lon, alt or
-    None)`` in ring order without a closed way's repeated first node."""
+    None)`` in ring order without a closed way's repeated first node;
+    ``area_m2`` is net of its ``holes`` (#2222), counted when there are
+    any."""
     lines = ["Shape reference (XPTerrainBuilder)",
              "Tile: %s" % tile,
              "Airport: %s" % icao,
@@ -55,6 +58,8 @@ def shape_reference_text(tile: str, icao: str, patch_file: str, engine_version: 
         lines.append("Centroid: %s" % _lat_lon(lat / len(vertices), lon / len(vertices)))
     lines.append("Vertices: %d" % len(vertices))
     lines.append("Area: %.1f m²" % area_m2 if closed else "Area: open line")
+    if closed and holes:
+        lines.append("Holes: %d" % holes)
     alts = [v[2] for v in vertices if v[2] is not None]
     if alts:
         text = "Elevation: %.2f – %.2f m" % (min(alts), max(alts))
@@ -75,6 +80,7 @@ def shape_reference(patch, doc, way_id: int, engine_version: str) -> str:
     way = next(w for w in doc.ways if w.id == way_id)
     refs = way.refs[:-1] if way.closed else way.refs
     vertices = [doc.nodes[r][1:] for r in refs if r in doc.nodes]
+    stats = PICK.shape_stats(doc, way.id)
     return shape_reference_text(patch.tile, patch.icao, patch.file_name, engine_version,
                                 way.id, way.tags, way.closed,
-                                PICK.shape_stats(doc, way.id).area_m2, vertices)
+                                stats.area_m2, vertices, stats.holes)

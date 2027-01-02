@@ -44,7 +44,11 @@ THE FOUR RULES THE WALK OBEYS
 3. **A top-level ``ANIM_begin … ANIM_end`` block moves as one** (§4.4, v1
    invariant I-11: baking half an animation bends its pivot).  The block's
    triangles are counted per body and the WHOLE block — every line of it,
-   at every nesting depth — goes to the body owning most of them.
+   at every nesting depth — goes to the body owning most of them.  A block
+   that only shows or hides its triangles (no :data:`_MOTION`) and draws
+   nothing else bends nothing: where several bodies own them it is
+   repeated round each body's own, as static geometry (CYSN's snow heaps,
+   one winter block over four buildings).
 
 4. **The translation never bends an animation.**  Every vertex a body uses
    OUTSIDE an animation is written translated by ``-offset`` (§4.3: the
@@ -97,7 +101,7 @@ empty — the caller leaves the placement exactly as authored (§2 ``kept``):
                  anchor — so the caller asks for it with
                  ``allow_single=True`` and gets its one translated file.
 ``no_bodies``    no body was handed in, or none of them owns any geometry.
-``anim``         a body's triangles lie inside a block another body owns,
+``anim``         a body's triangles lie inside a moving block another body owns,
                  so cutting at block granularity would still tear it.
 ``unparsable``   the file carries no ``VT`` table this reader can find.
 
@@ -121,6 +125,7 @@ from . import obj8_band as _band
 from . import obj8_drape as _drape
 from . import obj8_memo as _obj8_memo
 from . import obj8_warp as _warp
+from .obj8_rest import AnimStack, apply_pose
 from .pack_health import light_records as _lr
 
 __all__ = ["BodyCut", "SplitFile", "SplitResult", "split_obj8",
@@ -527,7 +532,11 @@ def _read_source(path: str) -> _Source | None:
         elif s:
             commands.append(s)
     if not vt:
-        return None
+        # (a file of lights alone has no table: what follows its counts is drawn)
+        commands = [s for h in header[pc_at + 1:] if (s := h.strip())] if pc_at >= 0 else []
+        if not any(c.split(None, 1)[0] in _POSITIONAL for c in commands):
+            return None
+        header = header[:pc_at + 1]
     return _Source(header, vt, vline, vlight,
                    np.asarray(idx, dtype=np.int64), commands, pc_at)
 
@@ -605,11 +614,14 @@ def _retok(line: str, first: int, delta: tuple[float, float, float],
 
 #: what makes a block's geometry move; any other only shows or hides it
 _MOTION = ("ANIM_trans", "ANIM_rotate")
+#: what a block may not draw to be cut round its triangles' bodies: a line or
+#: a light has no triangle to say whose it is
+_NOT_CUT = frozenset({"LINES", "LIGHTS", *_POSITIONAL})
 
 
 def has_motion(path: str) -> bool:
-    """Whether the file holds a block whose geometry moves (:data:`_MOTION`):
-    such a file is never warped."""
+    """Whether the file holds a block whose geometry moves (:data:`_MOTION`): such a
+    file is never warped but on a grid (:func:`_block_lift`)."""
     with open(path, encoding="utf-8", errors="replace") as fh:
         text = fh.read()
     return any(k in text for k in _MOTION)
@@ -620,7 +632,8 @@ def _warp_fields(bodies: _t.Sequence[BodyCut], blocks: list, tilt_of: dict,
                  ) -> "dict[int, _warp.Field | _warp.Lines]":
     """#2144: each warped body's field (or its bent lines, 12-01g) -- never
     for a body owning an ANIM block that moves (:data:`_MOTION`: its geometry
-    moves with its pivot; one that is only shown or hidden is warped) nor a tilted one (tilt and
+    moves with its pivot; one that is only shown or hidden is warped), but for one
+    bent on a grid (:func:`_block_lift`), nor a tilted one (tilt and
     warp never bake together); both refusals counted.  Bodies with one
     node list share one field."""
     owners = {blk.get("owner") for blk in blocks if blk["moves"]}
@@ -629,7 +642,7 @@ def _warp_fields(bodies: _t.Sequence[BodyCut], blocks: list, tilt_of: dict,
     for b in bodies:
         if not b.warp:
             continue
-        if b.body_id in owners:
+        if b.body_id in owners and not _warp.is_grid(b.warp[0]):
             counts["warp_refused_anim"] = counts.get("warp_refused_anim", 0) + 1
             continue
         if tilt_of.get(b.body_id) is not None:
@@ -642,6 +655,25 @@ def _warp_fields(bodies: _t.Sequence[BodyCut], blocks: list, tilt_of: dict,
         out[b.body_id] = fields[key]
     counts["warped"] = len(out)
     return out
+
+
+def _block_lift(field: _warp.Field, src: "_Source", lines: _t.Sequence[int],
+                verts: np.ndarray) -> float:
+    """What a grid ``field`` raises the ANIM block ``lines`` by, one height for
+    all it draws: the field's where its first geometry stands at rest (its
+    vertices are in the block's own frame, ``airport/obj8_rest``)."""
+    stack, at = AnimStack(), np.zeros((1, 3))
+    for t in (src.commands[j].split() for j in lines):
+        if t[0].startswith("ANIM_"):
+            stack.feed([q.encode() for q in t])
+        elif t[0] == "TRIS" and len(t) >= 3:
+            at = verts[src.idx[int(t[1]):int(t[1]) + int(t[2])]].mean(0, keepdims=True)
+            break
+        elif t[0] in _POSITIONAL:
+            at = np.array([t[_POSITIONAL[t[0]]:][:3]], float)
+            break
+    x, _y, z = apply_pose(stack.matrix, at).T
+    return float(field.at(x, z)[0])
 
 
 def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
@@ -687,6 +719,7 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
     # vertex -> body, from the bodies' own components
     body_of_vertex: dict[int, int] = {}
     centroid: dict[int, np.ndarray] = {}
+    solids: dict[int, list[np.ndarray]] = {}
     #: the SEGMENT map (11f (2)): an authored triangle this body owns
     #: outright, senior to every vote below
     tri_owner: dict[tuple[int, int, int], int] = {}
@@ -719,17 +752,29 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
             for v in vi.tolist():
                 body_of_vertex[int(v)] = b.body_id
             pts.append(verts[vi[vi < verts.shape[0]]])
+        solids[b.body_id] = pts
         centroid[b.body_id] = (np.concatenate(pts).mean(axis=0) if pts
                                else np.zeros(3))
-    if not body_of_vertex:
+    # (a file of lights alone has no triangle to own: whole, it bends as any)
+    if not body_of_vertex and not (len(bodies) == 1 and bodies[0].warp):
         return SplitResult(pristine_path, (), "no_bodies", counts)
     ids = [b.body_id for b in bodies]
-    cen = np.asarray([centroid[i] for i in ids])
     bands = _band.Bands(bodies, src.vt)
+    box = np.asarray([(k, *q.min(axis=0), *q.max(axis=0))
+                      for k, bid in enumerate(ids) for q in solids[bid] if len(q)]
+                     or [(0.0,) * 7])
 
     def nearest(p: np.ndarray) -> int:
-        d = (cen[:, 0] - p[0]) ** 2 + (cen[:, 2] - p[2]) ** 2
-        return bands.pick(ids[int(np.argmin(d))], p)
+        """The body one of whose components ``p`` stands nearest to (their
+        boxes; of several, the one with the nearest corner).  Never the nearest
+        CENTRE: a lamp on a long terminal is nearer the centre of a small piece
+        hung 300 m off, and went 4.9 m down with it (CYYZ)."""
+        gap = np.maximum(0.0, np.maximum(box[:, 1:4] - p, p - box[:, 4:7]))
+        d = np.einsum("ij,ij->i", gap, gap)
+        near = np.unique(box[d <= d.min() + 1e-6, 0]).astype(int).tolist()
+        k = near[0] if len(near) == 1 else min(near, key=lambda k: min(
+            float(((q - p) ** 2).sum(axis=1).min()) for q in solids[ids[k]] if len(q)))
+        return bands.pick(ids[k], p)
 
     n_idx = int(src.idx.shape[0])
     nv = verts.shape[0]
@@ -831,10 +876,14 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
                 src.commands, blk["lines"], src.idx))
 
     # a body whose triangles fall inside a block another body owns would
-    # still be torn at block granularity (§4.4): keep the placement whole
+    # still be torn at block granularity (§4.4): keep the placement whole,
+    # but for a block that only shows or hides triangles (rule 3)
     for blk in blocks:
-        if blk["owner"] is not None and len(blk["votes"]) > 1:
+        blk["cut"] = len(blk["votes"]) > 1
+        if blk["cut"] and (blk["moves"] or any(
+                src.commands[j].split(None, 1)[0] in _NOT_CUT for j in blk["lines"])):
             return SplitResult(pristine_path, (), "anim", counts)
+    counts["anim_blocks_cut"] = sum(blk["cut"] for blk in blocks)
 
     # ── pass 2: the walk ────────────────────────────────────────────────
     out: dict[int, list[str]] = {b.body_id: [] for b in bodies}
@@ -861,12 +910,15 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
     #: pre-rotates a block's frame, so the rotation would swing the
     #: animated part out of its pivot.  Counted, never silent.
     for blk in blocks:
-        _bid = blk.get("owner")
+        _bid = None if blk["cut"] else blk["owner"]
         if _bid is not None and tilt_of.get(_bid) is not None:
             tilt_of[_bid] = None
             counts["tilt_refused_anim"] = counts.get("tilt_refused_anim", 0) + 1
     counts["tilted"] = sum(1 for v in tilt_of.values() if v is not None)
     warp_of = _warp_fields(bodies, blocks, tilt_of, counts, bands)
+    on_grid = {b.body_id for b in bodies if b.warp and _warp.is_grid(b.warp[0])} & warp_of.keys()
+    #: a plate bent along its end lines is cut where it bends (a rail's grid has no band)
+    folds = {k: warp_of[k].folds() for k in on_grid & bands.siblings.keys()}
     warped_vt: dict[int, list[str]] = {}
     warped_vline: dict[int, list[str]] = {}
 
@@ -942,6 +994,40 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
         out[body].append(f"TRIS\t{start} {len(tris) * 3}")
         tri_count[body] += len(tris)
 
+    def place(per: dict[int, list], tri: tuple[int, int, int]) -> None:
+        """Static triangle ``tri`` into ``per``: its body's, cut at the band
+        and node lines of a banded or bent one."""
+        bid = tri_body(*tri)
+        if bid in bands.siblings:
+            for sb, piece in bands.clip(bid, tri):
+                per.setdefault(sb, []).extend(bands.folded(piece, folds.get(sb, ())))
+            return
+        lines = warp_of.get(bid)
+        per.setdefault(bid, []).extend(
+            lines.pieces(tri) if isinstance(lines, _warp.Lines) else [tri])
+
+    def emit_cut_block(blk: dict[str, _t.Any]) -> None:
+        """Rule 3's show/hide block, once round each body's own triangles."""
+        drawn: dict[int, dict[int, list]] = {}
+        for j in blk["lines"]:
+            bt = src.commands[j].split()
+            if bt[0] != "TRIS" or len(bt) < 3:
+                continue
+            off, cnt = int(bt[1]), int(bt[2])
+            for k in range(off, min(off + cnt, n_idx) - 2, 3):
+                counts["tris"] += 1
+                place(drawn.setdefault(j, {}), (int(src.idx[k]), int(src.idx[k + 1]),
+                                                int(src.idx[k + 2])))
+        for body in sorted({b for per in drawn.values() for b in per}):
+            sync(body)
+            anim_count[body] += 1
+            for j in blk["lines"]:
+                if j not in drawn:
+                    if src.commands[j].split(None, 1)[0] != "TRIS":
+                        out[body].append(src.commands[j])
+                elif body in drawn[j]:
+                    emit_tris(body, drawn[j][body], False)
+
     i = 0
     n_cmd = len(src.commands)
     while i < n_cmd:
@@ -952,14 +1038,22 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
         if bid_block is not None:
             # rule 3: the whole block, at once, to its owner
             blk = blocks[bid_block]
+            if blk["cut"]:
+                emit_cut_block(blk)
+                i = blk["lines"][-1] + 1
+                continue
             owner = blk["owner"]
             if owner is None:
                 owner = nearest(np.zeros(3))
             sync(owner)
             anim_count[owner] += 1
-            # (a warped body's blocks do not move: their geometry is as any)
-            still = owner in warp_of
+            # (a warped body's blocks do not move: their geometry is as any;
+            # on a grid one that does is raised whole)
+            rides = blk["moves"] and owner in on_grid
+            still = owner in warp_of and not rides
             dx, dy, dz = (0.0, 0.0, 0.0) if still else offset_of[owner]
+            if rides:
+                dy -= _block_lift(warp_of[owner], src, blk["lines"], verts)
             for j in blk["lines"]:
                 bl = src.commands[j]
                 bt = bl.split()
@@ -1015,15 +1109,7 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
                         else:
                             counts["drape_dropped"] = counts.get("drape_dropped", 0) + 1
                         continue
-                bid = tri_body(a, b_, c)
-                if bid in bands.siblings:
-                    for sb, tri in bands.clip(bid, (a, b_, c)):
-                        per.setdefault(sb, []).append(tri)
-                    continue
-                lines = warp_of.get(bid)
-                per.setdefault(bid, []).extend(
-                    lines.pieces((a, b_, c)) if isinstance(lines, _warp.Lines)
-                    else [(a, b_, c)])
+                place(per, (a, b_, c))
             for body in sorted(per):
                 sync(body)
                 emit_tris(body, per[body], False)
@@ -1104,7 +1190,7 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
         counts["drape_bodies"] = counts.get("drape_bodies", 0) + 1
 
     live = [b for b in bodies if tri_count[b.body_id] or idx_out[b.body_id]
-            or vlight_out[b.body_id]]
+            or vlight_out[b.body_id] or not body_of_vertex]
     if len(live) < 2 and not (allow_single and live):
         return SplitResult(pristine_path, (), "one_body", counts)
 
@@ -1121,6 +1207,8 @@ def split_obj8(pristine_path: str, bodies: _t.Sequence[BodyCut],
     head = strip_seat_owned(_head_src)
     counts["seat_owned_dropped"] += len(_head_src) - len(head)
     files: list[SplitFile] = []
+    if not body_of_vertex:
+        k = live[0].body_id
     for b in live:
         bid = b.body_id
         body_text: list[str] = list(head)

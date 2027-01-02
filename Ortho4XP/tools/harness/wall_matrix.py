@@ -3,7 +3,7 @@
 synthetic walled cut per cell -- wall thickness x rotation x lean x what
 stands outside x the wall's top, of each class (a basin; L4: a trench
 object's floor, and a mapped bore between two walls under a roof) -- taken
-through the engine's own stages (``airport/cut_faces`` + ``planar/cut_lines``
+through the engine's own stages (``geom/cut_faces`` + ``geom/cut_lines``
 on the drawn solids, the class's rings, the 0.5 m arrangement, ``emit`` merge and wall weld, the
 vector writer, Triangle4XP, the ``.mesh`` and the tile DSF) and read back by
 ``drawn_walls`` against the same solids.  Cells share one synthetic tile
@@ -41,7 +41,6 @@ import drawn_site as ds  # noqa: E402
 import drawn_walls  # noqa: E402
 import numpy as np  # noqa: E402
 import shapely  # noqa: E402
-from auto_patch_v2.airport.cut_faces import _CutTriangles  # noqa: E402
 from auto_patch_v2.emit.osm_adapter import merge_sub_spacing  # noqa: E402
 from auto_patch_v2.emit.surface import (  # noqa: E402
     GradedSurface,
@@ -50,12 +49,13 @@ from auto_patch_v2.emit.surface import (  # noqa: E402
     SurfaceVertex,
 )
 from auto_patch_v2.emit.wall_weld import _weld_to_walls, _WeldReport  # noqa: E402
+from auto_patch_v2.geom import cut_lines  # noqa: E402
+from auto_patch_v2.geom.cut_faces import _CutTriangles  # noqa: E402
 from auto_patch_v2.geom.deck_plan import safe_band  # noqa: E402
 from auto_patch_v2.geom.place_matrix import authored_ll, place  # noqa: E402
 from auto_patch_v2.law import Law  # noqa: E402
 from auto_patch_v2.model.frame import Frame  # noqa: E402
 from auto_patch_v2.model.structures import WalledCut  # noqa: E402
-from auto_patch_v2.planar import cut_lines  # noqa: E402
 from auto_patch_v2.planar.basin_geometry import _floors_inside, _region_floor, _rim  # noqa: E402
 from auto_patch_v2.planar.structure_geometry import rim_standoff, rim_yield_m  # noqa: E402
 from shapely.geometry import LineString, Polygon  # noqa: E402

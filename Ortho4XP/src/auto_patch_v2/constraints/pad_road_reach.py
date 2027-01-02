@@ -25,10 +25,14 @@ import heapq
 import typing as _t
 
 from ..geom import exact
+from ..geom.ramp_grade import grade_envelope, on_a_deck
+from ..geom.triangulate import face_triangles
 from ..law import Law
-from ..law.tables import is_rigid_role, role_cap
-from ..model.constraints import Band, ConstraintSet, Diff
+from ..law.tables import is_rigid_role, role_cap, standing_levels, storey_m, way_caps
+from ..model.constraints import Band, ConstraintSet, Diff, Linear, Pin, Source
 from ..model.planar import PlanarMap, face_edge_ids, pad_road_faces
+from ..model.platform import stage_air_vertices
+from ..model.structures import AUTHORED_MARK, OBJECT_FLOOR_REF, OBJECT_FLOOR_WALL_REF
 
 #: the released cap stands this far (relative) over the least grade that
 #: reaches, so the straight ramp is strictly inside it
@@ -36,8 +40,20 @@ RELEASE_SLACK = 1e-3
 #: the ruling head of the cross-fall rows, which the release never touches
 _TRANSVERSE = "road_cross_section"
 
+GEN_WAY = "way_rows"
+#: the pins of a pack's ground (``constraints/object_floor.GEN``)
+_FLOOR_GEN = "object_floor"
+#: the rows' ruling HEAD (``[design] hard_rulings``, pad tier)
+WAY_RULING = "roads.no step along a way (SEATING-CONTRACT C9)"
+#: the head of a height that gives way to one (``[design] yielding_pin_rulings``)
+WAY_YIELD = "authored_ground.level yields along a way"
+#: ... to the locked airside it meets, as far as the way's grade needs
+WAY_LOCK = "authored_ground.level yields to the locked airside along a way"
+#: his ground is followed to this (m): a level of the author's gives a way no more
+_FOLLOWS_M = 0.1
+
 __all__ = ["pad_road_reach", "pad_grade_release", "RELEASE_SLACK", "Adjacency", "Window",
-           "network_windows", "pavement_windows", "wide_place_reach"]
+           "network_windows", "pavement_windows", "way_rows", "wide_place_reach"]
 
 #: ``vertex -> [(neighbour, length m, cap)]``: a network's own edges
 Adjacency = _t.Mapping[int, _t.Sequence[tuple[int, float, float]]]
@@ -375,3 +391,273 @@ def pad_grade_release(planar: PlanarMap, cs: ConstraintSet,
         rec["rows"] = n
     return ConstraintSet.from_rows(rows), out
 
+
+
+# ── the roads and the tracks themselves (SEATING-CONTRACT C9) ────────────
+
+def _least_off(s, h, rank, cap: float):
+    """The profile along stations ``s`` no steeper than ``cap`` that is nearest
+    the levels ``h`` its holders ask (nan: none): exactly those of rank 0 where
+    they allow it, then of rank 1, ...: at each rank the mean of the two
+    envelopes of what it asks (``geom/ramp_grade.grade_envelope``), inside what
+    the ranks before it leave."""
+    import numpy as np
+    lo, hi, p = np.full(len(s), -np.inf), np.full(len(s), np.inf), np.full(len(s), np.nan)
+    for r in sorted(set(rank[~np.isnan(h)].tolist())):
+        at = np.flatnonzero(~np.isnan(h) & (rank == r))
+        up, low = (np.array(list(grade_envelope(s, np.where(
+            np.isin(np.arange(len(s)), at), h, e), cap, lower=e > 0).values()))
+            for e in (-np.inf, np.inf))
+        p = np.clip(0.5 * (up + low), lo, hi)
+        got = [np.array(list(grade_envelope(s, np.where(
+            np.isin(np.arange(len(s)), at), p, e), cap, lower=e > 0).values()))
+            for e in (-np.inf, np.inf)]
+        lo, hi = np.maximum(lo, got[0]), np.minimum(hi, got[1])
+    return p
+
+
+def _holds(t, u, on, held, rank, his):
+    """``(heights, ranks, on his ground)`` per station of a way: the height the
+    held vertices of its triangle ``t`` (weights ``u``) ask, where they carry most
+    of it, of his levels all (nan: none), the rank of the first of them to give, and whether every
+    one is at a level of the author's (``his``)."""
+    import numpy as np
+    h, r, on_his = np.full(len(t), np.nan), np.zeros(len(t), int), np.zeros(len(t), bool)
+    for k in np.flatnonzero(on).tolist():
+        vs = [(v, c) for v, c in zip(t[k].tolist(), u[k].tolist(), strict=True) if c]
+        by = [(v, c) for v, c in vs if v in held]
+        # (partly on his ground is on the ground between: it climbs from his edge)
+        off = len(by) < len(vs) and all(v in his for v, _c in by)
+        if (share := sum(c for _v, c in by)) > 0.5 and not off:
+            h[k] = sum(c * held[v] for v, c in by) / share
+            r[k] = max(rank.get(v, 0) for v, _c in by)
+            on_his[k] = all(v in his for v, _c in vs)
+    return h, r, on_his
+
+
+def _grade_rows(t, u, on, d, top, fixed, source, apart) -> _t.Iterator[Linear]:
+    """One row per triangle a way's stations cross and one per edge crossed
+    between two: no steeper than ``top`` over the step ``d``; none on constants,
+    none at a station ``apart``."""
+    import numpy as np
+    seen = {tuple(q) for q in t[apart].tolist()}
+    on = on & ~apart
+    for k in np.flatnonzero(on[:-1] & on[1:]).tolist():
+        if (t[k] == t[k + 1]).all():
+            if (key := tuple(t[k])) in seen:
+                continue                            # (one plane: one grade)
+            seen.add(key)
+        terms: dict[int, float] = {}
+        for v, c in (*zip(t[k + 1].tolist(), u[k + 1].tolist(), strict=True),
+                     *zip(t[k].tolist(), (-u[k]).tolist(), strict=True)):
+            terms[v] = terms.get(v, 0.0) + c
+        terms = {v: c for v, c in terms.items() if abs(c) > 1e-9}
+        if terms.keys() - fixed.keys():
+            yield Linear(tuple(sorted(terms.items())), -top[k] * d[k], top[k] * d[k], source)
+
+
+def _off_grade(s, h, r, on, cap: float, tol: float) -> _t.Iterator[tuple[_t.Any, _t.Any]]:
+    """``(stations, how far off)`` per stretch of a way whose holders leave no
+    profile within ``cap`` (:func:`_least_off`), along each piece ``on`` the
+    ground, of one rank and to one side."""
+    import numpy as np
+    for run in np.split(np.arange(len(s)), np.flatnonzero(~on)):
+        run = run[on[run]]
+        if not len(run) or np.isnan(h[run]).all():
+            continue
+        off = np.nan_to_num(_least_off(s[run], h[run], r[run], cap) - h[run])
+        bad = np.flatnonzero(np.abs(off) > tol)
+        key = r[run[bad]] * 2 + (off[bad] > 0.0)
+        for q in np.split(bad, np.flatnonzero((np.diff(bad) > 1) | (np.diff(key) != 0)) + 1):
+            if len(q):
+                yield run[q], off[q]
+
+
+def _under(t, u) -> set[int]:
+    """The vertices of the triangles ``t`` that carry the stations (weights ``u``)."""
+    return {v for v, c in zip(t.ravel().tolist(), u.ravel().tolist(), strict=True) if c}
+
+
+def _from_locked(level, air, xy, cap: float, storey: float, tol: float
+                 ) -> dict[int, tuple[float, float]]:
+    """The vertices of ``level`` (``{vertex: z}``, under one piece of a way) that no
+    grade within ``cap`` joins to the locked airside the piece meets (``air``, the
+    same; ``xy`` their places), each with the range between its level and theirs.
+    Where a level stands a ``storey`` over what the grade reaches it is another
+    floor's: it stays, and all beyond it."""
+    import numpy as np
+    if not level or not air:
+        return {}
+    v, a = (np.array(sorted(m)) for m in (level, air))
+    q, p = (np.array([xy[k] for k in m.tolist()]) for m in (v, a))
+    d = exact.hypot_array(*(q[:, None] - p[None]).transpose(2, 0, 1))
+    mine, lock = (np.array([m[k] for k in q.tolist()]) for m, q in ((level, v), (air, a)))
+    short = np.abs(mine[:, None] - lock) - cap * d
+    floor = np.where(short > storey, d, np.inf).min(axis=0)
+    to = (short > tol) & (d < floor)
+    lo = np.minimum(mine, np.where(to, lock, np.inf).min(axis=1))
+    hi = np.maximum(mine, np.where(to, lock, -np.inf).max(axis=1))
+    return {int(v[k]): (float(lo[k]), float(hi[k])) for k in np.flatnonzero(to.any(axis=1))}
+
+
+def _his_ramps(planar: PlanarMap, level, air, cap: float
+               ) -> _t.Iterator[tuple[set[int], set[tuple[int, int]]]]:
+    """``(vertices, their triangles' edges)`` per ramp of the author's that meets the
+    locked airside (``air``): his ramps and road strips that touch at a level of his
+    (``level``), none steeper than a road (``cap``: it could not come back to his
+    level within it).  They meet at its foot or its head: airside at a height the
+    ramp has elsewhere, or behind a wall of his, only lies beside it (MEASURED KPHX
+    33.434688,-112.002981: his ramp down between two walls, the apron up to 3.9 m
+    over it on both sides)."""
+    g = getattr(planar, "authored_ground", None)
+    ramps = {f"{OBJECT_FLOOR_REF}{AUTHORED_MARK}{s.structure}.{s.n}"
+             for s in (g.ground() if g is not None else ())
+             if s.n not in g.added and s.cls in ("ramp", "road strip") and s.grade <= cap}
+    faces = {f.id: f for f in planar.faces.values()
+             if ".".join(f.ref.split("#")[0].split(".")[:2]) in ramps}
+    ring = {k: set(planar.ring_vertices(f.ring)) for k, f in faces.items()}
+    xy = {v: planar.vertices[v].xy for f in faces.values() for r in (f.ring, *f.holes)
+          for v in planar.ring_vertices(r)}
+    for q in _components(list(faces.values()), {k: vs & level.keys() for k, vs in ring.items()}):
+        vs = set().union(*(ring[f.id] for f in q))
+        his = [level[v] for v in vs & level.keys()]
+        vs -= {v for v in vs & air.keys()
+               if not his or min(his) <= air[v] <= max(his) or any(
+                   planar.faces[f].ref.startswith(OBJECT_FLOOR_WALL_REF)
+                   for f in planar.vertices[v].incident_faces)}
+        if vs & air.keys():
+            yield vs, {(min(e), max(e)) for f in q for t in face_triangles(
+                xy, list(planar.ring_vertices(f.ring)),
+                [list(planar.ring_vertices(h)) for h in f.holes])
+                for e in zip(t, (*t[1:], t[0]), strict=True) if vs.issuperset(e)}
+
+
+def way_rows(planar: PlanarMap, law: Law, ways: _t.Sequence[tuple], cs: ConstraintSet,
+             fixed: _t.Mapping[int, float]) -> tuple[ConstraintSet, list[dict]]:
+    """NO STEP ALONG A ROAD OR A TRACK (docs/SEATING-CONTRACT.md, C9; owner
+    2026-12-11, 12-12, 12-23): ``cs`` with the surface under every one of ``ways``
+    (``planar/grade_separation.graded_ways``) hard within the way's own cap
+    (``law.tables.way_caps``), or the ramp the author built under it
+    (:func:`_grade_rows`); ``fixed`` (the locked airside, a bridge's cut) is a
+    constant.  A pad of OURS (the ``pad`` tier of ``[design] level_ranks``) that leaves the
+    way no such profile YIELDS along it, by at most that tier's ``level_give_m``: its
+    pin takes the yielding head (``solve/pin_yield``).  Where it would have to give
+    more the way is not on that pad's ground (an elevated track, a road on another
+    floor: MEASURED KPHX, a pad pulled 5.4 m down to a train on supports), or the
+    models on it would be buried: the pad stands and the way takes no row there.
+    WHERE THE WAY MEETS THE LOCKED AIRSIDE any level under it, the author's too, gives
+    way toward it, as far as the way's grade needs (:func:`_from_locked`; the head
+    :data:`WAY_LOCK`, of the ``join`` tier: no other bound).  MEASURED KMRY: a
+    ramp of his 1.1-2.1 m over the apron it runs beside, 45 m.
+    So does a ramp of his with no way on it (:func:`_his_ramps`; MEASURED KMRY, its
+    foot 1.55 m over the apron).
+    Elsewhere the author's levels give no more than :data:`_FOLLOWS_M` (MEASURED KPHX
+    33.422686,-112.015170: two pads of his 0.53 m apart that he blends into each
+    other, a road 0.06 m too steep over their edge; more, and they stay relative to
+    each other): where levels that stay leave no grade between them the mapped line is
+    not on both, and takes no row there, nor on a model's deck
+    (``geom/ramp_grade.on_a_deck``: another floor, no ground of the way).
+    Returns the records ``{kind, way,
+    off_m, over_m, at, holders, vertices}``, one per stretch, the worst first;
+    ``vertices`` 0 = nothing gives way, no row."""
+    import numpy as np
+
+    from ..geom.triangulate import carried_by
+    if not ways:
+        return cs, []
+    d_ = law.tables.emit.design
+    caps, tol, pad = way_caps(law), float(d_.hard_tol_m), d_.level_tiers.index("pad")
+    at_v = standing_levels(law, (*cs.pins, *cs.bands), fixed, lambda v: planar.vertices[v].dem_z)
+    held = {v: z for v, (_k, z) in at_v.items()}
+    ref = {p.v: str(p.source.inputs[0]) for p in cs.pins if p.source.generator == _FLOOR_GEN
+           and p.source.inputs and p.v not in fixed}
+    rank = {v: 1 for v, (k, _z) in at_v.items() if k == pad and v in ref}
+    level = {v: held[v] for v in ref if at_v[v][0] in (pad, d_.level_tiers.index("author"))}
+    air = {v: float(fixed[v]) for v in fixed.keys() & stage_air_vertices(planar, law)}
+    at, tris, weights, _roles = carried_by(planar, *np.concatenate([q[2] for q in ways]).T)
+    ends = np.cumsum([len(q[2]) for q in ways])
+    tri, wt = np.full((ends[-1], 3), -1), np.zeros((ends[-1], 3))
+    tri[at], wt[at] = tris, np.where(weights > 1e-9, weights, 0.0)
+    xy_of = {v: planar.vertices[v].xy for v in level.keys() | air.keys()}
+    rows, give, freed, out = [], set(), {}, []
+    for (kind, w, xy, on, may), t, u in zip(ways, np.split(tri, ends[:-1]), np.split(wt, ends[:-1]),
+                                       strict=True):
+        on = on & (t[:, 0] >= 0)
+        d = exact.hypot_array(*np.diff(xy, axis=0).T)
+        h, r, on_his = _holds(t, u, on, held, rank, ref.keys() - rank.keys())
+        deck = on_a_deck(xy, h, caps["road"], storey_m(law), may)
+        if deck.any():
+            k = int(np.flatnonzero(deck)[0])
+            low, top = np.nanmin(h), np.nanmax(h[deck])
+            out.append({"kind": kind, "way": str(w.id), "off_m": round(float(low - top), 3),
+                        "over_m": float(deck.sum()), "at": xy[k].tolist(),
+                        "holders": ["a model's deck"], "vertices": 0})
+        on, h = on & ~deck, np.where(deck, np.nan, h)
+        # (the slope the author built is no conflict: the way follows his ground)
+        top = np.maximum(caps[kind], np.where(on_his[:-1] & on_his[1:], np.minimum(
+            np.abs(np.diff(h)) / d, caps["road"]), 0.0))
+        # (nor is the slope between two pieces of his ground: straight from one to the
+        # other.  MEASURED KMRY 36.592494,-121.856909: a road level between two pads
+        # 2.3 m apart in height, 12 m apart, climbed 0.9 m in its first)
+        far = np.flatnonzero(on & ~np.isnan(h))
+        for a, b in zip(far[:-1].tolist(), far[1:].tolist(), strict=True):
+            if b > a + 1 and on_his[a] and on_his[b] and on[a:b].all():
+                top[a:b] = np.maximum(top[a:b], abs(h[b] - h[a]) / d[a:b].sum())
+        s = np.concatenate([[0.0], np.cumsum(d * top / caps[kind])])
+        apart = np.zeros(len(xy), bool)
+        piece = np.cumsum(~on)
+        for q, off in _off_grade(s, h, r, on, caps[kind], tol):
+            far = bool(np.abs(off).max() > float(d_.level_give_m[pad]))
+            run = on & (piece == piece[q[0]])
+            on_run, here = _under(t[run], u[run]), _under(t[q], u[q])
+            mine = _from_locked(*({v: m[v] for v in on_run & m.keys()} for m in (level, air)),
+                                xy_of, caps[kind], storey_m(law), tol)
+            if mine.keys() & here:
+                for v, (lo, hi) in mine.items():
+                    a, b = freed.get(v, (lo, hi))
+                    freed[v] = (min(a, lo), max(b, hi))
+                apart[q] = [not mine.keys() & {v for v, c in zip(*x, strict=True) if c}
+                            for x in zip(t[q].tolist(), u[q].tolist(), strict=True)]
+            else:
+                near = np.abs(off).max() <= _FOLLOWS_M and here & held.keys() <= ref.keys()
+                apart[q] = far | (r[q] == 0) & ~near
+                mine = here & (ref if near else rank).keys() if not far else set()
+                give |= mine
+            k = int(np.abs(off).argmax())
+            out.append({"kind": kind, "way": str(w.id), "off_m": round(float(off[k]), 3),
+                        "over_m": round(float(d[q[0]:q[-1]].sum()), 1), "at": xy[q[k]].tolist(),
+                        "holders": sorted({ref.get(v, "locked" if v in fixed else "pinned")
+                                           for v in mine or here & held.keys()}),
+                        "vertices": len(mine)})
+        rows += _grade_rows(t, u, on, d, top, fixed, Source(GEN_WAY, f"{WAY_RULING}, {kind}", ()),
+                            apart)
+    src = Source(GEN_WAY, f"{WAY_RULING}, a ramp of his", ())
+    for vs, edges in _his_ramps(planar, level, air, caps["road"]):
+        mine = _from_locked(*({v: m[v] for v in vs & m.keys()} for m in (level, air)),
+                            xy_of, caps["road"], storey_m(law), tol)
+        if not mine:
+            continue
+        for v, (lo, hi) in mine.items():
+            a, b = freed.get(v, (lo, hi))
+            freed[v] = (min(a, lo), max(b, hi))
+        for a, b in sorted(e for e in edges if mine.keys() & set(e)):
+            d = float(exact.hypot_array(*np.subtract(
+                planar.vertices[a].xy, planar.vertices[b].xy)[:, None])[0])
+            # (no steeper than a road, or than he built it there)
+            most = max(caps["road"] * d, abs(level[a] - level[b])
+                       if a in level and b in level else 0.0)
+            rows.append(Linear(((a, 1.0), (b, -1.0)), -most, most, src))
+        off = {v: (hi - level[v], lo - level[v]) for v, (lo, hi) in mine.items()}
+        v = max(off, key=lambda v: max(map(abs, off[v])))
+        out.append({"kind": "ramp", "way": "of his", "off_m": round(max(off[v], key=abs), 3),
+                    "over_m": round(max(exact.dist(xy_of[v], xy_of[q])
+                                        for q in mine), 1),
+                    "at": list(xy_of[v]), "vertices": len(mine),
+                    "holders": sorted({ref[v] for v in mine})})
+    head = {**dict.fromkeys(give, WAY_YIELD), **dict.fromkeys(freed, WAY_LOCK)}
+    cs = ConstraintSet.from_rows([*(_dc.replace(x, source=_dc.replace(x.source, ruling=head[x.v]))
+                                    if isinstance(x, Pin) and x.v in head else x
+                                    for x in cs.rows()), *rows, *(
+        Band(v, *q, Source(GEN_WAY, f"{WAY_RULING}, toward the locked airside", ()))
+        for v, q in sorted(freed.items()))])
+    return cs, sorted(out, key=lambda q: -abs(q["off_m"]))

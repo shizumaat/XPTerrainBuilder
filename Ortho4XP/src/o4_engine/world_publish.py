@@ -44,6 +44,8 @@ publishes it once more after ``world_publish_failed.RETRY_AFTER_S``
 staged sweep is refused -- is noted in the user's words
 (``world_publish_failed.note``) until its next publish succeeds; the
 staged sweep's ``WorldTilesWaiting.failed`` carries it to both apps.
+A tile whose publish the app closed on goes in at the next start
+(``world_publish_failed.owed``, #2516).
 
 The build folder stays (its rebuild data, record and the consumers of
 spec §18 that read a build folder); since RULINGS 2026-11-12g it lives in
@@ -313,9 +315,8 @@ def watch(session: Any,
 
     def work() -> None:
         while True:
-            lat, lon, where = jobs.get()
+            lat, lon, where, build_dir = jobs.get()
             try:
-                build_dir = session.tile_build_dir(lat, lon)
                 _sharpen(where, build_dir, lat, lon)
                 result = _publish_or_note(where, build_dir, lat, lon,
                                           _app_driven(session))
@@ -338,6 +339,7 @@ def watch(session: Any,
                             report_button=_app_driven(session))
                 sweeper.poke()
             finally:
+                FAILED.paid(WP.tile_name(lat, lon))
                 with _STATE_LOCK:
                     _IN_WORK.discard((lat, lon))
 
@@ -348,6 +350,7 @@ def watch(session: Any,
     worker: list = []
 
     def enqueue(job: tuple) -> None:
+        FAILED.owe(WP.tile_name(job[0], job[1]), job[3])
         with _STATE_LOCK:
             _IN_WORK.add((job[0], job[1]))
         jobs.put(job)
@@ -365,8 +368,22 @@ def watch(session: Any,
             # build is a full tile (drapes are written by the World job,
             # never built; RULINGS 2026-11-11j).
             lat, lon = int(event.lat), int(event.lon)
-            enqueue((lat, lon, scenery_dir()))
+            enqueue((lat, lon, scenery_dir(),
+                     session.tile_build_dir(lat, lon)))
     session.subscribe(on_event)
+    # The tiles whose publish a run before closed on (#2516); kept owed
+    # while there is no World pack to take them.
+    owed = FAILED.owed()
+    where = scenery_dir() if owed else ""
+    if owed and not WORLD.managed(where):
+        owed = {}
+    for name, build_dir in owed.items():
+        lat, lon = WP.parse_tile(name)
+        if os.path.isfile(os.path.join(build_dir, WP.dsf_relpath(lat, lon))):
+            WORLD.write_log({"publish_owed": name, "build_dir": build_dir})
+            enqueue((lat, lon, where, build_dir))
+        else:
+            FAILED.paid(name)           # its build folder is gone
     # The tiles a run before left staged go in now (#2175: at the engine's
     # start, then every few seconds while any waits).
     sweeper.poke(leftovers=True)

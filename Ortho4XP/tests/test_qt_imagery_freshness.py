@@ -63,6 +63,19 @@ def test_up_to_date_hides_it_and_a_tile_not_built_shows_a_dash(qapp, monkeypatch
     row.close_probe()
 
 
+def test_an_accepted_update_replaces_the_notice_and_the_button(qapp, monkeypatch):
+    """#2512: also when a check asked for before it still answers "newer"."""
+    import O4_Qt_Imagery_Freshness as QTFRESH
+    row = _row(monkeypatch, NEWER)
+    row.check(TILE, object())
+    _settle(qapp, lambda: row.label.text() != "Checking…")
+    row.check(TILE, object(), updating=True)
+    row._show((TILE, NEWER))
+    assert row.label.text() == QTFRESH.UPDATING_LABEL
+    assert row.update_button.isHidden()
+    row.close_probe()
+
+
 def test_an_answer_for_another_tile_is_dropped(qapp, monkeypatch):
     row = _row(monkeypatch, NEWER)
     row.check(TILE, object())

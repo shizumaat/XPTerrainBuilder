@@ -21,10 +21,12 @@ import dataclasses as _dc
 import types
 
 import numpy as np
+import pytest
 
 from auto_patch_v2.constraints.road_ramp import (GEN, JOIN_RULING, airside_joins,
                                                  road_join_rows)
 from auto_patch_v2.emit.road_join import with_pin_yield
+from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import airside_stage_roles, role_cap
 from auto_patch_v2.model.constraints import ConstraintSet, Pin, Source
 from auto_patch_v2.solve import Status, solve_design
@@ -67,20 +69,35 @@ def test_a_join_on_an_apron_vertex_is_withheld_and_the_apron_holds_its_cap(
     on_v = ConstraintSet.from_rows([r for r in cs.rows()
                                     if v in _vertices(r)])
     assert not hard_violated(on_v, sol.z, hard_rulings(lw), tol)
-    # the counterfactual: the same join PINNED is in conflict with the
-    # apron's own rows, so it YIELDS by that conflict (issue #778) — it no
-    # longer drags the vertex the 5 m down to the ribbon, settled or not
+    # the counterfactual: the same join PINNED is no level of the airside's, so the
+    # first solve refuses it and names it (``solve/design_stage.stage_one_entry``)
     pinned = ConstraintSet.from_rows(
         [*cs.rows(), Pin(v, z_road, Source(GEN, JOIN_RULING, (f"vertex:{v}",)))])
-    sol_p, rep_p = solve_design(pm_j, pinned, lw)
-    assert abs(float(sol_p.z[v]) - z_road) > tol
-    assert v in {int(r["v"]) for r in rep_p.pin_yield}
+    with pytest.raises(ValueError, match="a level of tier 'join' on the airside"):
+        solve_design(pm_j, pinned, lw)
     # the ribbon yields to the airside's level (the sidecar's road_join_yield)
     out = with_pin_yield(pm_j, [], 0.01, withheld=airside_joins(pm_j, lw),
                          z=sol.z)
     assert out.road_join_yield == {v: (z_road, float(sol.z[v]))}
     assert out.road_coverage_join[v] == float(sol.z[v])
     assert role_cap(lw, "apron") is not None
+
+
+def test_a_join_at_a_held_pad_s_datum_is_withheld(built):  # noqa: F811
+    """LSGL 46.541612,6.618779 (app 1.0.651, a pack read from MSFS): a road left the map at
+    the corner of a hangar's pad farthest from its apron -- the column the first solve
+    holds the apron's edge to -- and the pin stopped the airport."""
+    from auto_patch_v2.model.platform import datum_vertices
+    lw = _arm(Law.for_airport("ZZZZ"))
+    pm, cs = built
+    v = next(iter(datum_vertices(pm, lw).values()))
+    assert not any(pm.faces[f].role in airside_stage_roles(lw)
+                   for f in pm.vertices[v].incident_faces)
+    pm_j = _dc.replace(pm, road_coverage_join={v: 99.0})
+    assert airside_joins(pm_j, lw) == {v} and road_join_rows(pm_j, lw, None) == []
+    with pytest.raises(ValueError, match="'join' on the airside"):          # (as it was)
+        solve_design(pm_j, ConstraintSet.from_rows([*cs.rows(), Pin(
+            v, 99.0, Source(GEN, JOIN_RULING, (f"vertex:{v}",)))]), lw)
 
 
 def _vertices(r):
@@ -96,6 +113,7 @@ def test_a_groundside_join_is_still_pinned(law):  # noqa: F811
     verts = {10: types.SimpleNamespace(incident_faces=(0, 1)),
              11: types.SimpleNamespace(incident_faces=(1,))}
     pm = types.SimpleNamespace(faces=faces, vertices=verts,
+                               registries=types.SimpleNamespace(held={}),
                                road_coverage_join={10: 99.83, 11: 100.75})
     assert airside_joins(pm, law) == frozenset({10})
     rows = road_join_rows(pm, law, None)
@@ -148,6 +166,7 @@ def test_a_pin_stage_1_released_stays_released_in_stage_2(law, monkeypatch):  # 
 
     monkeypatch.setattr(D, "stage_one", fake_stage_one)
     monkeypatch.setattr(D, "_solve_stage", fake_solve_stage)
+    monkeypatch.setattr(D, "airside_stage_vertices", lambda *_a: set())
     try:
         D.solve_design(types.SimpleNamespace(), cs_orig, lw,
                        stage2_rewrite=lambda lv: (cs_orig, {}))

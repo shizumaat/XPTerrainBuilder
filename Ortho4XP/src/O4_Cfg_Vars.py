@@ -602,6 +602,19 @@ cfg_tile_vars = {
         },
         "hint": 'Approach-graded elevation rings around every airport that carries a lidar elevation inset: 10 m detail out to 10 km from the aerodrome boundary, 30 m (1 arc-second) out to 20 km, and the tile\'s base elevation source beyond. "auto" (the default) generalises what the airport insets already do for the airport itself to the ground a pilot actually looks at on approach, and removes the visible grade ring the old 60 m feather left where the 10 m inset box met the 90 m base 2 km from the boundary. The rings are fetched from the same wide-area elevation services the "coastline" elevation level uses (about 16 MB on disk per airport) and are only ever as fine as the level already in force \u2014 a tile-wide elevation_level of 10 m or finer supersedes them. The radii and the transitions are not configurable: each transition is feathered over ten postings of the coarser side (300 m at the 10 m-to-30 m seam, 900 m at the 30 m-to-base seam), which is what keeps the seams below the grade a pilot reads as ground. "off" restores the previous behaviour exactly.',
     },
+    "steep_elevation": {
+        "type": bool,
+        "default": True,
+        "hint": (
+            "Fetches 1 m elevation for the tile's cliffs and rock features, "
+            "where a source has it, and draws them with more mesh triangles: "
+            "a rough elevation finds the steep places, and only those are "
+            "downloaded. Used with elevation_level auto, coastline or 90; a "
+            "finer level covers the whole tile, and a custom elevation file "
+            "is used as it is. Off keeps the tile's own elevation there, "
+            "with a smaller download and a lighter mesh."
+        ),
+    },
     "elevation_coastline_band_km": {
         "type": float,
         "default": 5.0,
@@ -1109,6 +1122,16 @@ cfg_tile_vars = {
             "equator.  -2 = half that (Balanced)."
         ),
     },
+    "steep_imagery": {
+        "type": bool,
+        "default": False,
+        "hint": (
+            "Textures the cliffs and rock features that get detailed "
+            "elevation (steep_elevation) at the airport imagery's zoom level "
+            "(cover_zl). Needs steep_elevation on. More download and disk: "
+            "about 50 to 170 more textures on a mountainous tile at ZL18."
+        ),
+    },
     "cover_zl": {
         "type": int,
         "default": 18,
@@ -1305,6 +1328,7 @@ list_vector_vars = [
     "modify_custom_airports",
     "elevation_level",
     "approach_rings",
+    "steep_elevation",
     "elevation_coastline_band_km",
     "coastline_elevation_level",
     "coastline_detail_near_m",
@@ -1380,6 +1404,7 @@ list_dsf_vars = [
     "cover_airports_with_highres",
     "cover_extent",
     "cover_approach_ft",
+    "steep_imagery",
     "cover_zl",
     "water_tech",
     "dsf_bathymetry",

@@ -1,6 +1,6 @@
 """A tile built, but not as asked, SAYS so on its BuildDone (issue #853).
 
-The DEGRADED class (spec code-quality-beta3 §2): white-squared textures,
+The DEGRADED class (spec code-quality-beta3 §2): textures with white parts,
 an airport inset not fetched, a mask built without its extent or without
 a shallow-water category.  The step that degraded publishes a row beside
 the tile (``O4_Unpatched_Airports.record_degraded``); the session that
@@ -78,10 +78,9 @@ def test_a_degraded_output_is_a_warning_from_the_sidecar(monkeypatch,
     assert {w["severity"] for w in done.warnings} == {"degraded"}
     (imagery, masks) = done.warnings
     assert imagery["what"] == ("Tile +10+020 was built, but some of its "
-                               "aerial images are missing.")
-    assert imagery["why"] == ("3 of its aerial images could not be "
-                              "downloaded from BI, so they show as white "
-                              "squares.")
+                               "aerial images have white parts.")
+    assert imagery["why"] == ("3 of its aerial images reach past the "
+                              "area BI has imagery for.")
     assert "ungraded terrain" not in imagery["why"]
     assert "“Coast”" in masks["why"]
     states = [e for e in _tile_events(events, 10, 20)
@@ -126,20 +125,19 @@ def test_a_step_cannot_turn_a_failure_into_a_warning():
 # ---------------------------------------------------------------------------
 # The step sites publish their rows
 # ---------------------------------------------------------------------------
-def test_the_imagery_step_publishes_white_squares(monkeypatch, tmp_path):
+def test_the_imagery_step_publishes_white_parts(monkeypatch, tmp_path):
     import O4_Imagery_Utils as IMG
     import O4_Tile_Utils as TILE
 
     monkeypatch.setattr(UI, "loud_warning", lambda *a: None)
-    monkeypatch.setattr(IMG, "incomplete_imgs", {"+30+031": ["a", "b"]})
-    monkeypatch.setattr(IMG, "incomplete_img_providers",
-                        {"+30+031": {"BI", "GO2"}})
+    monkeypatch.setattr(IMG, "blank_imgs",
+                        {"+30+031": {"a": "BI", "b": "GO2"}})
     tile = types.SimpleNamespace(lat=30, lon=31, build_dir=str(tmp_path))
     assert TILE.warn_if_imagery_incomplete(tile)
     (row,) = UNPATCHED.read_degraded(_StepProcessTile(str(tmp_path)))
     assert (row["code"], row["count"], row["source"]) == (
         "imagery_incomplete", 2, "BI, GO2")
-    monkeypatch.setattr(IMG, "incomplete_imgs", {})
+    monkeypatch.setattr(IMG, "blank_imgs", {})
     assert TILE.warn_if_imagery_incomplete(tile) is None
     assert UNPATCHED.read_degraded(_StepProcessTile(str(tmp_path))) == []
 

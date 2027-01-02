@@ -59,10 +59,11 @@ def full_map():
 
 
 @contextlib.contextmanager
-def on_full_decks(fn: _t.Callable[[tuple], None]) -> _t.Iterator[None]:
-    """Inside, ``fn(decks)`` hears the FULL map's decks the moment its planar
-    stage has made them final (:func:`full_decks`; the build hands them to
-    stage 1's derive run ahead, ``pipeline/stage_one_ahead``, #2206 item 5)."""
+def on_full_decks(fn: _t.Callable[[tuple, tuple], None]) -> _t.Iterator[None]:
+    """Inside, ``fn(decks, retaining)`` hears the FULL map's decks and the walls
+    of its authored ground the moment its planar stage has made them final
+    (:func:`full_decks`; the build hands them to stage 1's derive run ahead,
+    ``pipeline/stage_one_ahead``, #2206 item 5)."""
     _DECK_LISTENERS.append(fn)
     try:
         yield
@@ -70,7 +71,7 @@ def on_full_decks(fn: _t.Callable[[tuple], None]) -> _t.Iterator[None]:
         _DECK_LISTENERS.remove(fn)
 
 
-def full_decks(decks: tuple) -> None:
+def full_decks(decks: tuple, retaining: tuple = ()) -> None:
     """The planar stage's decks are final (its structures step): said to the
     listeners when this is the FULL map (never stage 1's own).  A listener
     never raises into the build."""
@@ -78,6 +79,6 @@ def full_decks(decks: tuple) -> None:
         return
     for fn in list(_DECK_LISTENERS):
         try:
-            fn(tuple(decks))
+            fn(tuple(decks), tuple(retaining))
         except Exception:
             pass

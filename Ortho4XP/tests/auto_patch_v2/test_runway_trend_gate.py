@@ -97,6 +97,20 @@ def test_creek_gullies_under_the_centreline_refuse_the_trend(law):
     assert all(abs(c.z(s) - c.straight_z(s)) < 1e-9 for s in (0.0, 300.0, 600.0, 700.0))
 
 
+@pytest.mark.parametrize("wide, kind", [(25.0, "trend"), (120.0, "chord")])
+def test_one_local_bump_keeps_the_profile_a_long_one_does_not(law, wide, kind):
+    """(a) LPPT 02/20's class: one bump, shorter than the stretch K is read
+    over, on a DEM that else reads the runway: the target is the valley
+    without the bump.  The same bump drawn long is relief: the chord."""
+    dem, pins = _valley(law, 0.5)
+    c, _a, _p = _kind(law, _Dem(lambda x: dem.f(x) + 2.5 * math.exp(
+        -((x + 200.0) / wide) ** 2)), pins)
+    assert c.kind == kind, c.refused
+    if kind == "trend":
+        for x in (-600.0, -200.0, 0.0, 400.0):
+            assert abs(c.z(c.station(x, 0.0)) - dem.f(x)) < 0.2
+
+
 def test_a_bend_past_the_limit_is_fitted_under_k_never_the_chord(law):
     """(b), the spec's "constrained fit" (scout ltdze arm F): a smooth valley
     the DEM fits exactly but tighter than the bend limit keeps its trend as

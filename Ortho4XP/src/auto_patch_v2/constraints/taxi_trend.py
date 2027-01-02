@@ -30,26 +30,20 @@ road profile (``road``), while the taxi trend is WEAK
 second-difference rows (``taxi_profile``) stay: the trend says WHERE the
 chain runs, the curvature row says HOW SMOOTHLY.
 
-THE WHOLE FACE FOLLOWS THE TREND, NOT ONLY ITS SPINE (spec §8.6.1, round
-3).  Round 2 priced the trend on the CENTRELINE row only, so the taxi
-body's off-centreline vertices carried no binding at all (``why``:
-"binding 0 — FREE") and where the ground rises ACROSS the body's width
-the edge lagged: CYXY's parallel read −1.80 / −1.93 m against the DEM at
-the 320 / 330 m stations of the owner's transect while its centreline sat
-inside ±0.9 m.  Every vertex of a taxi-family face now carries the SAME
-row family at the SAME weight, its target the chain's trend value at the
-vertex's OWN STATION — the station of its FOOT on the nearest chain, so a
-cross-section is handed one value and the transverse law (which owns the
-crown and the cross-fall) is left to shape it.  The reach is
-``[design] taxi_trend_face_reach_m``: a taxi-family vertex further than
-that from every centreline is left free rather than pulled to a chain it
-does not belong to.
+THE EDGE FOLLOWS THE GROUND'S OWN SIDEWAYS FALL (owner RULINGS
+2026-12-23m, amending 2026-10-09e).  The trend is the CENTRELINE's alone.
+Off it, every taxi-family vertex hangs on its foot on its own chain
+(:func:`taxi_xsec_feet`, spec §61) by the ground's own DIFFERENCE between
+the two (:func:`_taxi_ground`, ``PlanarMap.taxi_ground_z``): the survey
+averaged over a taxiway's width, read only as a difference, never a level.
+The hard cross-slope rows bound how much of it the edge takes.  Before, a
+long chain handed its own value to its whole face (spec §8.6.1): level
+across, so an edge over falling ground stood on a bank (KDFW
+32.896673,-97.012109: 1.2 m).
 
-THE GROUND ENTERS PAVEMENT ONLY THROUGH LONG-WAVE TRENDS (10v): this is a
-window-length fit along a route, never a per-vertex DEM pull (08t (1)) —
-the same statement §21.2 (5) makes for the runway.  Extending it across
-the face changes NOTHING about that: the value handed to an edge vertex
-is the same window-length fit, read at the same station.
+THE GROUND ENTERS PAVEMENT ONLY THROUGH LONG-WAVE TRENDS (10v) along the
+route: this is a window-length fit, never a per-vertex DEM pull (08t (1)) —
+the same statement §21.2 (5) makes for the runway.
 
 THE TARGET IS HELD TO THE TAXI LAW (owner decision 2026-10-15g, issue
 #742; ``constraints/taxi_trend_cap``): each chain's trend is clamped to its
@@ -70,9 +64,9 @@ from .precedence import view
 from .runway_chord import dem_degraded
 from .taxi_trend_cap import (capped_chain, ceiled, held_by_contacts, low_hold_spans,
                              lowered_within_budget)
-from ..geom.trend import shift_through, trend_of
+from ..geom.trend import TREND_DP, dem_many, shift_through, trend_of
 from ..law import Law
-from ..law.tables import is_value_role, role_cap
+from ..law.tables import is_value_role, role_cap, taxi_half_width_m
 from ..model.airport import Airport
 from ..model.planar import PlanarMap
 
@@ -93,10 +87,7 @@ class TaxiTrendReport(_t.TypedDict, total=False):
     chains_without: int       # chains with too few DEM samples (no target)
     vertices: int             # vertices carrying a trend target
     centerline_vertices: int  # of those, ON a centreline chain
-    face_vertices: int        # of those, off-centreline taxi-face vertices
-    face_out_of_reach: int    # taxi-face vertices past `taxi_trend_face_reach_m`
-    face_reach_m: float
-    max_foot_m: float         # the furthest foot actually used
+    ground_vertices: int      # vertices carrying the averaged ground (12-23m)
     pins: int                 # runway contacts the trend was shifted through
     window_m: float
     max_above_dem_m: float    # the largest target − DEM (the fill it asks)
@@ -219,8 +210,8 @@ def _faces_of_chain(pm: PlanarMap, law: Law,
 
 def _face_candidates(pm: PlanarMap, law: Law, fids: _t.Iterable[int],
                      have: _t.AbstractSet[int]) -> list[int]:
-    """THE CANDIDATE WALK both face readings share (the trend's extension,
-    §8.6.1, and the cross-section foot, §61): the vertices of ``fids``'
+    """THE CANDIDATE WALK the face readings share (the cross-section foot,
+    §61, and the averaged ground, 12-23m): the vertices of ``fids``'
     rings and holes, in ring order, that are not in ``have`` and that the
     taxi family OWNS OUTRIGHT.
 
@@ -276,68 +267,6 @@ def _feet(pm: PlanarMap, c: _Chain, cand: _t.Sequence[int]
             yield v, int(j[k]), float(t[k, j[k]]), float(dist[k])
 
 
-def _face_extension(pm: PlanarMap, law: Law, chains: list[_Chain],
-                    ats: list[_t.Callable[[float], float | None]],
-                    have: _t.AbstractSet[int], reach_m: float,
-                    window_m: float) -> tuple[dict[int, float], int, float]:
-    """The trend extended from the chain to THE WHOLE TAXI FACE (module
-    docstring): every vertex of a taxi-family face that carries no target
-    yet takes the trend value at the station of its FOOT on that face's
-    OWN centreline chain, within ``reach_m``.
-
-    A CHAIN SPEAKS ONLY FOR THE FACES IT OWNS (the taxi-family faces most
-    of whose chain vertices are its own), and only where it is LONG
-    (its stations span at least half the fit window — the same test
-    ``Trend.at`` puts on the fit's DEGREE).  Both bounds are MEASURED, not
-    tidiness:
-
-    * A FOREIGN chain projects the wrong direction.  Valuing a stub's face
-      from the long parallel it meets spreads that parallel's own STATION
-      gradient ACROSS the stub's width.  MEASURED at CYXY (v1 oracle / v2
-      verify ``taxi_box`` short-pair rows, control 6 / 6): nearest long
-      chain over every taxi vertex 22 / 36; every face the chain TOUCHES
-      (a junction fillet counts) 34 / 47; the faces it OWNS 22 / 30.
-    * A SHORT chain's trend is not a long-wave statement at all — it is a
-      line through 100 m of ground — and sideways it asserts a level
-      cross-section over ground it never sampled.  On the §8.6 stub fixture
-      the 101 m junction stub's two side vertices, handed its own flat
-      trend while the apron beside them leaned with the ground, pulled the
-      junction 0.63 m down and bent the 1 km parallel 3.78x its own
-      vertical-curve bound.
-
-    So a stub, a cross connector and a junction fillet keep round 2's
-    behaviour exactly (their centreline row, nothing across); a long
-    taxiway's whole face follows its trend.  It is ONE value per vertex,
-    the same the centreline gets at that station: the cross-section's
-    shape stays the transverse law's, which is senior.
-
-    Returns the new targets, how many candidates were out of reach, and the
-    furthest foot distance actually used."""
-    faces_of = _faces_of_chain(pm, law, chains)
-    out: dict[int, float] = {}
-    best: dict[int, float] = {}
-    far = 0
-    worst = 0.0
-    for i, c in enumerate(chains):
-        if len(c.vertices) < 2 or c.length_m < 0.5 * window_m:
-            continue                     # only a LONG chain speaks across
-        cand = _face_candidates(pm, law, faces_of.get(i, []), have)
-        for v, j, t, d in _feet(pm, c, cand):
-            if d > reach_m:
-                far += 1
-                continue
-            if v in best and best[v] <= d:
-                continue                 # a nearer chain of the same ref
-            z = ats[i](c.stations[j] + t * (c.stations[j + 1] - c.stations[j]))
-            if z is None:
-                far += 1
-                continue
-            best[v] = d
-            out[v] = float(z)
-            worst = max(worst, d)
-    return out, far, worst
-
-
 def _landfall_pins(c: _Chain, tr, st_of: _t.Mapping[int, float],
                    landfall: _t.Mapping[int, float], grade: float) -> list[tuple[float, float]]:
     """The pins a deck over water's landfall gives the chain (#2156): the
@@ -371,13 +300,11 @@ def taxi_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
     its contact stays hard and flush, and it serves here only as the pin
     the trend is shifted through."""
     window = float(law.tables.emit.design.runway_profile_window_m)
-    reach = float(law.tables.emit.design.taxi_trend_face_reach_m)
     degraded = dem_degraded(airport)
     chains = _chains(pm, law)
     if report is not None:
         report.update(window_m=window, chains=0, chains_without=0, vertices=0,
-                      centerline_vertices=0, face_vertices=0,
-                      face_out_of_reach=0, face_reach_m=reach, max_foot_m=0.0,
+                      centerline_vertices=0,
                       pins=0, max_above_dem_m=0.0, max_below_dem_m=0.0,
                       by_chain=[])
     if degraded:
@@ -389,8 +316,6 @@ def taxi_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
     above = below = 0.0
     by_chain: list[dict[str, _t.Any]] = []
     n_ok = n_no = n_pins = n_capped = 0
-    fitted: list[_Chain] = []
-    ats: list[_t.Callable[[float], float | None]] = []
     pinned_all: set[int] = set()
     caps_of = view(pm, law).caps
     # THE RUNWAY'S VALUES the targets must reach: every chain's runway
@@ -442,8 +367,6 @@ def taxi_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
         raw = shift_through(tr, pins)
         at = capped_chain(raw, c, pm, law, caps_of)
         n_capped += at is not raw
-        fitted.append(c)
-        ats.append(at)
         pinned = set(c.pins) | (landfall.keys() & st_of.keys())
         pinned_all |= pinned
         n = 0
@@ -468,13 +391,7 @@ def taxi_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
                              "length_m": round(c.length_m, 1)})
         else:
             n_no += 1
-    # THE WHOLE FACE, NOT ONLY ITS SPINE (round 3, module docstring): the
-    # taxi body's off-centreline vertices take the SAME row at the SAME
-    # weight, valued at their own station on the chain.
     n_center = len(out)
-    face, far, foot = _face_extension(pm, law, fitted, ats,
-                                      set(out) | pinned_all, reach, window)
-    out.update(face)
     # RULINGS 2026-12-09m (#2418): a page no route reaches follows its own
     # smoothed lidar, along and across, in place of its chain's value
     from .unrouted_pavement import unrouted_targets
@@ -502,13 +419,55 @@ def taxi_trend_targets(pm: PlanarMap, law: Law, airport: Airport,
                       contacts=len(contacts),
                       extra_contacts=len(junior))
         report.update(chains=n_ok, chains_without=n_no, vertices=len(out),
-                      centerline_vertices=n_center, face_vertices=len(face),
-                      face_out_of_reach=far, face_reach_m=reach,
-                      max_foot_m=round(foot, 2),
+                      centerline_vertices=n_center,
                       pins=n_pins, max_above_dem_m=round(above, 3),
                       max_below_dem_m=round(below, 3),
                       by_chain=sorted(by_chain,
                                       key=lambda r: -r["length_m"])[:12])
+    return out
+
+
+def _taxi_ground(pm: PlanarMap, law: Law, airport: Airport,
+                 report: TaxiTrendReport | None = None) -> dict[int, float]:
+    """THE AVERAGED GROUND under the taxiways (owner RULINGS 2026-12-23m):
+    vertex -> the production DEM's mean over a disc of half a taxiway's
+    width (``law.tables.taxi_half_width_m`` of the widest letter it rings)
+    for every centreline vertex and every vertex the taxi family owns
+    outright.  Only its DIFFERENCES enter the solve
+    (``solve/design_edge``): what the ground does sideways, never where it
+    is.  Absent on a degraded DEM and where the disc touches a bridge window
+    (``deck_anchor.deck_holes``: the DEM there reads the road below)."""
+    if dem_degraded(airport):
+        return {}
+    taxi = frozenset(law.tables.precedence.taxi_family.members)
+    on = [v for c in _chains(pm, law) for v in c.vertices]
+    cand = list(dict.fromkeys(on))
+    cand += _face_candidates(
+        pm, law, [i for i, f in pm.faces.items() if f.role in taxi], set(cand))
+    if not cand:
+        return {}
+    half = np.array([max((taxi_half_width_m(law, pm.faces[f].code_letter) or 0.0
+                          for f in pm.vertices[v].incident_faces
+                          if pm.faces[f].role in taxi), default=0.0) for v in cand])
+    xy = np.array([pm.vertices[v].xy for v in cand], dtype=float)
+    keep = half > 0.0
+    from .deck_anchor import deck_holes
+    holes = deck_holes(pm)
+    if holes:
+        import shapely
+        tree = shapely.STRtree([shapely.Polygon(h).buffer(0.0) for h in holes])
+        keep[np.unique(tree.query(shapely.points(xy), predicate="dwithin",
+                                  distance=half)[0])] = False
+    k = np.linspace(-1.0, 1.0, 7)
+    disc = np.array([(a, b) for a in k for b in k if a * a + b * b <= 1.0])
+    idx = np.flatnonzero(keep)
+    pts = (xy[idx][:, None, :] + half[idx][:, None, None] * disc[None]).reshape(-1, 2)
+    z = dem_many(airport.dem, pts[:, 0], pts[:, 1])
+    mean = z.reshape(len(idx), len(disc)).mean(axis=1)
+    out = {cand[int(i)]: round(float(m), TREND_DP) for i, m in zip(idx, mean, strict=True)
+           if np.isfinite(m)}
+    if report is not None:
+        report.update(ground_vertices=len(out))
     return out
 
 
@@ -519,17 +478,15 @@ def taxi_xsec_feet(pm: PlanarMap, law: Law,
     2026-10-09e; spec §61 (1)): vertex -> ``(a, b, t)``.
 
     Every vertex of a taxi-family face that is not itself a centreline
-    vertex and that the taxi family owns outright (:func:`_face_candidates`,
-    the trend extension's own walk) takes the foot of its perpendicular on
+    vertex and that the taxi family owns outright (:func:`_face_candidates`)
+    takes the foot of its perpendicular on
     the chain :func:`chain_of_face` names for a face it rings — ANY length
     of chain, the nearest where two own faces it rings — within
-    ``[design] taxi_trend_face_reach_m``.  §8.6.1 handed a face its chain's
-    DEM trend only where the chain is long; this hands EVERY face its
-    chain's SOLVED level, so no DEM enters (08t (1), 10v) and a short
-    chain's edge is no longer named by nothing.
+    ``[design] taxi_trend_face_reach_m``.  The row takes its chain's SOLVED
+    level there plus the ground's own difference (:func:`_taxi_ground`).
 
     An end that is a RUNWAY CONTACT of any chain is published as
-    ``("pin", value)``, the value :func:`taxi_trend_targets` shifts the
+    ``("pin", value, vertex)``, the value :func:`taxi_trend_targets` shifts the
     trend through (``preferred_z``, else the DEM): a constant in the row.
 
     A vertex that also carries a trend target is published too — the solve
@@ -563,7 +520,7 @@ def taxi_xsec_feet(pm: PlanarMap, law: Law,
                 z = pm.preferred_z.get(u, pm.vertices[u].dem_z)
                 if z is None:
                     break                # a contact with no value names nothing
-                ends.append(("pin", float(z)))
+                ends.append(("pin", float(z), int(u)))
                 pin_const += 1
             else:
                 ends.append(int(u))
@@ -622,8 +579,7 @@ def low_hold_retarget(pm: PlanarMap, law: Law,
     stage-1 ``levels`` — pass 1b, the hold rows in — along the chain, more
     than ``[cockpit] visual_m`` under their targets) CEILED at the line
     between the two held levels — the centreline's interior vertices at
-    their own station, the faces a long chain speaks for (§8.6.1, the
-    trend extension's own walk and reach) at their foot's, and the two
+    their own station (its edges follow their foot, §61), and the two
     holds at the level they are held at.  The trend is never shifted
     through a hold and nothing outside a span moves: the span alone stops
     bulging back up toward the ground between two entrances held low.
@@ -632,11 +588,7 @@ def low_hold_retarget(pm: PlanarMap, law: Law,
     if not have or not levels:
         return None
     margin = float(law.tables.emit.cockpit.visual_m)
-    window = float(law.tables.emit.design.runway_profile_window_m)
-    reach = float(law.tables.emit.design.taxi_trend_face_reach_m)
     chains = _chains(pm, law)
-    on_chain = {v for c in chains for v in c.vertices}
-    faces_of = _faces_of_chain(pm, law, chains)
     # a chain shorter than the no-step window holds no bulge of its own:
     # the law already prices its two ends as one pair (HECA, #517: 3-30 m
     # junction leaves "spanned" between holds 0.0-0.1 m apart)
@@ -644,7 +596,7 @@ def low_hold_retarget(pm: PlanarMap, law: Law,
     new: dict[int, float] = {}
     groups: list[set[int]] = []          # one per chain: carried, or dropped, whole
     n_spans = 0
-    for i, c in enumerate(chains):
+    for c in chains:
         if c.length_m < min_chain:
             continue
         spans = low_hold_spans(c, levels, have, margin)
@@ -658,15 +610,6 @@ def low_hold_retarget(pm: PlanarMap, law: Law,
             if v in have:
                 z = float(levels[v]) if s in ends else ceiled(spans, s, have[v])
                 new[v] = min(new.get(v, have[v]), z)
-                grp.add(v)
-        if c.length_m < 0.5 * window:
-            continue                     # only a LONG chain speaks across
-        cand = [v for v in _face_candidates(pm, law, faces_of.get(i, []), on_chain)
-                if v in have]
-        for v, j, t, d in _feet(pm, c, cand):
-            if d <= reach:
-                s = c.stations[j] + t * (c.stations[j + 1] - c.stations[j])
-                new[v] = min(new.get(v, have[v]), ceiled(spans, s, have[v]))
                 grp.add(v)
     tol = float(law.tables.emit.materiality.elevation_m)
     # the targets past a span carried down within budget of it, so the
@@ -699,15 +642,17 @@ def low_hold_retarget(pm: PlanarMap, law: Law,
 def with_taxi_trend(pm: PlanarMap, law: Law, airport: Airport,
                     report: TaxiTrendReport | None = None) -> PlanarMap:
     """``pm`` with the taxi chains' target profiles published in
-    ``taxi_trend_z`` (its own channel — see the module docstring) and the
-    taxiway edges' feet on their centrelines in ``taxi_xsec`` (spec §61)."""
+    ``taxi_trend_z`` (its own channel — see the module docstring), the
+    taxiway edges' feet on their centrelines in ``taxi_xsec`` (spec §61) and
+    the averaged ground they hang by in ``taxi_ground_z`` (12-23m)."""
     targets = taxi_trend_targets(pm, law, airport, report)
     if targets:
         pm = _dc.replace(pm, taxi_trend_z=dict(targets))
     feet = taxi_xsec_feet(pm, law, report)
     if not feet:
         return pm
-    return _dc.replace(pm, taxi_xsec=feet)
+    return _dc.replace(pm, taxi_xsec=feet,
+                       taxi_ground_z=_taxi_ground(pm, law, airport, report))
 
 
 def taxi_trend_block(pm: PlanarMap, law: Law,

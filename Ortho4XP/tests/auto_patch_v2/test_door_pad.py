@@ -11,7 +11,7 @@ from auto_patch_v2.constraints import door_pad as DP
 from auto_patch_v2.constraints.apron import GEN as APRON_GEN
 from auto_patch_v2.law import Law
 from auto_patch_v2.law.tables import design as design_law
-from auto_patch_v2.model.constraints import Band, ConstraintSet, Diff, Flat, Pin, Source
+from auto_patch_v2.model.constraints import ConstraintSet, Diff, Flat, Pin, Source
 from shapely.geometry import Polygon
 
 #: pad 1-2-3 (x 0..10, y 0..10), its door wall the top edge, the taxi point
@@ -88,11 +88,10 @@ def test_the_law_makes_the_door_line_and_the_give_hard():
     HARD apron-tier law, the give's Band a HARD taxi-tier law, 0.5 m."""
     law = Law.for_airport("KASE")
     d = design_law(law)
-    assert {DP.DOOR_HEAD, DP.GIVE_HEAD} <= set(d.hard_rulings)
+    assert DP.DOOR_HEAD in d.hard_rulings
     tier = {h: d.hard_conflict_tiers[k] for k, heads in enumerate(d.hard_conflict_ranks)
             for h in heads}
-    assert tier[DP.DOOR_HEAD] == "apron" and tier[DP.GIVE_HEAD] == "taxi"
-    assert law.tables.structures.placement.door_airside_give_m == 0.5
+    assert tier[DP.DOOR_HEAD] == "apron"
 
 
 def test_no_door_pad_on_stage_ones_map(monkeypatch):
@@ -138,7 +137,7 @@ def test_the_law_carries_the_blend_reach():
 # 101.2 and the junction at 100.0; the pads' rims are 8 m apart under the
 # 10 % pavement ceiling.  The door line needs A >= 101.2 - 0.16; the
 # ceiling allows A <= 100.0 + 0.8: infeasible by 0.24 m with the airside
-# frozen, feasible with 0.3 m of give.
+# frozen, and named (the lock: the pad takes the airside).
 
 _A = ((10, 10), (20, 10), (20, 22), (15, 22), (10, 22))
 _B = ((28, 15), (38, 15), (38, 30), (28, 30), (28, 22))
@@ -157,24 +156,22 @@ class _FlatDem:
         return (-9000.0, -9000.0, 9000.0, 9000.0)
 
 
-def _law(give: float):
-    """KASE's law with the give at ``give`` and the single solve (the toy
+def _law():
+    """KASE's law with the single solve (the toy
     states stage 2's problem itself: the frozen airside as pins)."""
     law = Law.for_airport("ZZZZ")
-    st, em = law.tables.structures, law.tables.emit
+    em = law.tables.emit
     return dc.replace(law, tables=dc.replace(
         law.tables,
-        structures=dc.replace(st, placement=dc.replace(
-            st.placement, door_airside_give_m=give)),
         emit=dc.replace(em, design=dc.replace(em.design, staged_solve=False))))
 
 
-def _toy(monkeypatch, give: float):
+def _toy(monkeypatch):
     from auto_patch_v2.classify.roles import Cell, Classification
     from auto_patch_v2.model.airport import Airport, SceneryPack
     from auto_patch_v2.model.frame import Frame
     from auto_patch_v2.planar.build import build
-    law = _law(give)
+    law = _law()
     ap = Airport("ZZZZ", "Synthetic", Frame("ZZZZ", origin=(60.5, -135.5), identity_dp=11),
                  100.0, (), (), (), {}, (), (), (), (), (), (), (),
                  SceneryPack("fixture", "apt.dat", "0", (), ()), _FlatDem(), law.ruleset_key)
@@ -206,89 +203,46 @@ def _toy(monkeypatch, give: float):
     return law, ap, pm, cs, levels, v, ga, gb
 
 
-def test_the_give_set_its_bands_and_the_levels_it_releases(monkeypatch):
-    """Round-3 spec D2: the pad's taxi-shared vertices and the far end of
-    every hard row touching a pad leave the levels, each Banded within the
-    give of its stage-1 level (a hard head) and preferring it."""
-    law, ap, pm, cs, levels, v, ga, gb = _toy(monkeypatch, 0.3)
-    z1 = dict(levels)
-    rep, bands, pref = DP.blend_release(pm, law, ap, levels, cs)
-    give = {v(28, 30), v(38, 30), v(15, 30)}     # B on the junction; the taxi point
-    assert {b.v for b in bands} == give and rep["give"] == 3
-    assert all(isinstance(b, Band) and b.source.ruling.split(" (")[0] == DP.GIVE_HEAD
-               and abs(b.lo - (z1[b.v] - 0.3)) < 1e-9 and abs(b.hi - (z1[b.v] + 0.3)) < 1e-9
-               for b in bands)
-    assert pref == {u: z1[u] for u in give}
-    assert not give & set(levels) and not set(gb) & set(levels)
-    # disarmed: no give, the taxi-shared vertices stay stage 1's
-    law0, ap, pm, cs, levels, v, ga, gb = _toy(monkeypatch, 0.0)
-    _rep, bands0, pref0 = DP.blend_release(pm, law0, ap, levels, cs)
-    assert bands0 == [] and pref0 == {} and v(15, 30) in levels
-
-
-def _solve(monkeypatch, give: float):
+def _solve(monkeypatch):
+    """The toy's stage 2: every stage-1 level the airside carries is held."""
     from auto_patch_v2.solve import solve_design
-    law, ap, pm, cs, levels, v, ga, gb = _toy(monkeypatch, give)
-    z1 = dict(levels)
-    _rep, bands, pref = DP.blend_release(pm, law, ap, levels, cs)
+    law, ap, pm, cs, levels, v, ga, gb = _toy(monkeypatch)
     frozen = [Pin(u, z, Source("stage_one", "stage 1 level", ())) for u, z in levels.items()]
-    cs2 = ConstraintSet.from_rows([*cs.rows(), *bands, *frozen])
-    sol, rep = solve_design(dc.replace(pm, preferred_z={**pm.preferred_z, **pref}), cs2, law)
-    z = sol.z
-    door = abs(z[v(15, 22)] - z[v(15, 30)])
-    spread = max(max(z[u] for u in g) - min(z[u] for u in g) for g in (ga, gb))
-    moved = max((abs(z[b.v] - z1[b.v]) for b in bands), default=0.0)
-    return door, spread, moved, rep.hard_conflict
+    sol, rep = solve_design(pm, ConstraintSet.from_rows([*cs.rows(), *frozen]), law)
+    return law, ap, pm, levels, sol.z, rep.hard_conflict, (ga, gb)
 
 
 def test_the_toy_door_line_is_infeasible_frozen_and_named(monkeypatch):
-    """With no give the door line cannot hold: §5a relaxes IT (the apron
-    tier, under the taxi-tier ceiling), and the named failure reads it —
-    the record the sidecar's ``hard_conflict`` ships (round-3 spec D3)."""
-    _door, spread, _moved, conf = _solve(monkeypatch, 0.0)
-    assert spread < 1e-6
+    """The airside is locked, so the door line cannot hold: §5a relaxes IT,
+    each pad stays one level, no airside vertex moves, and the named failure
+    reads the record the sidecar's ``hard_conflict`` ships (spec D3)."""
+    _law_, _ap, _pm, levels, z, conf, groups = _solve(monkeypatch)
+    assert all(max(z[u] for u in g) - min(z[u] for u in g) < 1e-6 for g in groups)
+    assert max(abs(z[u] - h) for u, h in levels.items()) < 1e-6
     assert [c["row"] for c in conf] == [DP.DOOR_HEAD]
-    line, = DP.door_line_failures(conf, 0.0)
-    assert line.startswith("DOOR LINE bA at ") and "with 0 m airside give" in line
-    assert "INFEASIBLE by 0.2" in line
-
-
-def test_the_toy_door_line_holds_with_the_give(monkeypatch):
-    """0.3 m of give: the door line within its cap, the airside within the
-    give of stage 1, each pad one level, nothing relaxed."""
-    door, spread, moved, conf = _solve(monkeypatch, 0.3)
-    assert conf == []
-    assert door <= 0.0202 * 8.0 + 1e-3
-    assert moved <= 0.3 + 1e-3
-    assert spread < 1e-6
+    line, = DP.door_line_failures(conf)
+    assert line.startswith("DOOR LINE bA at ") and "INFEASIBLE by 0.2" in line
 
 
 def test_the_door_line_read_reads_the_toy(monkeypatch):
     """``tools/door_line_read.py`` on the toy's solve: the door line, the
-    spread, the rim edges and the give as the twins above state them."""
+    spread and the rim edges, and the row the lock cannot satisfy."""
     import importlib.util
     from pathlib import Path
 
-    from auto_patch_v2.solve import solve_design
     spec = importlib.util.spec_from_file_location(
         "door_line_read_twin", Path(__file__).resolve().parents[2] / "tools" / "door_line_read.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    law, ap, pm, cs, levels, v, ga, gb = _toy(monkeypatch, 0.3)
-    _rep, bands, pref = DP.blend_release(pm, law, ap, levels, cs)
-    frozen = [Pin(u, z, Source("stage_one", "stage 1 level", ())) for u, z in levels.items()]
-    sol, rep = solve_design(dc.replace(pm, preferred_z={**pm.preferred_z, **pref}),
-                            ConstraintSet.from_rows([*cs.rows(), *bands, *frozen]), law)
+    law, ap, pm, _levels, z, conf, _groups = _solve(monkeypatch)
     monkeypatch.setattr(mod, "_law_of", lambda sv: law)
-    got = mod.read({"icao": "ZZZZ", "pm": pm, "z": sol.z, "airport": ap,
-                    "stage2_bands": bands, "hard_conflict": rep.hard_conflict})
+    got = mod.read({"icao": "ZZZZ", "pm": pm, "z": z, "airport": ap, "hard_conflict": conf})
     a, b = got["pads"]
-    assert a["ref"] == "bA" and a["door_line_pct"] <= 2.02 + 0.02 and a["spread_m"] < 1e-4
+    assert a["ref"] == "bA" and a["spread_m"] < 1e-4 and b["spread_m"] < 1e-4
     # the toy's apron carries no cap row of its own: the rim edges are read,
     # not governed (KASE's apron caps them at the ramp cap, 10 %)
-    assert b["spread_m"] < 1e-4 and a["rim_edge_pct"] > 0.0 and a["rim_edge_at"]
-    assert got["give"]["vertices"] == 3 and got["give"]["over_give"] == 0
-    assert got["give"]["worst_m"] <= 0.3 + 1e-3 and got["failures"] == []
+    assert a["rim_edge_pct"] > 0.0 and a["rim_edge_at"]
+    assert len(got["door_conflicts"]) == 1 and len(got["failures"]) == 1
 
 
 def test_a_door_opens_onto_pavement_within_the_reach():

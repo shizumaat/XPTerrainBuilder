@@ -319,9 +319,6 @@ class DesignReport:
     #: another foot asking for a different level — a sheet is LINEAR over
     #: a triangle, so two feet in one face cannot both be carried
     foot_row_diag: dict[str, _t.Any] = _dc.field(default_factory=dict)
-    #: law rows whose one foot is the terrain beyond the zone's outer ring:
-    #: the BANK (08t answers 2/3) — reported, never a design target
-    bank_rows: int = 0
     #: THE HARD ROWS (RULINGS 2026-09-08v): the runway family's law rows as
     #: constraints — how many exist, how many the settled active set holds,
     #: how many polish rounds it took and the worst violation left (a
@@ -363,6 +360,9 @@ class DesignReport:
     #: pulling pad (``constraints/no_step.HoldPass.finish``); empty where no
     #: runway was pulled or no block is held
     runway_flex: list = _dc.field(default_factory=list)
+    #: every level stated to the staged solve and every named give
+    #: (``design_stage.levels_off``: ``rows``, ``gives``)
+    levels: dict = _dc.field(default_factory=dict)
     #: §5a THE SHIPPED SURFACE'S CONFLICTS (the ``hard_conflict`` sidecar
     #: key): the HARD rows the final stages' feasibility LP relaxed
     #: (``solve/feasibility.shipped_conflicts``; v2-stage-cache spec §3b —
@@ -685,7 +685,6 @@ class DesignReport:
                 "free_membrane_rows": self.free_membrane_rows,
                 "apron_trend": self.apron_trend,
                 "apron_trend_rows": self.apron_trend_rows,
-                "bank_rows": self.bank_rows,
                 "hard_rows": self.hard_rows, "hard_active": self.hard_active,
                 "hard_rounds": self.hard_rounds, "hard_settled": self.hard_settled,
                 "hard_max_violation_m": round(self.hard_max_violation_m, 6),
@@ -826,6 +825,12 @@ class DesignReport:
                     f"the road-to-pavement plane, "
                     f"{bl.get('strip_low_dropped', 0)} high-side floors "
                     f"dropped on the low side; ")
+        up = rs.get("strip_to_road") or {}
+        if up.get("strip"):
+            out += (f"strip up to its road (23i): {up['strip']} taxiway strip vertices "
+                    f"rise to a higher road or lot across the stand-off (max slope "
+                    f"{up['max_bank_slope']:.3f}, {up['bank_over_slope']} at the bank slope "
+                    f"with a step left); ")
         for gid, g in sorted(((rs.get("agp_level") or {}).get("groups") or {}).items()):
             if "z_gov" not in g:          # a pad of record's block (12-11c)
                 out += (f"pad datum (12-11c) {gid}: delta {g.get('delta', 0.0):+.3f} m"
@@ -873,8 +878,7 @@ class DesignReport:
                 f" + {self.free_membrane_rows} membrane rows"
                 + f", {self.apron_trend_rows} apron trend rows"
                 + self._apron_trend_line()
-                + f", {self.bank_rows} bank rows off the "
-                f"terrain edge, {self.hard_active}/{self.hard_rows} hard rows violated "
+                + f", {self.hard_active}/{self.hard_rows} hard rows violated "
                 f"(max violation {self.hard_max_violation_m:.4f} m in "
                 f"{self.hard_rounds} polish round(s)"
                 + (', HARD SET SETTLED' if self.hard_settled

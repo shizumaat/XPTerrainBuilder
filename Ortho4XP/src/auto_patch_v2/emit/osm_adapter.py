@@ -30,6 +30,8 @@ THE PATCH v2 WRITES:
     2026-09-06b (1)): the void face's exterior at the ground, tagged
     ``o4_feature=structure_rim`` with the structure's ``ref`` — a
     constrained ring the mesh makes the wall up to (no wall face);
+  * one closed way per PAD KERB (``emit.graded.KERB_KIND``), tagged
+    ``o4_feature=pad_kerb``;
   * one open way per ``runway_profile`` breakline tagged
     ``o4_feature=crown_spine`` — the ridge the census's ``runway_crown``
     reader measures the declared drops against (a ``DUMMY`` constrained
@@ -72,7 +74,7 @@ import shapely
 from ..law.model import Law
 from ..law.tables import role_cap, role_side
 from .graded import z_decimals
-from .ring_fold import folded, refuse_moves_that_fold
+from .ring_fold import collapsed, crossed_at, folded, refuse_moves_that_fold
 from .surface import GradedSurface
 
 __all__ = ["SIDECAR_KEYS", "PatchPaths", "PatchFiles", "write_patch", "render_patch",
@@ -125,6 +127,9 @@ SIDECAR_KEYS: tuple[str, ...] = (
     # RULINGS 2026-11-27a (6): trench floor vertices pinched to a deck's
     # pavement -- EVIDENCE for the ``deck_floor_pinch`` census family
     "deck_floor_pinch",
+    # SEATING-CONTRACT C9: the places a mapped road or rail steps -- EVIDENCE
+    # for the ``way_step`` census family -- and each rail's grade as one track
+    "way_step", "rail_grade",
     # RULINGS 2026-11-20a (1): the pack placements left under a generated
     # deck after the one decision -- LAW INPUT for ``pack_bridge_under_deck``
     "pack_bridge_under_deck",
@@ -530,7 +535,8 @@ def render_patch_body(surface: GradedSurface, law: Law,
             lines.append(f"    <tag k={_q(k)} v={_q(val)} />")
         lines.append("  </way>")
 
-    from .graded import RIM_KIND
+    from .graded import KERB_KIND, RIM_KIND
+    ring_features = {RIM_KIND: RIM_FEATURE, KERB_KIND: KERB_KIND}
     hole_cover = _hole_cover(surface, law)
 
     for f in surface.faces:
@@ -582,13 +588,13 @@ def render_patch_body(surface: GradedSurface, law: Law,
                 continue     # covered, or a hairline that can carry nothing
             way(h, [("o4_feature", HOLE_FEATURE), ("shapeID", str(f.id))], True)
     for b in surface.breaklines:
-        if b.kind == RIM_KIND and len(b.vertices) >= 3:
-            # the rim: closed where the run is the whole ring (the first
+        if b.kind in ring_features and len(b.vertices) >= 3:
+            # a rim or a pad's kerb: closed where the run is the whole ring (the first
             # vertex repeated), an open constrained chain where a tile
             # piece holds only part of it
             closed = b.vertices[0] == b.vertices[-1]
             way(b.vertices[:-1] if closed else b.vertices,
-                [("o4_feature", RIM_FEATURE), ("ref", b.ref.split("@")[0])], closed)
+                [("o4_feature", ring_features[b.kind]), ("ref", b.ref.split("@")[0])], closed)
             continue
         feat = _OPEN_WAY_KINDS.get(b.kind)
         if feat is None or len(b.vertices) < 2:
@@ -954,10 +960,7 @@ def weld_to_shore(surface: GradedSurface, law: Law,
         kept = prune(ids, closed)
         if len(kept) != len(ids):
             dropped_from[(what, oid)] = kept
-    rep.stranded = sum(1 for i in interior
-                       if any(i in ids for _, _, ids in seqs))
-    # a dropped vertex is still counted stranded above only if it survived;
-    # recompute against what the prune kept
+    # stranded: what of ``interior`` the prune kept
     kept_any: set[int] = set()
     for what, oid, ids in seqs:
         kept_any.update(dropped_from.get((what, oid), ids))
@@ -988,7 +991,7 @@ def weld_to_shore(surface: GradedSurface, law: Law,
         rep.projected += 1
     rep.stranded = len(stranded) - rep.projected
     _refuse_weld_folds(seqs, dropped_from, new_ll, vll, snapped, rep,
-                       lambda i: survivor_key(vll[i], dp))
+                       lambda i: survivor_key(vll[i], dp), surface)
 
     if not new_ll and not dropped_from:
         return surface
@@ -1014,7 +1017,7 @@ def weld_to_shore(surface: GradedSurface, law: Law,
 
 
 def _refuse_weld_folds(seqs, dropped_from: dict, new_ll: dict, vll, snapped: set,
-                       rep: WeldReport, key) -> None:
+                       rep: WeldReport, key, surface: GradedSurface) -> None:
     """A WELD MOVE NEVER FOLDS A RING (issue #1606): every snap, projection
     or drop that turns a simple emitted ring into one the mesh drops is
     reverted (:func:`ring_fold.refuse_moves_that_fold`) — the vertex stays
@@ -1025,7 +1028,7 @@ def _refuse_weld_folds(seqs, dropped_from: dict, new_ll: dict, vll, snapped: set
     drops = {k: set(rings[k]) - set(kept) for k, kept in dropped_from.items()
              if k in rings}
     was_moved = set(new_ll)
-    reverted = refuse_moves_that_fold(rings, drops, new_ll, vll, key)
+    reverted = refuse_moves_that_fold(rings, drops, new_ll, vll, key, surface)
     if not reverted:
         return
     for k, gone in drops.items():
@@ -1091,16 +1094,21 @@ def survivor_key(ll: _t.Sequence[float], identity_dp: int) -> tuple[float, float
 
 def _fold_culprits(ids: _t.Sequence[int], remap: _t.Mapping[int, int],
                    pxy: _t.Mapping[int, tuple[float, float]],
-                   key: _t.Callable[[int], tuple[float, float]]) -> set[int]:
+                   key: _t.Callable[[int], tuple[float, float]],
+                   surface: GradedSurface) -> set[int]:
     """The merges (by survivor) to refuse for one ring the remap folds: the
     FIRST merge, in :func:`survivor_key` order (pair-local, #199), whose
     refusal alone leaves the ring simple — or, when no single one does,
     every merge the ring carries (#1275)."""
     sub = {i: remap[i] for i in ids}
     cand = sorted({u for i, u in sub.items() if u != i}, key=key)
-    for t in cand:
+    ring = collapsed(ids, sub)
+    # (a refused merge changes the edges at its survivor and no other)
+    reach = [{ring[(k + n) % len(ring)] for k in place for n in (0, 1)}
+             for place in crossed_at([pxy[i] for i in ring], surface)]
+    for t in (t for t in cand if all(t in ends for ends in reach)):
         trial = {i: (i if u == t else u) for i, u in sub.items()}
-        if not folded([ids], trial, pxy):
+        if not folded([ids], trial, pxy, surface):
             return {t}
     return set(cand)
 
@@ -1152,9 +1160,8 @@ def merge_sub_spacing(surface: GradedSurface, law: Law,
     of KMCI's 1,104 merges.  A pair at the spacing to within the
     identity's own rounding (:func:`model.frame.identity_slack_m`) IS at
     the spacing, and stays.
-    The fold check below keeps the mesh's linear frame: it asks whether a
-    ring crosses itself in the ``.poly``, not how far apart two vertices
-    are.
+    The fold check below reads the degrees the patch writes: it asks whether
+    a ring crosses itself in the ``.poly``, not how far apart two vertices are.
     """
     rep = report if report is not None else WeldReport()
     spacing = float(law.tables.emit.identity.min_distinct_spacing_m)
@@ -1162,12 +1169,7 @@ def merge_sub_spacing(surface: GradedSurface, law: Law,
         return surface
     from ..model.frame import identity_slack_m
     spacing -= identity_slack_m(int(surface.identity_dp))
-    mlat, mlon = _local_metres(surface.origin)
-    la0, lo0 = float(surface.origin[0]), float(surface.origin[1])
     vll = {v.id: v.ll for v in surface.vertices}
-
-    def xy(ll: _t.Sequence[float]) -> tuple[float, float]:
-        return ((float(ll[1]) - lo0) * mlon, (float(ll[0]) - la0) * mlat)
 
     seqs: list[tuple[str, int, list[int], bool]] = []
     for f in surface.faces:
@@ -1192,7 +1194,7 @@ def merge_sub_spacing(surface: GradedSurface, law: Law,
             x = parent[x]
         return x
 
-    pxy = {i: xy(ll) for i, ll in vll.items()}
+    pxy = {i: (float(ll[1]), float(ll[0])) for i, ll in vll.items()}
     mxy = _planar_xy(surface)
     members: dict[int, list[int]] = {}
     for _w, _o, ids, closed in seqs:
@@ -1234,17 +1236,15 @@ def merge_sub_spacing(surface: GradedSurface, law: Law,
     # refused, as the chain merge above is; the segment stays as written.
     # Each pass reverts at least one merge, so the loop ends.
     closed_seqs = [ids for _w, _o, ids, closed in seqs if closed]
-    while True:
-        bad = folded(closed_seqs, remap, pxy)
-        if not bad:
-            break
+    todo = closed_seqs
+    while bad := folded(todo, remap, pxy, surface):
         roots: set[int] = set()
         for k in bad:
-            roots |= _fold_culprits(closed_seqs[k], remap, pxy, key)
-        for i, t in remap.items():
-            if t in roots:
-                remap[i] = i
+            roots |= _fold_culprits(todo[k], remap, pxy, key, surface)
+        back = {i for i, t in remap.items() if t in roots}
+        remap.update((i, i) for i in back)
         rep.fold_refused += len(roots)
+        todo = [ids for ids in closed_seqs if not back.isdisjoint(ids)]
     if all(t == i for i, t in remap.items()):
         return surface
 

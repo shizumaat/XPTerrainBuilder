@@ -12,6 +12,7 @@ import time
 import traceback
 from math import ceil, log, pi, tan
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy
 import O4_Cfg_Module_Values as MODULE_VALUES
@@ -19,6 +20,7 @@ import O4_Color_Harmonization as HARMONIZE
 import O4_DDS_Cache as DDSCACHE
 import O4_DDS_Encode as DDSENC
 import O4_DDS_File as DDS
+import O4_DDS_Tiers as TIERS
 import O4_File_Lock as FILE_LOCK
 import O4_File_Names as FNAMES
 import O4_Geo_Utils as GEO
@@ -74,43 +76,28 @@ http_timeout = 10
 check_tms_response = False
 max_connect_retries = 10
 max_baddata_retries = 10
-# {tile_coords: [jpeg_file_name, ...]} — the textures whose parts could not
-# all be obtained, for the user-facing warning and the one rebuild attempt.
-incomplete_imgs = {}
-# {tile_coords: {jpeg_file_name: absolute_path}} — the SUBSET of the above
-# the engine actually WROTE a white-squared file for.  Only these may be
-# deleted: an entry in ``incomplete_imgs`` alone proves nothing about the
-# bytes on disk (2026-08-12, the KCLT deletion — see
-# ``O4_Tile_Utils.delete_incomplete_imgs``).
-incomplete_img_paths = {}
-# {tile_coords: {provider_code, ...}} — WHICH imagery source each tile's
-# failures came from, so the end-of-step warning can name it.  A combined
-# provider fans out to several layer codes; every one that failed is here.
-incomplete_img_providers = {}
+# {tile_coords: {jpeg_file_name: provider_code}} — the orthophotos this run
+# saved with blank parts: the source ANSWERED that it has no imagery there
+# (sea, outside the country).  A part it did not answer is never saved
+# (:func:`download_jpeg_ortho`).
+blank_imgs = {}
+
+#: ``http_request_to_image``'s sibling answer for a part: 0 the source did
+#: not answer, 1 the image, BLANK it answered that it has none (white).
+BLANK = 2
 
 
-def incomplete_texture_warning(tile_coords):
-    """The ONE line a tile says when its imagery step ends incomplete.
-
-    ``None`` when every texture was obtained.
-
-    IMAGERY FAILURE IS STATED, NOT SILENT (2026-09-17): a connection
-    failure was logged at verbosity 2-3 — invisible at the default
-    verbosity — and the tile then finished, exit 0, with white textures
-    the user discovered in the simulator.  ``UI.loud_warning`` reaches
-    both UIs' consoles and ``Ortho4XP.log``, so the count and the source
-    are said once, where the build is being watched.
-    """
-    names = incomplete_imgs.get(tile_coords) or []
-    if not names:
+def blank_texture_warning(tile_coords):
+    """The ONE line a tile says when its imagery step ends with blank
+    parts, for ``UI.loud_warning``; ``None`` when it has none."""
+    blank = blank_imgs.get(tile_coords)
+    if not blank:
         return None
-    providers = sorted(incomplete_img_providers.get(tile_coords) or [])
-    source = ", ".join(providers) if providers else "the imagery source"
     return (
-        "WARNING: tile %s finished with %d texture%s that could not be "
-        "downloaded from %s and were filled with white — check the network "
-        "connection and the imagery source, then build the tile again."
-        % (tile_coords, len(names), "" if len(names) == 1 else "s", source)
+        "WARNING: tile %s has %d texture%s with white parts: %s has no "
+        "imagery there. Choose another imagery source to fill them."
+        % (tile_coords, len(blank), "" if len(blank) == 1 else "s",
+           ", ".join(sorted(set(blank.values()))))
     )
 
 
@@ -164,6 +151,48 @@ def artifact_state(path):
         return "unreadable"
 
 
+#: The JPEG comment of an all-white orthophoto whose source answered every
+#: part: blank for real, never asked for again (#2503).
+_ANSWERED_WHITE = b"o4: the source has no imagery here"
+
+
+def _is_white(image):
+    """Is every pixel of ``image`` white (its middle pixel looked at first)?"""
+    if image.mode != "RGB":
+        image = image.convert("RGB")
+    if min(image.getpixel((image.width // 2, image.height // 2))) < 250:
+        return False
+    return min(low for low, _high in image.getextrema()) >= 250
+
+
+def _is_unanswered_white(path):
+    """Is the orthophoto at ``path`` an all-white one that nothing says the
+    source answered for?  Before #2503 a failed download was saved so.  The
+    size decides for nearly every photo (a white JPEG is 4 bytes per 16 x 16
+    pixels), then its header; only a flat one is decoded."""
+    try:
+        size = os.path.getsize(path)
+        if size > 4096 * 4096 // 64 + 2048:
+            return False
+        with Image.open(path) as image:
+            if (size > image.width * image.height // 64 + 2048
+                    or image.info.get("comment") == _ANSWERED_WHITE):
+                return False
+            return _is_white(image)
+    except Exception:           # unreadable: nothing is known against it
+        return False
+
+
+def photo_state(path):
+    """:func:`artifact_state` of an orthophoto, where a white one saved for
+    a failed download (:func:`_is_unanswered_white`) is ``"absent"``: the
+    next build that needs it asks for it again and replaces it."""
+    state = artifact_state(path)
+    if state == "present" and _is_unanswered_white(path):
+        return "absent"
+    return state
+
+
 def report_unreadable_artifact(path, action):
     """Log an access failure loudly; the artifact is left untouched."""
     UI.lvprint(
@@ -175,28 +204,6 @@ def report_unreadable_artifact(path, action):
         action,
         "Nothing was deleted; restore access and re-run.",
     )
-
-
-def remove_imagery_artifact(path, reason):
-    """Delete one imagery artifact, refusing on an access error.
-
-    Callers must already have PROVEN the artifact bad (the engine wrote
-    a white-squared file over it, a decode of readable bytes failed).
-    A ``PermissionError`` here means the deletion could not happen at
-    all — it is reported, never retried into a partial removal.
-    """
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        return False
-    except OSError as error:
-        if is_access_error(error):
-            report_unreadable_artifact(path, "Deletion was refused.")
-        else:
-            UI.lvprint(0, "ERROR: could not delete", path, ":", error)
-        return False
-    UI.lvprint(1, "Deleted:", path, "(" + reason + ")")
-    return True
 
 
 user_agent_generic = (
@@ -1473,6 +1480,12 @@ def wms_request(bbox, width, height, provider):
     return (url, request_headers)
 
 
+def _answered_blank(status):
+    """Does a request's failure ``status`` say the server has nothing there
+    (as opposed to: it did not answer)?"""
+    return any(code in status for code in ("[404]", "[204]", "[410]"))
+
+
 def get_wms_image(bbox, width, height, provider, http_session):
     (url, request_headers) = wms_request(bbox, width, height, provider)
     (success, data) = http_request_to_image(
@@ -1482,7 +1495,8 @@ def get_wms_image(bbox, width, height, provider, http_session):
     if success:
         return (1, data)
     else:
-        return (0, Image.new("RGB", (width, height), "white"))
+        return (BLANK if _answered_blank(data) else 0,
+                Image.new("RGB", (width, height), "white"))
 
 
 ################################################################################
@@ -1639,7 +1653,7 @@ def get_wmts_image(tilematrix, til_x, til_y, provider, http_session):
                     "absent, using white texture instead !",
                 )
                 return (
-                    0,
+                    BLANK,
                     Image.new(
                         "RGB",
                         (provider["tile_size"], provider["tile_size"]),
@@ -1674,17 +1688,17 @@ def get_wmts_image(tilematrix, til_x, til_y, provider, http_session):
                     (width, height), Image.Resampling.BICUBIC
                 ),
             )
-        elif "[404]" in data:
+        elif _answered_blank(data):
             if ("grid_type" not in provider) or (
                 provider["grid_type"] != "webmercator"
             ):
-                return (0, Image.new("RGB", (width, height), "white"))
+                return (BLANK, Image.new("RGB", (width, height), "white"))
             til_x = til_x // 2
             til_y = til_y // 2
             tilematrix -= 1
             down_sample += 1
             if down_sample >= 6:
-                return (0, Image.new("RGB", (width, height), "white"))
+                return (BLANK, Image.new("RGB", (width, height), "white"))
         else:
             return (0, Image.new("RGB", (width, height), "white"))
 
@@ -1699,6 +1713,8 @@ def get_and_paste_wms_part(
         bbox, width, height, provider, http_session
     )
     big_image.paste(small_image, (x0, y0))
+    if success == BLANK:
+        big_image.info["blank"] = True
     return success
 
 
@@ -1723,6 +1739,8 @@ def get_and_paste_wmts_part(
         big_image.paste(small_image, (x0, y0))
     else:
         big_image.paste(small_image.resize(subt_size, Image.Resampling.BICUBIC), (x0, y0))
+    if success == BLANK:
+        big_image.info["blank"] = True
     return success
 
 
@@ -1952,6 +1970,7 @@ def build_texture_from_bbox_and_size(t_bbox, t_epsg, t_size, provider):
             MACHINE_SLOTS.carry_net_priority(get_and_paste_wmts_part),
             download_queue, max_threads
         )
+    blank = big_image.info.get("blank")
     # We modify big_image if necessary
     if warp_needed:
         UI.vprint(3, "Warp needed")
@@ -1975,6 +1994,8 @@ def build_texture_from_bbox_and_size(t_bbox, t_epsg, t_size, provider):
             + str(t_size[1] / big_image.size[1]),
         )
         big_image = big_image.resize(t_size, Image.Resampling.BICUBIC)
+    if blank:
+        big_image.info["blank"] = True
     return (success, big_image)
 
 
@@ -1989,8 +2010,8 @@ def download_jpeg_ortho(
     zoomlevel,
     provider_code,
     super_resol_factor=1,
-    require_complete=False,
     drop=0,
+    wanted_by="",
 ):
     """Download one orthophoto into ``file_dir``; 1 on success, 0 if not.
 
@@ -1999,11 +2020,11 @@ def download_jpeg_ortho(
     below the provider's ``min_source_zl`` (#2017): there the floor is
     fetched and shrunk to that size.
 
-    ``require_complete`` (the background prefetch, #1002): a texture with
-    a part the provider did not answer is NOT saved (no white-filled
-    file, nothing registered for removal), and a whole one is written
-    under a temporary name and renamed, so a reader never sees half a
-    file — the imagery step downloads anything the prefetch did not."""
+    A photo with a part the source did not answer is NOT saved (#2503): a
+    white square in the cache would never be asked for again.  A part the
+    source answered it has nothing for stays white.  The photo is written
+    under a temporary name and renamed, so no reader sees half a file.
+    ``wanted_by``: the tile the message names (:func:`_wanted_by`)."""
     provider = providers_dict[provider_code]
     fetch_zl = zoomlevel - drop
     if ("super_resol_factor" in provider) and (super_resol_factor == 1):
@@ -2039,41 +2060,33 @@ def download_jpeg_ortho(
     # if stop flag we do not wish to imprint a white texture
     if UI.red_flag:
         return 0
-    if require_complete and not success:
-        return 0
-    tile_coords = Path(file_dir).parent.name
     if not success:
         UI.lvprint(
             1,
-            "Part of image",
-            file_name,
-            "could not be obtained ",
-            "(even at lower ZL), it was filled with white there.",
+            "   Part of image %s%s did not arrive from %s: the photo is not "
+            "saved, it is asked for again later."
+            % (file_name, wanted_by, provider_code),
         )
-        incomplete_imgs.setdefault(tile_coords, []).append(file_name)
-        incomplete_img_providers.setdefault(tile_coords, set()).add(
-            provider_code
-        )
+        return 0
+    blank = big_image.info.get("blank")
     if not os.path.exists(file_dir):
         os.makedirs(file_dir)
     destination = os.path.join(file_dir, file_name)
-    written = destination + ".part" if require_complete else destination
-    image_format = "JPEG" if require_complete else None
+    written = destination + ".part"
     try:
-        if super_resol_factor == 1:
-            big_image.save(written, format=image_format)
-        else:
-            big_image.resize(
+        if super_resol_factor != 1:
+            big_image = big_image.resize(
                 (
                     int(width / super_resol_factor),
                     int(height / super_resol_factor),
                 ),
                 Image.Resampling.BICUBIC,
-            ).save(written, format=image_format)
-        if written != destination:
-            os.replace(written, destination)
+            )
+        note = {"comment": _ANSWERED_WHITE} if _is_white(big_image) else {}
+        big_image.save(written, format="JPEG", **note)
+        os.replace(written, destination)
     except Exception as e:
-        if written != destination and os.path.exists(written):
+        if os.path.exists(written):
             with contextlib.suppress(OSError):
                 os.remove(written)
         UI.lvprint(
@@ -2082,22 +2095,14 @@ def download_jpeg_ortho(
             "received message :",
             e,
         )
-        # The white-squared image never reached the disk, so whatever is
-        # at ``destination`` is NOT this run's product and must not be
-        # deleted downstream (2026-08-12, the KCLT deletion: the name was
-        # registered before the save and a denied write left the user's
-        # healthy orthophoto queued for removal).
         if is_access_error(e):
             report_unreadable_artifact(
                 destination, "The orthophoto was NOT rewritten."
             )
         return 0
-    # Registered only now: the file on disk IS the white-squared image
-    # this run just wrote, which is what makes deleting it lawful.
-    if not success:
-        incomplete_img_paths.setdefault(tile_coords, {})[
-            file_name
-        ] = destination
+    if blank:
+        blank_imgs.setdefault(Path(file_dir).parent.name, {})[
+            file_name] = provider_code
     return 1
 
 
@@ -2117,7 +2122,7 @@ def download_orthophoto_once(file_dir, file_name, *texture_attributes,
         os.makedirs(file_dir, exist_ok=True)
     path = os.path.join(file_dir, file_name)
     with FILE_LOCK.hold_file_lock(path):
-        if artifact_state(path) == "present":
+        if photo_state(path) == "present":
             UI.vprint(2, "   The orthophoto " + file_name
                       + " was downloaded by another build meanwhile.")
             return 1
@@ -2142,6 +2147,85 @@ def note_orthophoto_download(tile):
         tile.imagery_downloads = getattr(tile, "imagery_downloads", 0) + 1
         if getattr(tile, "imagery_first_download_at", None) is None:
             tile.imagery_first_download_at = time.time()
+
+
+def is_background(tile):
+    """Does a World or flight job want ``tile`` (not a build of the user's)?"""
+    return bool(getattr(tile, "background_scenery", False)
+                or getattr(tile, "imagery_on_demand_forced", False))
+
+
+def _wanted_by(tile):
+    """`` for tile +45+009``, or `` for background scenery +45+009`` (the end
+    of a download's line)."""
+    return " for %s %s" % ("background scenery" if is_background(tile)
+                           else "tile",
+                           FNAMES.short_latlon(tile.lat, tile.lon))
+
+
+class StandIn(NamedTuple):
+    """The photo a texture shows for one that did not arrive (#2503):
+    ``path``, ``provider`` it is from, ``coarser``: of a lower zoom than
+    asked, ``finer``: of a higher one."""
+
+    path: str
+    provider: str
+    coarser: bool
+    finer: bool = False
+
+
+#: The provider asked first for a stand-in.
+STAND_IN_PROVIDER = "BI"
+
+
+def find_stand_in(tile, til_x_left, til_y_top, zoomlevel, provider_code, ask):
+    """The :class:`StandIn` for this texture's photo, or ``None``: Bing at the
+    same zoom, the same source at a coarser one, or at the next finer one (an
+    on-demand tile has no coarser tier), then any photo of the square the
+    cache holds, the sharpest first.  Each is a photo under its OWN name,
+    so the missing one stays missing.  ``ask(what, fetch)`` runs ``fetch``
+    unless ``what`` (a provider, at its zoom or another) has gone silent."""
+    def zoom(code, drop):
+        return PLACEHOLDER.fetch_zoom(zoomlevel, drop, providers_dict[code])
+
+    def at(code, drop):
+        """That photo when the cache holds it with something to show."""
+        path = os.path.join(*_source_jpeg_location(
+            tile, til_x_left, til_y_top, zoomlevel, code, drop=drop))
+        blank = blank_imgs.get(Path(path).parent.parent.name, {})
+        if blank.pop(os.path.basename(path), None):
+            refused.add(path)       # it has white parts of its own
+        if path in refused or photo_state(path) != "present":
+            return None
+        with Image.open(path) as image:
+            if _is_white(image):
+                return None
+        (has, asked) = (zoom(code, drop), zoom(code, wanted))
+        return StandIn(path, code, has < asked, has > asked)
+
+    def fetched(code, drop):
+        attributes = (til_x_left, til_y_top, zoomlevel, code)
+        arrived = ask((code, drop != wanted), lambda: build_jpeg_ortho(
+            tile, *attributes, drop=drop))
+        return at(code, drop) if arrived else None
+
+    refused = set()
+    wanted = _placeholder_drop(tile, STAND_IN_PROVIDER)
+    plain = [code for code in dict.fromkeys((provider_code, STAND_IN_PROVIDER))
+             if code in providers_dict
+             and code not in local_combined_providers_dict]
+    tries = [(fetched, code, wanted) for code in plain if code != provider_code]
+    if provider_code in plain:
+        # one drop per zoom: below a source's coarsest zoom they share a photo
+        zooms = {zoom(provider_code, drop): drop for drop in TIERS.TIER_DROPS}
+        own = zoom(provider_code, wanted)
+        tries += [(fetched, provider_code, zooms[z]) for z in (
+            *sorted((z for z in zooms if z < own), reverse=True),
+            *sorted(z for z in zooms if z > own)[:1])]
+    tries += [(at, code, drop) for drop in sorted(TIERS.TIER_DROPS)
+              for code in plain if (code, drop) != (provider_code, wanted)]
+    return next((found for get, code, drop in tries
+                 if (found := get(code, drop)) is not None), None)
 
 
 def build_jpeg_ortho(
@@ -2205,7 +2289,7 @@ def build_jpeg_ortho(
                     providers_dict[rlayer["layer_code"]],
                 )
                 true_path = os.path.join(true_file_dir, true_file_name)
-                state = artifact_state(true_path)
+                state = photo_state(true_path)
                 if state == "unreadable":
                     # NOT "missing": re-downloading here would overwrite an
                     # orthophoto this run merely cannot stat.
@@ -2218,12 +2302,14 @@ def build_jpeg_ortho(
                         1,
                         "   Downloading missing orthophoto "
                         + true_file_name
+                        + _wanted_by(tile)
                         + " (for combining in "
                         + provider_code
                         + ")",
                     )
                     if not download_orthophoto_once(
                         true_file_dir, true_file_name, *true_texture_attributes,
+                        wanted_by=_wanted_by(tile),
                         on_download=lambda: note_orthophoto_download(tile),
                     ):
                         return 0
@@ -2279,7 +2365,7 @@ def build_jpeg_ortho(
     elif provider_code in providers_dict:
         (file_dir, file_name) = _source_jpeg_location(
             tile, *texture_attributes, drop=drop)
-        state = artifact_state(os.path.join(file_dir, file_name))
+        state = photo_state(os.path.join(file_dir, file_name))
         if state == "unreadable":
             # NOT "missing": re-downloading here would overwrite an
             # orthophoto this run merely cannot stat.
@@ -2289,9 +2375,11 @@ def build_jpeg_ortho(
             )
             return 0
         if state == "absent":
-            UI.vprint(1, "   Downloading missing orthophoto " + file_name)
+            UI.vprint(1, "   Downloading missing orthophoto " + file_name
+                      + _wanted_by(tile))
             if not download_orthophoto_once(
                 file_dir, file_name, *texture_attributes,
+                wanted_by=_wanted_by(tile),
                 on_download=lambda: note_orthophoto_download(tile),
                 drop=_placeholder_drop(tile, provider_code, drop),
             ):
@@ -3124,7 +3212,15 @@ def _dds_tool_cmd(source_path, dxt5, dds_partial):
             source_path, dds_partial]
 
 
-def _encode_in_process(source, dxt5, dds_partial, dds_final):
+def _land(dds_partial, dds_final, stand_in):
+    """``DDS.land``, a stand-in's texture marked first (its next build makes
+    it again)."""
+    if stand_in and DDS.is_whole(dds_partial):
+        DDS.mark_stand_in(dds_partial)
+    return DDS.land(dds_partial, dds_final)
+
+
+def _encode_in_process(source, dxt5, dds_partial, dds_final, stand_in=None):
     """ONE in-process encode of ``source`` (a path or the pixels), landed on
     ``dds_final``; ``True`` when the texture is there whole. A failure is
     logged once, by name, and the caller falls back to the subprocess
@@ -3137,7 +3233,7 @@ def _encode_in_process(source, dxt5, dds_partial, dds_final):
                    + " with the subprocess converter.")
         DDS.sweep_partials(dds_final)
         return False
-    if DDS.land(dds_partial, dds_final):
+    if _land(dds_partial, dds_final, stand_in):
         return True
     UI.lvprint(1, "   In-process DDS encoder wrote a short file; converting "
                + os.path.basename(dds_final) + " with the subprocess converter.")
@@ -3264,12 +3360,19 @@ def convert_texture(
     if provider_code in providers_dict:
         (file_dir, jpeg_file_name) = _source_jpeg_location(
             tile, til_x_left, til_y_top, zoomlevel, provider_code, drop=drop)
-    harmonization_field = color_harmonization_field_for_texture(
-        tile, til_x_left, til_y_top, zoomlevel, provider_code
-    )
+        color_filters = providers_dict[provider_code]["color_filters"]
+    # #2503: another photo under this texture's name, as it comes
+    stand_in = getattr(tile, "stand_ins", {}).get(
+        (til_x_left, til_y_top, zoomlevel, provider_code))
+    if stand_in:
+        (file_dir, jpeg_file_name) = os.path.split(stand_in.path)
+        color_filters = providers_dict[stand_in.provider]["color_filters"]
+    harmonization_field = (
+        None if stand_in else color_harmonization_field_for_texture(
+            tile, til_x_left, til_y_top, zoomlevel, provider_code))
     # #2108: capture seams inside the provider's own mosaic are closed
     # (found once per tile and provider; a follow-job tier reads the book)
-    if provider_code in providers_dict:
+    if provider_code in providers_dict and not stand_in:
         CAPTURE_SEAM.attach(tile, provider_code, measure=not follow_tier)
     # #2018: a drape beside another provider's tile blends toward it
     harmonization_field = PROVIDER_BLEND.add_field(
@@ -3277,12 +3380,13 @@ def convert_texture(
     blend_gain = PROVIDER_BLEND.gain_field(tile, til_x_left, til_y_top,
                                            zoomlevel)
     # the provider's own seams under shallow water (owner 2026-11-24)
-    water_mask = _water_seam_mask(tile, til_x_left, til_y_top, zoomlevel)
+    water_mask = (None if stand_in else _water_seam_mask(
+        tile, til_x_left, til_y_top, zoomlevel))
     water_field = None
     if water_mask is not None and harmonization_field is None:
         water_field = color_harmonization_field_for_texture(
             tile, til_x_left, til_y_top, zoomlevel, provider_code, water=True)
-    if (provider_code in local_combined_providers_dict) and (
+    if not stand_in and (provider_code in local_combined_providers_dict) and (
         (provider_code not in providers_dict)
         or not os.path.exists(os.path.join(file_dir, jpeg_file_name))
     ):
@@ -3328,7 +3432,8 @@ def convert_texture(
     # now if provider_code was not in local_combined_providers_dict but
     # color correction is required.
     elif (
-        (providers_dict[provider_code]["color_filters"] != "none")
+        (color_filters != "none")
+        or stand_in
         or masked_texture
         or harmonization_field is not None
         or water_mask is not None
@@ -3336,10 +3441,11 @@ def convert_texture(
         big_image = Image.open(
             os.path.join(file_dir, jpeg_file_name), "r"
         ).convert("RGB")
-        if providers_dict[provider_code]["color_filters"] != "none":
-            big_image = color_transform(
-                big_image, providers_dict[provider_code]["color_filters"]
-            )
+        if stand_in and big_image.width != texture_size:
+            big_image = big_image.resize((texture_size, texture_size),
+                                         Image.Resampling.BICUBIC)
+        if color_filters != "none":
+            big_image = color_transform(big_image, color_filters)
         if harmonization_field is not None:
             big_image = HARMONIZE.apply_color_field(
                 big_image, harmonization_field, gain=blend_gain
@@ -3386,18 +3492,19 @@ def convert_texture(
         dds_partial = DDS.partial_name(dds_final)
         # #839: a texture whose source and converter were seen before is
         # served from the content-keyed cache, byte for byte.
-        cache_key = None if drop else _dds_cache_key(
+        cache_key = None if drop or stand_in else _dds_cache_key(
             file_to_convert, dxt5, inproc)
         if DDSCACHE.serve(cache_key, dds_final):
             inproc_done = cache_served = True
         elif inproc:
-            if _encode_in_process(file_to_convert, dxt5, dds_partial, dds_final):
+            if _encode_in_process(file_to_convert, dxt5, dds_partial,
+                                  dds_final, stand_in):
                 inproc_done = True
             else:  # #900: this texture goes to the subprocess converter
                 file_to_convert, temp_png = _file_for_tool(
                     file_to_convert, png_file_name)
                 erase_tmp_png = erase_tmp_png or temp_png
-                cache_key = None if drop else _dds_cache_key(
+                cache_key = None if drop or stand_in else _dds_cache_key(
                     file_to_convert, dxt5, False)
                 inproc_done = cache_served = DDSCACHE.serve(
                     cache_key, dds_final)
@@ -3480,7 +3587,7 @@ def convert_texture(
     tentative = 0
     while not inproc_done:
         if _run_converter(conv_cmd) and (
-            dds_partial is None or DDS.land(dds_partial, dds_final)
+            dds_partial is None or _land(dds_partial, dds_final, stand_in)
         ):
             break
         tentative += 1
@@ -3500,7 +3607,9 @@ def convert_texture(
             os.path.join(tile.build_dir, "textures", out_file_name),
         )
         time.sleep(1)
-    if dds_final is not None and drop:
+    if stand_in:
+        pass                    # kept in no store: the real one is
+    elif dds_final is not None and drop:
         # a finer on-demand tier (drop 1, 2) is neither a placeholder nor
         # a full texture: it goes to neither store.
         if drop == PLACEHOLDER.drop(tile):

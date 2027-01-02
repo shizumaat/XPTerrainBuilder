@@ -2,9 +2,10 @@
 vertex off it, through the structure's wall face, is bounded at the wall's
 height; a row through the mouth, a row of another generator and a row
 already looser than the wall stay."""
+import math
 from types import SimpleNamespace
 
-from shapely.geometry import box
+from shapely.geometry import Polygon, box
 
 from auto_patch_v2.constraints import structure_wall_step as sws
 from auto_patch_v2.law import Law
@@ -50,6 +51,36 @@ def test_a_linear_row_through_the_wall_is_widened_to_the_wall(monkeypatch):
     cs, rep = _run([r], monkeypatch)
     (got,) = cs.linears
     assert (got.lo, got.hi) == (-5.1, 5.1) and rep["bounded"] == 1
+
+
+def test_stage_ones_rows_part_at_the_full_maps_wall():
+    """KBIL 45.803986,-108.542058, the bend of a row of two walls, by its coordinates: the
+    apron's rows from its high edge to its low one go, through the joint too; along either
+    edge and round the free end they stay.  A pack that states its ground: every row."""
+    from auto_patch_v2.airport.wall_sides import WallSides
+    from auto_patch_v2.model.stage_one import from_full
+    plans = (Polygon([(62.71, -408.45), (63.71, -408.48), (63.41, -419.67), (62.41, -419.65)]),
+             Polygon([(64.98, -404.36), (65.84, -404.85), (63.65, -408.69), (62.78, -408.2)]))
+    held = tuple(WallSides(p, 1.3, 3.0, None, None, resource="w", core=p.buffer(-0.25))
+                 for p in plans)
+    xy = {4327: (62.5, -419.5), 4328: (62.5, -408.5), 4329: (63.5, -408.5),
+          4330: (63.5, -419.5), 4590: (66.0, -405.0), 4591: (63.0, -408.0),
+          4592: (65.0, -404.5), 4244: (-77.0, -408.4)}
+    planar = SimpleNamespace(vertices={v: SimpleNamespace(xy=p) for v, p in xy.items()},
+                             faces={}, authored_ground=SimpleNamespace(stated=False))
+    apron = Source("apron", "x")
+
+    def rows(*pairs):
+        return [Diff(a, b, 0.02, math.dist(xy[a], xy[b]), apron) for a, b in pairs]
+    across = rows((4328, 4329), (4329, 4591), (4244, 4329))
+    kept = rows((4329, 4330), (4329, 4590), (4328, 4591), (4327, 4328), (4591, 4592),
+                (4327, 4330), (4590, 4592))
+    full = SimpleNamespace(authored_ground=SimpleNamespace(retaining=held))
+    with from_full(full):
+        assert sws.authored_wall_release([*across, *kept], planar, {}) == kept
+        planar.authored_ground.stated = True
+        assert sws.authored_wall_release([*across, *kept], planar, {}) == across + kept
+    assert sws.authored_wall_release([*across, *kept], planar, {}) == across + kept
 
 
 def test_no_row_is_held_across_the_authors_wall():

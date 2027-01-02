@@ -136,10 +136,13 @@ def photo_reader(tile, fetch=None):
 def _read(tile, attrs, jpeg, fetch, decode):
     if jpeg is None:
         return None
-    if not os.path.isfile(jpeg) and fetch:
-        import O4_Imagery_Utils as IMG
+    import O4_Imagery_Utils as IMG
+    if IMG.photo_state(jpeg) == "absent":
+        if not fetch:
+            return None
         try:
-            IMG.build_jpeg_ortho(tile, *attrs)
+            if not IMG.build_jpeg_ortho(tile, *attrs):
+                return None
         except Exception:       # the imagery step retries and reports
             return None
     try:

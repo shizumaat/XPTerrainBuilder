@@ -35,7 +35,7 @@ _A = "auto_patch_v2.airport."
 READER_MODULES: dict[str, tuple[str, ...]] = {
     # ``skirt.reading`` (RULINGS 2026-09-10af/ag): the below-zero plan union
     "skirt": tuple(_A + m for m in ("bulk_geos", "frame_entry", "obj8", "obj8_clip",
-                                    "skirt")),
+                                    "skirt")) + ("auto_patch_v2.geom.parts",),
     # ``obj8.derive_base_profile`` (base-profile spec §1 (4))
     "base": tuple(_A + m for m in ("frame_entry", "obj8", "obj8_clip", "obj8_grade")),
     # ``deck_signature.elevated_deck`` (RULINGS 2026-09-11a, spec §17.5)

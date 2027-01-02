@@ -4,8 +4,8 @@ import SceneryKit
 /// The tile pane's "Imagery check" row (#1666; the Qt pane's
 /// `O4_Qt_Imagery_Freshness.ImageryFreshnessRow`, same words — the engine
 /// writes the status and its reason). With newer imagery from the tile's
-/// source, "Update Imagery" asks first, then removes the tile's downloaded
-/// imagery and rebuilds it.
+/// source, "Update Imagery" asks first, then rebuilds the tile with its
+/// imagery downloaded again.
 ///
 /// The row only SHOWS a check; `TileImageryFreshnessTask` on the
 /// always-drawn pane asks for it (see `TileMissingTexturesRow` for why).

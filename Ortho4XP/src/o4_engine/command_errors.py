@@ -17,7 +17,7 @@ import sys
 import traceback
 from typing import Optional, Tuple
 
-__all__ = ["DETAILED_COMMANDS", "command_error_text"]
+__all__ = ["DETAILED_COMMANDS", "command_error_text", "where_raised"]
 
 
 def _executable_stamp(path: Optional[str] = None) -> Optional[Tuple[int, int, int]]:
@@ -49,7 +49,7 @@ def _executable_changed(start=None, now=None) -> bool:
     return now is not None and now != start
 
 
-def _where(exc: BaseException) -> Tuple[str, str]:
+def where_raised(exc: BaseException) -> Tuple[str, str]:
     """``("file:line in function", engine step)`` of ``exc``: its
     innermost frame, and the deepest frame in the engine's own code."""
     frames = traceback.extract_tb(exc.__traceback__)
@@ -83,7 +83,7 @@ def command_error_text(command: str, exc: BaseException,
     changed-executable cause when it applies."""
     text = str(exc)
     if command in DETAILED_COMMANDS:
-        where, step = _where(exc)
+        where, step = where_raised(exc)
         text = "%s failed: %s: %s" % (command, type(exc).__name__, exc)
         if where:
             text += " (at %s" % where

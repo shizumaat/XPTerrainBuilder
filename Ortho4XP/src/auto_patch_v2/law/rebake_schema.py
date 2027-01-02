@@ -84,6 +84,12 @@ class Placement:
     #: its own body / file / placement at its mid-foot.  0 disarms it.
     line_segment_m: float = 100.0
 
+    #: A PACK THAT SHIPS NO GROUND TAKES THE PATH OF ONE THAT DOES (owner
+    #: 2026-12-25T15:10Z, a trial; RULINGS 2026-12-22h): its ground is read off its
+    #: models (``airport/authored_ground.modelled``).  ``false``: the partition and
+    #: the seating of the old path.
+    ground_from_models: bool = False
+
     #: THE CANOPY-AND-BUILDING GROUP (owner RULINGS 2026-09-11i; spec
     #: §11 (4)): a group whose plan span exceeds this is the HECA
     #: railway class — the only group whose connecting deck an
@@ -422,16 +428,9 @@ class Placement:
     #: apron cap; the rest of the apron round a sloping building's pad
     #: blends at up to ``[tunnel] ramp_max_grade`` (``constraints/door_pad``).
     door_corridor_share: float = 0.0
-    #: THE BLEND'S REACH (master 2026-10-20): the apron vertices within this
-    #: distance of a door-line pad (none shared with the runway or taxi
-    #: family) are solved WITH the pad in stage 2 rather than held at stage
-    #: 1's level — the room the blend ramps in.  0 holds them all.
+    #: THE DOOR'S REACH (master 2026-10-20): a door line only where the taxi
+    #: point lies within this of the door's centre (``constraints/door_pad``)
     door_blend_reach_m: float = 0.0
-    #: THE AIRSIDE GIVE (owner RULINGS 2026-10-19ac; #798 round 3): the
-    #: airside vertices a door-line pad's hard rows reach move in stage 2 up
-    #: to this from their stage-1 level (``constraints/door_pad``).  0
-    #: disarms.
-    door_airside_give_m: float = 0.0
     #: issue #516 (owner RULINGS 2026-09-13bi / 13cm): A RAMP END SINKS
     #: INTO THE GROUND — the ground under a unit member's sloped deck that
     #: rises through the natural ground is not the pad's

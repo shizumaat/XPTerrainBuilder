@@ -111,7 +111,7 @@ def test_an_unlettered_chain_takes_its_pavement_s_width(laws):
               Chain(2, LineString([(10, 175), (290, 175)]), (None,), frozenset(), off, False)]
     out, counts = letter_chains(chains, pave.union(apron), laws["icao"], join_m=9.0)
     assert [c.letter for c in out] == ["C", "E", None]
-    assert counts == {"1202": 1, "continued": 0, "width": 1, "default": 1}
+    assert counts == {"1202": 1, "global": 0, "continued": 0, "width": 1, "default": 1}
 
 
 def _chain(i, pts, letter=None):
@@ -132,7 +132,7 @@ def test_an_unlettered_taxiway_continues_the_one_it_connects_to(laws):
     out, counts = letter_chains(chains, box(0, -40, 300, 400).intersection(
         box(110, -40, 155, 400)), laws["faa"], join_m=9.0, largest="E")
     assert [c.letter for c in out] == ["B", "B", "B", "E"]
-    assert counts == {"1202": 1, "continued": 2, "width": 1, "default": 0}
+    assert counts == {"1202": 1, "global": 0, "continued": 2, "width": 1, "default": 0}
 
 
 def test_a_stated_letter_wins_over_a_continued_and_a_guessed_one():
@@ -208,12 +208,20 @@ def test_the_reference_blends_across_a_switch_between_two_pavements(laws):
         by = {"runway": {}, "taxi": {}, "apron": {(0, 0): [1]}}
         by[fam0] = {(0, 0): [0]}
         return types.SimpleNamespace(vw=types.SimpleNamespace(xy=xy, law=law),
-                                     edges=edges, cell=50.0, by_family=by)
+                                     edges=edges, cell=50.0, by_family=by, half_of=lambda _e: 3.0,
+                                     cut_road=cut)
 
+    cut = frozenset()
     got = Z._blend_partner(ctx("taxi"), 9, 0, 0.5, 3.5)
     assert got is not None
     k2, _t2, d2, w2 = got
     assert (k2, d2) == (1, pytest.approx(4.5))
+    # the road in a deck's cut is a partner within its own lip alone (KDFW, 3.9 m)
+    cut = frozenset({2, 3})
+    assert Z._blend_partner(ctx("taxi"), 9, 0, 0.5, 3.5) is None
+    xy[9] = (20.0, 5.5)
+    assert Z._blend_partner(ctx("taxi"), 9, 0, 0.5, 5.5)[0] == 1
+    xy[9], cut = (20.0, 3.5), frozenset()
     assert w2 == pytest.approx(0.5 * (1.0 - 1.0 / blend))
     # another pavement first: a nearer second edge of the vertex's own
     # pavement does not hide it (KBJC v3566)

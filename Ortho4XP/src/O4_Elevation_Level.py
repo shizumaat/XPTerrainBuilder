@@ -1128,14 +1128,15 @@ def ensure_coastline_band(tile, dico_airports):
     return vrt_path
 
 
-def _fill_band_cells(tile, cells, outcomes, asked):
+def _fill_band_cells(tile, cells, outcomes, asked, sea=None,
+                     label="Coastline band"):
     """Complete every answered band cell its source covers only in part
-    (:mod:`O4_Coastline_Band_Fill`)."""
+    (:mod:`O4_Coastline_Band_Fill`).  ``sea``: ground that needs no data
+    (default the tile's sea, once its coastline is on disk)."""
     import O4_Airport_Elevation_Insets as INSETS
     from shapely import wkt as shapely_wkt
     from shapely.geometry import box as shapely_box
 
-    sea = None
     for cell in cells:
         if cell.get("needed_area") is None:
             continue
@@ -1151,7 +1152,7 @@ def _fill_band_cells(tile, cells, outcomes, asked):
                     source, dict(cell, needed_area=hole), tile.lat, tile.lon,
                     answers, lambda _path, stem: answers.update(
                         {stem: INSETS.NO_COVERAGE}),
-                    label="Coastline band fill"):
+                    label=label + " fill"):
                 return True
             return False if answers else None
 
@@ -1161,8 +1162,8 @@ def _fill_band_cells(tile, cells, outcomes, asked):
             or _recorded_negative(outcomes, source["stem"]), asked)
         for fill in cell.get("fills", []):
             outcomes[fill["stem"]] = _CELL_OK
-            UI.vprint(1, "   INFO: coastline band cell", cell["stem"],
-                      "covers its shore only in part;", fill["stem"],
+            UI.vprint(1, "   INFO:", label.lower(), "cell", cell["stem"],
+                      "covers its area only in part;", fill["stem"],
                       "fills what is missing.")
 
 
@@ -1778,7 +1779,8 @@ def bake_overlay_layer_into_alt_dem(
     ``shore`` fits the layer to the one shoreline first
     (:mod:`O4_Layer_Shore_Fill`, spec coastline-band-mesh-detail): inside
     the layer's own footprint a hole within ``feather_m`` of data is
-    filled on land and set to sea level in the OSM sea, so the hand-back
+    filled on land with the surface underneath, moved to meet that data,
+    and set to sea level in the OSM sea, so the hand-back
     to the base runs only at the footprint's edge and in holes wider than
     the feather -- never along the waterline or through speckle.
 
@@ -1884,15 +1886,19 @@ def bake_overlay_layer_into_alt_dem(
         shore_boxes = None
         shore_sea = None
         halo_cells = feather_cells
+        #: the last rows of the surface underneath, before this bake
+        above = None
         if shore:
             import O4_Layer_Shore_Fill as SHORE_FILL
 
             shore_boxes = [box for (box, _posting_m)
                            in SHORE_FILL.raster_members(overlay_path)]
             shore_sea = _tile_sea_wkt(tile)
-            # the land fill reaches one feather, the sea level two, and
-            # the blur one more beyond them
-            halo_cells = 3 * feather_cells
+            # the land fill reaches HOLE_REACH feathers, the sea level two
+            # and the blur one beyond it; a strip thinner than that is read
+            # over and over
+            halo_cells = (SHORE_FILL.HOLE_REACH + 3) * feather_cells
+            strip_rows = max(strip_rows, 2 * halo_cells)
 
         def _read_overlay_rows(row_start, row_stop, c0, c1):
             """Overlay rows [row_start, row_stop), clipped to the file, over
@@ -2016,6 +2022,13 @@ def bake_overlay_layer_into_alt_dem(
             strip_stop = min(strip_start + strip_rows, grid_rows)
             halo_start = max(strip_start - halo_cells, 0)
             halo_stop = min(strip_stop + halo_cells, grid_rows)
+            if shore:
+                under = base_dem.alt_dem[strip_start:halo_stop]
+                if above is not None:
+                    under = numpy.concatenate((above, under))
+                above = numpy.array(
+                    under[max(strip_stop - halo_cells, 0) - halo_start:
+                          strip_stop - halo_start])
             # #2321: only the columns the layer can cover in this strip are
             # read, sampled and blurred (the layer is a ring or a shore
             # strip on a whole-degree grid); every other cell keeps the
@@ -2047,7 +2060,9 @@ def bake_overlay_layer_into_alt_dem(
                 extended_rows, c0, c1)
             if shore_boxes:
                 values_ext, valid_ext = _shore_fill_strip(
-                    values_ext, valid_ext, shore_boxes, shore_sea,
+                    values_ext, valid_ext, numpy.where(
+                        under[:, c0:c1] == base_dem.nodata, 0.0,
+                        under[:, c0:c1]), shore_boxes, shore_sea,
                     grid_x, grid_y, halo_start, halo_stop, x_step, y_step,
                     feather_cells, c0, c1)
             if region_mask is not None:
@@ -2157,7 +2172,7 @@ def _boxes_column_mask(boxes, grid_x, south, north, y_pixel, x_pixel):
     return mask
 
 
-def _shore_fill_strip(values, valid, boxes, sea_wkt, grid_x, grid_y,
+def _shore_fill_strip(values, valid, base, boxes, sea_wkt, grid_x, grid_y,
                       row_start, row_stop, x_step, y_step, reach_cells,
                       column_start, column_stop):
     """One strip of :func:`bake_overlay_layer_into_alt_dem`'s ``shore``
@@ -2172,8 +2187,9 @@ def _shore_fill_strip(values, valid, boxes, sea_wkt, grid_x, grid_y,
     if not holes.any():
         return values, valid
     columns = numpy.nonzero(holes.any(axis=0))[0]
-    c0 = max(int(columns[0]) - 3 * reach_cells, 0)
-    c1 = min(int(columns[-1]) + 3 * reach_cells + 1, values.shape[1])
+    reach = (SHORE_FILL.HOLE_REACH + 3) * reach_cells
+    c0 = max(int(columns[0]) - reach, 0)
+    c1 = min(int(columns[-1]) + reach + 1, values.shape[1])
     sea = None
     if sea_wkt is not None:
         sea = _region_strip_mask(
@@ -2181,7 +2197,7 @@ def _shore_fill_strip(values, valid, boxes, sea_wkt, grid_x, grid_y,
         )[:, column_start + c0:column_start + c1]
     block_values, block_covered = SHORE_FILL.reconcile(
         values[:, c0:c1], valid[:, c0:c1], inside[:, c0:c1], sea,
-        reach_cells)
+        reach_cells, base[:, c0:c1])
     values = values.copy()
     valid = valid.copy()
     values[:, c0:c1] = block_values
@@ -3552,8 +3568,10 @@ def _approach_ring_layer_vrt(tile, layer, paths):
         "approach_ring_%s_%s.vrt" % (layer["ring"], _class_key(
             layer["class_m"]).replace(".", "_")),
     )
+    # whole, then in place: the photo prefetch reads it beside the bake
+    part_path = "%s.%d_%d" % (vrt_path, os.getpid(), threading.get_ident())
     mosaic = gdal.BuildVRT(
-        vrt_path,
+        part_path,
         list(paths),
         options=gdal.BuildVRTOptions(
             resolution="highest",
@@ -3563,4 +3581,10 @@ def _approach_ring_layer_vrt(tile, layer, paths):
         ),
     )
     mosaic = None
-    return vrt_path if os.path.isfile(vrt_path) else None
+    if not os.path.isfile(part_path):
+        return None
+    try:
+        os.replace(part_path, vrt_path)
+    except OSError:                     # held open by its other reader
+        return part_path
+    return vrt_path

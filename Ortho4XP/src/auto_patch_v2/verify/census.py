@@ -35,6 +35,7 @@ from .cutback import groundside_cutback
 from .deck_flush import deck_end_flush
 from .pack_bridge import pack_bridge_under_deck
 from .deck_pinch import deck_floor_pinch
+from .way_step import way_step
 from .eat import eat_ceiling
 from .jetway import jetway_strip
 from .frontage import frontage_near_miss
@@ -108,6 +109,8 @@ READERS: dict[str, _t.Callable[[Patch], list[Row]]] = {
     # #2239 / #2241: a trench floor vertex pinched to a deck's pavement
     # (``verify/deck_pinch.py``)
     "deck_floor_pinch": deck_floor_pinch,
+    # SEATING-CONTRACT C9: a step along a mapped road or rail
+    "way_step": way_step,
     # RULINGS 2026-09-13m (lane ``v2zerocrater``; issue #186): the
     # SHIP-SIDE net — a vertex far below the patch's own 5th-percentile
     # ground band is a sentinel, not geometry.  Patch-intrinsic: no
@@ -174,6 +177,8 @@ NOT_IMPLEMENTED: dict[str, str] = {
     "author_pad_level":
         "prices the sidecar's ``authored_ground`` pads, read at load; the "
         "design surface carries no record of how a pad's level was found",
+    "airside_touch_point": "check_grade_lib/families/author_pad_level "
+        "prices the sidecar's ``authored_ground.unmet``, solved in the replay",
     "author_pad_off_survey":
         "the same sidecar ``authored_ground`` pads (a report)",
     # flat-pad spec v2 §5a (RULINGS 2026-09-30be/30bf)
@@ -246,11 +251,12 @@ WALL_S: dict[str, float] = {}
 
 
 def census_patch(p: Patch, *, say: _t.Callable[[str], None] = print,
-                 on_pool: _t.Callable[[dict], None] | None = None
-                 ) -> dict[str, list[Row]]:
+                 on_pool: _t.Callable[[dict], None] | None = None,
+                 only: _t.Collection[str] | None = None) -> dict[str, list[Row]]:
     """Rows per family over ``p``.  ``say`` / ``on_pool`` are the build
     log and the verify work pool's account (``within.within_shape``):
-    neither reaches a row."""
+    neither reaches a row.  ``only``: read these of :data:`READERS` and
+    nothing else (:data:`DEFECT_KEYS`, for the gate alone)."""
     import time as _time
     WALL_S.clear()
     # ONE READER FRAME, THE ENGINE'S METRIC (#772, RULINGS 2026-10-15h):
@@ -261,11 +267,13 @@ def census_patch(p: Patch, *, say: _t.Callable[[str], None] = print,
     p, back = p.in_metric_frame()
     out: dict[str, list[Row]] = {k: [] for k in FAMILIES(p.law)}
     t0 = _time.perf_counter()
-    within, xsec = within_shape(p, out=say, on_pool=on_pool)
+    within, xsec = within_shape(p, out=say, on_pool=on_pool) if only is None else ([], [])
     WALL_S["within_shape"] = _time.perf_counter() - t0
     out["within_shape"] = within
     out["road_cross_section"] = xsec
     for key, fn in READERS.items():
+        if only is not None and key not in only:
+            continue
         t0 = _time.perf_counter()
         out[key] = fn(p)
         WALL_S[key] = _time.perf_counter() - t0
@@ -284,7 +292,7 @@ def census_patch(p: Patch, *, say: _t.Callable[[str], None] = print,
             r["out_of_scope"] = r["out_of_scope"] or AUTHOR_GROUND_KEY
     # the tunnel ACCEPTANCE checks (M4) — not law families, published
     # beside them under their own keys
-    for key, fn in ACCEPTANCE.items():
+    for key, fn in ACCEPTANCE.items() if only is None else ():
         t0 = _time.perf_counter()
         out[key] = fn(p)
         WALL_S[key] = _time.perf_counter() - t0
@@ -292,7 +300,7 @@ def census_patch(p: Patch, *, say: _t.Callable[[str], None] = print,
     # or one plane under 04t(1) — a row here is a DEFECT, never a census
     # residual (RULINGS 03h; lane v2padflat 2026-09-05)
     t0 = _time.perf_counter()
-    out[FAMILY_PAD_FLAT] = pad_flat(p)
+    out[FAMILY_PAD_FLAT] = pad_flat(p) if only is None else []
     WALL_S[FAMILY_PAD_FLAT] = _time.perf_counter() - t0
     _sites_to_census(out, back)
     return out
@@ -490,7 +498,8 @@ def census_frame(surface: GradedSurface, law: Law,
                  law_caps: _t.Mapping[int, float] | None = None,
                  lifted_caps: _t.Mapping[int, float] | None = None, *,
                  say: _t.Callable[[str], None] = print,
-                 on_pool: _t.Callable[[dict], None] | None = None
+                 on_pool: _t.Callable[[dict], None] | None = None,
+                 only: _t.Collection[str] | None = None
                  ) -> tuple[Patch, dict[str, list[Row]]]:
     """:func:`census` WITH THE FRAME IT READ (lane ``v2cost2``).
 
@@ -499,8 +508,8 @@ def census_frame(surface: GradedSurface, law: Law,
     away, and building it (plus the ``road_law_caps`` it takes) ran
     UNCLOCKED after ``wall["verify"]`` — OTHH's 105 unattributed seconds
     (RULINGS 2026-09-14q).  Same rows, same order; the caller reuses ``p``
-    for ``apron_over_preference``.  ``say`` / ``on_pool``:
+    for ``apron_over_preference``.  ``say`` / ``on_pool`` / ``only``:
     :func:`census_patch`'s."""
     p = Patch.of(surface, law, publication, law_caps, lifted_caps)
     return p, mark_yielded(p, mark_relaxed(p, census_patch(p, say=say,
-                                                            on_pool=on_pool)))
+                                                            on_pool=on_pool, only=only)))

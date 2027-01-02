@@ -106,6 +106,21 @@ final class TileStopResumeTests: XCTestCase {
         XCTAssertEqual(Model.rebuildDecision(isBuilding: true, row: .active, held: false), .alreadyInRun)
         XCTAssertEqual(Model.rebuildDecision(isBuilding: true, row: .queued, held: true), .queueIntoRun)
     }
+
+    // MARK: Update Imagery (#2511)
+
+    func testUpdateImageryNamesItsTileAndAlwaysBuildsTheImagery() {
+        let steps = (vector: true, imagery: false, overlays: false)
+        let fresh = Model.enqueueArguments([tile, other], provider: "BI", zl: 16,
+                                           freshImagery: [tile], steps: steps)
+        XCTAssertEqual(fresh["fresh_imagery"] as? [[Int]], [[tile.lat, tile.lon]])
+        XCTAssertEqual(fresh["do_imagery"] as? Bool, true)
+        let plain = Model.enqueueArguments([tile, other], provider: "BI", zl: 16,
+                                           freshImagery: [], steps: steps)
+        XCTAssertNil(plain["fresh_imagery"], "an older engine refuses the keyword")
+        XCTAssertEqual(plain["do_imagery"] as? Bool, false)
+    }
+
     // MARK: The step strip after a stop and resume (#2403)
 
     func testAStoppedAttemptsLateNewsNeverFreezesTheResumedStrip() {

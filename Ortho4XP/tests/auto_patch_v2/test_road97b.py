@@ -9,6 +9,8 @@ between_levels_rewrite`` (applied between §20b's stages against stage 1's
 solved levels, which are constants there)."""
 from __future__ import annotations
 
+import dataclasses as _dc
+
 import pytest
 
 from auto_patch_v2.classify.roles import Cell
@@ -187,3 +189,40 @@ def test_the_lower_pavement_may_be_an_apron(law):
            if row.source.generator == GEN and row.source.ruling == RULING
            and int(row.source.inputs[0][7:]) in bl["road"]]
     assert tgt and all(t == pytest.approx(LOW_Z) for t in tgt)
+
+
+def test_a_taxiways_strip_rises_to_the_higher_road_beside_it(law, built):
+    """RULINGS 2026-12-23i: the road stands on its ground, 1 m over both taxiways;
+    the strip across the stand-off is one plane up to it, not held under its
+    taxiway.  A road under the strip leaves the band as it is."""
+    from auto_patch_v2.constraints.road_ramp import strip_to_road_rewrite
+    from auto_patch_v2.constraints.zones import zone_bands
+    from auto_patch_v2.model.constraints import Linear, Pin, Source
+    pm, _rep, levels = built
+    airport, _r = _airport(law, _Flat())
+    bands = tuple(r for r in zone_bands(pm, law, airport) if isinstance(r, Linear))
+    unnamed, rep = strip_to_road_rewrite(
+        pm, law, ConstraintSet(linears=bands), {v: LOW_Z for v in levels})
+    assert rep["strip"] == 0 < rep["unlevelled"] and unnamed.linears == bands
+    road = {v for f in pm.faces.values() if f.role == "service_road"
+            for v in pm.ring_vertices(f.ring)}
+    cs = ConstraintSet(linears=bands, pins=tuple(
+        Pin(v, DEM_Z, Source("test", "the road's own level", ())) for v in sorted(road)))
+    out, rep = strip_to_road_rewrite(pm, law, cs, {v: LOW_Z for v in levels})
+    banks = [r for r in out.linears if r.source.ruling == BANK_RULING]
+    assert rep["strip"] == len(banks) > 0 and rep["bank_over_slope"] == 0
+    risen = {r.follows for r in banks}
+    for r in banks:
+        assert r.lo == r.hi == 0.0
+        assert sum(c for _v, c in r.terms) == pytest.approx(0.0)
+        z = -sum(c * (LOW_Z if v in levels else DEM_Z) for v, c in r.terms if v != r.follows)
+        assert LOW_Z < z <= DEM_Z
+    assert not [r for r in out.linears if r.follows in risen and r.source.ruling != BANK_RULING]
+    # (4 m over it, more than the strip has room for: up to the bank slope and no more)
+    high = _dc.replace(cs, pins=tuple(_dc.replace(p, z=LOW_Z + 4.0) for p in cs.pins))
+    out, rep = strip_to_road_rewrite(pm, law, high, {v: LOW_Z for v in levels})
+    assert rep["bank_over_slope"] > 0
+    assert all(set(t for t, _c in r.terms) <= {r.follows, *levels} for r in out.linears
+               if r.source.ruling == BANK_RULING and r.lo > 0.0)
+    same, rep = strip_to_road_rewrite(pm, law, cs, {v: HIGH_Z for v in levels})
+    assert rep["strip"] == 0 and same.linears == cs.linears

@@ -53,7 +53,10 @@ def _caster():
 
         def image_of(provider, til_x, til_y):
             folder = south_west if provider == a else north_east
-            return CAST.fetch_square(provider, til_x, til_y, folder)
+            image = CAST.fetch_square(provider, til_x, til_y, folder)
+            if image is None:       # not booked as "no cast": asked again
+                raise LookupError(f"no photo from {provider} to blend with")
+            return image
         return casts.cast(edge, a, b, image_of)
     return cast
 

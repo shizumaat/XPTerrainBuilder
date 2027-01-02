@@ -31,14 +31,16 @@ keeps its own ``#collar`` bank."""
 from __future__ import annotations
 
 import dataclasses as _dc
+import statistics
 import typing as _t
 
 import shapely
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from ..geom.parts import nonempty_polygon_parts
+from ..geom.rotated_rect import rotated_rectangle
 from ..law import Law
 from ..law.tables import frontage_roles
 from ..model.planar import STRIP_SUFFIX, block_ref, is_bank_ref
@@ -46,7 +48,8 @@ from ..model.platform import Platform
 from ..model.registries import Registries
 from ..model.storey_shell import SHELL_VERDICT
 
-__all__ = ["platform_split", "Platform", "merge_platform_faces"]
+__all__ = ["platform_split", "Platform", "merge_platform_faces",
+           "without_stepped_outlines"]
 
 #: The ring sampling step of the frontage read (m) — ``pad_terrace._STEP_M``'s
 #: geometric resolution, not a law value.
@@ -74,15 +77,16 @@ DRAPED_FACADE_COVER = 0.5
 REFUSED_DRAPED_FACADE = "draped_facade"
 
 
-def draped_facade_pads(pad_regions, airport) -> "set[int]":
+def draped_facade_pads(pad_regions, airport, source: str = "dsf:fac") -> "set[int]":
     """``id(region)`` of every pad region whose polygon is a draped
     facade's footprint (:data:`DRAPED_FACADE_COVER`): the ``airport``'s
     ``dsf:fac:*`` buildings (``model.airport.Building.source``), in the
     arrangement's own frame.  ONE derivation, read by the mint and its
-    twin.  Empty without an airport."""
+    twin.  Empty without an airport.  ``source``: the buildings' source
+    prefix (:func:`without_stepped_outlines` reads the map's own, ``osm``)."""
     out: set[int] = set()
     bs = [b for b in getattr(airport, "buildings", ()) or ()
-          if str(getattr(b, "source", "")).startswith("dsf:fac")]
+          if str(getattr(b, "source", "")).startswith(source)]
     if not bs:
         return out
     polys = []
@@ -105,6 +109,56 @@ def draped_facade_pads(pad_regions, airport) -> "set[int]":
             cov = max(cov, P.intersection(polys[int(j)]).area)
         if cov >= DRAPED_FACADE_COVER * P.area:
             out.add(id(r))
+    return out
+
+
+def without_stepped_outlines(pad_regions, airport, law: Law, counts: dict) -> list:
+    """``pad_regions`` less every pad known from the MAP'S OUTLINE alone whose
+    ground lies on two levels (told in ``counts``).  No flat pad is built: the
+    ground, the pavement and the roads each side keep their own level and the
+    survey runs between them, inside the outline (owner RULINGS
+    2026-12-29a/30a, 9: a building at a ground step is treated like a wall, a
+    bank where the reading is unclear; 1: no shape of ours lies between the two
+    levels).  One flat pad there stands off one side by the whole step (beside
+    an apron) or off both by half of it.
+
+    OUTLINE ALONE: an ``osm`` building covers it and no pack footprint does, and
+    no part of the pack stands in it (a level of the pack's is the underside
+    map's, ``planar/low_slices``).  TWO LEVELS: the survey's medians outside two
+    opposite sides (``split_level._ground``) lie a storey apart
+    (``[building_pad] low_level_min_step_m``) on credible lidar, as
+    ``unit_storey.unit_levels`` reads a unit's two floors off the ground alone
+    (RULINGS 2026-11-25h Q2)."""
+    from ..airport.split_level import _ground
+    from ..law.inset_class import lidar_credible
+    from .low_level import unit_share
+    step = float(law.tables.structures.building_pad.low_level_min_step_m)
+    mapped = draped_facade_pads(pad_regions, airport, "osm")
+    if step <= 0.0 or not mapped or not lidar_credible(airport, law):
+        return list(pad_regions)
+    pack = [Polygon(b.outer) for b in airport.buildings
+            if b.source.startswith("dsf:") and len(b.outer) >= 3]
+    tree, to_xy = STRtree(pack), airport.frame.entry()
+    out, told = [], []
+    for r in pad_regions:
+        P = r.polygon
+        out.append(r)
+        if (id(r) not in mapped or is_bank_ref(r.ref)
+                or any(pack[int(j)].buffer(0.0).intersection(P).area > 0.0
+                       for j in tree.query(P, predicate="intersects"))
+                or unit_share(P, airport, to_xy)[0] is not None):
+            continue
+        box = rotated_rectangle(P)
+        ring = list(box.exterior.coords)
+        zs = [_ground(airport.dem.z, LineString(ring[k:k + 2]), box.centroid.coords[0])
+              for k in range(4)]
+        gap = max((abs(statistics.median(zs[k]) - statistics.median(zs[k + 2]))
+                   for k in (0, 1) if zs[k] and zs[k + 2]), default=0.0)
+        if gap >= step:
+            out.pop()
+            told.append(f"{r.ref} {P.area:,.0f} m2 over {gap:.1f} m")
+    if told:
+        counts["stepped_outlines"] = "; ".join(told)
     return out
 
 

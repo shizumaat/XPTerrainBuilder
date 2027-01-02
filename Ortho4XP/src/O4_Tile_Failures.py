@@ -116,6 +116,7 @@ REMEDIES = {
     # the per-pack control both apps show in "Modified airports"
     "restore_pack": "Use Revert to default for that scenery pack (under "
                     "Modified airports), or reinstall it.",
+    "photos_again": "Build the tile again later to fetch the real ones.",
     "rebuild_later": "Build the tile again later to replace it.",
     "memory": "Close other apps to free memory, then build the tile again.",
     "permissions": "Check that the app is allowed to write to the X-Plane "
@@ -281,9 +282,14 @@ CATALOGUE = {
         "network"),
     # ── degraded: built, but not as asked (#853, docs/degraded-census.md)
     "imagery_incomplete": Entry(
-        "some of its aerial images are missing.",
-        "{textures} could not be downloaded from {imagery_source}, so they "
-        "show as white squares.", "network", severity="degraded"),
+        "some of its aerial images have white parts.",
+        "{textures} reach past the area {imagery_source} has imagery for.",
+        "settings", severity="degraded"),
+    "imagery_stand_in": Entry(
+        "some of its aerial images are stand-ins.",
+        "{textures} did not arrive from {imagery_source} (shown instead: "
+        "{shown}). First places: {places}.",
+        "photos_again", severity="degraded"),
     # the pack supplies its own ground and no terrain mesh of its own is
     # installed (#1362, owner RULINGS 2026-11-04 option A): built, with our
     # ground shaped under the pack's
@@ -375,7 +381,8 @@ CATALOGUE = {
         "texture, so the new scenery was not put in place.", "retry"),
     "imagery_download_failed": Entry(
         "its aerial images could not be downloaded.",
-        "None of the downloads from the imagery source succeeded.",
+        "{textures} did not arrive from {imagery_source}, so the new "
+        "scenery was not put in place. The ones that did arrive are kept.",
         "network"),
     "scenery_file_failed": Entry(
         "its scenery file could not be written.",
@@ -763,6 +770,8 @@ def _describe(code: str, tile: str, airports: list, params: dict,
         "textures": ("%s of its aerial images" % params["count"])
                     if params.get("count") else "Some of its aerial images",
         "imagery_source": params.get("source") or "the imagery source",
+        "shown": params.get("shown") or "another photo",
+        "places": params.get("places") or "not recorded",
         "inset_source": params.get("source")
                         or "The detailed elevation source",
         "extent": params.get("extent") or "?",

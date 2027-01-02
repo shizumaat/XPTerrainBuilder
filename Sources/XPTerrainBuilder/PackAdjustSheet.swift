@@ -8,7 +8,8 @@ import SwiftUI
 /// its explanation; the automatic rows (the flatten flag) listed
 /// without a checkbox. Apply sends the checked rows and every row shown.
 /// The pack row's Adjust… (`adjust.editing`, owner 2026-11-15T13:12Z): the
-/// rows ticked as the pack is, the Optimise steps under their heading, and
+/// rows ticked as the pack is, the Optimise steps under their heading, the
+/// checks that found nothing to change (#2372), and
 /// Apply / Cancel; Apply reads "Apply and rebuild tile" while a row the
 /// tile's mesh reads (the terrain objects) differs from the pack. The
 /// terrain row lists its objects (#2272): each ticked when the row hides
@@ -50,6 +51,16 @@ struct PackAdjustSheet: View {
                     }
                 }
             }
+            if adjust.editing && !adjust.clearLines.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(O4PackAdjustCopy.clearHeading)
+                    Text(adjust.clearLines.joined(separator: "\n"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 20)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Text(O4PackAdjustCopy.detail)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -72,6 +83,7 @@ struct PackAdjustSheet: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
+                .disabled(adjust.choices.isEmpty && adjust.steps.isEmpty)
             }
         }
         .padding(20)

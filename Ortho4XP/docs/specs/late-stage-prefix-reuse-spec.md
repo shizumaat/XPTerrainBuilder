@@ -1,5 +1,8 @@
 # Late stage reuses the base map's prefix: spec and consumer census (2026-10-20)
 
+SUPERSEDED 2026-12-24: the last stage runs no prefix at all; it adds its new faces to the solved map
+(`pipeline/late_append.py`), and the late derive, the withheld view and the carries below are deleted.
+
 Status: PROPOSAL; phases 1 and 2a landed by lane m8 (exact: HECA body identical). Owner approval: RULINGS via #1056, 2026-10-20 (Q21 (b)): "the late stage reuses the base map's prefix products (planar arrangement, constraints) outside the gap pieces". Issues: #803, #412. Census law: RULINGS 2026-08-30l.
 
 ## 1. Problem (measured)

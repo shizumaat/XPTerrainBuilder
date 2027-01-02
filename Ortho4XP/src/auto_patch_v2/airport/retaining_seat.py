@@ -45,7 +45,7 @@ a footing under the low side's ground stays buried; no ground is dug to
 show it).  A member another rule already seats (``taken``: a tunnel wall's
 crest, a basin, an authored seat, a walled plate, a mouth wing, a re-read
 entrance face) is never entered, and a wall too low to be read as two
-levels (``[service] retaining_wall_clear_step_m``) keeps its seat.
+levels (``[service] retaining_wall_level_m``) keeps its seat.
 
 THE ONE SEAT PATH (#2120 R2 W3).  A block too thick or too bent for
 ``wall_sides._wall_faces`` to name two long faces (an L or U block, a road
@@ -172,15 +172,17 @@ def retaining_seats(airport, cfg, grid_m: float, step_m: float,
     step); ``level_break(low stations, upper stations)`` says whether the
     wall stands on a LEVEL BREAK between higher pavement and a lower road
     (20m; ``None``: none does, every wall keeps the upper-ground plate)."""
-    dem = getattr(airport, "dem", None)
+    from .dem import on_survey
+    dem = getattr(on_survey(airport), "dem", None)
     if cfg is None or dem is None or getattr(airport, "partition", None) is None:
         return ()
     from ..model.wall_reach import wall_smear_m
-    from .wall_class import wall_class_components
+    from .wall_class import _hangs_from_zero, wall_class_components
     from .wall_sides import _upper_index, _wall_faces, _walled_plate_ids
     if comps is None:
         comps = wall_class_components(airport, cfg)
     clear = float(getattr(cfg, "retaining_wall_clear_step_m", 0.0) or 0.0)
+    level = float(getattr(cfg, "retaining_wall_level_m", 0.0) or 0.0)
     ring = getattr(cfg, "retaining_wall_step_ring_m", None)
     plated = _walled_plate_ids(airport)
     frame = _frame_of(airport)
@@ -189,7 +191,7 @@ def retaining_seats(airport, cfg, grid_m: float, step_m: float,
         oid = str(getattr(getattr(w, "member", None), "id", "") or "")
         h = float(w.retained_m or w.height_m)
         if not oid or oid in taken or oid in plated or not w.retains \
-                or w.retained_top_y is None or h <= clear:
+                or w.retained_top_y is None or h <= level:
             continue
         smear = wall_smear_m(h)
         up: list = []
@@ -210,7 +212,11 @@ def retaining_seats(airport, cfg, grid_m: float, step_m: float,
         # chains a building, 14a (2)).  A SUNK frame's wall (``sunk_frame``,
         # 16l / 16n) and any other keep the upper ground (13u (1): a footing
         # under the low side's ground stays buried)
+        # one that ENDS at the ground it holds (its top a coping or a parapet
+        # over its zero) hangs from that ground: its top there, its footing
+        # under the low side's (docs/SEATING-CONTRACT.md; KBIL)
         low = (not getattr(w, "sunk_rule", "") and w.top_y is not None and bool(lo)
+               and not _hangs_from_zero(w.top_y, 0.0, cfg)
                and len(frame.get(oid, (oid,))) <= 1
                and level_break is not None and level_break(lo, up))
         if low:

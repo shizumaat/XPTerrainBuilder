@@ -51,7 +51,7 @@ def test_every_module_a_stage_imports_is_in_its_code_key(stage):
 
 def test_the_stages_are_the_specs_cached_stages():
     from auto_patch_v2.constraints import GENERATORS
-    assert SCODE.STAGES == ("classify", "planar", "flat_site", "road_profile",
+    assert SCODE.STAGES == ("authored_ground", "classify", "planar", "flat_site", "road_profile",
                             "channels", "shapes",
                             *(SCODE.generator_stage(n) for n, _f in GENERATORS),
                             "constraints.assembly", "jetway_strip",

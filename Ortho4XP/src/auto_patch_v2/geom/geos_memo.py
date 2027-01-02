@@ -20,6 +20,15 @@ order.  Both are pure functions of exactly that: WKB leaves the grid of a
 * Whatever is not of that form (an ``out=``, an ``axis``, an array of
   buffers, an SRID, a collection inside a collection) goes straight to GEOS.
 
+A CALL GEOS REFUSES IS ANSWERED, NOT RAISED (owner 2026-12-30).  Edges that
+all but coincide make GEOS give up on shapes it calls valid, and one such
+call anywhere failed the airport (MEASURED: KBUR "Ring edge missing", KXNX and
+KPDX "side location conflict", each at another line of v2).  So while the
+scope is open the overlays are asked once more: at full precision on the
+``OVERLAY_GRID_M`` grid, on a grid at full precision, each operand made valid
+first.  Nothing changes for a call GEOS answers; every rescue is counted in
+:func:`stats` (``rescued``) and named by :func:`rescues`.
+
 Per process, per build (the outermost scope's end drops everything); safe on
 threads, the lock is never held across a GEOS call.  ``geom`` imports
 nothing of v2."""
@@ -35,7 +44,9 @@ import typing as _t
 import numpy as np
 import shapely
 
-__all__ = ["MIN_COORDS", "MAX_BYTES", "scope", "stats"]
+from .fixed_overlay import OVERLAY_GRID_M
+
+__all__ = ["MIN_COORDS", "MAX_BYTES", "rescues", "scope", "stats"]
 
 MIN_COORDS = 3000
 MAX_BYTES = 256 * 1024 * 1024
@@ -44,6 +55,9 @@ _COLLECTION = int(shapely.GeometryType.GEOMETRYCOLLECTION)
 _LINEARRING = int(shapely.GeometryType.LINEARRING)
 #: the ``shapely`` functions served, and whether one takes a sequence
 _SERVED = {"union_all": True, "buffer": False}
+
+#: the overlays asked once more, and how many operands lead their arguments
+_RESCUED = {"union_all": 1, "union": 2, "intersection": 2, "difference": 2}
 
 _LOCK = threading.Lock()
 
@@ -55,6 +69,7 @@ class _Store:
         self.held: "collections.OrderedDict[bytes, tuple[bytes, float]]" = \
             collections.OrderedDict()
         self.bytes = self.peak = self.hit = self.miss = 0
+        self.rescued: list[str] = []
 
     def get(self, key: bytes) -> tuple[bytes, float] | None:
         with _LOCK:
@@ -179,6 +194,45 @@ def _served(name: str, real: _t.Callable, sequence: bool) -> _t.Callable:
     return call
 
 
+def _again(real: _t.Callable, live: list, grid: float) -> _t.Any:
+    """``real`` of the operands ``live`` GEOS refused at ``grid`` (0: full precision)."""
+    live = [shapely.make_valid(g) for g in live]
+    of = (np.array(live, dtype=object),) if real is _REAL["union_all"] else live
+    if not grid:
+        return real(*of, grid_size=OVERLAY_GRID_M)
+    got = real(*of)
+    return shapely.make_valid(shapely.transform(got, lambda c: (c / grid).round() * grid))
+
+
+def _rescued(name: str, real: _t.Callable, asked: _t.Callable) -> _t.Callable:
+    """``asked`` (``real``, or the memo before it), and :func:`_again` where it raises."""
+    count = _RESCUED[name]
+
+    @functools.wraps(real)
+    def call(*args, **kwargs):
+        try:
+            return asked(*args, **kwargs)
+        except shapely.errors.GEOSException as exc:
+            grid = kwargs.get("grid_size", args[count] if len(args) > count else None) or 0.0
+            other = {k for k, v in kwargs.items() if v is not None} - {"grid_size"}
+            if len(args) < count or other or not np.isscalar(grid):
+                raise
+            if name == "union_all":
+                live = [g for g in np.ravel(np.asarray(args[0], dtype=object)) if g is not None]
+            elif all(isinstance(g, shapely.Geometry) for g in args[:2]):
+                live = list(args[:2])
+            else:                           # an array: each pair by itself
+                one = np.frompyfunc(lambda a, b: call(a, b, **kwargs), 2, 1)
+                return one(*args[:2])
+            got = _again(real, live, float(grid))
+            store = _STORE[0]
+            if store is not None:
+                with _LOCK:
+                    store.rescued.append(f"{name}: {exc}")
+            return got
+    return call
+
+
 @contextlib.contextmanager
 def scope(enabled: bool = True) -> _t.Iterator[None]:
     """Serve ``shapely`` from the memo until the block exits (a nested or
@@ -190,16 +244,19 @@ def scope(enabled: bool = True) -> _t.Iterator[None]:
         _DEPTH[0] += 1
         if _DEPTH[0] == 1:
             _STORE[0] = _Store()
-            for name, sequence in _SERVED.items():
-                _REAL[name] = getattr(shapely, name)
-                setattr(shapely, name, _served(name, _REAL[name], sequence))
+            for name in {**_SERVED, **_RESCUED}:
+                real = asked = _REAL[name] = getattr(shapely, name)
+                if name in _SERVED:
+                    asked = _served(name, real, _SERVED[name])
+                setattr(shapely, name, _rescued(name, real, asked)
+                        if name in _RESCUED else asked)
     try:
         yield
     finally:
         with _LOCK:
             _DEPTH[0] -= 1
             if _DEPTH[0] == 0:
-                for name in _SERVED:
+                for name in list(_REAL):
                     setattr(shapely, name, _REAL.pop(name))
                 _STORE[0] = None
 
@@ -209,4 +266,11 @@ def stats() -> dict[str, int]:
     outside one)."""
     s = _STORE[0]
     return {} if s is None else {"hit": s.hit, "miss": s.miss,
-                                 "entries": len(s.held), "peak_bytes": s.peak}
+                                 "entries": len(s.held), "peak_bytes": s.peak,
+                                 "rescued": len(s.rescued)}
+
+
+def rescues() -> list[str]:
+    """What GEOS refused in the open scope and :func:`_again` answered."""
+    s = _STORE[0]
+    return [] if s is None else list(s.rescued)

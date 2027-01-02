@@ -202,6 +202,9 @@ class TaxiEdge:
     one_way: bool
     is_runway: bool
     width_class: str | None
+    #: ``""`` the pack's author, ``"global"`` X-Plane's own version of the
+    #: airport (``airport/borrow.taxi_sizes``)
+    size_source: str = ""
 
 
 @_dc.dataclass(frozen=True)
@@ -388,6 +391,9 @@ class SceneryPack:
     #: serving a Global Airports block, ``airport/object_pack``, #1630);
     #: ``""`` = the folder two levels above ``apt_dat_path``
     root: str = ""
+    #: what the taxiway sizes read of X-Plane's own airport
+    #: (``airport/borrow.size_stamp``; ``""``: the pack states every size)
+    taxi_size_stamp: str = ""
 
     @property
     def pack_root(self) -> str:
@@ -668,7 +674,8 @@ class Airport:
     #: THE HAND-SET ROLES (#1697, ``airport/user_roles``): ``(pavement id,
     #: role)`` per pack pavement the user classified in the patch editor —
     #: a user edit the classifier applies to that pavement's cells, never
-    #: overrides (RULINGS 2026-10-15d).  ``()`` = none.
+    #: overrides (RULINGS 2026-10-15d); before them the ramps between two walls,
+    #: as service roads (``airport/wall_sides.ramps_between``).  ``()`` = none.
     role_overrides: tuple[tuple[str, str], ...] = ()
     #: #2054 THE PACK'S LINE FACADES (``EdgeLine``): read at load; the
     #: edge-line mint (``classify/edge_line_mint``) extends a paved level

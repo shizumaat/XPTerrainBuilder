@@ -50,8 +50,8 @@ seated at this floor (``object_floor_cells.floor_mouths``).  The trench is
 the portal witness of every bore end on it (``end_witness``).  THE RIM stands on
 its own ground all round but across an open end (``ObjectFloor.rim_tops``):
 past the plates the ground the ramps climb out to, beside the plates and the
-gaps the ground the slabs and the louvres rest on; a plate's end-line rows
-hold the pavement flush with it.
+gaps the ground the slabs and the louvres rest on.  The airside over it is
+solved as if there were no tunnel (RULINGS 2026-11-19s): the plates stand on it.
 
 Every number is a law-table value; nothing here names a pack or an airport.
 """
@@ -67,7 +67,7 @@ from shapely.ops import unary_union
 
 from ..airport import obj8 as _obj8
 from ..airport.below_grade_witness import zero_of
-from ..airport.deck_signature import is_tunnel_way
+from ..airport.deck_signature import hard_plates, is_tunnel_way, run_through, tunnel_lines
 from ..airport.object_floor import DECK_TRENCH
 from ..airport.road_ways import ribbon_half_width_m
 from ..airport.walled_trench import _faces as _ramped_faces
@@ -82,17 +82,6 @@ __all__ = ["DECK_TRENCH", "pack_deck_trench_floors", "side_stations"]
 PARALLEL_COS = math.cos(math.radians(30))
 #: hard-deck vertices this close in plan are one column (a slab's side face)
 _COLUMN_M = 0.1
-
-
-def _bores(ways, law) -> list[tuple[int, LineString]]:
-    adm = law.tables.structures.tunnel.admitted_values
-    return [(w.id, LineString(w.points)) for w in ways or ()
-            if len(w.points) >= 2 and is_tunnel_way(w.tags or {}, adm)]
-
-
-def _plates(decks) -> list[Polygon]:
-    u = unary_union([d.hard_deck for d in decks])
-    return [p for p in getattr(u, "geoms", [u]) if p.geom_type == "Polygon" and p.area > 1.0]
 
 
 def _along(plate: Polygon, line: LineString) -> bool:
@@ -359,7 +348,7 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
     msl = msl or {}
     from ..airport.object_floor import FLOOR_REF, ObjectFloor
     from .deck_bridge import co_placed
-    bores = _bores(ways, law)
+    bores = tunnel_lines(ways, law)
     if not bores or cache is None:
         return [], []
     adm = law.tables.structures.tunnel.admitted_values
@@ -382,10 +371,10 @@ def pack_deck_trench_floors(objects: _t.Sequence, cache, law, dem_z, ways: _t.Se
         if any(q.id in taken for q in frame):
             continue
         mine = [q for q in frame if q.id in deck_ids]
-        plates = _plates(mine)
+        plates = hard_plates(q.hard_deck for q in mine)
         ids, crossed = [], []
         for wid, line in bores:
-            hit = [p for p in plates if line.intersection(p).length > 1.0]
+            hit = run_through(plates, line)
             if len(hit) < 2:
                 continue
             longest = max(hit, key=lambda p: line.intersection(p).length)

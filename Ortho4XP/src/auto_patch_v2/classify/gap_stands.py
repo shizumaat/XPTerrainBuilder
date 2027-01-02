@@ -37,11 +37,15 @@ from .evidence import polygon_parts
 __all__ = ["stand_ground", "holds_stand", "startup_tree"]
 
 
-def startup_tree(airport) -> STRtree | None:
+def startup_tree(airport, mapped: bool = False) -> STRtree | None:
     """The STANDS of ``airport`` as a tree of points (frame xy): its 1300
     startups and (#2324) the centre of every row-102 helipad pad — a
-    helicopter stands on its pad as an aeroplane does at a startup."""
+    helicopter stands on its pad as an aeroplane does at a startup.  With
+    ``mapped`` the map's parking positions too: a pack gives a hangar's stand
+    no startup (KPHX 33.42597, -112.01154), and it is no road all the same."""
     pts = [Point(st.xy) for st in getattr(airport, "startups", ()) or ()]
+    pts += [Point(xy) for w in getattr(airport, "osm_ways", ()) or () for xy in w.points
+            if mapped and w.tags.get("aeroway") == "parking_position"]
     pts += [Polygon(r).centroid for r in helipad_rings(airport)]
     return STRtree(pts) if pts else None
 

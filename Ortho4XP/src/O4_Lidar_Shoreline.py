@@ -1,6 +1,6 @@
-"""THE LIDAR SHORELINE: inside a 1 m-class coastline band the lidar, not
-OSM, says where the water starts (#2328, spec
-``docs/specs/lidar-shoreline-spec.md``).
+"""THE LIDAR SHORELINE: where a 1 m-class coastline band or an airport's own
+lidar inset meets the coast the lidar, not OSM, says where the water starts
+(#2328, spec ``docs/specs/lidar-shoreline-spec.md``).
 
 ONE product per build, derived once in DEM prep right after the band is
 ensured (:func:`ensure_lidar_shoreline`), and applied by the tree's two
@@ -18,7 +18,10 @@ wherever 1 m lidar meets it) -- and a lidar sea candidate turns to sea
 only when it is open to OSM's sea (a nodata hole on land stays land).
 A band cell served by a SURFACE model (a property its provider's
 definition declares) gives heights only: the water edge there is OSM's
-(RULINGS 2026-11-30a; :func:`_sets_the_shore`).
+(RULINGS 2026-11-30a; :func:`_sets_the_shore`); so does an airport's inset
+(:func:`_shore_insets`), which answers only where no band cell does.
+A void is no proof of water on a steep face: where the ground would fall from
+the lidar's edge to OSM's water more than gently, OSM stands.
 The product exists before the airport patch reads the coast, and its
 geometry keys every patch's DEM fingerprint (:func:`product_identity`).
 """
@@ -36,7 +39,7 @@ import O4_Geo_Utils as GEO
 import O4_Rock_Mesh as ROCK_MESH
 import O4_UI_Utils as UI
 from scipy import ndimage
-from shapely import geometry, ops, wkb
+from shapely import geometry, ops, wkb, wkt
 from shapely.affinity import translate
 from shapely.geometry.polygon import orient
 
@@ -44,10 +47,11 @@ POSTING_M = 2.0          # the decimated read of each band cell
 FINE_M = 5.0             # band cells at or below this answer (owner 2026-11-29: 5 m)
 REACH_M = 60.0           # OSM-vs-lidar p5..p95 is -20..+27 m (spec §3.2)
 MIN_LAND_M2 = 400.0      # a lidar "island" inside OSM sea below this: noise
+MEET_M = 0.1             # an answer's overlap with OSM's line (floats)
 SIMPLIFY_M = 2.0         # the posting (+22-160: 13,864 nodes; 51,324 at 1 m)
 LAND_ABOVE_M = 0.0       # the band's own vertical datum: 0 m is the sea
 PRODUCT_NAME = "lidar_shoreline.json"
-PRODUCT_VERSION = 3      # 3: no surface-model cells (RULINGS 2026-11-30a)
+PRODUCT_VERSION = 5      # 5: the answers meet OSM's own line
 _MEMOS = ("_lidar_shoreline", "_water_datum_layers", "_shore_sea_wkt",
           "_constrained_shore")
 
@@ -64,19 +68,63 @@ def _classify(values, valid, osm_sea, near_coast, posting_m, rocks=None):
     else:
         near_valid = numpy.zeros_like(valid)
     reach = near_coast & near_valid
-    candidate = reach & ~land
+    candidate = reach & ~land & ~_runs_on(~land & ~osm_sea, near_coast)
+    if (candidate & ~valid & ~osm_sea).any():
+        pad = int(REACH_M / posting_m) + 1          # the cells the answer reads
+        crop = tuple(slice(max(int(hit[0]) - pad, 0), int(hit[-1]) + pad + 1)
+                     for hit in (numpy.flatnonzero(near_coast.any(axis=axis))
+                                 for axis in (1, 0)))
+        candidate[crop] &= ~_steep_void(
+            values[crop], valid[crop], osm_sea[crop], posting_m)
     labels, count = ndimage.label(candidate)
     open_to_sea = numpy.zeros(count + 1, dtype=bool)
     open_to_sea[numpy.unique(labels[candidate & osm_sea])] = True
     open_to_sea[0] = False
     to_sea = open_to_sea[labels] & ~osm_sea
-    lidar_land = land & reach
+    lidar_land = land & reach & ~_runs_on(land & osm_sea, near_coast)
     labels, count = ndimage.label(lidar_land)
     sizes = numpy.bincount(labels.ravel(), minlength=count + 1)
     big = sizes * posting_m * posting_m >= MIN_LAND_M2
     big[0] = False
     to_land = big[labels] & osm_sea
     return to_sea, to_land
+
+
+def _runs_on(body, near_coast):
+    """The connected parts of ``body`` (lidar land in OSM's sea, or lidar sea
+    on OSM's land) that run on past the reach: the lidar shows no water edge
+    there, and OSM's stands.  In the sea they are the water itself, which a
+    survey holds flat at its own tide's level, often above 0 (San Diego Bay
+    0.83 m); on land, ground the survey left out or filled with 0."""
+    labels, count = ndimage.label(body)
+    past = numpy.zeros(count + 1, dtype=bool)
+    past[numpy.unique(labels[body & ~near_coast])] = True
+    past[0] = False
+    return past[labels]
+
+
+def _steep_void(values, valid, osm_sea, posting_m):
+    """The voids on OSM's land the lidar left on a steep face: from some
+    lidar at the void's own edge the ground there falls to OSM's sea by more
+    than gentle ground does.  The edges all count, not the nearest: a void
+    between a cliff and the beach at its foot is the cliff.  (A beach's last
+    lidar is low: PHPA 1.2 m.)"""
+    import O4_Sharp_Ground as SHARP
+
+    void = ~valid & ~osm_sea
+    steep = numpy.zeros_like(void)
+    if not void.any() or not osm_sea.any():
+        return steep
+    edge = valid & ndimage.binary_dilation(void, numpy.ones((3, 3)))
+    height = numpy.where(edge, values - LAND_ABOVE_M, 0.0)
+    to_sea_m = ndimage.distance_transform_edt(~osm_sea) * posting_m
+    fall = math.tan(math.radians(SHARP.GENTLE_DEG))
+    widest = int(REACH_M / posting_m)
+    for radius in [2 ** k for k in range(widest.bit_length())
+                   if 2 ** k < widest] + [widest]:
+        steep |= (ndimage.maximum_filter(height, size=2 * radius + 1)
+                  > fall * (radius * posting_m + to_sea_m))
+    return steep & void
 
 
 def _sea_to_coastline(sea):
@@ -179,18 +227,50 @@ def _band_key(tile):
                                PRODUCT_VERSION)
 
 
+def _shore_insets(tile):
+    """The tile's baked airport insets that set the shore, finest last: a
+    ground survey at :data:`FINE_M` or finer, not one that covers its airport
+    only in part (#2271, its coast is the base's)."""
+    import O4_Airport_Elevation_Insets as INSETS
+    from elevation_access.partial_inset_coast import is_partial
+
+    out = []
+    for path in INSETS.bake_candidate_inset_paths(tile):
+        definition = INSETS._current_provider_definition(
+            INSETS._inset_provider_code_from_path(path))
+        native = INSETS._inset_delivered_resolution_m(path, definition)
+        if _is_ground_survey(definition) and native and native <= FINE_M \
+                and not is_partial(path, INSETS.INSET_MIN_AIRPORT_COVER_FRAC):
+            out.append(path)
+    return out
+
+
+def _sources(tile):
+    """``(band vrt or None, inset paths, key)`` this tile's shore is derived
+    from, or None without any."""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    band, insets = _band_key(tile), _shore_insets(tile)
+    if band is None and not insets:
+        return None
+    key = [band[1] if band else "v%d" % PRODUCT_VERSION]
+    key += ["%s:%d:%d" % tuple(INSETS._inset_file_identity(path))
+            for path in insets]
+    return (band[0] if band else None), insets, "|".join(key)
+
+
 def _load_product(tile):
     memo = getattr(tile, "_lidar_shoreline", "unset")
     if memo != "unset":
         return memo
     product = None
     path = _product_path(tile)
-    band = _band_key(tile) if path and os.path.isfile(path) else None
-    if band:
+    sources = _sources(tile) if path and os.path.isfile(path) else None
+    if sources:
         try:
             with open(path, encoding="utf-8") as f:
                 stored = json.load(f)
-            if stored.get("key") == band[1]:
+            if stored.get("key") == sources[2]:
                 product = {name: wkb.loads(bytes.fromhex(stored[name]))
                            for name in ("to_sea", "to_land")}
                 product["rings"] = [wkb.loads(bytes.fromhex(ring))
@@ -309,11 +389,11 @@ def ensure_lidar_shoreline(tile):
     if os.path.isfile(path):
         os.remove(path)
     _clear_memos(tile)
-    band = _band_key(tile)
-    if band is None or getattr(tile, "custom_dem", ""):
+    sources = None if getattr(tile, "custom_dem", "") else _sources(tile)
+    if sources is None:
         return None
     try:
-        product = _derive(tile, band[0])
+        product = _derive(tile, *sources[:2])
     except Exception as error:                             # pragma: no cover
         UI.vprint(1, "   WARNING: lidar shoreline not derived (",
                   type(error).__name__, error, "); the OSM coastline stands.")
@@ -321,7 +401,7 @@ def ensure_lidar_shoreline(tile):
     if product is None:
         return None
     to_sea, to_land, rocks = product
-    stored = {"key": band[1], "to_sea": to_sea.wkb_hex,
+    stored = {"key": sources[2], "to_sea": to_sea.wkb_hex,
               "to_land": to_land.wkb_hex}
     if rocks["rings"]:
         stored["rings"] = [ring.wkb_hex for ring in rocks["rings"]]
@@ -331,7 +411,7 @@ def ensure_lidar_shoreline(tile):
     _clear_memos(tile)
     m2 = GEO.lat_to_m * GEO.lon_to_m(tile.lat + 0.5)
     UI.vprint(1, "   Lidar shoreline: %.0f m2 of OSM land is sea, %.0f m2 of"
-              " OSM sea is land (inside the <= %g m band)."
+              " OSM sea is land (where <= %g m lidar meets the coast)."
               % (to_sea.area * m2, to_land.area * m2, FINE_M))
     if rocks["rings"] or rocks["land"]:
         UI.vprint(1, "   Coast rocks: %d in the sea, %d of them land beyond"
@@ -341,11 +421,12 @@ def ensure_lidar_shoreline(tile):
     return path
 
 
-def _derive(tile, vrt):
+def _derive(tile, vrt, insets=()):
     """``(to_sea, to_land, rocks)`` tile-relative, or None without fine
-    cells or a coastline.  ``rocks`` (spec §6): ``rings`` the mesh owes
-    points inside, ``land`` the footprints that are land at any reach
-    (already in ``to_land``), ``fills`` the survey heights of the holes."""
+    cells or ``insets``, or without a coastline.  ``rocks`` (spec §6):
+    ``rings`` the mesh owes points inside, ``land`` the footprints that are
+    land at any reach (already in ``to_land``), ``fills`` the survey heights
+    of the holes."""
     import O4_Airport_Elevation_Insets as INSETS
     import O4_Vector_Map as VMAP
     from osgeo import gdal
@@ -362,7 +443,7 @@ def _derive(tile, vrt):
     deg = REACH_M / GEO.lat_to_m
     coast_wkt = absolute(coastline.buffer(deg)).wkt
     cells = [p for p in (gdal.Open(vrt).GetFileList() or [])
-             if p.lower().endswith(".tif")]
+             if p.lower().endswith(".tif")] if vrt else []
     sea_parts, land_parts = [], []
     rocks = {"rings": [], "land": [], "fills": []}
     providers = INSETS.elevation_providers_dict
@@ -371,7 +452,7 @@ def _derive(tile, vrt):
     groups = {cell: [fill for fill in fills if answers(fill)]
               for (cell, fills) in sorted(_members_by_cell(cells).items())
               if answers(cell)}
-    if not groups:
+    if not groups and not insets:
         return None
     survey = _survey_cells(tile)
     islets = geometry.MultiPolygon([
@@ -388,10 +469,52 @@ def _derive(tile, vrt):
         land_parts.append(answer[1])
         for name, rows in found.items():
             rocks[name].extend(rows)
+    for answer in _inset_shores(insets, groups, survey, coast):
+        sea_parts.append(answer[0])
+        land_parts.append(answer[1])
     back = lambda g: translate(g, xoff=-tile.lon, yoff=-tile.lat)  # noqa
     rocks["rings"] = [back(ring) for ring in rocks["rings"]]
-    return (back(ops.unary_union(sea_parts)),
-            back(ops.unary_union(land_parts + rocks["land"])), rocks)
+    meet = MEET_M / GEO.lat_to_m
+    to_sea = back(ops.unary_union(sea_parts)).difference(osm_sea.buffer(-meet))
+    to_land = back(ops.unary_union(land_parts)).intersection(
+        osm_sea.buffer(meet))
+    return (to_sea, ops.unary_union([to_land] + [
+        back(rock) for rock in rocks["land"]]), rocks)
+
+
+def _inset_shores(insets, band_cells, survey, coast):
+    """``(to_sea, to_land)`` of every airport inset that meets the coast, where
+    neither a band cell nor an inset already answered lies.  Its voids read
+    the other insets'.  A rock stays land as in a band cell; its points and
+    survey heights are the band's alone."""
+    import O4_Layer_Shore_Fill as SHORE_FILL
+    from osgeo import gdal
+
+    def box(path):
+        return geometry.box(*SHORE_FILL.raster_members(path)[0][0])
+
+    answered = [box(path) for path in band_cells]
+    near = wkt.loads(coast[1])
+    for path in reversed(insets):
+        own = box(path)
+        if not own.intersects(near):
+            continue
+        members = [p for p in insets if p != path
+                   and box(p).intersects(own)] + [path]
+        mosaic = "/vsimem/shore_%s.vrt" % os.path.basename(path)
+        gdal.BuildVRT(mosaic, members, options=gdal.BuildVRTOptions(
+            resolution="user", resampleAlg="nearest", VRTNodata=-32768,
+            xRes=abs(gdal.Open(path).GetGeoTransform()[1]),
+            yRes=abs(gdal.Open(path).GetGeoTransform()[5]),
+            outputBounds=own.bounds)).FlushCache()
+        try:
+            mask = _rocks_of_cell(path, members, survey, coast)["mask"]
+            shores = _cell(mosaic, coast[0], coast[1], rocks=mask)
+        finally:
+            gdal.Unlink(mosaic)
+        taken = ops.unary_union(answered)
+        yield tuple(shore.difference(taken) for shore in shores)
+        answered.append(own)
 
 
 def _survey_cells(tile):
@@ -510,21 +633,27 @@ def _sets_the_shore(path, providers):
     leads the cell's name after ``cell_CC_RR_``
     (``O4_File_Names._graded_cell_stem``; the longest match).  A cell no
     known provider claims is not evidence: OSM stands."""
-    import O4_Airport_Elevation_Insets as INSETS
-
     stem = os.path.basename(path).split("_", 3)[-1].lower()
     codes = [code for code in providers
              if stem.startswith(code.lower() + "_")]
     if not codes:
         return False
-    definition = providers[max(codes, key=len)]
-    return not (definition.get(INSETS.SURFACE_MODEL_BUILDING_MASKING)
-                or definition.get(INSETS.STEREO_SURFACE_MODEL))
+    return _is_ground_survey(providers[max(codes, key=len)])
+
+
+def _is_ground_survey(definition):
+    """Does the provider ``definition`` declare no SURFACE model?"""
+    import O4_Airport_Elevation_Insets as INSETS
+
+    return definition is not None and not (
+        definition.get(INSETS.SURFACE_MODEL_BUILDING_MASKING)
+        or definition.get(INSETS.STEREO_SURFACE_MODEL))
 
 
 def _cell(path, sea_wkt, coast_wkt, fills=(), rocks=None):
-    """One fine band cell's ``(to_sea, to_land)`` in absolute degrees.  Its
-    voids read ``fills``; ``rocks``: :func:`_rocks_of_cell`'s mask."""
+    """One fine band cell's ``(to_sea, to_land)`` in absolute degrees, each
+    run on past OSM's line (:func:`_past_the_line`).  Its voids read
+    ``fills``; ``rocks``: :func:`_rocks_of_cell`'s mask."""
     import O4_Elevation_Level as ELEV
     from osgeo import gdal
 
@@ -554,12 +683,23 @@ def _cell(path, sea_wkt, coast_wkt, fills=(), rocks=None):
     def mask(wkt):
         return ELEV._region_strip_mask(wkt, grid_x, grid_y, 0, rows, sx, sy)
 
-    to_sea, to_land = _classify(values, valid, mask(sea_wkt), mask(coast_wkt),
-                               res_m * k, rocks)
+    osm_sea = mask(sea_wkt)
+    to_sea, to_land = _classify(values, valid, osm_sea, mask(coast_wkt),
+                                res_m * k, rocks)
     transform = (x0, sx, 0.0, y0, 0.0, -sy)
     m2_per_deg2 = GEO.lat_to_m * GEO.lon_to_m(y0)
     return tuple(_polygons(grid, transform, m2_per_deg2, k * res_m)
-                 for grid in (to_sea, to_land))
+                 for grid in (_past_the_line(to_sea, osm_sea & ~to_land),
+                              _past_the_line(to_land, ~osm_sea & ~to_sea)))
+
+
+def _past_the_line(cells, beyond):
+    """``cells`` run on into the cells ``beyond`` OSM's line, which already
+    are what they answer.  Their own staircase, smoothed and simplified, ends
+    up to a posting and a half off the line and left a hairline of the old
+    ground along it (PHPA: land 0.5 m wide in the new sea)."""
+    return cells | (beyond & ndimage.binary_dilation(
+        cells, numpy.ones((3, 3)), iterations=2))
 
 
 def _polygons(grid, transform, m2_per_deg2, posting_m):
@@ -576,7 +716,10 @@ def _polygons(grid, transform, m2_per_deg2, posting_m):
     union = (_cells_union(grid, transform)
              .buffer(-half, quad_segs=2).buffer(2 * half, quad_segs=2)
              .buffer(-half, quad_segs=2).simplify(step))
-    kept = [p for p in getattr(union, "geoms", [union])
+    kept = [geometry.Polygon(p.exterior, [
+                hole for hole in p.interiors
+                if geometry.Polygon(hole).area >= floor])
+            for p in getattr(union, "geoms", [union])
             if p.geom_type == "Polygon" and p.area >= floor]
     return geometry.MultiPolygon(kept)
 

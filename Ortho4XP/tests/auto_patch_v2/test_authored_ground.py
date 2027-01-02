@@ -4046,8 +4046,8 @@ def test_a_native_building_comes_down_to_the_ground_that_yielded_round_it():
     """KRDM 44.2595,-121.1466: a taxiway's strip ran 1.4 m under a building's side wall,
     its pad at its own level and a wall band between.  It comes down until 0.3 m hangs, and
     no lower than half its edge 0.3 m in the ground; one of two floors, one whose ground runs
-    to its own edge, a bridge (KLAX) and one of a stated file stay.  Its level and the higher ground beside
-    it follow, the low ground stays (``pipeline/lot_follow``)."""
+    to its own edge, a bridge (KLAX) and one of a stated file stay.  Its level and the higher
+    ground beside it follow, the low ground stays (``pipeline/lot_follow``)."""
     from auto_patch_v2.constraints.agp_level import hung
     from auto_patch_v2.geom.authored_ground import Shape
     from auto_patch_v2.law import Law

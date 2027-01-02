@@ -880,7 +880,7 @@ def _models(pm: PlanarMap, g, of, z, law: Law, to_ll, dem) -> dict:
     ``alone``: the shift that stands a structure of models with no ground of his
     on our solved ground, the median of those that stood on the ground, within a
     storey of the survey's.  A bridge is at its ends whatever its feet stand on (RULINGS
-    2027-01-01a; MEASURED KLAX 33.944688,-118.395834: 5.4 m down, on the road below)."""
+    2027-01-01a; MEASURED KPHX 33.435988,-111.986669: 1.2 m over its seat)."""
     p = g.placed
     at = np.array([[*m.foot_xy, *m.xy] for m in p], float).reshape(-1, 4)
     ours = [_ours(pm, z, xy, dem) for xy in (at[:, :2], at[:, 2:])]

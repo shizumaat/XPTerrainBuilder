@@ -358,8 +358,8 @@ def test_a_bridge_seated_by_its_ends_is_no_more_where_the_survey_put_it(
 
 
 def test_a_bridge_stands_at_its_ends_and_not_on_the_road_under_its_feet(monkeypatch):
-    """KLAX 33.944688,-118.395834: the plan took two decks 5.4 m down to the ground under
-    their feet, as it does any model with no ground of its own."""
+    """KPHX 33.435988,-111.986669: the plan took a deck 1.2 m off its seat to the ground
+    under its feet, as it does any model with no ground of its own."""
     from auto_patch_v2.constraints import authored_ground as CG
     monkeypatch.setattr(CG, "_ours", lambda _pm, _z, xy, _dem: np.full(len(xy), 31.5))
     deck = Placed("a", (1,), "m.obj", 0.0, 0.0, (0.0, 0.0), 33.2, -5.6, 90.0, (0.0, 0.0), -5.6,

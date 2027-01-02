@@ -186,8 +186,8 @@ def hung(pm: PlanarMap, cs: _t.Any, z: _t.Sequence[float], by: _t.Mapping[int, f
     building's own edge it goes down with it, and nothing hangs.  One of several floors (of one
     model, or of those that move as one: ``Ground.led``) keeps its height, the ground
     shaped to it (owner RULINGS 2026-12-24a).  Nor does a bridge: the ground at its ends
-    holds it (RULINGS 2027-01-01a; MEASURED KLAX 33.944688,-118.395834: two decks 4.2 m down
-    to the road they cross).  MEASURED KRDM
+    holds it (RULINGS 2027-01-01a; MEASURED KLAX 33.944688,-118.395834: two decks 0.5 m down
+    for the walls on the road they cross).  MEASURED KRDM
     44.259545,-121.146648: 1.4 m of a taxiway's strip under a side wall."""
     if (g := getattr(pm, "authored_ground", None)) is None or g.stated:
         return {}

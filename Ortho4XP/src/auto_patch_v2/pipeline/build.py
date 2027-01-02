@@ -1021,8 +1021,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
     for _line in pad_held_lines(hard_conflict):
         _say(f"[{icao}] {_line}", out)
     from ..constraints.authored_ground import restood
-    _stood = (design_rep.reach_seed or {}).get("restood")
-    pm = restood(with_released_roads(pm, (design_rep.reach_seed or {}).get(_CP) or {}), _stood)
+    pm = restood(with_released_roads(pm, (design_rep.reach_seed or {}).get(_CP) or {}),
+                 (design_rep.reach_seed or {}).get("restood"))
     _late_report: dict | None = None
     # THE LAST STAGE: the full map through THIS build's own prefix, the followers solved
     # against constants.  Everything below reads the full map.
@@ -1045,8 +1045,8 @@ def _build(icao: str, inputs: Inputs, out_dir: str | Path, config: Config | None
             out=lambda m: _say(f"[{icao}] {m}", out), records=_late_records)
     _solve_clk.extend(_late_clk)
     if _last is not None:
+        # (laid on the map above: what stood again stands on it already)
         pm, sol, _late = _last
-        pm = restood(pm, _stood)
         hard_conflict = _late["hard_conflict"]
         cl, cs, design_rep = _late["cl"], _late["cs_full"], _late["design"]
         stage = _dc.replace(_late["shape"], dropped=stage.dropped,

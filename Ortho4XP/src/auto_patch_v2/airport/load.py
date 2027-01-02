@@ -35,6 +35,7 @@ from . import approach as _approach
 from . import basin_witness as _rows
 from . import apt_dat as _apt
 from . import authored_ground as _authored
+from . import pack_patch_witness as _patch
 from . import authored_links as _links
 from . import borrow as _borrow
 from . import cifp as _cifp
@@ -669,11 +670,16 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
     def ours(lonlat) -> _t.Sequence[bool]:
         return window.admits([to_xy(*p) for p in lonlat], also=[
             abs(la - lat0) <= box_deg and abs(lo - lon0) <= box_deg for lo, la in lonlat])
-    if from_models and any("OBJECT" in text for text in texts.values()):
+    if from_models and (any("OBJECT" in text for text in texts.values())
+                        or _patch.files_in(sel.root)):
         # no file: the same path, on the ground his models are drawn for (owner
         # 2026-12-25T15:10Z)
         ground, _warn = _authored.modelled(sel.root, texts, to_xy, ours)
+        ground, _said = _authored.patched(ground, sel.root, to_xy, ours, [
+            LineString([e.xy for e in r.ends]) for r in runways], pavements, float(
+                law.tables.emit.terrace.pad_terrace_floor_m))
         for _line in (_authored.log_line(icao, ground),
+                      *(f"[authored-ground] {icao}: {q}" for q in _said),
                       *(f"[authored-ground] {icao}: WARNING {w}" for w in _warn)):
             print(_line)
         rep.objects_outside_extent, rep.objects_nearer_other_airport = (
@@ -702,7 +708,7 @@ def load_with_report(icao: str, inputs: Inputs, law: Law | None = None, *,
             polys.read(pp, sel.pages_root, index, pages=True, rest=False, mark=mark)
         if _is(dp):
             got = polys.read(dp, sel.root, index, pages=not split,
-                             rest=ground is None or not ground.stated,
+                             rest=ground is None or not ground.stated or ground.patch,
                              mark=mark)
             (dumps if ground is None else read_off).append((mark, got))
     buildings.extend(polys.buildings)

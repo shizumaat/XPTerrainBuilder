@@ -3621,8 +3621,8 @@ def replay(pkl: Path, resume: str, drop: list[str], json_out: Path | None,
     # (a seeded ramp ceiling read at its pre-seed value is a false row)
     cs = _stage2.get("cs", cs)
     if late_from is None:
-        from auto_patch_v2.pipeline.connected_pavement import with_released_roads
         from auto_patch_v2.constraints.authored_ground import restood
+        from auto_patch_v2.pipeline.connected_pavement import with_released_roads
         pm = restood(with_released_roads(pm, (rep.reach_seed or {}).get(
             "connected_pavement") or {}), (rep.reach_seed or {}).get("restood"))
     if late_from is not None:       # the base's own records, as ``pipeline/build`` keeps them

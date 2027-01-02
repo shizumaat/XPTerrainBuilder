@@ -148,6 +148,21 @@ def test_carve_levels_the_cut_and_never_an_airside_vertex():
     assert rep["o4gen_t"]["evidence"] == ["OSM road -1 highway=primary"]
 
 
+def test_the_bank_under_a_deck_never_climbs_over_its_end():
+    """KRDU 35.871100,-78.799500: the ring of a terminal's road deck runs on 150 m past
+    the end of its top, and the bank under it climbed there, 100 m over the ground."""
+    import dataclasses
+
+    from auto_patch_v2.constraints.deck_carve import carve_levels
+    from auto_patch_v2.law import Law
+    pm, _air = _pm()
+    d = dataclasses.replace(_deck(), ring=((-12.5, -20.0), (12.5, -20.0), (12.5, 40.0),
+                                           (-12.5, 40.0)))
+    got = carve_levels(pm, [d], {"o4gen_t": _Top()}, set(), {}, {}, Law.load())[0]
+    z = {vx.xy: got[v] for v, vx in pm.vertices.items() if v in got}
+    assert z[(0.0, 16.0)] < z[(0.0, 36.0)] == 173.0
+
+
 @pytest.mark.parametrize("foot_y, floor", [(-8.5, 164.5), (-7.5, 165.5), (-5.0, 168.0)])
 def test_a_deck_on_supports_is_cut_to_their_foot(foot_y, floor):
     """Owner 2026-12-23T13:54Z: "if the bridge has a support structure we cut
